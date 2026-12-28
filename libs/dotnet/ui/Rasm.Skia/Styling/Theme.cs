@@ -17,7 +17,6 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
     public Elevation Elevation { get; init; } = new(Drop: 0.1f, Spread: 0.35f, Strength: 0.24f);
     public Timing Timing { get; init; } = new();
     public MotionLevel Motion { get; init; } = MotionLevel.Full;
-    public IconFamily Icons { get; init; } = IconFamily.Lucide;
     public HashMap<Tier, TierStyle> Tiers { get; init; } = TierStyle.Standard;
     public StyleSheet Rules { get; init; } = StyleSheet.Empty;
 
@@ -53,29 +52,25 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
 
     public Fin<SolvedTheme> Solved(HostAppearance host) {
         (double Strong, double Soft, double Mark) floors = host.Choices.Contains(DisplayChoice.MoreContrast) ? ColorScheme.MoreContrast : ColorScheme.Contrast;
-        (float Size, double Scale, float Control, double Steps, float Share) tokens = (TypeScale.Size, TypeScale.Ratio, Metrics.Control, Metrics.Ratio, Rounding.Share);
         HashMap<TypeRole, SolvedType> types = toHashMap(toSeq(TypeRole.Items).Map(role => (role, TypeScale.Solved(TypeScale.Styled(role)))));
         return (
-            Fault.Unless(Tiers.Values.All(static tier => (float)tier.Least <= (float)tier.Most && tier.LightThreshold is >= 0d and <= 1d
-                && tier.Elevation is >= 0f and < float.PositiveInfinity
-                && tier.AccentFloor.ForAll(static ratio => ratio is >= 1d and <= 21d) && tier.MarkFloor.ForAll(static ratio => ratio is >= 1d and <= 21d)
-                && tier.Surface.ForAll(FiniteColor) && tier.LightSurface.ForAll(FiniteColor) && tier.MarkSurface.ForAll(FiniteColor)), SkiaReason.Range, Tiers),
-            Fault.Unless(floors is ( >= 1d and <= 21d, >= 1d and <= 21d, >= 1d and <= 21d)
-                && Seq(ColorScheme.Ground, ColorScheme.Ink, ColorScheme.Accent).ForAll(FiniteColor) && double.IsFinite(ColorScheme.Distinction)
-                && double.IsFinite(ColorScheme.Good.Degrees) && double.IsFinite(ColorScheme.Warning.Degrees) && double.IsFinite(ColorScheme.Failed.Degrees)
-                && ColorScheme.Changed.ForAll(static angle => double.IsFinite(angle.Degrees))
-                && Elevation is { Drop: >= 0f and < float.PositiveInfinity, Spread: >= 0f and < float.PositiveInfinity, Strength: >= 0f and <= 1f },
-                SkiaReason.Range, (ColorScheme, Elevation)),
-            Fault.Unless(tokens is ( > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity,
-                > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity, >= 0f and < float.PositiveInfinity), SkiaReason.Range, tokens),
+            Fault.Unless(Tiers.Values.All(static tier => (float)tier.Least <= (float)tier.Most && tier.LightThreshold is >= 0d and <= 1d && Extent(tier.Elevation)
+                && Seq(tier.AccentFloor, tier.MarkFloor).Somes().ForAll(Ratio) && Seq(tier.Surface, tier.LightSurface, tier.MarkSurface).Somes().ForAll(FiniteColor)), SkiaReason.Range, Tiers),
+            Fault.Unless(Seq(floors.Strong, floors.Soft, floors.Mark).ForAll(Ratio) && Seq(ColorScheme.Ground, ColorScheme.Ink, ColorScheme.Accent).ForAll(FiniteColor)
+                && (ColorScheme.Changed.ToSeq() + Seq(ColorScheme.Good, ColorScheme.Warning, ColorScheme.Failed)).ForAll(static angle => double.IsFinite(angle.Degrees))
+                && double.IsFinite(ColorScheme.Distinction) && Extent(Elevation.Drop) && Extent(Elevation.Spread) && Elevation.Strength is >= 0f and <= 1f, SkiaReason.Range, (ColorScheme, Elevation)),
+            Fault.Unless(Seq<double>(TypeScale.Size, TypeScale.Ratio, Metrics.Control, Metrics.Ratio).ForAll(static size => size is > 0d and < double.PositiveInfinity) && Extent(Rounding.Share),
+                SkiaReason.Range, (TypeScale.Size, TypeScale.Ratio, Metrics.Control, Metrics.Ratio, Rounding.Share)),
             Fault.Unless(types.Values.All(static style => style.Size is > 0f and < float.PositiveInfinity && float.IsFinite(style.Tracking)
                 && style.TextStyle.LetterSpacing.ForAll(float.IsFinite) && style.TextStyle.LineHeight.ForAll(static height => height is > 0f and < float.PositiveInfinity)),
                 SkiaReason.Range, TypeScale),
-            Fault.Unless((Metrics.First, Metrics.Icon, Metrics.Label, Metrics.Compact) is ( >= 0d and < double.PositiveInfinity, >= 0d and < double.PositiveInfinity,
-                    >= 0d and < double.PositiveInfinity, >= 0d and < double.PositiveInfinity)
-                && Metrics.Stated.Values.All(static points => points is >= 0f and < float.PositiveInfinity), SkiaReason.Range, Metrics))
+            Fault.Unless(Seq(Metrics.First, Metrics.Icon, Metrics.Label, Metrics.Compact).ForAll(Extent) && Metrics.Stated.Values.All(static points => Extent(points)), SkiaReason.Range, Metrics))
             .Apply(static (_, _, _, _, _) => unit).As().Bind(_ => types[TypeRole.Label].Stem(host.Fonts).Map(stem => new SolvedTheme(this, host, floors, types, stem)));
     }
+
+    private static bool Extent(double value) => value is >= 0d and < double.PositiveInfinity;
+
+    private static bool Ratio(double value) => value is >= 1d and <= 21d;
 
     private static bool FiniteColor(Unicolour color) => double.IsFinite(color.RelativeLuminance);
 
@@ -106,14 +101,13 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
 public sealed record Elevation(float Drop, float Spread, float Strength) {
     public Seq<(float Drop, float Blur, Fraction Strength)> Layers { get; init; } = [(0.35f, 0.25f, Fraction.Create(0.45f)), (1f, 1f, Fraction.MaxValue)];
 
-    public Seq<Shadow> Shadows(float level, float control, Option<ColorValue> color = default)
-        => (Depth: level * control, Drop, Spread, Strength) switch {
-            ( > 0f and < float.PositiveInfinity and var depth, >= 0f and < float.PositiveInfinity, >= 0f and < float.PositiveInfinity, > 0f and <= 1f)
-                when level > 0f && color.IfNone(static () => new ColorValue.Fixed(Css.Black)) is var tint
-                => Layers.Map(layer => new Shadow(tint with { Alpha = Fraction.Clamped((float)tint.Alpha * Strength * (float)layer.Strength) },
-                    Spread * depth * layer.Blur) { Y = Drop * depth * layer.Drop }),
-            _ => [],
-        };
+    public Seq<Shadow> Shadows(float level, float control, Option<ColorValue> color = default) {
+        ColorValue tint = color.IfNone(static () => new ColorValue.Fixed(Css.Black));
+        float depth = level * control;
+        return level > 0f && depth > 0f && Strength > 0f
+            ? Layers.Map(layer => new Shadow(tint with { Alpha = Fraction.Clamped((float)tint.Alpha * Strength * (float)layer.Strength) },
+                Spread * depth * layer.Blur) { Y = Drop * depth * layer.Drop }) : [];
+    }
 }
 
 public sealed record ColorScheme(Unicolour Ground, Unicolour Ink, Unicolour Accent) {
@@ -270,17 +264,17 @@ public sealed partial class Tier {
     public StyleRole Role { get; }
 }
 
-public sealed record TierStyle(Backdrop Backdrop, StyleLength Inset) {
+public sealed record TierStyle(Backdrop Backdrop) {
     private static readonly Backdrop.Blur s_frost = new(Gap.Margin) { Saturation = 1.8d };
 
     public static HashMap<Tier, TierStyle> Standard { get; } = [
-        (Tier.Panel, new TierStyle(new Backdrop.Solid(), Gap.Inset)),
-        (Tier.Card, new TierStyle(s_frost, Gap.Inset) { Elevation = 1f }),
-        (Tier.Strip, new TierStyle(s_frost, Gap.Row) { Elevation = 1f }),
-        (Tier.Tag, new TierStyle(s_frost with { Radius = Gap.Float }, Gap.Inner) { Elevation = 0.5f }),
-        (Tier.Menu, new TierStyle(s_frost, Gap.Row) { Elevation = 1f }),
-        (Tier.Modal, new TierStyle(new Backdrop.Solid(), Gap.Inset) { Elevation = 1.5f }),
-        (Tier.Body, new TierStyle(new Backdrop.Solid(), Gap.Cell)),
+        (Tier.Panel, new TierStyle(new Backdrop.Solid())),
+        (Tier.Card, new TierStyle(s_frost) { Elevation = 1f }),
+        (Tier.Strip, new TierStyle(s_frost) { Elevation = 1f }),
+        (Tier.Tag, new TierStyle(s_frost with { Radius = Gap.Float }) { Elevation = 0.5f }),
+        (Tier.Menu, new TierStyle(s_frost) { Elevation = 1f }),
+        (Tier.Modal, new TierStyle(new Backdrop.Solid()) { Elevation = 1.5f }),
+        (Tier.Body, new TierStyle(new Backdrop.Solid())),
     ];
 
     public float Elevation { get; init; }
@@ -310,17 +304,17 @@ public closed record Backdrop {
 
     public sealed record Blur(StyleLength Radius) : Backdrop {
         public double Saturation { get; init; } = 1d;
-        public Seq<Filter> Filters { get; init; }
+        public Seq<FilterEffect> Filters { get; init; }
     }
 
     public sealed record Glass(GlassStyle Style) : Backdrop {
         public StyleLength Spacing { get; init; } = Gap.Float;
         public Option<GlassSheet> Sheet { get; init; }
-        public Seq<Filter> Filters { get; init; }
+        public Seq<FilterEffect> Filters { get; init; }
     }
 
-    internal Seq<Filter> Effects => this switch {
-        Blur blur => Filter.Css.Chain((FilterFunction.Saturate, (float)blur.Saturation)) + blur.Filters,
+    internal Seq<FilterEffect> Effects => this switch {
+        Blur blur => FilterEffect.Css.Chain((FilterFunction.Saturate, (float)blur.Saturation)) + blur.Filters,
         Glass glass => glass.Sheet.Map(static sheet => sheet.Effects).IfNone([]) + glass.Filters,
         Solid => [],
     };
@@ -344,8 +338,7 @@ public sealed record GlassSheet {
     public Fraction Room { get; init; } = Fraction.MaxValue;
     public Fraction Surroundings { get; init; }
 
-    internal Seq<Filter> Effects
-        => Filter.Css.Chain((FilterFunction.Blur, float.Max(Radius, BackRadius)), (FilterFunction.Saturate, Saturation), (FilterFunction.Brightness, Brightness));
+    internal Seq<FilterEffect> Effects => FilterEffect.Css.Chain((FilterFunction.Blur, float.Max(Radius, BackRadius)), (FilterFunction.Saturate, Saturation), (FilterFunction.Brightness, Brightness));
 
     internal bool Mirrors => Room > Fraction.MinValue;
 
@@ -353,8 +346,7 @@ public sealed record GlassSheet {
 
     internal float Slope(float corner) => float.Min(Rise, Thickness) / Rim(corner);
 
-    internal float Bend(float corner)
-        => Slope(corner) * (Thickness * (1f - 1f / Index) + Distance * (Index - 1f)) * (1f - (float)Legibility);
+    internal float Bend(float corner) => Slope(corner) * (Thickness * (1f - 1f / Index) + Distance * (Index - 1f)) * (1f - (float)Legibility);
 }
 
 public closed record Lamp(UnitPoint At) {

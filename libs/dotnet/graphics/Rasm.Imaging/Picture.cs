@@ -31,8 +31,8 @@ public closed class Picture : KernelResource {
         public PlaneRole Role { get; } = role;
     }
 
-    public sealed class Image(ImageSource source) : Picture {
-        public ImageSource Source { get; } = source;
+    public sealed class Image(PixelSource source) : Picture {
+        public PixelSource Source { get; } = source;
     }
 
     public sealed class Point(Picture input, ColorTransform transform) : InputPass(input) {
@@ -144,12 +144,12 @@ public closed class Picture : KernelResource {
 
     // --- [CONTENT]
 
-    public static Picture Of(PixelFrame frame) => new Image(new ImageSource.Frame(frame));
+    public static Picture Of(PixelFrame frame) => new Image(new PixelSource.Frame(frame));
 
-    public static Picture Of(IGpuResource texture, PixelContent content) => new Image(new ImageSource.Held(texture, content));
+    public static Picture Of(IGpuResource texture, PixelContent content) => new Image(new PixelSource.Held(texture, content));
 
     [Description("A picture larger than it should stand in memory, read a band at a time once it is drawn. Equal keys hold equal pixels. PictureFile.Deferred makes one of a file")]
-    public static Picture Of(PixelStream pixels, UInt128 key) => new Image(new ImageSource.Deferred(key, pixels.Content, IO.pure(pixels)));
+    public static Picture Of(PixelStream pixels, UInt128 key) => new Image(new PixelSource.Deferred(key, pixels.Content, IO.pure(pixels)));
 
     public static Picture Of(PixelFrame frame, ColorEncoding working)
         => frame.Content.Encoding.Fold(Of(frame), (source, stated) => source.Converted(stated, working));
@@ -171,10 +171,10 @@ public closed class Picture : KernelResource {
             Measured => s_values,
             Guide guide => guide.Role.IsColor ? s_colors : s_values,
             Image image => image.Source switch {
-                ImageSource.Frame { Data: var frame } when frame.Origin.IsEmpty && frame.Size == frame.Extent => Uploaded(frame.Content),
-                ImageSource.Frame { Data.Content: var content } => Worked(content.WithAlpha(AlphaConvention.Associated)),
-                ImageSource.Held held => held.Content,
-                ImageSource.Deferred deferred => Uploaded(deferred.Content),
+                PixelSource.Frame { Data: var frame } when frame.Origin.IsEmpty && frame.Size == frame.Extent => Uploaded(frame.Content),
+                PixelSource.Frame { Data.Content: var content } => Worked(content.WithAlpha(AlphaConvention.Associated)),
+                PixelSource.Held held => held.Content,
+                PixelSource.Deferred deferred => Uploaded(deferred.Content),
             },
             Point point => point.Encoding.Fold(point.Input.Content, static (content, target) => content.Encoded(target)),
             Composited pass => pass.Backdrop.Content.WithAlpha(AlphaConvention.Associated),
@@ -295,7 +295,7 @@ public sealed record PictureSequence(PixelExtent Extent, [property: Description(
 
         static Option<UInt128> Named(Picture picture)
             => picture switch {
-                Rasm.Imaging.Picture.Image { Source: ImageSource.Deferred read } => read.Key,
+                Rasm.Imaging.Picture.Image { Source: PixelSource.Deferred read } => read.Key,
                 Rasm.Imaging.Picture.Point { Input: var input } => Named(input),
                 _ => None,
             };

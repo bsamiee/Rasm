@@ -19,13 +19,7 @@ namespace Rasm.RhinoCommon.PlugIns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public interface IPlugInDefinition {
-    public PlugInDefinition PlugIn { get; }
-}
-
-public sealed record PlugInDefinition : IPlugInDefinition {
-    PlugInDefinition IPlugInDefinition.PlugIn => this;
-
+public record PlugInDefinition {
     public Option<CommandPresentation> Presentation { get; init; }
     public Option<PlugInLoadTime> LoadTime { get; init; }
     public Option<LicenseDefinition> License { get; init; }
@@ -60,8 +54,9 @@ public sealed record PlugInDefinition : IPlugInDefinition {
                    .Bind(baseFolder => FolderPath.From(Path.Join([baseFolder.To(), .. segments.Map(static segment => segment.To())]))),
            }))
            from searched in IO.lift(() => toSeq(folders.Distinct()).Iter(static folder => AssemblyResolver.AddSearchFolder(folder.To())))
-           from scanned in Registrations.Register(plugIn, registered + Registered)
-           from commands in CommandDefinition.Register(session, plugIn, Commands)
+           from scanned in Registration.Register(plugIn, registered + Registered)
+           from allowed in IO.lift(License.Match(Some: license => license.Guarded(Commands), None: () => Fin.Succ(Commands)))
+           from commands in CommandDefinition.Register(session, plugIn, allowed).Scoped()
            from views in ViewCatalog.Load(new ViewCatalog(Views) { Help = Help })
            from toolbars in Toolbars.Filter(static file => !file.Menus.IsEmpty || !file.Extensions.IsEmpty).Traverse(static file => file.Register).As()
            from startup in Startup.IterM(identity).Scoped()

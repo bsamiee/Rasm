@@ -1,7 +1,6 @@
 using System.IO.Hashing;
 using Metal;
 using MetalPerformanceShaders;
-using ObjCRuntime;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
@@ -14,10 +13,7 @@ namespace Rasm.Metal.Textures;
 internal static class TextureStorage {
     extension(IMTLTexture texture) {
         internal bool Supports(IMTLDevice device, MTLTextureUsage required, MTLTextureType type = MTLTextureType.k2D)
-            => texture.Supports(device.Handle, required, type);
-
-        internal bool Supports(NativeHandle device, MTLTextureUsage required, MTLTextureType type = MTLTextureType.k2D)
-            => texture.Device.Handle == device && texture.TextureType == type && (!texture.FramebufferOnly || required is MTLTextureUsage.RenderTarget)
+            => texture.Device.Handle == device.Handle && texture.TextureType == type && (!texture.FramebufferOnly || required is MTLTextureUsage.RenderTarget)
             && texture.StorageMode is MTLStorageMode.Shared or MTLStorageMode.Managed or MTLStorageMode.Private
             && (texture.Usage is MTLTextureUsage.Unknown || texture.Usage.HasFlag(required));
 

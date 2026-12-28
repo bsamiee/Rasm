@@ -6,7 +6,6 @@ using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 using UnitsNet.Units;
 using Wacton.Unicolour;
 
@@ -46,9 +45,9 @@ public sealed partial class HueRange {
     public Seq<Mask> Selection(GradingStyle style, Gamut working) {
         bool encoded = style.Encoding.IsSome;
         return Seq(
-            Window(new MaskKey(imaging_measure.hue), Center.X, Width.X, Softness.X),
-            Window(new MaskKey(encoded ? imaging_measure.relative_colorfulness : imaging_measure.colorfulness), Center.Y, Width.Y, Softness.Y, scale: 1f / style.SaturationScale),
-            Window(new MaskKey(imaging_measure.light) { Stops = encoded }, Center.Z, Width.Z, Softness.Z, offset: encoded ? float.Log2(Metering.MiddleGray) : 0f))
+            Window(new MaskKey(PixelMeasure.Hue), Center.X, Width.X, Softness.X),
+            Window(new MaskKey(encoded ? PixelMeasure.RelativeColorfulness : PixelMeasure.Colorfulness), Center.Y, Width.Y, Softness.Y, scale: 1f / style.SaturationScale),
+            Window(new MaskKey(PixelMeasure.Light) { Stops = encoded }, Center.Z, Width.Z, Softness.Z, offset: encoded ? float.Log2(Metering.MiddleGray) : 0f))
             .Somes().Map(key => new Mask(MaskOperation.Multiply, key with { Axis = working.Luminance }, None, Inverted: false)).Strict();
 
         static Option<MaskKey> Window(MaskKey key, float center, float width, float softness, float scale = 1f, float offset = 0f)

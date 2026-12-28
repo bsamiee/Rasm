@@ -38,6 +38,7 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
 
     private readonly FontCollection _fonts = CanvasAppearance.Typography();
     private RectangleF _box;
+    private (SKPoint Offset, SizeF Size) _seen;
     private Option<PointerButton> _pressed;
     [Description("Keys held down, apart from those under Command, as a Mac tells of no release there")]
     private HashSet<Keys> _struck;
@@ -167,17 +168,24 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
         };
     }
 
+    [Description("Holds pixels for the whole box, or for what the view shows of it where the box is the larger of the two")]
     private Fin<Unit> Painted(Opened live, Context context, RectangleF box, Stage stage) {
-        _drawing = context;
+        RectangleF view = _canvas?.VisibleFrame ?? box;
+        RectangleF shown = box.Width > view.Width || box.Height > view.Height ? RectangleF.Intersect(box, view) : box;
+        (SKPoint Offset, SizeF Size) seen = (Local(shown.Location), shown.Size);
+        (_seen, _dirty, _drawing) = (seen, _dirty || seen != _seen, context);
         try {
-            return Session.Run(live.Host.Send(stage)).Bind(_ => _dirty ? Repainted() : live.Raster.Drawn(context.Graphics, box));
+            return Session.Run(live.Host.Send(stage)).Bind(_ => _dirty ? Repainted() : live.Raster.Drawn(context.Graphics, shown));
         } finally {
             _drawing = null;
         }
 
         Fin<Unit> Repainted() {
             _dirty = false;
-            return live.Raster.Drawn(context.Graphics, box, stage.Scale, canvas => live.Host.Draw(canvas).Run()).Map(_ => ignore(_error = None));
+            return live.Raster.Drawn(context.Graphics, shown, stage.Scale, canvas => {
+                canvas.Translate(-seen.Offset.X, -seen.Offset.Y);
+                live.Host.Draw(canvas).Run();
+            }).Map(_ => ignore(_error = None));
         }
     }
 

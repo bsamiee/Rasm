@@ -10,6 +10,7 @@
         "@effect/platform-node": "catalog:",
         "@rasm/bench": "workspace:*",
         "@rasm/benchmark": "workspace:*",
+        "@rasm/files": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/testing-nx": "workspace:*",

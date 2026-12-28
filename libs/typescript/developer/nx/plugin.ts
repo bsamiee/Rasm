@@ -98,6 +98,7 @@ type CleanContribution = Omit<(typeof cleanExecutor)['options']['Encoded'], 'cac
 type TargetRow = ({ readonly name: string; readonly verb?: never } | { readonly name?: never; readonly verb: string }) & {
     readonly target: TargetConfiguration;
     readonly release?: boolean;
+    readonly systems?: readonly string[];
     readonly platforms?: readonly (typeof NxWorkspace.Platform.Type)[];
     readonly configurations?: Record.ReadonlyRecord<string, readonly (typeof NxWorkspace.Platform.Type)[]>;
     readonly local?: boolean;
@@ -177,7 +178,7 @@ const decodeSingleCommand = Schema.decodeUnknownOption(Schema.Struct({ ...Surrou
 
 const createGraphMemory = (root?: string) => ({
     root,
-    cores: NxWorkspace.availableCpus(),
+    cores: operatingSystem.availableParallelism(),
     hashes: new Map<string, string | null>(),
     realpaths: new Map<string, string>(),
     globs: new Map<string, string>(),
@@ -404,21 +405,26 @@ const extendedConfigs = (tsconfig: string, workspaceRoot: string): { readonly re
                     };
                     const packages = () => {
                         const name = getPackageNameFromImportPath(base);
-                        const folders = (createRequire(path).resolve.paths(base) ?? []).filter((folder) => NxWorkspace.isContained(relative(workspaceRoot, folder)));
-                        const manifest = (folder: string) => join(folder, name, 'package.json');
-                        const [missing, present] = Array.span(folders, (folder) => !existsSync(manifest(folder)));
-                        return [...missing, ...Array.take(present, 1)].flatMap((folder) => (name === base ? [manifest(folder)] : [manifest(folder), ...files(folder)]));
+                        const require = createRequire(path);
+                        const folders = (require.resolve.paths(base) ?? []).filter((folder) => NxWorkspace.isContained(relative(workspaceRoot, folder)));
+                        const resolved = folders.length > 1 ? UndefinedOr.liftThrowable(require.resolve)(base) : undefined;
+                        const [nearer, matched] = Array.span(folders, (folder) => resolved === undefined || !read.has(resolved) || !NxWorkspace.isContained(relative(realpathMemo(join(folder, name)), resolved)));
+                        return [...nearer, ...Array.take(matched, 1)].flatMap((folder) => [join(folder, name, 'package.json'), ...files(folder)]);
                     };
                     return isRelativePath(base) || isAbsolute(base) ? files(dirname(path)) : packages();
                 }),
         );
-        const [workspace, installed] = Array.partition(read, ([path, raw]) => Result.liftPredicate(NxWorkspace.relativize(workspaceRoot, path), NxWorkspace.isWorkspacePath, () => raw));
-        const presets = installed.filter(Predicate.isObject).map((config) => {
-            const options = config['compilerOptions'];
-            const compilerOptions = Predicate.isObject(options) ? options : Record.empty<string, unknown>();
-            return { hash: hashObject({ ...Struct.omit(config, ['files', 'include', 'exclude']), compilerOptions: Struct.omit(compilerOptions, ['plugins']) }), plugins: compilerOptions['plugins'] };
-        });
-        return { read, paths: Array.dedupe(Iterator.concat(read.keys(), unreadable, candidates)), workspace, presets };
+        const [workspace, installed] = Array.partition(read.keys(), (path) => Result.liftPredicate(NxWorkspace.relativize(workspaceRoot, path), NxWorkspace.isWorkspacePath, () => path));
+        const manifests = Array.flatMapNullishOr(installed, (path) => manifestFor(pathToFileURL(path).href, path));
+        const presets = installed
+            .map((path) => read.get(path))
+            .filter(Predicate.isObject)
+            .map((config) => {
+                const options = config['compilerOptions'];
+                const compilerOptions = Predicate.isObject(options) ? options : Record.empty<string, unknown>();
+                return { hash: hashObject({ ...Struct.omit(config, ['files', 'include', 'exclude']), compilerOptions: Struct.omit(compilerOptions, ['plugins']) }), plugins: compilerOptions['plugins'] };
+            });
+        return { read, paths: Array.dedupe(Iterator.concat(read.keys(), unreadable, manifests, candidates)), workspace, presets };
     });
 };
 const configInputs = (spec: { readonly workspaceRoot: string; readonly root: string; readonly input: string; readonly loaded: readonly string[]; readonly packages: readonly string[]; readonly folders?: readonly string[]; readonly tsconfigs?: readonly string[]; readonly codegen?: string }) => {
@@ -451,7 +457,7 @@ const configInputs = (spec: { readonly workspaceRoot: string; readonly root: str
 
 const isDeclaration = (file: string) => (file.endsWith('.ts') ? basename(file).includes('.d.') : /\.d\.[cm]ts$/v.test(file));
 const scanImports = (path: string) => {
-    const script = () => {
+    const script = (text: string) => {
         const direct = new Set<string | undefined>();
         const dynamic = new Set<string | undefined>();
         const capture = (target: Set<string | undefined>, source: Argument | null | undefined, live = true) => {
@@ -471,10 +477,16 @@ const scanImports = (path: string) => {
                 capture(direct, node.arguments[0], requires(callee) || resolves);
             },
             ImportExpression: ({ source }) => capture(dynamic, source),
-        }).visit(parseSync(path, readFileSync(path, 'utf-8'), { preserveParens: false }).program);
+        }).visit(parseSync(path, text, { preserveParens: false }).program);
         return { staticImportExpressions: direct, dynamicImportExpressions: dynamic };
     };
-    const scan = SCRIPT.test(path) ? script : () => findImports({ [NxWorkspace.ownManifest.name]: [path] })[0];
+    const readScript = () =>
+        Result.try(() => readFileSync(path, 'utf-8')).pipe(
+            Result.map(script),
+            Result.orElse((error) => (Predicate.hasProperty(error, 'code') && error.code === 'ENOENT' ? Result.succeed(undefined) : Result.fail(error))),
+            Result.getOrThrow,
+        );
+    const scan = SCRIPT.test(path) ? readScript : () => findImports({ [NxWorkspace.ownManifest.name]: [path] })[0];
     const row = isDeclaration(path) ? undefined : scan();
     const runtime = (names: Iterable<string | undefined> = []) => Array.filter(names, (name): name is string => name !== undefined && !isDeclaration(name));
     return { static: runtime(row?.staticImportExpressions), dynamic: runtime(row?.dynamicImportExpressions) };
@@ -854,12 +866,13 @@ const Plugin = Object.assign(
             const cachePrefix = NxWorkspace.dataDirectory(workspaceRoot, NxWorkspace.slug(pluginName));
             const envGen = getDaemonClientEnvGeneration();
             const cachePath = `${cachePrefix}.hash`;
+            const graph = memory();
             const host = {
-                cores: memory().cores,
-                parallel: NxWorkspace.parallel(),
+                cores: graph.cores,
+                parallel: NxWorkspace.parallel(() => graph.cores),
                 cacheRoot: NxWorkspace.cacheRoot(workspaceRoot, context.nxJsonConfiguration),
                 read: new Set<'cores' | 'parallel'>(),
-                commands: () => memory().commands.getOrInsertComputed(workspaceRoot, (root) => getPackageManagerCommand(detectPackageManager(root), root)),
+                commands: () => graph.commands.getOrInsertComputed(workspaceRoot, (root) => getPackageManagerCommand(detectPackageManager(root), root)),
             };
             const digestCache = new PluginCache<typeof DigestEntry.Encoded>(`${cachePrefix}-digest.hash`);
             const home = NxWorkspace.findManifest(spec.module);
@@ -954,7 +967,7 @@ const Plugin = Object.assign(
                         const annotated = { ...technologyOf(technology), ...base.metadata };
                         const policy = { module: LAUNCH, ...Struct.pick(row, ['randomSeed', 'toolchain']) };
                         const details = launch ? { ...annotated, launch: policy } : annotated;
-                        const entry = { ...place(verb), suite, target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, local: row.local === true, platforms, limits: row.configurations ?? {}, elsewhere: isElsewhere(platforms) };
+                        const entry = { ...place(verb), suite, target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, systems: row.systems ?? [], local: row.local === true, platforms, limits: row.configurations ?? {}, elsewhere: isElsewhere(platforms) };
                         return launch && suite && row.randomSeed !== undefined ? [entry, { ...entry, ...place('explore'), target: { ...base, cache: false, metadata: { ...annotated, launch: { ...policy, freshSeed: true } } } }] : [entry];
                     });
                     const variants = Array.groupBy(rows, Struct.get('name'));
@@ -982,7 +995,10 @@ const Plugin = Object.assign(
                         const selectable = { ...Record.fromEntries((variants[name] ?? []).flatMap(({ target }) => Record.toEntries<string, unknown>(target.configurations ?? {}))), ...mergedTarget.configurations };
                         return Record.isEmptyRecord(selectable) ? mergedTarget : { ...mergedTarget, configurations: selectable };
                     });
-                    const releaseTargets = Array.dedupe(rows.filter(Struct.get('release')).map(Struct.get('name')));
+                    const releaseRows = rows.filter(Struct.get('release'));
+                    const releaseTargets = Array.dedupe(releaseRows.map(Struct.get('name')));
+                    const systems = Array.dedupe(releaseRows.flatMap(Struct.get('systems')));
+                    const attached = { ...technologyOf(spec.technology), ...(systems.length > 0 && { systems }) };
                     const platformsByTarget = Record.map(variants, (group) => platformsOf(group.map(Struct.get('platforms'))));
                     const limits = { ...(releaseTargets.length > 0 && { [targetName('attach')]: platformsOf(releaseTargets.map((name) => platformsByTarget[name] ?? [])) }), ...platformsByTarget };
                     const selections = Record.map(variants, (group) =>
@@ -1009,7 +1025,7 @@ const Plugin = Object.assign(
                         configurations: { cache: { cache: true } },
                     }));
                     const extra: Record.ReadonlyRecord<string, TargetConfiguration> = {
-                        ...(releaseTargets.length > 0 && { [targetName('attach')]: { executor: `${NxWorkspace.ownManifest.name}:attach`, dependsOn: extendDependencies(releaseTargets), inputs: ['...', { dependentTasksOutputFiles: '**/*' }], configurations: { release: {} }, metadata: technologyOf(spec.technology) } }),
+                        ...(releaseTargets.length > 0 && { [targetName('attach')]: { executor: `${NxWorkspace.ownManifest.name}:attach`, dependsOn: extendDependencies(releaseTargets), inputs: ['...', { dependentTasksOutputFiles: '**/*' }], configurations: { release: {} }, metadata: attached } }),
                         ...((Record.values(declared).some(({ outputs }) => outputs !== undefined && outputs.length > 0) || cleans.length > 0) && { [targetName('clean')]: { ...spreadTarget(Array.reduce(Array.tailNonEmpty(cleaning), Array.headNonEmpty(cleaning), joinTargets)), inputs: [] } }),
                     };
                     const combined = Record.union(declared, extra, mergeTargetConfigurations);
@@ -1074,8 +1090,8 @@ const Plugin = Object.assign(
                     const { platforms = NxWorkspace.Platform.literals, ...stating } = metadata ?? {};
                     const supported = NxWorkspace.Platform.literals.filter((system) => platforms.includes(system)).toSorted();
                     const described: NonNullable<ProjectConfiguration['metadata']> = { ...technologyOf(spec.technology), ...stating, ...(supported.length < NxWorkspace.Platform.literals.length && { platforms: supported }) };
-                    const rest = { ...Struct.omit(project, ['targets', 'clean', 'release', 'metadata']), ...(Struct.keys(described).length > 0 && { metadata: described }) };
-                    const tags = Array.dedupe([...(rest.tags ?? []), ...(hasRelease ? ['release'] : [])]);
+                    const rest = { ...Struct.omit(project, ['targets', 'clean', 'release', 'metadata', 'tags']), ...(Struct.keys(described).length > 0 && { metadata: described }) };
+                    const tags = Array.dedupe([...(project.tags ?? []), ...(hasRelease ? ['release'] : [])]);
                     const out: Omit<ProjectConfiguration, 'root'> = { ...rest, ...(tags.length > 0 && { tags }), ...(hasRelease && { release: resolvedRelease }), ...(Struct.keys(targets).length > 0 && { targets }) };
                     return { root, moduleFiles: Array.dedupe(finalizedRows.flatMap(Struct.get('ownModules'))), installed: finalizedRows.flatMap(Struct.get('installed')), project: out };
                 });

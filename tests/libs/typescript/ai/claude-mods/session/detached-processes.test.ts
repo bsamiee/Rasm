@@ -34,16 +34,20 @@ const rewrite = Effect.fnUntraced(function* ({ evaluate }: PluginSession['Servic
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(PluginSession.layer({ plugin: 'shell-plugin' }), { buildPerTest: true, excludeTestServices: true })('detached programs of running sessions', (it) => {
-    it.effect(
-        'cancels a reserved launch before the supervisor starts and frees its key',
-        Effect.fnUntraced(function* () {
+    it.effect.each([
+        { operation: 'Programs.stopDuringLaunch', expected: { failure: { _tag: 'Exited' } } },
+        { operation: 'Programs.interruptLaunch', expected: { value: { exitCode: 0, pending: false, record: { _id: 'Option', _tag: 'None' } } } },
+    ])(
+        '$operation cancels the reservation before receipt publication and frees its key',
+        Effect.fnUntraced(function* ({ operation, expected }) {
             const [fs, path, session] = yield* Effect.all([FileSystem.FileSystem, Path.Path, PluginSession]);
-            const launch = yield* session.evaluate('Programs.stopDuringLaunch', 'worker');
+            const launch = yield* session.evaluate(operation, 'worker');
+
+            expect(launch).toMatchObject(expected);
+            expect(yield* fs.exists(path.join(session.folder, 'started'))).toBe(false);
+
             const retry = yield* start(session, 'worker', 'true');
             yield* session.evaluate('Programs.stop', retry.key, 1);
-
-            expect(launch).toMatchObject({ failure: { _tag: 'Exited' } });
-            expect(yield* fs.exists(path.join(session.folder, 'started'))).toBe(false);
         }),
     );
 
@@ -129,6 +133,8 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { buildPerTest: true, exc
             const done = yield* start(session, 'done', 'true');
             const stored = (key: string) => session.evaluate('Engine.store.get', `detached/${child.session}/${key}`);
 
+            yield* session.evaluate('Programs.wait', done.key);
+
             expect(yield* session.evaluate('Programs.finishWithoutSupervisor', child.key, 'stop')).toHaveProperty('failure');
             expect(yield* session.evaluate('Programs.finishWithoutSupervisor', done.key, 'release')).toHaveProperty('failure');
             expect(yield* session.evaluate('DetachedProcesses.list')).toStrictEqual({ value: [] });
@@ -136,6 +142,7 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { buildPerTest: true, exc
             expect(yield* stored(done.key)).toMatchObject({ value: { pid: done.pid, folder: done.folder, cleanup: { _tag: 'Release' } } });
             expect(yield* runsAfter(child.pid, 0)).toBe(true);
 
+            yield* fs.rename(`${done.folder}/receipt`, `${done.folder}/released`);
             yield* session.evaluate('DetachedProcesses.reconcile');
 
             expect(yield* runsAfter(child.pid, 0)).toBe(false);

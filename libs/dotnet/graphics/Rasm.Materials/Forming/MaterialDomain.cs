@@ -79,13 +79,13 @@ public sealed record MaterialSupply(SurfaceTexture Texture,
     public Option<UnitsNet.Length> Radius { get; init; }
 
     [Description("Finished for the surface as its maker leaves it, in place of measuring it: a scanned color lies on what the stages laid, and a height is the face itself. Object for the object alone, from which the first stage goes on: a height starts the relief, and its sky and convexity are joined with those of the relief")]
-    public material_supply_basis Basis { get; init; }
+    public MaterialSupplyBasis Basis { get; init; }
 
-    public MaterialSupply(SurfaceTexture texture, material_property property) : this(texture, MaterialPlane.Every(property)) { }
+    public MaterialSupply(SurfaceTexture texture, MaterialProperty property) : this(texture, MaterialPlane.Every(property)) { }
 
     [Description("What was measured on an object, in a texture that holds its values")]
     public MaterialSupply(SurfaceTexture texture, MeasuredPlane plane) : this(texture, plane.Property)
-        => (Radius, Basis) = (Some(UnitsNet.Length.FromMeters(plane.Radius)), material_supply_basis.@object);
+        => (Radius, Basis) = (Some(UnitsNet.Length.FromMeters(plane.Radius)), MaterialSupplyBasis.Object);
 
     internal unsafe material_supply Parameters(MaterialLibrary library, PinnedMemory pins) {
         material_supply supply = new() {
@@ -158,7 +158,7 @@ public closed record GivenOutline {
 
     [Description("Outlines of the units, whose edges stay exact at any size")]
     public sealed record Drawing(params Seq<DrawnUnit> Units) : GivenOutline {
-        public vector_fill_rule Rule { get; init; }
+        public VectorFillRule Rule { get; init; }
 
         [Description("Most an edge may leave its curve by. Omit for the finest a drawing holds")]
         public Option<UnitsNet.Length> Flatness { get; init; }
@@ -176,7 +176,7 @@ public closed record GivenOutline {
                 word => names.Find(name => string.Compare(name, word, CultureInfo.InvariantCulture, CompareOptions.IgnoreCase | CompareOptions.IgnoreSymbols) is 0));
             Vector3 spread = Around(pieces.Map(static piece => piece.Outline)).Map(static box => new Vector3((float)box.Size.X, (float)box.Size.Y, 0f)).IfNone(Vector3.Zero);
             return new Drawing(pieces.Map(piece => new DrawnUnit(piece.Outline) { Lot = piece.Words.Head.Map(Entry), Kind = piece.Words.Last.Map(Entry) }).Strict()) {
-                Rule = vector_fill_rule.even_odd, Stock = new Region_stock { spread = spread, seed = seed }, Unmatched = toSeq(known).Filter(static word => word.Value.IsNone).Map(static word => word.Key).Strict(),
+                Rule = VectorFillRule.EvenOdd, Stock = new Region_stock { spread = spread, seed = seed }, Unmatched = toSeq(known).Filter(static word => word.Value.IsNone).Map(static word => word.Key).Strict(),
             };
 
             LayoutEntry Entry(string word) => LayoutEntry.Of(known[word].IfNone(word));
@@ -195,12 +195,12 @@ public closed record GivenOutline {
         private static Option<Bounds> Around(Seq<VectorPath> outlines) => new VectorPath(outlines.Bind(static outline => outline.Subpaths).Strict()).Bounds;
 
         internal unsafe material_drawing* Parameters(PinnedMemory pins) {
-            (vector_path[] paths, vector_verb[] verbs, Vector2[] points, float[] weights) = VectorDrawing.Outlines(Units.Map(static unit => unit.Outline));
+            (vector_path[] paths, VectorVerb[] verbs, Vector2[] points, float[] weights) = VectorDrawing.Outlines(Units.Map(static unit => unit.Outline));
             return pins.Of<material_drawing>(new[] {
                 new material_drawing {
                     paths = pins.Of<vector_paths>(new[] {
                         new vector_paths {
-                            paths = pins.Of<vector_path>(paths), path_count = (nuint)paths.Length, verbs = pins.Of<vector_verb>(verbs), verb_count = (nuint)verbs.Length,
+                            paths = pins.Of<vector_path>(paths), path_count = (nuint)paths.Length, verbs = pins.Of<VectorVerb>(verbs), verb_count = (nuint)verbs.Length,
                             points = pins.Of<Vector2>(points), point_count = (nuint)points.Length, weights = pins.Of<float>(weights), weight_count = (nuint)weights.Length,
                         },
                     }),

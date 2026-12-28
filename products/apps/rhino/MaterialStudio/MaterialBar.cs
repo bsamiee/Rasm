@@ -84,7 +84,7 @@ internal static class MaterialBar {
         (string title, Option<string> standing) = Described(state);
         return Some<View>(new View.Flex(PhysicalAxis.Horizontal, [
             (Material with { Name = string.Join(", ", title.Cons(standing.ToSeq())) }).Button(snapshot, face: Faced(Swatch(state), title, standing)) with {
-                Width = new Sizing.Grow(Factor.Clamped(1_000f)) { Limits = new Limits(None, Some(new StyleLength { Controls = 7f })) },
+                Width = new Sizing.Grow(Factor.Clamped(1_000f)) { Max = new StyleLength { Controls = 7f } },
             },
             View.Divider(PhysicalAxis.Horizontal),
             new Toolbar<StudioState>(StudioTools.All.Map<Row<StudioState>>(tool => Row.Run<StudioState>(tool.Name, held =>
@@ -99,7 +99,7 @@ internal static class MaterialBar {
             .. ApplyTo.Shown(state) ? Seq<View>(
                 View.Divider(PhysicalAxis.Horizontal),
                 ApplyTo.Button(snapshot, face: Faced([], state.Reach.Caption(state), Some(LocalText.Culture.Figure(state.Reach.Count(state))))) with {
-                    Width = Sizing.Content with { Limits = new Limits(None, Some(new StyleLength { Controls = 6f })) },
+                    Width = Sizing.Content with { Max = new StyleLength { Controls = 6f } },
                 }) : [],
             .. Apply.Shown(state) ? Seq(Apply.Button(snapshot)) : [],
         ]) {

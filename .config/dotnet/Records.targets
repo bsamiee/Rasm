@@ -17,6 +17,11 @@
         <FileWrites Include="@(_RecordSource);$(_RecordOutputDir)records.json;$(_RecordOutputDir)headers;$(_RecordOutputDir)types;$(_RecordOutputDir)homes" />
     </ItemGroup>
 
+    <ItemGroup Label="Consumer Items" Condition="'$(RecordForm)' != 'Parameters'">
+        <RecordEnumeration Update="@(RecordEnumeration)" Own="$([System.String]::Copy('%(Identity)').StartsWith('$(RootNamespace).', StringComparison.Ordinal))" />
+        <ConsumerItem Include="@(RecordEnumeration->WithMetadataValue('Own', 'True')->'&lt;RecordEnumeration Include=&quot;%(Identity)&quot; Declaration=&quot;%(Declaration)&quot; /&gt;')" />
+    </ItemGroup>
+
     <ItemGroup Label="Inputs" Condition="'@(RecordHeader)' != ''">
         <_RecordInput Include="@(RecordHeader);@(RecordHeader->'%(RootDir)%(Directory)%(Filename).json'->Exists());$(_ShadingRoot)**/*.h;$(_ShadingRoot)**/*.json;$(_ShadingRoot)listing/*;$(MSBuildThisFileDirectory)Records.*" />
         <UpToDateCheckInput Include="@(_RecordInput)" />
@@ -28,7 +33,7 @@
     <Target Name="ListRecordHeaders" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'">
         <Error Condition="'%(RecordHeader.Namespace)' == ''" Text="$(MSBuildProjectName) states no Namespace for %(RecordHeader.Identity)" />
         <WriteLinesToFile File="$(_RecordOutputDir)headers" Lines="@(RecordHeader->'%(Namespace) %(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <WriteLinesToFile File="$(_RecordOutputDir)types" Lines="@(RecordType->'%(Declaration) %(Identity) %(Looks)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(_RecordOutputDir)types" Lines="@(RecordType->'%(Declaration) %(Identity) %(Looks)');@(RecordEnumeration->'%(Declaration) %(Identity)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
     <Target Name="ListRecords" DependsOnTargets="ListRecordHeaders" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'"
@@ -39,6 +44,6 @@
 
     <Target Name="GenerateRecords" BeforeTargets="CoreCompile" DependsOnTargets="ListRecords" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'"
         Inputs="$(_RecordOutputDir)records.json;$(_RecordOutputDir)homes;$(_RecordOutputDir)headers;$(_RecordOutputDir)types;$(MSBuildThisFileDirectory)Records.jq;$(MSBuildThisFileFullPath);$(MSBuildProjectFullPath)" Outputs="$(_RecordOutputDir)%(_RecordSpace.Identity).g.cs">
-        <Exec Command="jq --raw-output --rawfile homes homes --rawfile headers headers --rawfile types types --arg space &quot;%(_RecordSpace.Identity)&quot; --arg form &quot;$(RecordForm)&quot; --arg namespace &quot;$(RecordNamespace)&quot; --arg usings &quot;$(RecordUsings)&quot; --arg fixed &quot;$(RecordFixed)&quot; --from-file &quot;$(MSBuildThisFileDirectory)Records.jq&quot; records.json &gt; source &amp;&amp; mv source &quot;%(_RecordSpace.Identity).g.cs&quot;" WorkingDirectory="$(_RecordOutputDir)" LogStandardErrorAsError="true" />
+        <Exec Command="jq --raw-output --rawfile homes homes --rawfile headers headers --rawfile types types --arg space &quot;%(_RecordSpace.Identity)&quot; --arg form &quot;$(RecordForm)&quot; --arg namespace &quot;$(RecordNamespace)&quot; --arg usings &quot;$(RecordUsings)&quot; --arg fixed &quot;$(RecordFixed)&quot; --arg references &quot;@(ProjectReference->'%(Filename)');$(MSBuildProjectName)&quot; --from-file &quot;$(MSBuildThisFileDirectory)Records.jq&quot; records.json &gt; source &amp;&amp; mv source &quot;%(_RecordSpace.Identity).g.cs&quot;" WorkingDirectory="$(_RecordOutputDir)" LogStandardErrorAsError="true" />
     </Target>
 </Project>

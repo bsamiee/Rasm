@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Eto.Drawing;
 using Eto.Forms;
@@ -17,68 +18,49 @@ namespace Rasm.RhinoCommon.UI.Styling;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record AppearanceOptions(
-    Option<RhinoTheme> Theme,
-    bool DarkMode,
-    CommandPromptLocation Prompt,
-    CommandPromptStyle PromptStyle,
-    bool Autocomplete,
-    bool Fuzzy,
-    [property: Range(Appearance.IconMinimum, Appearance.IconMaximum)] int ToolbarIcons,
-    [property: Range(Appearance.IconMinimum, Appearance.IconMaximum)] int TabIcons,
-    [property: Range(Appearance.IconMinimum, Appearance.PanelIconMaximum)] int PanelButtons,
-    [property: Range(Appearance.PaddingMinimum, Appearance.PaddingMaximum)] int ToolbarPadding,
-    bool Sidebar,
-    ChromeOptions Chrome,
-    CrosshairOptions Crosshair) : IDomains<AppearanceOptions> {
+[Description("What a person chooses for Rhino's look, for a page or a panel of a plug-in")]
+public sealed record AppearanceOptions : IDomains<AppearanceOptions> {
+    public Option<RhinoTheme> Theme { get; init; }
+    public bool DarkMode { get; init; }
+    public CommandPromptLocation Prompt { get; init; } = CommandPromptLocation.SeparatePanel;
+    public CommandPromptStyle PromptStyle { get; init; }
+    public bool Autocomplete { get; init; } = true;
+    public bool Fuzzy { get; init; } = true;
 
-    private Seq<RhinoTheme> Themes { get; init; }
+    [Range(Appearance.IconMinimum, Appearance.IconMaximum)]
+    public int ToolbarIcons { get; init; } = Appearance.IconMinimum;
+
+    [Range(Appearance.IconMinimum, Appearance.IconMaximum)]
+    public int TabIcons { get; init; } = Appearance.IconMinimum;
+
+    [Range(Appearance.IconMinimum, Appearance.PanelIconMaximum)]
+    public int PanelButtons { get; init; } = Appearance.IconMinimum;
+
+    [Range(Appearance.PaddingMinimum, Appearance.PaddingMaximum)]
+    public int ToolbarPadding { get; init; } = Appearance.PaddingMinimum;
+
+    public bool Sidebar { get; init; }
+    public ChromeOptions Chrome { get; init; } = new();
+    public CrosshairOptions Crosshair { get; init; } = new();
 
     public static Seq<DomainRule<AppearanceOptions>> Domains { get; } = [
-        DomainRule.Of<AppearanceOptions, RhinoTheme>(static options => options.Theme, static options => options.Themes),
+        DomainRule.Of<AppearanceOptions, RhinoTheme>(static options => options.Theme, static _ => RhinoTheme.Listed),
     ];
 
-    private static readonly Preference<(Option<RhinoTheme> Current, Seq<RhinoTheme> Available)> s_theme = Preference.Of(
-        from listed in RhinoTheme.Listed
-        let available = toSeq(listed.DistinctBy(static theme => theme.Name, StringComparer.Ordinal)).Strict()
-        from name in available.IsEmpty ? IO.pure(Option<string>.None) : RhinoTheme.Current.Read
-        select (Current: name.Bind(named => available.Find(theme => string.Equals(theme.Name, named, StringComparison.Ordinal))), Available: available),
-        static choice =>
-            from listed in RhinoTheme.Listed
-            from admitted in IO.lift(() => Fault.Unless(choice.Current.ForAll(theme => listed.Exists(registered => registered == theme)), RhinoReason.Missing, choice.Current))
-            from saved in RhinoTheme.Current.Write(choice.Current.Map(static theme => theme.Name))
-            select unit);
-
-    public static StateSource<AppearanceOptions> Source { get; } = Preference.Of(
-        from theme in s_theme.Read
-        from dark in Appearance.DarkMode.Read
-        from prompt in Appearance.PromptLocation.Read
-        from style in Appearance.PromptStyle.Read
-        from autocomplete in Appearance.AutocompleteCommands.Read
-        from fuzzy in Appearance.FuzzyAutocomplete.Read
-        from toolbar in Appearance.ToolBarImageSize.Read
-        from tab in Appearance.TabIconSize.Read
-        from panel in Appearance.PanelButtonSize.Read
-        from padding in Appearance.ButtonPadding.Read
-        from sidebar in OpenToolbars.Sidebar.Read
-        from chrome in Appearance.Chrome.Read
-        from crosshair in Appearance.Crosshair.Read
-        select new AppearanceOptions(theme.Current, dark, prompt, style, autocomplete, fuzzy, toolbar, tab, panel, padding, sidebar, chrome, crosshair) { Themes = theme.Available },
-        static options => Preference.Swap(
-            s_theme.Swap((options.Theme, options.Themes)),
-            Appearance.DarkMode.Swap(options.DarkMode),
-            Appearance.PromptLocation.Swap(options.Prompt),
-            Appearance.PromptStyle.Swap(options.PromptStyle),
-            Appearance.AutocompleteCommands.Swap(options.Autocomplete),
-            Appearance.FuzzyAutocomplete.Swap(options.Fuzzy),
-            Appearance.ToolBarImageSize.Swap(options.ToolbarIcons),
-            Appearance.TabIconSize.Swap(options.TabIcons),
-            Appearance.PanelButtonSize.Swap(options.PanelButtons),
-            Appearance.ButtonPadding.Swap(options.ToolbarPadding),
-            OpenToolbars.Sidebar.Swap(options.Sidebar),
-            Appearance.Chrome.Swap(options.Chrome),
-            Appearance.Crosshair.Swap(options.Crosshair)).Map(unit),
-        Some(RhinoAppearance.Changed + AppSettings.Changed + SettingsNode.Application.Saved)).State;
+    public static StateSource<AppearanceOptions> Source { get; } = Preference.Joined(new AppearanceOptions(),
+        Preference.Member(static (AppearanceOptions held) => held.Theme, RhinoTheme.Chosen),
+        Preference.Member(static (AppearanceOptions held) => held.DarkMode, Appearance.DarkMode),
+        Preference.Member(static (AppearanceOptions held) => held.Prompt, Appearance.PromptLocation),
+        Preference.Member(static (AppearanceOptions held) => held.PromptStyle, Appearance.PromptStyle),
+        Preference.Member(static (AppearanceOptions held) => held.Autocomplete, Appearance.AutocompleteCommands),
+        Preference.Member(static (AppearanceOptions held) => held.Fuzzy, Appearance.FuzzyAutocomplete),
+        Preference.Member(static (AppearanceOptions held) => held.ToolbarIcons, Appearance.ToolBarImageSize),
+        Preference.Member(static (AppearanceOptions held) => held.TabIcons, Appearance.TabIconSize),
+        Preference.Member(static (AppearanceOptions held) => held.PanelButtons, Appearance.PanelButtonSize),
+        Preference.Member(static (AppearanceOptions held) => held.ToolbarPadding, Appearance.ButtonPadding),
+        Preference.Member(static (AppearanceOptions held) => held.Sidebar, OpenToolbars.Sidebar),
+        Preference.Member(static (AppearanceOptions held) => held.Chrome, Appearance.Chrome),
+        Preference.Member(static (AppearanceOptions held) => held.Crosshair, Appearance.Crosshair)).State;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

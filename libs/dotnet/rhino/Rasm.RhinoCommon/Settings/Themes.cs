@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -190,7 +191,16 @@ public sealed record RhinoTheme(string Name) {
 
     private static readonly Atom<Seq<(object Owner, Seq<RhinoTheme> Themes)>> s_listed = Atom(Seq<(object Owner, Seq<RhinoTheme> Themes)>());
 
-    public static IO<Seq<RhinoTheme>> Listed => s_listed.ValueIO.Map(static owners => owners.Bind(static owner => owner.Themes));
+    [Description("Themes the plug-ins of this Rhino follow, by name")]
+    public static Seq<RhinoTheme> Listed => toSeq(s_listed.Value.Bind(static owner => owner.Themes).DistinctBy(static theme => theme.Name, StringComparer.Ordinal)).Strict();
+
+    [Description("The theme worn, where a plug-in lists it")]
+    public static Preference<Option<RhinoTheme>> Chosen { get; } = Preference.Of(
+        IO.lift(static () => Listed).Bind(static listed => listed.IsEmpty ? IO.pure(Option<RhinoTheme>.None)
+            : Current.Read.Map(name => name.Bind(named => listed.Find(theme => string.Equals(theme.Name, named, StringComparison.Ordinal))))),
+        static choice => IO.lift(() => Fault.Unless(choice.ForAll(static theme => Listed.Exists(listed => listed == theme)), RhinoReason.Missing, choice))
+            .Bind(_ => Current.Write(choice.Map(static theme => theme.Name))),
+        Some(Current.Signal));
 
     // --- [APPLICATION]
 

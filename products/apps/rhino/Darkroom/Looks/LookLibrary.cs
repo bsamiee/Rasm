@@ -72,7 +72,7 @@ internal sealed record LookLibrary {
     // --- [READS]
 
     private static PresetLibrary<SavedLook> Saved { get; } = new(nameof(Looks),
-        (JsonTypeInfo<SavedLook>)EffectCatalog.Standard.Info.Options.GetTypeInfo(typeof(SavedLook)), PlugInSettings.Locations, IO.lift(static () => DarkroomPlugIn.Now), version: 2) {
+        (JsonTypeInfo<SavedLook>)EffectCatalog.Standard.Info.Options.GetTypeInfo(typeof(SavedLook)), PlugInSettings.Locations, IO.lift(static () => DarkroomPlugIn.Now)) {
         Stock = StandardLooks.Presets,
     };
 

@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -11,7 +10,6 @@ using Rasm.Storage.Digests;
 using Rhino.Resources;
 using Rhino.Runtime;
 using Rhino.UI;
-using SkiaSharp;
 
 namespace Rasm.RhinoCommon.UI.Styling;
 
@@ -79,8 +77,6 @@ public sealed partial class IconSlot {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Icons {
-    private const int MaxIconSide = 256;
-    private const int IcoHeaderSize = 22;
     private static class Cache<T> where T : class, IDisposable {
         internal static readonly ConditionalWeakTable<HostSession, Dictionary<(IconResource Icon, bool Dark, System.Drawing.Size Size), T>> s_images = [];
     }
@@ -106,49 +102,17 @@ public static class Icons {
     public static IO<System.Drawing.Bitmap> Raster(IconResource icon, IconSlot slot, Option<Control> owner) => slot.Device(owner).Bind(pixels => Raster(icon, pixels));
 
     public static IO<System.Drawing.Bitmap> Raster(IconResource icon, System.Drawing.Size pixels)
-        => Rendered(icon, pixels, pixels, static assets => assets.SystemDrawing.Bitmaps, svg =>
-            Optional(DrawingUtilities.BitmapFromSvg(svg.Svg, pixels.Width, pixels.Height, svg.AdjustForDarkMode)).ToFin(Fault.Of(RhinoReason.Missing, icon)));
+        => Rendered(icon, pixels, pixels, static assets => assets.SystemDrawing.Bitmaps, svg => Pictured(icon, pixels, svg));
 
     public static IO<System.Drawing.Icon> DrawingIcon(IconResource icon, IconSlot slot) => slot.Device(None).Bind(pixels => DrawingIcon(icon, pixels));
 
     public static IO<System.Drawing.Icon> DrawingIcon(IconResource icon, System.Drawing.Size pixels)
-        => Rendered(icon, pixels, pixels, static assets => assets.SystemDrawing.Icons, svg =>
-            DrawingIcon(icon, svg, int.Min(pixels.Width, MaxIconSide), int.Min(pixels.Height, MaxIconSide)));
+        => Rendered(icon, pixels, pixels, static assets => assets.SystemDrawing.Icons, svg => Pictured(icon, pixels, svg).Map(static picture => {
+            using (picture) return System.Drawing.Icon.FromHandle(picture.GetHicon());
+        }));
 
-    private static Fin<System.Drawing.Icon> DrawingIcon(IconResource icon, (string Svg, bool AdjustForDarkMode) svg, int width, int height)
-        => Png(svg, width, height, icon).Bind(png => Try.lift(() => Ico(png, width, height)).Run()
-            .MapFail(error => Fault.Of(RhinoReason.Failed, icon, inner: error)));
-
-    private static System.Drawing.Icon Ico(byte[] png, int width, int height) {
-        byte[] buffer = new byte[IcoHeaderSize + png.Length];
-        Span<byte> header = buffer.AsSpan(0, IcoHeaderSize);
-        BinaryPrimitives.WriteUInt16LittleEndian(header[2..4], 1);
-        BinaryPrimitives.WriteUInt16LittleEndian(header[4..6], 1);
-        header[6] = width >= MaxIconSide ? (byte)0 : (byte)width;
-        header[7] = height >= MaxIconSide ? (byte)0 : (byte)height;
-        BinaryPrimitives.WriteUInt16LittleEndian(header[10..12], 1);
-        BinaryPrimitives.WriteUInt16LittleEndian(header[12..14], 32);
-        BinaryPrimitives.WriteInt32LittleEndian(header[14..18], png.Length);
-        BinaryPrimitives.WriteInt32LittleEndian(header[18..22], IcoHeaderSize);
-        png.CopyTo(buffer, IcoHeaderSize);
-        using MemoryStream stream = new(buffer, writable: false);
-        return new System.Drawing.Icon(stream);
-    }
-
-    // --- [PIXELS]
-
-    private static Fin<byte[]> Png((string Svg, bool AdjustForDarkMode) svg, int width, int height, object subject)
-        => Optional(DrawingUtilities.PixelsFromSvg(svg.Svg, width, height, premultiplyAlpha: false, System.Drawing.Color.Empty, svg.AdjustForDarkMode))
-            .Filter(bytes => bytes.LongLength >= (long)width * height * sizeof(uint))
-            .ToFin(Fault.Of(RhinoReason.Missing, subject))
-            .Bind(rgba => EncodePng(rgba, width, height));
-
-    private static Fin<byte[]> EncodePng(byte[] rgba, int width, int height)
-        => Try.lift(() => {
-            using SKImage? image = SKImage.FromPixelCopy(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Unpremul), rgba);
-            using SKData? encoded = image?.Encode(SKEncodedImageFormat.Png, 100);
-            return Optional(encoded).Map(static data => data.ToArray()).ToFin(Fault.Of(RhinoReason.Declined, (width, height)));
-        }).Run();
+    private static Fin<System.Drawing.Bitmap> Pictured(IconResource icon, System.Drawing.Size pixels, (string Svg, bool AdjustForDarkMode) svg)
+        => Optional(DrawingUtilities.BitmapFromSvg(svg.Svg, pixels.Width, pixels.Height, svg.AdjustForDarkMode)).ToFin(Fault.Of(RhinoReason.Missing, icon));
 
     // --- [RESOURCES]
 

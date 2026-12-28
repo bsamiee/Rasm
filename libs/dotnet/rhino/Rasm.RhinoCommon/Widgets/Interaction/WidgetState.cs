@@ -147,12 +147,10 @@ internal sealed class WidgetMotion(HashMap<Key, object> prior, Option<NodaTime.D
 
     private (T Value, NodaTime.Duration Elapsed, double Velocity) Retargeted<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve, bool followClock, Func<T, bool>? accepts) where T : notnull, IInterpolated<T> {
         Animation<T> motion = Previous<Transition<T>>(key).Map(held => held.Motion.Retargeted(target, now, curve, retime: held.Curve != curve))
-            .Filter(moved => accepts?.Invoke(At(moved)) is not false).IfNone(() => new Animation<T>(target, target, now, curve));
+            .Filter(moved => accepts?.Invoke(moved.At(now)) is not false).IfNone(() => new Animation<T>(target, target, now, curve));
         if (followClock)
             Keep(key, new Transition<T>(curve, motion), !motion.Settled(now));
-        return (At(motion), motion.Elapsed(now), motion.Velocity(now));
-
-        T At(Animation<T> moving) => now < moving.Start ? moving.From : moving.At(now);
+        return (motion.At(now), motion.Elapsed(now), motion.Velocity(now));
     }
 
     internal Option<Fraction> Sample(Key key, MotionCycle cycle, Option<NodaTime.Duration> at = default)

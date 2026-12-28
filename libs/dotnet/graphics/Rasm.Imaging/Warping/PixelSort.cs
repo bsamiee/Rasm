@@ -16,7 +16,7 @@ namespace Rasm.Imaging.Warping;
 
 public closed record SortOrder {
     [Description("Runs of neighboring pixels along parallel lines or along a motion, each run ordered by what its pixels measure in linear light")]
-    public sealed record Spans(imaging_measure Measure, ColorEncoding Encoding, float Low, float High) : SortOrder {
+    public sealed record Spans(PixelMeasure Measure, ColorEncoding Encoding, float Low, float High) : SortOrder {
         [Description("Limits, margin and jitter count in stops of light")]
         public bool Stops { get; init; }
 
@@ -71,10 +71,10 @@ public closed record SortOrder {
 }
 
 public sealed record PixelSort(
-    [property: Description("Measure that bounds each run and orders its pixels")] imaging_measure Key,
+    [property: Description("Measure that bounds each run and orders its pixels")] PixelMeasure Key,
     [property: Description("Lowest measure a sorted run holds")] float Low,
     [property: Description("Highest measure a sorted run holds")][property: Usual(0d, 1d)] float High) : IEffect<PixelSort> {
-    public static PixelSort Default { get; } = new(imaging_measure.light, 0f, 0.3f);
+    public static PixelSort Default { get; } = new(PixelMeasure.Light, 0f, 0.3f);
 
     [Description("Limits and jitter count in stops of light")]
     public bool Stops { get; init; }

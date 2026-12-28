@@ -33,7 +33,7 @@ public sealed record FormGuides : IDomains<FormGuides> {
     ];
 
     [Description("Strokes drawn along the form. One that went farther leads farther around it")]
-    public Seq<BrushStroke> Strokes { get; init; }
+    public Seq<LiquifyStroke> Strokes { get; init; }
 
     [Description("Follows how the surfaces in the view bend")]
     public bool Surface { get; init; }
@@ -73,9 +73,10 @@ public sealed record FormGuides : IDomains<FormGuides> {
         => from normals in Normals.Traverse(context.Image).As()
            from surface in Surface ? context.Surface.Map(static held => Some(held.Positions)) : Fin.Succ(Option<Picture>.None)
            from outlines in Outlines ? Parted(context).Map(Some) : Fin.Succ(Option<Picture>.None)
+           from motion in Carried ? context.Since(seen, encoding) : Option<(Picture Vectors, motion_field Field, float Seconds)>.None
            select (new Printing.Form(seen, smoothing) {
                Strokes = Strokes.Map(stroke => Within(stroke, context)).Strict(), Positions = surface, Normals = normals.Map(frame => Laid(frame, context)), Outlines = outlines,
-           }, Carried ? context.Since(seen, encoding) : None);
+           }, motion);
 
     private static Fin<Picture> Parted(EffectContext context)
         => from depth in context.Required(PlaneRole.Depth)
@@ -96,7 +97,7 @@ public sealed record FormGuides : IDomains<FormGuides> {
             .Fold(whole, static (picture, window) => new Picture.Filtered(picture, new ImageFilter.Crop(window)));
     }
 
-    private static BrushStroke Within(BrushStroke stroke, EffectContext context)
+    private static LiquifyStroke Within(LiquifyStroke stroke, EffectContext context)
         => context.Window.Fold(stroke, (held, window) => {
             float sides = (float)window.Extent.ShortSide / context.Extent.ShortSide;
             return held with {

@@ -33,7 +33,7 @@ BOUND: Final = 0.6 * (float(srgb_eotf(srgb_oetf(GRAY) + 0.5 / 255.0)) - GRAY) / 
 
 
 def staged(name: str, /) -> bpy.types.Scene:
-    """Makes an empty scene that Cycles samples until every pixel is as sure as any other, wherever a part of a picture lies, from twice `CHECKED` samples up to `MOST`."""
+    """Makes an empty scene that Cycles samples to one error everywhere, from twice `CHECKED` samples a pixel up to `MOST`."""
     scene = bpy.data.scenes.new(name)
     unwrap(
         write(
@@ -64,13 +64,12 @@ def square(scene: bpy.types.Scene, name: str, side: float, surface: Input, /) ->
 
 
 def traced(scene: bpy.types.Scene, part: Box, /) -> tuple[NDArray[numpy.float32], NDArray[numpy.float32]]:
-    """Renders the columns and rows of a part of the picture a scene's camera takes.
+    """Renders columns and rows of the picture a scene's camera takes.
 
-    Cycles states the samples of a pixel as a share of the most any took. They grow by `CHECKED` from twice that on, so
-    the least step between two shares tells how many the most are.
+    Cycles states samples as shares of the most any pixel took. They grow by `CHECKED`, so the least step between two shares tells how many those are.
 
     Returns:
-        Its light in linear Rec.709, and the samples each pixel took.
+        Light in linear Rec.709, and the samples of each pixel.
     """
     size, ((left, right), (top, bottom)) = (scene.render.resolution_x, scene.render.resolution_y), part
     region = None if part == ((0, size[0]), (0, size[1])) else pixel_region((left, size[1] - bottom, right - left, bottom - top), size)

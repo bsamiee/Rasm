@@ -62,7 +62,6 @@ public sealed record NodeGraph(Snapshot<Graph> State, Interaction.Navigate Navig
     [Description("The shape a drag between the nodes draws around them. Without one it moves the view")]
     public Option<Marquee> Marquee { get; init; }
 
-    public bool Snaps { get; init; }
     public bool Minimap { get; init; }
 
     public override View Build(BuildContext context) {
@@ -158,7 +157,6 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
                 Chosen = Selecting,
                 Walks = true,
                 Marquee = Editor.Marquee,
-                Snaps = Editor.Snaps,
                 Face = (key, _) => (Placed.FindNode(key).Map(node => Faced(node, visible.Contains(key), kept.Contains(key))) || Placed.FindFrame(key).Map(Framed)).IfNone(View.Empty),
                 Span = key => BoxOf(key).Map(static box => new Vector2(box.Width, box.Height)),
             };
@@ -194,7 +192,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
 
     // --- [NODES]
 
-    private View Faced(Placed<GraphNode> held, bool visible, bool kept) {
+    private View Faced(PlacedBox<GraphNode> held, bool visible, bool kept) {
         GraphNode node = Graph.FindNode(held.Value.Key).IfNone(held.Value);
         bool collapsed = Graph.Collapsed.Contains(node.Key);
         View content = !visible ? View.Empty
@@ -250,12 +248,12 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
 
     // --- [FRAMES]
 
-    private SKRect Heading(Placed<NodeFrame> frame)
+    private SKRect Heading(PlacedBox<NodeFrame> frame)
         => Graph.Collapsed.Contains(frame.Value.Key) ? frame.Box
             : PhysicalAxis.Vertical.Spanned(frame.Box, Plane.Dimension(PhysicalAxis.Vertical).Exists(static axis => axis.Domain.Span > 0f)
                 ? frame.Box.Bottom - Editor.Layout.Cell.Y : frame.Box.Top, Editor.Layout.Cell.Y);
 
-    private View Framed(Placed<NodeFrame> held) {
+    private View Framed(PlacedBox<NodeFrame> held) {
         NodeFrame frame = Graph.FindFrame(held.Value.Key).IfNone(held.Value);
         bool collapsed = Graph.Collapsed.Contains(frame.Key);
         View title = Editor.Arranges && Lead == Some(frame.Key) ? new TextField(new Bound<string>(frame.Key.Caption(), Say("Graph.Rename"), frame.Title,

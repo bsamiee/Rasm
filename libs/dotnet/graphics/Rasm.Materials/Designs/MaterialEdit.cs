@@ -61,7 +61,7 @@ internal closed record Change(string Place) {
             Node node => Stated(material_edit_kind.node, pins.Of<material_node>(new[] { Record(node) }), 1),
             Laid { Part: var part } => Stated(material_edit_kind.design, (void*)part.Bound.Map(static held => (nint)held.Native).IfFail(0), 1),
             Named { Kind: var kind, Name: var name } => Stated(kind, pins.Text(name), 1),
-            Bare { Kind: var kind } => Stated(kind, null, 0),
+            Bare { Kind: var kind } => Stated(kind, value: null, count: 0),
         };
 
         material_edit Stated(material_edit_kind kind, void* value, int count) => new() { place = pins.Text(Place), value = value, count = (nuint)count, kind = kind };
@@ -135,7 +135,7 @@ public sealed class MaterialEdit {
     public static MaterialEdit Add<TRecord>(string name, TRecord record, StageList? list = null, Option<string> on = default, Option<string> with = default) where TRecord : unmanaged
         => Added(name, StageStart.Of(record), list, on, with);
 
-    public static MaterialEdit Add(Option<string> name, MaterialRecord record, Option<MaterialPreset> preset = default, StageList? list = null, Option<string> on = default, Option<string> with = default)
+    internal static MaterialEdit Add(Option<string> name, MaterialRecord record, Option<MaterialPreset> preset = default, StageList? list = null, Option<string> on = default, Option<string> with = default)
         => Added(name, StageStart.Of(record, preset), list, on, with);
 
     [Description("""
@@ -176,7 +176,7 @@ public sealed class MaterialEdit {
 
     public static MaterialEdit Field<TRecord>(string name, TRecord record) where TRecord : unmanaged => StageStart.Of(record).At($"fields.{name}", None, None, None);
 
-    public static MaterialEdit Field(string name, MaterialRecord record, Option<MaterialPreset> preset = default) => StageStart.Of(record, preset).At($"fields.{name}", None, None, None);
+    internal static MaterialEdit Field(string name, MaterialRecord record, Option<MaterialPreset> preset = default) => StageStart.Of(record, preset).At($"fields.{name}", None, None, None);
 
     [Description("Lays the stages of another design here, with the fields and chains they use")]
     public static MaterialEdit Lay(MaterialDesign part, StageList? list = null) => Of(new Change.Laid((list ?? StageList.Formed).Place, part));
@@ -223,17 +223,19 @@ public sealed class MaterialEdit {
         return Set(place, name) + Holding(HashMap((name, picture)));
     }
 
-    [Description("Lets the tool of a lay follow a drawing at the size it states: along its strokes, each as wide as it is drawn, or clearing what its fills cover")]
-    public static MaterialEdit Follow(string lay, VectorDrawing drawing, UnitsNet.Length tolerance, bool fills = false) {
-        string path = $"{lay}.{nameof(material_lay.path)}";
-        return drawing.Waypoints(tolerance, fills).Match(
+    [Description("""
+        Lays a path as a drawing has it, at the size it states: along its strokes, each as wide as it is drawn, or around what its fills cover, which is then cleared.
+        A tool, a cut or a coat follows the path of its lay, as engraving.lay.path. The path keeps the source, for an editor to name the file and read it again
+        """)]
+    public static MaterialEdit Follow(string path, VectorDrawing drawing, UnitsNet.Length tolerance, bool fills = false, Option<string> source = default)
+        => drawing.Waypoints(tolerance, fills).Match(
             Succ: places => Json($"{path}.{nameof(field_stroke.waypoints)}", () => new JsonArray([.. places.Map(static JsonNode (place) => new JsonObject {
                 [nameof(field_waypoint.position)] = new JsonArray(place.position.X, place.position.Y, place.position.Z), [nameof(field_waypoint.width)] = place.width,
                 [nameof(field_waypoint.facing)] = new JsonArray(place.facing.X, place.facing.Y, place.facing.Z), [nameof(field_waypoint.pressure)] = place.pressure,
                 [nameof(field_waypoint.from)] = place.from, [nameof(field_waypoint.smoothness)] = place.smoothness,
-            })])) + Set($"{path}.{nameof(field_stroke.width)}", 1d) + Set($"{path}.{nameof(field_stroke.period)}", 0d, 0d) + Set($"{path}.{nameof(field_stroke.enclosed)}", fills ? 1d : 0d),
+            })])) + Set($"{path}.{nameof(field_stroke.width)}", 1d) + Set($"{path}.{nameof(field_stroke.period)}", 0d, 0d) + Set($"{path}.{nameof(field_stroke.enclosed)}", fills ? 1d : 0d)
+                + Set($"{path}.source", source.IfNone("")),
             Fail: Failed);
-    }
 
     [Description("Weaves a cloth as the text of a Weaving Information File states it, and keeps the yarns it has")]
     public static MaterialEdit Weave(string place, string file) => Of(new Change.Text(place, file));

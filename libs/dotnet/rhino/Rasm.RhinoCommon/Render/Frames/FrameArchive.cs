@@ -101,7 +101,7 @@ public sealed class FrameArchive : IRenderedFrame {
         => Deferred(nameof(Subject), new PixelContent.Values(), None, this.Plane(RenderChannel.Rgba, FrameImaging.Light(Working)).Bind(static light => ForegroundMask.Read(light.Rebased())));
 
     private Picture Deferred(string plane, PixelContent content, Option<Rectangle> region, IO<PixelFrame> read)
-        => new Picture.Image(new ImageSource.Deferred(new XxHash128().Integer(Key).Text(plane)
+        => new Picture.Image(new PixelSource.Deferred(new XxHash128().Integer(Key).Text(plane)
             .Optional(region, static (digest, area) => digest.Integer(area.X).Integer(area.Y).Integer(area.Width).Integer(area.Height)).GetCurrentHashAsUInt128(),
             content, read.Map(static frame => (PixelStream)frame)));
 
@@ -115,8 +115,8 @@ public sealed class FrameArchive : IRenderedFrame {
                     number => held.Find(number).Map(static saved => saved.Fold(new XxHash128(), static (digest, file) => digest.Integer(file.Key)).GetCurrentHashAsUInt128()).IfNone(UInt128.Zero),
                     (number, size) => held.Find(number)
                         .Bind(saved => saved.Find(file => size.IfNone(drawn) is var asked && file.Extent.Width >= asked.Width && file.Extent.Height >= asked.Height) || saved.Last)
-                        .ToFin(Fault.Of(RhinoReason.Missing, (nameof(FrameSequence), number)))
-                        .Bind(file => build(file, size)));
+                        .Match(Some: file => build(file, size), None: () => SequenceNumber.From(number).Bind(absent =>
+                            Fin.Fail<(Picture Input, EffectContext Context)>(Fault.Of(RhinoReason.Missing, (nameof(FrameSequence), absent)))))) { Frames = frames.Frames };
             });
 
     // --- [KEEPING]

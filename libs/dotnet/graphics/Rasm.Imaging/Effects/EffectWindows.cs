@@ -144,7 +144,7 @@ public sealed record WindowedPicture(PixelExtent Extent, IRenderer Renderer, Eff
 
         Seq<Picture> Swept(EffectGraph graph, UInt128 key, EffectSweep sweep) {
             UInt128 named = new XxHash128().Integer(name).Integer(key).Integer(sweep.Reduction).GetCurrentHashAsUInt128();
-            return toSeq(Range(0, sweep.Count)).Map(Picture (index) => new Picture.Image(new ImageSource.Deferred(
+            return toSeq(Range(0, sweep.Count)).Map(Picture (index) => new Picture.Image(new PixelSource.Deferred(
                 new XxHash128().Integer(named).Integer(index).GetCurrentHashAsUInt128(), s_numbers, Kept(graph, named, sweep).Map(frames => (PixelStream)frames[index])))).Strict();
         }
 

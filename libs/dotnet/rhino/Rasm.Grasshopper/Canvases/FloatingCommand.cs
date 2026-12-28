@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Eto.Drawing;
 using Eto.Forms;
 using Grasshopper2.Doc;
@@ -17,17 +18,11 @@ namespace Rasm.Grasshopper.Canvases;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly union FloatingPlacement(
-    FloatingPosition, PointF, Func<Document, Option<PointF>>, ObjectQuery, (ObjectQuery Query, Func<IAttributes, PointF> Locate)) {
-    internal Option<(ObjectQuery Query, Func<IAttributes, PointF> Locate)> Objects
-        => this switch {
-            ObjectQuery query => Some((query, fun(static (IAttributes attributes) => attributes.Pivot))),
-            ValueTuple<ObjectQuery, Func<IAttributes, PointF>>(var query, var locate) => Some((query, locate)),
-            FloatingPosition or PointF or Func<Document, Option<PointF>> or null => None,
-        };
-}
+public readonly union FloatingPlacement(FloatingPosition, PointF, Func<Document, Option<PointF>>, ObjectQuery);
 
 public sealed record FloatingCommand(string Id, CanvasCommand Command, FloatingPlacement Placement) {
+    [Description("Where the button of a placement by query sits on the one object it finds")]
+    public Func<IAttributes, PointF> Locate { get; init; } = static attributes => attributes.Pivot;
     public Option<Color> Colour { get; init; }
     public Option<Color> CheckedColour { get; init; }
     public Option<FloatingButtonHandler> MouseDown { get; init; }
@@ -40,11 +35,11 @@ public sealed record FloatingCommand(string Id, CanvasCommand Command, FloatingP
         => from buttons in IO.lift(() => canvas.FloatingButtons)
            from valid in IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(item.Id)
                && (item.Command.Action is CanvasAction.Run or CanvasAction.Toggle or CanvasAction.Number
-                   || (item.Command.Action is CanvasAction.Picked && item.Placement.Objects.IsSome))
+                   || (item.Command.Action is CanvasAction.Picked && item.Placement is ObjectQuery))
                && (item.Placement switch {
                    FloatingPosition corner => Enum.IsDefined(corner) && corner is not FloatingPosition.Anchored,
                    PointF point => Finite(point),
-                   Func<Document, Option<PointF>> or ObjectQuery or ValueTuple<ObjectQuery, Func<IAttributes, PointF>> => true,
+                   Func<Document, Option<PointF>> or ObjectQuery => true,
                    null => false,
                }), RhinoReason.Invalid, item.Id))
            from created in Scopes.Acquired(IO.lift(() =>
@@ -75,7 +70,7 @@ public sealed record FloatingCommand(string Id, CanvasCommand Command, FloatingP
         return number.State.Read.Bind(Show) >> number.State.Changed(Show)
             >> HostEvent.Of<FloatingButtonEventArgs<UiNumber>>(handler => button.ValueChanged += handler, handler => button.ValueChanged -= handler)
                 .Within(args => number.State.Read.Bind(current => current.EqualsFull(args.NewValue) ? unitIO
-                    : Current(canvas, item.Placement).Exists(target => item.Command.Available(canvas, target.Pick))
+                    : Current(canvas, item).Exists(target => item.Command.Available(canvas, target.Pick))
                         ? number.State.Write(args.NewValue).Ensuring(number.State.Read.Bind(Show)) : Show(current)));
     }
 
@@ -86,19 +81,18 @@ public sealed record FloatingCommand(string Id, CanvasCommand Command, FloatingP
             => prior is not null && ReferenceEquals(prior.Document, Document) && ReferenceEquals(prior.Object, Object);
     }
 
-    private static Option<FloatingTarget> Current(Canvas canvas, FloatingPlacement placement)
-        => placement switch {
+    private static Option<FloatingTarget> Current(Canvas canvas, FloatingCommand item)
+        => item.Placement switch {
             FloatingPosition or PointF or null => new FloatingTarget(canvas.Document),
             Func<Document, Option<PointF>> resolve =>
                 from document in Optional(canvas.Document)
                 from anchor in resolve(document)
                 where Finite(anchor)
                 select new FloatingTarget(document, Anchor: Some(anchor)),
-            ObjectQuery or ValueTuple<ObjectQuery, Func<IAttributes, PointF>> =>
+            ObjectQuery query =>
                 from document in Optional(canvas.Document)
-                from sought in placement.Objects
-                from owner in sought.Query.Find(document) is [var only] ? Some(only) : None
-                let anchor = sought.Locate(owner.Attributes)
+                from owner in query.Find(document) is [var only] ? Some(only) : None
+                let anchor = item.Locate(owner.Attributes)
                 where Finite(anchor)
                 select new FloatingTarget(document, owner, Some(anchor)),
         };
@@ -106,7 +100,7 @@ public sealed record FloatingCommand(string Id, CanvasCommand Command, FloatingP
     private static FloatingButton Added(Canvas canvas, FloatingCommand item, FloatingButtonCollection buttons) {
         FloatingTarget? pressed = null;
         Option<FloatingTarget> Target(FloatingButton button)
-            => button.Enabled ? Current(canvas, item.Placement).Filter(target => item.Command.Available(canvas, target.Pick)) : None;
+            => button.Enabled ? Current(canvas, item).Filter(target => item.Command.Available(canvas, target.Pick)) : None;
         Response Down(FloatingButton button, MouseEventArgs args) {
             pressed = args.Buttons is MouseButtons.Primary ? Target(button).ValueUnsafe() : null;
             return pressed is null ? Response.Ignored : item.MouseDown.Map(relay => relay(button, args)).IfNone(Response.Ignored);
@@ -132,7 +126,7 @@ public sealed record FloatingCommand(string Id, CanvasCommand Command, FloatingP
 
     private static IO<Unit> Refreshed(Canvas canvas, FloatingCommand item, FloatingButton button)
         => IO.lift(() => {
-            Option<FloatingTarget> current = Current(canvas, item.Placement);
+            Option<FloatingTarget> current = Current(canvas, item);
             button.Enabled = current.Exists(target => item.Command.Available(canvas, target.Pick));
             _ = current.Match(Some: target => target.Anchor.Iter(point => {
                 button.ModifyAnchor(point, immediate: true);

@@ -15,7 +15,7 @@
         "./config-provider.node": "./config-provider.node.ts",
         "./detached": "./detached.ts",
         "./errors": "./errors.ts",
-        "./inheritance": "./inheritance.ts",
+        "./inherit": "./inherit.ts",
         "./main.node": "./main.node.ts",
         "./result": "./result.ts",
         "./run": "./run.ts",

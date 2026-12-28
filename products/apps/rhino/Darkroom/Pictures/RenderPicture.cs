@@ -10,6 +10,7 @@ using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Metal;
@@ -17,12 +18,14 @@ using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.AppKit;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
 using Rhino.Display;
 using SkiaSharp;
@@ -41,39 +44,43 @@ internal static class RenderPicture {
     private static readonly Fraction s_reachQuantile = Fraction.Clamped(0.96f);
 
     private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
+    private static readonly PixelContent s_shown = new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Srgb));
     private static readonly Unicolour s_white = new(ColourSpace.Rgb, 1d, 1d, 1d);
     private static readonly Unicolour s_burn = new(ColourSpace.Rgb, 1d, 0.384d, 0.259d);
     private static readonly DifferenceAlpha s_filmAlpha = new(58f / byte.MaxValue, 248f / byte.MaxValue, 1.7f);
 
     // --- [IMAGES]
 
+    [Description("A picture for a viewport, with the tones that keep what lies over it legible, read as it is drawn")]
     public static Func<Size, IO<CameraFrame>> Shown(Workspace workspace, GradedFrame frame, PictureKind kind)
-        => size => from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-                   from texture in Render(workspace, frame, kind, extent)
-                   select Framed(texture, kind is PictureKind.Channel ? None : workspace.Picture.Tones);
+        => size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent => Render(workspace, frame, kind, extent)).Map(static drawn => Framed(drawn.Picture, drawn.Tones));
 
     private static CameraFrame Framed(TextureLease texture, Option<ToneField.Grid> tones = default)
         => new(texture.Detached(), texture) { Tones = tones, ColorSpace = Some(s_srgb) };
 
-    private static IO<TextureLease> Render(Workspace workspace, GradedFrame frame, PictureKind kind, PixelExtent extent, Option<Rectangle> crop = default)
-        => kind switch {
-            PictureKind.Graded graded => Displayed(frame, graded.Stack, extent, crop),
-            PictureKind.Stops stops => frame.Run<Unit>(Contours, stops.Stack.Supplied(frame.Source.Roles), extent, crop: crop).Map(static ran => ran.Picture),
-            PictureKind.Keyed keyed => frame.Run(keyed.Stack.Supplied(frame.Source.Roles), extent, MTLPixelFormat.RGBA32Float, crop, Some(ColorEncoding.Srgb),
-                Some((keyed.Key, Under(workspace, frame, keyed.Against)))),
-            PictureKind.Isolated isolated => frame.Run(graph => Isolated(graph, isolated), isolated.Stack.Supplied(frame.Source.Roles), extent, crop: crop, needs: isolated.Mask.Needs)
-                .Map(static ran => ran.Picture),
-            PictureKind.Film film => Differenced(workspace, frame, film, extent,
-                static (texture, _) => IO.lift(() => texture.Retain().ToFin(Errors.Cancelled)), crop.Map(frame.Extent.Area)),
-            PictureKind.Channel channel => frame.Run(channel.Source, extent, crop: crop, output: Some(ColorEncoding.Srgb)),
+    private static IO<(TextureLease Picture, Option<ToneField.Grid> Tones)> Render(Workspace workspace, GradedFrame frame, PictureKind kind, PixelExtent extent) {
+        return kind switch {
+            PictureKind.Graded graded => Drawn(graded.Stack.Supplied(frame.Source.Roles)),
+            PictureKind.Channel channel => Drawn(channel.Source),
+            PictureKind.Keyed keyed => Drawn(keyed.Stack.Supplied(frame.Source.Roles), MTLPixelFormat.RGBA32Float, Some((keyed.Key, Under(workspace, frame, keyed.Against)))),
+            PictureKind.Stops stops => frame.Run(static graph => Fin.Succ(Read(Contours(graph))), stops.Stack.Supplied(frame.Source.Roles), extent),
+            PictureKind.Isolated isolated => frame.Run(graph => Isolated(graph, isolated).Map(Read), isolated.Stack.Supplied(frame.Source.Roles), extent, needs: isolated.Mask.Needs),
+            PictureKind.Film film => Differenced(workspace, frame, film, extent, static (texture, _) => IO.lift(() => texture.Retain().ToFin(Errors.Cancelled)))
+                .Map(static texture => (texture, Option<ToneField.Grid>.None)),
         };
+
+        IO<(TextureLease, Option<ToneField.Grid>)> Drawn(FramePicture picture, MTLPixelFormat format = MTLPixelFormat.RGBA16Float, Option<(FrameKey, Option<FramePicture>)> keyed = default)
+            => frame.Run(picture, extent, PictureReading.Legible, format, output: Some(ColorEncoding.Srgb), keyed: keyed);
+
+        static (Picture, Reading<Option<ToneField.Grid>>) Read(Picture drawn) => (drawn, PictureReading.Legible(drawn));
+    }
 
     internal static Func<Size, IO<CameraFrame>> Compared(Workspace workspace, GradedFrame frame, CompareSide side)
         => size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(bound => side is CompareSide.Model model
             ? Captured(workspace, model.Viewport, frame.Camera, model.Mode, frame.Extent.Fitted(bound))
             : from under in IO.lift(Under(workspace, frame, side).ToFin(Fault.Of(FinishingReason.Missing, side)))
               from texture in frame.Run(under, bound, output: Some(ColorEncoding.Srgb))
-              select Framed(texture, side is CompareSide.Channel ? None : workspace.Picture.Tones));
+              select Framed(texture));
 
     private static Option<FramePicture> Under(Workspace workspace, GradedFrame frame, CompareSide side)
         => side switch {
@@ -91,11 +98,8 @@ internal static class RenderPicture {
         => from bound in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            let extent = frame.Extent.Fitted(bound)
            let key = new PictureKey(workspace.Picture.SourceId, workspace.Picture.Revision, new PictureKind.Graded(stack), UnitRect.Unit, extent) { Comparison = Some(page) }
-           from texture in PictureCache.Of(workspace.Document).GetOrRender(key, () => Displayed(frame, stack, extent))
-           select Framed(texture, workspace.Picture.Tones);
-
-    private static IO<TextureLease> Displayed(GradedFrame frame, EffectChain stack, PixelExtent extent, Option<Rectangle> crop = default)
-        => frame.Run(stack.Supplied(frame.Source.Roles), extent, crop: crop, output: Some(ColorEncoding.Srgb));
+           from texture in PictureCache.Of(workspace.Document).GetOrRender(key, () => frame.Run(stack.Supplied(frame.Source.Roles), extent, output: Some(ColorEncoding.Srgb)))
+           select Framed(texture);
 
     internal static IO<CameraFrame> Styled(Workspace workspace, CameraView camera, ViewportComparison comparison, ViewportStyleChoice choice, Size size)
         => IO.lift((PixelExtent.Validated(camera.Pixels.Width, camera.Pixels.Height), PixelExtent.Validated(size.Width, size.Height))
@@ -120,14 +124,14 @@ internal static class RenderPicture {
                select uploaded)
            select texture;
 
-    public static IO<Rasm.Skia.Media.ImageSource> Film(Workspace workspace, Effect effect, DifferenceGain gain, bool lightTheme, SKSizeI size)
+    public static IO<ImageSource> Film(Workspace workspace, Effect effect, DifferenceGain gain, bool lightTheme, SKSizeI size)
         => from frame in IO.lift(workspace.Picture.RequiredFrame)
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            from chain in IO.lift(workspace.Stack.Applied(new EffectEdit.Replace(effect)))
-           from film in Backed(Render(workspace, frame, new PictureKind.Film(chain, effect.Id, gain, lightTheme), extent))
+           from film in Backed(Render(workspace, frame, new PictureKind.Film(chain, effect.Id, gain, lightTheme), extent).Map(static drawn => drawn.Picture))
            select film;
 
-    internal static IO<Rasm.Skia.Media.ImageSource> Proof(Workspace workspace, Fin<EffectChain> stack, Effect effect, SKSizeI size, Option<PixelExtent> analysis = default)
+    internal static IO<ImageSource> Proof(Workspace workspace, Fin<EffectChain> stack, Effect effect, SKSizeI size, Option<PixelExtent> analysis = default)
         => from frame in IO.lift(workspace.Picture.RequiredFrame)
            from chain in IO.lift(stack)
            from place in !effect.Kind.Fine && chain.Supplied(frame.Source.Roles).Find(effect.Id).Exists(static ready => ready.Runs)
@@ -138,7 +142,7 @@ internal static class RenderPicture {
            from picture in Frame(workspace, chain, size, PatchArea(frame.Extent, effect.Kind.Fine, place.IfNone(workspace.View.Spot), size), effect.Kind.Fine)
            select picture;
 
-    public static IO<Rasm.Skia.Media.ImageSource> Frame(Workspace workspace, Fin<EffectChain> stack, SKSizeI size, Option<UnitRect> crop = default, bool fine = false)
+    public static IO<ImageSource> Frame(Workspace workspace, Fin<EffectChain> stack, SKSizeI size, Option<UnitRect> crop = default, bool fine = false)
         => from frame in IO.lift(workspace.Picture.RequiredFrame)
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            from chain in IO.lift(stack)
@@ -151,10 +155,10 @@ internal static class RenderPicture {
         bool fine = false)
         => new((workspace.Picture.Frame, workspace.Picture.Revision, stack, crop, pixels, fine), size => Frame(workspace, stack, pixels.IfNone(size), crop, fine));
 
-    internal static IO<Rasm.Skia.Media.ImageSource> Channel(GradedFrame frame, RenderChannel channel, SKSizeI size)
+    internal static IO<ImageSource> Channel(GradedFrame frame, RenderChannel channel, SKSizeI size)
         => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent => Backed(frame.Run(channel, extent, output: Some(ColorEncoding.Srgb))));
 
-    public static IO<Rasm.Skia.Media.ImageSource> Entry(Workspace workspace, QueuedRender entry, int moment, IO<Option<KeptGeneration>> print, Option<EffectChain> grade, SKSizeI size) {
+    public static IO<ImageSource> Entry(Workspace workspace, QueuedRender entry, int moment, IO<Option<KeptGeneration>> print, Option<EffectChain> grade, SKSizeI size) {
         PictureCache cache = PictureCache.Of(workspace.Document);
         return from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
                from saved in print
@@ -177,20 +181,24 @@ internal static class RenderPicture {
                select texture;
     }
 
-    public static IO<Rasm.Skia.Media.ImageSource> Loupe(Workspace workspace, GradedFrame frame, PictureKind kind, UnitPoint center)
-        => from extent in IO.lift(PixelExtent.Validated(LoupeSide, LoupeSide))
-           let area = frame.Extent.Around(center, new Vector2(LoupeSide))
-           from image in Backed(Render(workspace, frame, kind, extent, Some(area)))
-           select image;
+    [Description("Pixels around a place. The whole picture is drawn once at its own size, so the place moves over it without another drawing")]
+    public static IO<ImageSource> Loupe(Workspace workspace, GradedFrame frame, PictureKind kind, UnitPoint center)
+        => Backed((
+            from whole in use(PictureCache.Of(workspace.Document).GetOrRender(
+                new PictureKey(workspace.Picture.SourceId, workspace.Picture.Revision, kind, UnitRect.Unit, frame.Extent) { Fine = true },
+                () => Render(workspace, frame, kind, frame.Extent).Map(static drawn => drawn.Picture)))
+            from renderer in MetalRenderer.Default
+            from pixels in renderer.Rendered(new Picture.Filtered(Picture.Of(whole, s_shown), new ImageFilter.Crop(frame.Extent.Around(center, new Vector2(LoupeSide)))))
+            from lease in IO.lift(renderer.Textures.Leased(pixels))
+            select lease).Bracket());
 
     // --- [RENDERING]
 
     private static IO<T> Differenced<T>(Workspace workspace, GradedFrame frame, PictureKind.Film film, PixelExtent extent,
-        Func<TextureLease, PictureDifference, IO<T>> read, Option<UnitRect> crop = default) {
-        PictureKey key = new(workspace.Picture.SourceId, workspace.Picture.Revision, film, crop.IfNone(UnitRect.Unit), extent);
-        return PictureCache.Of(workspace.Document).Film(key, () => frame.Proxy(ProxySide, proxy => proxy.Run(graph => Difference(graph, film), film.Stack.Supplied(frame.Source.Roles), extent,
-            crop: (crop || (extent == proxy.Extent ? None : Some(UnitRect.Unit))).Map(area => proxy.Extent.Pixels(area, least: 1)))), read);
-    }
+        Func<TextureLease, PictureDifference, IO<T>> read)
+        => PictureCache.Of(workspace.Document).Film(new PictureKey(workspace.Picture.SourceId, workspace.Picture.Revision, film, UnitRect.Unit, extent),
+            () => frame.Proxy(ProxySide, proxy => proxy.Run(graph => Difference(graph, film), film.Stack.Supplied(frame.Source.Roles), extent,
+                crop: Conversions.Present(extent != proxy.Extent, proxy.Extent.Pixels(UnitRect.Unit, least: 1)))), read);
 
     private static Fin<(Picture Output, Reading<PictureDifference> Reading)> Difference(EffectGraph graph, PictureKind.Film film)
         => graph.Without(film.Effect).Map(bypassed => {
@@ -204,31 +212,30 @@ internal static class RenderPicture {
             static Picture Display(EffectGraph picture) => new Picture.Retained(picture.Root.Converted(picture.Context.Encoding, ColorEncoding.Srgb));
         });
 
-    private static Fin<(Picture Output, Reading<Unit> Reading)> Contours(EffectGraph graph) {
+    private static Picture Contours(EffectGraph graph) {
         EffectContext context = graph.Context.Shown(DisplayDevice.Srgb);
         (Picture light, EffectContext scene) = graph.LightStep;
         Picture basePicture = graph.Root.Converted(graph.Context.Encoding, context.Encoding);
-        return (new Picture.Positional(basePicture, new PositionalOperation.Overlay(
+        return new Picture.Positional(basePicture, new PositionalOperation.Overlay(
             light.Converted(scene.Encoding, ColorEncoding.Linear(context.Working)), context.Encoded(s_white), context.Working) {
             Reference = Metering.MiddleGray, Spacing = ScopeKind.ContourInterval, Above = context.Encoded(s_white),
             OriginWidth = 1.05f, LineWidth = 0.62f, LineOpacity = 0.86f, Saturation = 0.35f, Dim = 0.82f,
             Hatch = new OverlayHatch(context.Encoded(s_burn), ScopeKind.BurnStops, 9f, 0.55f) { Normal = UnitsNet.Angle.FromDegrees(-45d), Duty = Fraction.Clamped(0.29f), FilterWidth = 1f },
-        }), Reading.Pure(unit).As());
+        });
     }
 
-    private static Fin<(Picture Output, Reading<Unit> Reading)> Isolated(EffectGraph graph, PictureKind.Isolated isolated) {
+    private static Fin<Picture> Isolated(EffectGraph graph, PictureKind.Isolated isolated) {
         Picture original = graph.Steps.Head.Map(static step => step.Input).IfNone(graph.Root);
         Option<EffectStep> previous = isolated.Effect.Bind(id => {
             HashSet<Guid> earlier = toHashSet(isolated.Stack.Effects.TakeWhile(effect => effect.Id != id).Map(static effect => effect.Id));
             return graph.Steps.TakeWhile(step => earlier.Contains(step.Effect.Id)).Last;
         });
         return isolated.Mask.Plane(previous.Map(static step => step.Mixed).IfNone(original), previous.Map(static step => step.Context).IfNone(graph.Start))
-            .Map(mask => (mask.Fold(graph.Root, (root, plane) => new Picture.Positional(root, new PositionalOperation.Overlay(
+            .Map(mask => mask.Fold(graph.Root, (root, plane) => new Picture.Positional(root, new PositionalOperation.Overlay(
                 plane, graph.Context.Encoded(isolated.Outline), graph.Context.Working) {
-                Of = imaging_measure.red, Origin = PictureKind.Isolated.Boundary, KeptFrom = PictureKind.Isolated.Boundary, OriginWidth = 1.1f, LineOpacity = 0.95f,
+                Of = PixelMeasure.Red, Origin = PictureKind.Isolated.Boundary, KeptFrom = PictureKind.Isolated.Boundary, OriginWidth = 1.1f, LineOpacity = 0.95f,
                 Saturation = isolated.DimOutside ? 0.45f : 1f, Dim = isolated.DimOutside ? 0.48f : 1f, Hatch = isolated.Hatch,
-            }))
-                .Converted(graph.Context.Encoding, ColorEncoding.Srgb), Reading.Pure(unit).As()));
+            })).Converted(graph.Context.Encoding, ColorEncoding.Srgb));
     }
 
     private static IO<TextureLease> Proxy(GradedFrame frame, EffectChain chain, PixelExtent extent, Option<UnitRect> crop = default)
@@ -244,7 +251,7 @@ internal static class RenderPicture {
             .Map(static ran => ran.Picture);
     }
 
-    private static IO<Rasm.Skia.Media.ImageSource> Backed(IO<TextureLease> texture) => texture.Bind(static lease => IO.lift(() => MetalImages.Backed(lease.Texture, lease, s_srgb)));
+    private static IO<ImageSource> Backed(IO<TextureLease> texture) => texture.Bind(static lease => IO.lift(() => MetalImages.Backed(lease.Texture, lease, s_srgb)));
 
     // --- [CROPS]
 

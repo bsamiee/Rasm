@@ -3,7 +3,6 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.Json.Serialization;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Enumerables;
 using Rasm.Imaging.Color.Grading;
@@ -215,11 +214,13 @@ public closed record ColorTransform {
         [Description("Share of the hue a power on each channel keeps")] public float PreserveHue { get; init; }
     }
 
-    public sealed record Tone(GradingStyle Style, GradingTone Zones) : ColorTransform;
+    public sealed record Tone(GradingStyle Style, ToneZones Zones) : ColorTransform;
 
-    public sealed record RgbCurve(GradingStyle Style, CurveKnots Red, CurveKnots Green, CurveKnots Blue, CurveKnots Master, float PreserveHue) : ColorTransform;
+    [Description("Curves by their knots, each its place, its value and the slope there")]
+    public sealed record RgbCurve(GradingStyle Style, Arr<Vector3> Red, Arr<Vector3> Green, Arr<Vector3> Blue, Arr<Vector3> Master, float PreserveHue) : ColorTransform;
 
-    public sealed record HueCurve(GradingStyle Style, Gamut Working, HashMap<HueCurveKind, CurveKnots> Curves) : ColorTransform;
+    [Description("Curves by their knots, as those of the channels. One with a Period goes on past both ends")]
+    public sealed record HueCurve(GradingStyle Style, Gamut Working, HashMap<HueCurveKind, Arr<Vector3>> Curves) : ColorTransform;
 
     [Description("Grades the colors of a range")]
     public sealed record HueRange(Color.Grading.HueRange Qualifier, GradingStyle Style, Gamut Working) : ColorTransform {
@@ -240,11 +241,7 @@ public closed record ColorTransform {
 
     public sealed record SelectiveColor(InkFamilies Inks, Vector3 Response, float Monochrome, Gamut Working) : ColorTransform;
 
-    public sealed record Wheels(
-        GradingRgbm Global, GradingRgbm Shadows, GradingRgbm Midtones, GradingRgbm Highlights, float ShadowsEnd, float HighlightsStart, float HighlightsWidth,
-        float ShadowSaturation = 1f, float MidtoneSaturation = 1f, float HighlightSaturation = 1f) : ColorTransform {
-        [JsonIgnore, PropertyShape(Ignore = true)] public Gamut Working { get; init; } = Gamut.Rec2020;
-    }
+    public sealed record Wheels(ColorWheels Grade, Gamut Working) : ColorTransform;
 
     public sealed record Ramp(RampTable Colors, Gamut Working, ColorTransform TableEncoding) : ColorTransform {
         [Description("Lightness, the cube root of luminance, at the first and last color")] public LevelRange Lightness { get; init; } = new(0f, 1f);

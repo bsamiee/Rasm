@@ -89,7 +89,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         float[] exposures = [0f, 0.01f, 0.05f, 0.18f, 0.5f, 1.5f, 4f, 16f];
         Picture ramp = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, sample => new Vector4(new Vector3(exposures[sample.X]), 1f)), extent);
         ColorEncoding target = ColorEncoding.Linear(Gamut.Rec2020);
-        ViewTransform view = new ToneMapping.AcesOutput().Transform(Gamut.Acescg, new DisplayDevice(target, Luminance.FromNits(peakNits), target.Gamut)).ThrowIfFail();
+        ViewTransform view = ToneMapping.AcesOutput.Transform(Gamut.Acescg, new DisplayDevice(target, Luminance.FromNits(peakNits), target.Gamut)).ThrowIfFail();
 
         Vector4[] pixels = [.. TestHost.Renderer.Rendered(new Picture.Point(ramp, view.Formed(ColorEncoding.Linear(Gamut.Acescg), target)), extent).Run().View.Span];
 

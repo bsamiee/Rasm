@@ -58,13 +58,11 @@ public sealed record ImageRules {
         return FinitePositive(points) ? points : SKSize.Empty;
     }
 
-    internal SKRect Placed(SKRect bounds, SKSize natural)
-        => FinitePositive(bounds.Size) && FinitePositive(natural) ? Drawable(Fit.Fitted(bounds, natural)) : SKRect.Empty;
+    internal SKRect Placed(SKRect bounds, SKSize natural) => FinitePositive(bounds.Size) && FinitePositive(natural) ? Drawable(Fit.Fitted(bounds, natural)) : SKRect.Empty;
 
     private static SKRect Drawable(SKRect rect) => FinitePositive(rect.Size) ? rect : SKRect.Empty;
 
-    internal static bool FinitePositive(SKSize size)
-        => size is { Width: > 0f and < float.PositiveInfinity, Height: > 0f and < float.PositiveInfinity };
+    internal static bool FinitePositive(SKSize size) => size is { Width: > 0f and < float.PositiveInfinity, Height: > 0f and < float.PositiveInfinity };
 
     // --- [PIXELS]
 
@@ -156,8 +154,7 @@ public sealed record ImageFit(Func<SKRect, SKSize, SKRect> Fitted) {
         }
     }
 
-    private static SKRect Centered(SKRect content, SKSize natural)
-        => SKRect.Create(content.MidX - natural.Width / 2f, content.MidY - natural.Height / 2f, natural.Width, natural.Height);
+    private static SKRect Centered(SKRect content, SKSize natural) => SKRect.Create(content.MidX - natural.Width / 2f, content.MidY - natural.Height / 2f, natural.Width, natural.Height);
 
     private static ImageFit Guarded(Func<SKRect, SKSize, SKRect> shape)
         => new((content, natural) => ImageRules.FinitePositive(content.Size) && ImageRules.FinitePositive(natural)
@@ -215,9 +212,8 @@ public closed record ImageSource : IDisposable {
         [MethodShape]
         public static Fin<Encoded> Validated(SKData data) {
             using SKCodec? codec = SKCodec.Create(data);
-            return Optional(codec).Map(read => (Codec: read, read.Info))
-                .Filter(static read => read.Info is { Width: > 0, Height: > 0 })
-                .Map(read => new Encoded(data, read.Info, read.Codec.EncodedOrigin, read.Codec.FrameCount)).ToFin(Fault.Of(SkiaReason.Unreadable, data.Size));
+            return Optional(codec).Filter(static read => read.Info is { Width: > 0, Height: > 0 })
+                .Map(read => new Encoded(data, read.Info, read.EncodedOrigin, read.FrameCount)).ToFin(Fault.Of(SkiaReason.Unreadable, data.Size));
         }
 
         public bool Animated => FrameCount > 1;

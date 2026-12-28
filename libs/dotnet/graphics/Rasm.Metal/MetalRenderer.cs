@@ -8,6 +8,7 @@ using System.Text.Json;
 using BitFaster.Caching;
 using Foundation;
 using Metal;
+using Rasm.ClangSharp;
 using Rasm.Imaging.Color;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
@@ -206,25 +207,23 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     [Description("Draws a picture into a caller's textures and returns once the work is committed, in order with a Metal 4 queue where the frame states one. Refused, failed or cancelled before that, the target keeps what it held")]
     public IO<Submission> Submit(Picture picture, FrameTextures frame, Seq<KernelResource> readings = default, Option<IProgress<double>> progress = default)
-        => Ordered(frame, (stream, order) => Encoded(stream, Some(order), picture, progress, None, readings.Distinct().Strict()).Map(static _ => unit));
+        => Submitted(frame, picture, readings.Distinct().Strict(), progress);
 
     [Description("Runs a kernel or a plan for what it writes into textures and buffers its caller holds, in order with a Metal 4 queue where one is stated. Without an order it goes at the pace of this renderer")]
-    public IO<Submission> Submit(KernelRun run, FrameOrder? order = null) => Ordered(order ?? Paced(), (stream, stated) => Encoded(stream, stated, run));
+    public IO<Submission> Submit(KernelRun run, FrameOrder? order = null) => Submitted(order ?? Paced(), run);
 
     [Description("Makes ready all that a picture needs in a host's commands, away from the calling thread: compiles and measures its steps and loads its files and tables. It draws nothing. Call it while a scene loads, when the picture changes, and where a frame is refused, as one of another size can take other steps. What no commands of a host can take is refused here too, and is submitted instead")]
-    public IO<Unit> Prepare(Picture picture, FrameTextures frame)
-        => Rehearsed(frame with { Settled = false }, (stream, order) => Encoded(stream, Some(order), picture, None, None, []).Map(static _ => unit));
+    public IO<Unit> Prepare(Picture picture, FrameTextures frame) => Rehearsed(frame with { Settled = false }, picture);
 
     [Description("Makes ready all that a run needs in a host's commands, as for a picture. What its caller holds keeps its content")]
-    public IO<Unit> Prepare(KernelRun run, FrameOrder? order = null) => Rehearsed(order ?? Paced(), (stream, stated) => Encoded(stream, stated, run));
+    public IO<Unit> Prepare(KernelRun run, FrameOrder? order = null) => Rehearsed(order ?? Paced(), run);
 
     [Description("Records a picture into a host's own Metal 3 command buffer, after what it holds and with no encoder of the host open. It commits nothing and never waits: a step that was not prepared, or needs a command of its own, is refused by name. The target then keeps what it held, and the host can go on with its frame. What the picture reads is held until the buffer ends or is disposed of without having been committed. "
         + "A history starts afresh where its last frame stands in a buffer neither enqueued nor committed by now, as that one counts as dropped. A Metal 4 host submits the picture and states its queue in the frame")]
-    public Fin<Unit> Encode(Picture picture, FrameTextures frame, IMTLCommandBuffer commands)
-        => Lent(frame with { Settled = false }, commands, (stream, order) => Encoded(stream, Some(order), picture, None, None, []).Map(static _ => unit));
+    public Fin<Unit> Encode(Picture picture, FrameTextures frame, IMTLCommandBuffer commands) => Lent(frame with { Settled = false }, picture, commands);
 
     [Description("Records a run into a host's own Metal 3 command buffer, as for a picture, so it can write into the textures and buffers of the host in the middle of its frame. A run of several steps refused at a later one keeps what the earlier ones wrote")]
-    public Fin<Unit> Encode(KernelRun run, IMTLCommandBuffer commands, FrameOrder? order = null) => Lent(order ?? Paced(), commands, (stream, stated) => Encoded(stream, stated, run));
+    public Fin<Unit> Encode(KernelRun run, IMTLCommandBuffer commands, FrameOrder? order = null) => Lent(order ?? Paced(), run, commands);
 
     [Description("Copies a texture into another on this GPU, converted to that one's format and color")]
     public IO<Submission> Copy(FrameTexture source, FrameTexture destination, Option<Rectangle> region = default,
@@ -239,20 +238,20 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     private FrameOrder Paced() => new() { Pace = Pace };
 
-    private IO<Submission> Ordered(FrameOrder order, Func<CommandStream, FrameOrder, IO<Unit>> encode)
+    private IO<Submission> Submitted(FrameOrder order, GraphItem root, Seq<KernelResource> readings = default, Option<IProgress<double>> progress = default)
         => (from ordered in IO.lift(() => order.Ordered(Device))
             from ended in use(() => ordered, static held => IO.lift(held.Raised))
-            from submission in Submitted(ordered.Pace, stream => encode(stream, ordered))
+            from submission in Submitted(ordered.Pace, stream => Encoded(stream, root, Some(ordered), readings, progress))
             from followed in IO.lift(ordered.Followed)
             select submission).BracketFail();
 
-    private IO<Unit> Rehearsed(FrameOrder order, Func<CommandStream, FrameOrder, IO<Unit>> encode)
+    private IO<Unit> Rehearsed(FrameOrder order, GraphItem root)
         => Away((from stream in Streamed(order.Pace, CommandPurpose.Rehearsal)
-                 from encoded in encode(stream, order.Apart)
+                 from encoded in Encoded(stream, root, Some(order.Apart))
                  from written in IO.lift(stream.Written)
                  select unit).Bracket());
 
-    private Fin<Unit> Lent(FrameOrder order, IMTLCommandBuffer commands, Func<CommandStream, FrameOrder, IO<Unit>> encode) {
+    private Fin<Unit> Lent(FrameOrder order, GraphItem root, IMTLCommandBuffer commands) {
         using NSAutoreleasePool pool = new();
         return (from ended in use(() => order, static held => IO.lift(held.Raised))
                 from matched in IO.lift(() => Fault.Unless(commands.Device.RegistryId == Device.RegistryId, MetalReason.Mismatch, commands.Device.Name))
@@ -260,19 +259,19 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                 from retains in IO.lift(() => Fault.Unless(commands.RetainedReferences, MetalReason.Unsupported, nameof(commands.RetainedReferences)))
                 from unqueued in IO.lift(() => Fault.Unless(order.Queue.IsNone, MetalReason.Unsupported, nameof(order.Queue)))
                 from recorded in (from stream in Streamed(order.Pace, CommandPurpose.Lent, Some(commands))
-                                  from encoded in encode(stream, order)
+                                  from encoded in Encoded(stream, root, Some(order))
                                   from handed in IO.lift(stream.Handed)
                                   select unit).Bracket()
                 select unit).BracketFail().RunSafe();
     }
 
-    private IO<Submission> Submitted(WorkPace pace, Func<CommandStream, IO<Unit>> encode)
+    private IO<Submission> Submitted<T>(WorkPace pace, Func<CommandStream, IO<T>> encode)
         => Paced(pace, (from stream in Streamed(pace)
                         from encoded in encode(stream)
                         from submission in Submission.Of(stream)
                         select submission).BracketFail());
 
-    private IO<Unit> Finished(WorkPace pace, Func<CommandStream, IO<Unit>> encode)
+    private IO<Unit> Finished<T>(WorkPace pace, Func<CommandStream, IO<T>> encode)
         => (from submission in use(Submitted(pace, encode))
             from done in submission.Completed
             select done).Bracket();
@@ -293,19 +292,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
             });
         }).Run().MapFail(error => fun(held.Dispose)().Return(error)));
 
-    private IO<IMTLTexture> Encoded(
-        CommandStream buffer, Option<FrameOrder> order, Picture pass, Option<IProgress<double>> progress, Option<FramePixels> supplied, Seq<KernelResource> readings)
-        => Encoded(buffer, order, pass, progress, supplied, readings, order.IsSome ? nameof(Picture.Frame) : nameof(Rendered), scope =>
-            from texture in pass.Content is PixelContent.Values { Whole: true } ? scope.Texture(pass) : scope.Image(pass).Map(static image => image.Texture)
-            from read in readings.IterM(scope.Read)
-            select texture, static texture => Some(texture));
-
-    private IO<Unit> Encoded(CommandStream buffer, FrameOrder order, KernelRun run)
-        => Encoded(buffer, Some(order), run, None, None, [], nameof(KernelRun), static _ => unitIO, static _ => None);
-
-    private IO<T> Encoded<T>(
-        CommandStream buffer, Option<FrameOrder> order, GraphItem root, Option<IProgress<double>> progress, Option<FramePixels> supplied, Seq<KernelResource> readings,
-        string name, Func<CommandScope, IO<T>> made, Func<T, Option<IMTLTexture>> drawn, Option<GraphicsStream> coding = default)
+    private IO<Option<IMTLTexture>> Encoded(
+        CommandStream buffer, GraphItem root, Option<FrameOrder> order = default, Seq<KernelResource> readings = default, Option<IProgress<double>> progress = default,
+        Option<FramePixels> supplied = default, Option<GraphicsStream> coding = default, string? name = null)
         => from graph in IO.lift(() => Graph(root, readings, supplied))
            from own in IO.lift(coding.Traverse(stream => graph.Digest(root).Map(digest => (Digest: digest, Stream: stream))).As())
            from played in graph.Replays.Filter(row => !own.Exists(held => held.Digest == row.Digest)).IterM(row => Decoded(buffer, row.Picture, row.Frame, row.Digest, supplied))
@@ -318,17 +307,20 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
            let contents = toHashMap(bound.Choose(entry => (entry.Plane.Digest || digests.Find(entry.Plane.Texture.Handle)).Map(digest => (entry.Digest, digest))))
            from observed in IO.lift(() => buffer.Resources.Observe(contents))
            let nodes = graph.Compiled(contents, key => own.Exists(held => TextureKey.Pass(held.Digest) == key) || (buffer.Purpose is CommandPurpose.Rehearsal && !graph.Apart.Contains(key.Digest)) ? None : buffer.Resources.Found(key))
-           let operation = JsonNamingPolicy.SnakeCaseLower.ConvertName(name)
+           let operation = JsonNamingPolicy.SnakeCaseLower.ConvertName(name ?? (root is KernelRun ? nameof(KernelRun) : nameof(Picture.Frame)))
            from scope in IO.lift(() => {
                buffer.Label = buffer.Purpose is CommandPurpose.Lent ? buffer.Label : operation;
                CommandScope opened = new(this, buffer, order, graph, operation, nodes.Count, StartSpan(operation), progress) { Coding = own };
                buffer.OnDrop(opened.Drop);
                return opened;
            })
-           from result in scope.Encoded(nodes, root).Bind(_ => made(scope)).Bracket().MapFail(scope.Abandon)
+           from drawn in (from encoded in scope.Encoded(nodes, root)
+                          from texture in root is Picture picture ? scope.Texture(picture).Map(Some) : IO.pure(Option<IMTLTexture>.None)
+                          from read in readings.IterM(scope.Read)
+                          select texture).Bracket().MapFail(scope.Abandon)
            from released in IO.lift(scope.Drained)
-           from _ in IO.lift(() => scope.Finished(drawn(result)).MapFail(scope.Abandon))
-           select result;
+           from _ in IO.lift(() => scope.Finished(drawn).MapFail(scope.Abandon))
+           select drawn;
 
     // --- [STREAMS]
 
@@ -346,15 +338,17 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
         IO<Unit> Shown(int number, GraphicsStream stream)
             => from shown in IO.lift(() => Numbered(number).Map(Drawn))
-               from ended in Finished(buffer.Pace, commands => Encoded(commands, None, shown, None, supplied, [], frame.GetType().Name, static _ => unitIO, static _ => None, Some(stream)))
+               from ended in Finished(buffer.Pace, commands => Encoded(commands, shown, supplied: supplied, coding: Some(stream), name: frame.GetType().Name))
                select ended;
 
         Option<UInt128> Named(int number)
-            => frame.Earlier(number).Map(held => new Picture.Generated(picture.Extent, held)).Bind(held => Graph(held, [], supplied).Bind(graph => graph.Digest(held))).ToOption();
+            => frame.Earlier(number).Map(Sized).Bind(held => Graph(held, [], supplied).Bind(graph => graph.Digest(held))).ToOption();
 
         Fin<StreamFrame> Numbered(int number) => number == frame.Number ? frame : frame.Earlier(number);
 
-        Picture.Generated Drawn(StreamFrame at) => ReferenceEquals(at, frame) ? picture : new Picture.Generated(picture.Extent, at);
+        Picture.Generated Drawn(StreamFrame at) => ReferenceEquals(at, frame) ? picture : Sized(at);
+
+        Picture.Generated Sized(StreamFrame at) => new(at.Passing.IfNone(picture.Extent), at);
     }
 
     private Fin<PictureGraph> Graph(GraphItem root, Seq<KernelResource> readings, Option<FramePixels> supplied)
@@ -382,34 +376,25 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     // --- [CONTENT]
 
-    internal static Fin<UInt128> Contents(ImageSource source)
+    internal static Fin<UInt128> Contents(PixelSource source)
         => source switch {
-            ImageSource.Frame held => TexturePool.Bounded(held.Data.Extent).Map(_ => held.Data.Digest),
-            ImageSource.Held held => held.Resource.Identity,
-            ImageSource.Deferred deferred => deferred.Key,
+            PixelSource.Frame held => TexturePool.Bounded(held.Data.Extent).Map(_ => held.Data.Digest),
+            PixelSource.Held held => held.Resource.Identity,
+            PixelSource.Deferred deferred => deferred.Key,
         };
 
     [Description("A caller's texture as a lease that states what it holds now, so pictures made from it are kept for reuse. What writes it must have ended")]
     public IO<TextureLease> Identified(IMTLTexture texture) => Digest(texture).Bind(digest => IO.lift(() => TextureLease.Lent(texture, Some(digest))));
 
     private unsafe IO<UInt128> Digest(IMTLTexture texture)
-        => (from readable in IO.lift(() => Fault.Unless(texture.Supports(Device, MTLTextureUsage.ShaderRead), ImagingReason.Unsupported,
-                (texture.Label, texture.TextureType, texture.StorageMode, texture.Usage)))
-            from pipeline in use(_shared.Pipelines.Kernel(new KernelRecord(ShaderFunction.ImagingDigest)))
-            from sum in use(IO.lift(() => Textures.Leased<UInt128>([UInt128.Zero])))
-            from hashed in Finished(WorkPace.Frame, stream => CommandStream.Encoded(() => {
-                ignore(stream.Settled().Spent(new WorkKey(nameof(ShaderFunction.ImagingDigest)), (double)texture.Width * texture.Height));
-                return stream.RootCommandBuffer.ComputeCommandEncoder;
-            }, pass => {
-                pass.SetComputePipelineState(pipeline.Value.State);
-                pass.SetTexture(texture, 0);
-                pass.SetBuffer(sum.UsedBy(new GpuCommands(stream)), 0, 0);
-                UInt128 origin = UInt128.Zero;
-                pass.SetBytes((nint)(&origin), (nuint)sizeof(UInt128), ShadingTypes.grid_origin_slot);
-                pass.DispatchThreads(texture.DispatchSize, KernelRecord.Group(pipeline.Value.State, texture.DispatchSize));
-            }, texture.Label ?? nameof(Identified)))
-            from digest in IO.lift(() => *(UInt128*)sum.Buffer.Contents)
-            select digest).Bracket();
+        => from readable in IO.lift(() => Fault.Unless(texture.Supports(Device, MTLTextureUsage.ShaderRead), ImagingReason.Unsupported,
+               (texture.Label, texture.TextureType, texture.StorageMode, texture.Usage)))
+           from held in IO.lift(() => TextureLease.Lent(texture))
+           from digest in Measured(new KernelRun(new KernelPlan(KernelRecord.Shaders, BundledNativeLibrary.Export(nameof(Planners.imaging_measurement_plan)), held.Shape.Extent,
+               PlannedRun.Pinned(static pins => new imaging_measurement { rows = pins.Of<Imaging_measured>(new Imaging_measured[1]), row_count = 1 })) {
+               Reads = [((uint)imaging_measurement_role.picture, new KernelVolume.Held(held))], Writes = [(uint)imaging_measurement_role.digest],
+           }, KernelOutput.Rows.Of<UInt128>(1)).Rows().Read<UInt128>(), WorkPace.Frame)
+           select digest.Span[0];
 
     // --- [READ_BACKS]
 
@@ -420,20 +405,20 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     public IO<PixelFrame> Rendered(Picture picture) => Rendered(picture, None);
 
     private IO<PixelFrame> Rendered(Picture picture, Option<FramePixels> supplied)
-        => Read(stream => Encoded(stream, None, picture, None, supplied, []).Bind(root => stream.Copied(root)),
+        => Read(Pace, stream => Encoded(stream, picture, supplied: supplied, name: nameof(Rendered)).Bind(drawn => IO.lift(drawn.ToFin(Fault.Of(MetalReason.Missing, picture.GetType())))).Bind(stream.Copied),
             (_, copy) => picture.Content is PixelContent.Values { Whole: true }
                 ? CommandStream.Numbered(copy.Shared, copy.Extent, picture.Content)
                 : CommandStream.Framed(copy.Shared, copy.Extent, picture.Content));
 
-    public IO<T> Measured<T>(Reading<T> reading)
+    public IO<T> Measured<T>(Reading<T> reading) => Measured(reading, Pace);
+
+    private IO<T> Measured<T>(Reading<T> reading, WorkPace pace)
         => reading.Reads.Head.Match(
-            Some: root => Read(
-                stream => Encoded(stream, None, root, None, None, reading.Reads, nameof(Measured), scope => reading.Reads.IterM(scope.Read), static _ => None),
-                (stream, _) => stream.Measured(reading)),
+            Some: root => Read(pace, stream => Encoded(stream, root, readings: reading.Reads, name: nameof(Measured)), (stream, _) => stream.Measured(reading)),
             None: () => IO.lift(reading.From(static asked => Fault.Of(MetalReason.Missing, asked.GetType()))));
 
-    private IO<T> Read<T, TState>(Func<CommandStream, IO<TState>> encode, Func<CommandStream, TState, Fin<T>> collect)
-        => Paced(Pace, (from stream in Streamed(Pace)
+    private IO<T> Read<T, TState>(WorkPace pace, Func<CommandStream, IO<TState>> encode, Func<CommandStream, TState, Fin<T>> collect)
+        => Paced(pace, (from stream in Streamed(pace)
                         from pending in encode(stream)
                         from submission in Submission.Of(stream)
                         from done in submission.Completed

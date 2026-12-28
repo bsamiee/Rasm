@@ -15,14 +15,14 @@ public sealed class HueTests {
         ResponseCurve shifted = ResponseCurve.Validated([
             UnitPoint.Clamped(new(0f, 0.1f)), UnitPoint.Clamped(new(0.25f, 0.3f)), UnitPoint.Clamped(new(0.5f, 0.5f)), UnitPoint.Clamped(new(0.75f, 0.55f)),
         ]).ThrowIfFail();
-        GradingHueCurve edited = GradingHueCurve.Neutral(GradingStyle.Linear).Reshaped(HueCurveKind.HueHue, shifted);
-        ColorTransform.HueCurve hueTransform = Assert.IsType<ColorTransform.HueCurve>(Assert.Single(edited.Graded(GradingStyle.Linear, Gamut.StandardRgb).ToSeq()));
-        CurveKnots knots = hueTransform.Curves[HueCurveKind.HueHue];
+        ColorCurves edited = ColorCurves.Default with { Hue = ColorCurves.Default.Hue.AddOrUpdate(HueCurveKind.HueHue, shifted) };
+        ColorTransform.HueCurve hueTransform = Assert.IsType<ColorTransform.HueCurve>(Assert.Single(edited.Graded(GradingStyle.Linear, Gamut.StandardRgb).ThrowIfFail().ToSeq()));
+        Arr<Vector3> knots = hueTransform.Curves[HueCurveKind.HueHue];
 
-        Expect.Close([-0.25f, 0f, 0.25f, 0.5f, 0.75f, 1f], knots.X.AsSpan(), 1e-6f);
-        Expect.Close([-0.4f, -0.3f, 0.1f, 0.5f, 0.6f, 0.7f], knots.Y.AsSpan(), 1e-6f);
-        Assert.Equal(0.8f, knots.Slopes[1], 1e-5f);
-        Assert.Equal(0.8f, knots.Slopes[^1], 1e-5f);
+        Expect.Close([-0.25f, 0f, 0.25f, 0.5f, 0.75f, 1f], [.. knots.Map(static knot => knot.X)], 1e-6f);
+        Expect.Close([-0.4f, -0.3f, 0.1f, 0.5f, 0.6f, 0.7f], [.. knots.Map(static knot => knot.Y)], 1e-6f);
+        Assert.Equal(0.8f, knots[1].Z, 1e-5f);
+        Assert.Equal(0.8f, knots[^1].Z, 1e-5f);
     }
 
     [Fact]

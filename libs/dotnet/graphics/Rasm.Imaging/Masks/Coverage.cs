@@ -43,7 +43,7 @@ public closed record CoverageSource {
     public sealed record Scattered(
         Scatter Elements, [property: Description("0 draws sharp discs, 1 discs that fade from their center")][property: Range(0d, 1d)] float Softness = 1f)
         : CoverageSource {
-        public static Scattered Default { get; } = new(new Scatter(ShortSideLength.Create(0.34f), ShortSideLength.Create(0.075f)) { Density = 0.6f, Sizes = Patterns.Distribution.PerLevel(1f, 1) });
+        public static Scattered Default { get; } = new(new Scatter(ShortSideLength.Create(0.34f), ShortSideLength.Create(0.075f)) { Density = 0.6f, Sizes = Distribution.PerLevel(1f, 1) });
 
         public EffectClock Clock { get; init; } = EffectClock.Default;
     }
@@ -117,15 +117,16 @@ public closed record CoverageSource {
             return new(Threshold, context.Working) { Spots = radius, Isolation = Isolation, Dark = Dark, Bright = Bright, Reach = 5f * radius, Growth = float.Max(1f, radius / 2f) };
         }
 
-        internal Picture Marked(Picture light, EffectContext context) {
+        internal Fin<Picture> Marked(Picture light, EffectContext context) {
             ImageFilter.Defects search = Search(context);
             Picture still = new Picture.Filtered(light, search);
             Picture without = new Picture.Filtered(light, new ImageFilter.Repair(still) { Widest = Across(context).Map(static pixels => (float)pixels) });
-            Picture marks = (Frames ? context.Beside : []).Map(held => (Picture: held.Light, Motion: Some(context.Motion(without, held.Light)))).Strict() switch {
-                [] => still,
-                [var first, ..] frames => new Picture.Filtered(light, search with { Frames = Some((first, frames[^1])) }),
-            };
-            return new Picture.Positional(marks, new PositionalOperation.Channels(marks, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha)).Opaque;
+            return (Frames ? context.Beside : Seq<(IEffect State, Picture Light, EffectContext Context)>())
+                .Map(beside => beside.Map(held => (Picture: held.Light, Motion: Some(context.Motion(without, held.Light)))).Strict() switch {
+                    [] => still,
+                    [var first, ..] frames => new Picture.Filtered(light, search with { Frames = Some((first, frames[^1])) }),
+                })
+                .Map(static marks => new Picture.Positional(marks, new PositionalOperation.Channels(marks, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha)).Opaque);
         }
     }
 
@@ -205,14 +206,14 @@ public closed record CoverageSource {
     internal Fin<Option<Picture>> Plane(Picture input, EffectContext context)
         => this switch {
             Ramp { Along: var along } => Some(context.Drawn(FieldPlacement.Default
-                .Way(context.Canvas, DistanceField.Point(context.Canvas, along.From), DistanceField.Point(context.Canvas, along.To)).Through(FieldAnswer.Straight((0f, 0f), (1f, 1f)), field_lane.y))),
+                .Way(context.Canvas, DistanceField.Point(context.Canvas, along.From), DistanceField.Point(context.Canvas, along.To)).Y.Through((0f, 0f), (1f, 1f)))),
             Shape { Region: var region, Feather: var feather } =>
                 from field in region.Field(context.Canvas)
                 from inside in new DistanceField.Inverted(field).Drawn(FieldPlacement.Default, context.Canvas)
-                select Some(context.Drawn(inside.Through(FieldAnswer.Straight((0f, 0f), (float.Max(feather, 1f / context.Canvas.ShortSide), 1f))))),
+                select Some(context.Drawn(inside.Through((0f, 0f), (float.Max(feather, 1f / context.Canvas.ShortSide), 1f)))),
             Clouds clouds =>
                 PixelExtent.Validated((context.Extent.Width + 3) / 4, (context.Extent.Height + 3) / 4).Map(extent => Some(context.Drawn(
-                    clouds.Noise.Share(context.Seeded(clouds.Seed), FieldPlacement.Default.Laid(context.Canvas)), clouds.Clock.At(context).Held.TotalSeconds, extent))),
+                    clouds.Noise.Share(context.Seeded(clouds.Seed), FieldPlacement.Default, context.Canvas), clouds.Clock.At(context).Held.TotalSeconds, extent))),
             Scattered { Elements: var elements, Softness: var softness, Clock: var clock } =>
                 from placed in context.Scattered(input, elements, clock.At(context).Held)
                 from white in RampTable.From([Vector4.One])
@@ -236,20 +237,20 @@ public closed record CoverageSource {
                 Some(KeyedColor((fromSource ? context.SourceColor : None).IfNone((input, context.Encoding)), range)),
             Peaks { Size: var size, Stops: var stops, Within: var within } =>
                 Some(context.Field(new ProceduralField.Peaks(context.Decoded(input), (float)size.Pixels(context.Canvas), stops, within, context.Working))),
-            Dust dust => Some(dust.Marked(context.Decoded(input), context)),
+            Dust dust => dust.Marked(context.Decoded(input), context).Map(static marks => Some(marks)),
             Sky { Beyond: var beyond } => context.Guide(PlaneRole.Depth)
                 .Match<Fin<Picture>>(
-                    Some: depth => Keyed(depth, MaskKey.Rising(imaging_measure.red, (float)beyond.Meters / 2f, (float)beyond.Meters)),
+                    Some: depth => Keyed(depth, MaskKey.Rising(PixelMeasure.Red, (float)beyond.Meters / 2f, (float)beyond.Meters)),
                     None: () => KeyedSky(input, context))
                 .Map(static plane => Some(plane)),
             Distance { Near: var near, Far: var far } => context.Required(PlaneRole.Depth)
-                .Map(depth => Some(Keyed(depth, MaskKey.Rising(imaging_measure.red, (float)near.Meters, (float)far.Meters)))),
+                .Map(depth => Some(Keyed(depth, MaskKey.Rising(PixelMeasure.Red, (float)near.Meters, (float)far.Meters)))),
             Elevation { Low: var low, High: var high } =>
                 from depth in context.Required(PlaneRole.Depth)
                 from camera in context.View
                 select Some<Picture>(new Picture.Masked(new Picture.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity)), [
-                    new Mask(MaskOperation.Multiply, MaskKey.Rising(imaging_measure.light, (float)low.Meters, (float)high.Meters) with { Axis = Vector3.UnitZ }, None, Inverted: false),
-                    new Mask(MaskOperation.Multiply, new MaskKey(imaging_measure.distance) { Levels = Some(new LevelRange(float.NegativeInfinity, float.PositiveInfinity)) }, Some(depth), Inverted: false),
+                    new Mask(MaskOperation.Multiply, MaskKey.Rising(PixelMeasure.Light, (float)low.Meters, (float)high.Meters) with { Axis = Vector3.UnitZ }, None, Inverted: false),
+                    new Mask(MaskOperation.Multiply, new MaskKey(PixelMeasure.Distance) { Levels = Some(new LevelRange(float.NegativeInfinity, float.PositiveInfinity)) }, Some(depth), Inverted: false),
                 ])),
             Facing { Toward: var toward, Within: var within } =>
                 from valid in Fault.Unless(
@@ -257,7 +258,7 @@ public closed record CoverageSource {
                     ImagingReason.Range, toward)
                 from normal in context.Required(PlaneRole.Normal)
                 let edge = float.Cos((float)within.Radians)
-                select Some(Keyed(normal, MaskKey.Rising(imaging_measure.facing, edge, float.Lerp(edge, 1f, 0.5f)) with { Axis = Vector3.Normalize(toward) })),
+                select Some(Keyed(normal, MaskKey.Rising(PixelMeasure.Facing, edge, float.Lerp(edge, 1f, 0.5f)) with { Axis = Vector3.Normalize(toward) })),
             Objects { Ids: var ids } => Owned(PlaneRole.ObjectId, ids, context),
             Materials { Ids: var ids } => Owned(PlaneRole.MaterialId, ids, context),
             Subject => context.Subject.ToFin(Fault.Of(ImagingReason.Missing, nameof(context.Subject))).Map(static plane => Some(plane)),
@@ -272,8 +273,8 @@ public closed record CoverageSource {
 
     private static MaskKey Leveled(EdgeChannel channel, Gamut working, LevelRange levels, float softness) {
         return channel.Measure switch {
-            imaging_measure.hue => new MaskKey(imaging_measure.hue) { Levels = Some(levels), Softness = softness * 0.125f },
-            var share and (imaging_measure.saturation or imaging_measure.coverage) => new MaskKey(share) { Levels = Some(levels), Softness = softness * 0.25f },
+            PixelMeasure.Hue => new MaskKey(PixelMeasure.Hue) { Levels = Some(levels), Softness = softness * 0.125f },
+            var share and (PixelMeasure.Saturation or PixelMeasure.Coverage) => new MaskKey(share) { Levels = Some(levels), Softness = softness * 0.25f },
             var light => new MaskKey(light) { Axis = working.Luminance, Levels = Some(new LevelRange(Stops(levels.Low), Stops(levels.High))), Stops = true, Softness = softness * 0.75f },
         };
 

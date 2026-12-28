@@ -133,7 +133,7 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
     // --- [FORM]
 
     [Description("Strokes drawn along the form, which lead the rows of plates that follow one. The picture leads where nothing else does")]
-    public Seq<BrushStroke> Strokes { get; init; }
+    public Seq<LiquifyStroke> Strokes { get; init; }
 
     [Description("Positions of the surface the picture shows, whose bends lead where no stroke does")]
     public Option<Picture> Positions { get; init; }

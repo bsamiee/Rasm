@@ -1,12 +1,12 @@
-import { lstatSync } from 'node:fs';
-import { cp } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
 import { basename, join, posix, relative, resolve } from 'node:path';
 import { detectPackageManager, normalizePath, readJsonFile, writeJsonFile } from '@nx/devkit';
+import { cloneFile } from '@rasm/files/clone-file';
 import { install } from '@rasm/nx/delivery/install';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Boolean, Cause, Effect, FileSystem, Match, PathFilter, Predicate, Record, Schema } from 'effect';
+import { Array, Cause, Effect, FileSystem, Match, PathFilter, Predicate, Record, Schema } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -47,24 +47,20 @@ const packExecutor = executor(
         const source = resolve(root, directory);
         const cwd = yield* fs.makeTempDirectoryScoped();
         const selection = PathFilter.select(files ?? ['**'], { dot: true });
-        const workspace = join(root, NxWorkspace.MANIFESTS[1]);
         const modules = join(source, 'node_modules');
+        const omitted = new Set(['.git', basename(modules)]);
+        const filter = (path: string) => path === source || (!omitted.has(basename(path)) && (!PathFilter.excludes(selection, normalizePath(relative(source, path))) || lstat(path).then((entry) => entry.isDirectory())));
         const [licenses, { license, repository }] = yield* Effect.all(
-            [
-                fs.glob('[Ll][Ii][Cc][Ee][Nn][CScs][Ee]*', { root }),
-                NxWorkspace.decodeFile(Metadata, NxWorkspace.MANIFESTS[0], { root }),
-                Effect.tryPromise({
-                    try: () => cp(source, cwd, { recursive: true, verbatimSymlinks: true, filter: (path) => path === source || (basename(path) !== 'node_modules' && basename(path) !== '.git' && (!PathFilter.excludes(selection, normalizePath(relative(source, path))) || lstatSync(path).isDirectory())) }),
-                    catch: (cause) => new Cause.UnknownError(cause, `Failed to stage ${project.name}`),
-                }),
-            ],
+            [fs.glob('[Ll][Ii][Cc][Ee][Nn][CScs][Ee]*', { root }), NxWorkspace.decodeFile(Metadata, NxWorkspace.MANIFESTS[0], { root }), Effect.mapError(cloneFile(source, cwd, { recursive: true, filter }), ({ cause }) => new Cause.UnknownError(cause, `Failed to stage ${project.name}`))],
             { concurrency: 'unbounded' },
         );
         yield* Effect.all(
             [
-                fs.symlink(workspace, join(cwd, NxWorkspace.MANIFESTS[1])).pipe(Effect.when(Effect.all([fs.exists(workspace), fs.exists(join(cwd, NxWorkspace.MANIFESTS[1]))]).pipe(Effect.map(([hasWorkspace, hasStagedWorkspace]) => hasWorkspace && !hasStagedWorkspace)))),
-                fs.symlink(modules, join(cwd, 'node_modules')).pipe(Effect.when(fs.exists(modules))),
-                Effect.forEach(licenses, (file) => fs.copyFile(join(root, file), join(cwd, file)).pipe(Effect.when(Effect.map(fs.exists(join(cwd, file)), Boolean.not))), { concurrency: 'unbounded', discard: true }),
+                ...[join(root, NxWorkspace.MANIFESTS[1]), modules].map((path) => {
+                    const target = join(cwd, basename(path));
+                    return fs.lstat(target).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.when(fs.symlink(path, target), fs.exists(path))));
+                }),
+                ...licenses.map((file) => fs.lstat(join(cwd, file)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => fs.copyFile(join(root, file), join(cwd, file))))),
             ],
             { concurrency: 'unbounded', discard: true },
         );

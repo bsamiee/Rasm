@@ -49,7 +49,7 @@ public closed record ComparisonMode {
 
         internal ElementStyle Reading
             => ElementStyle.Styled(s_measured, ImageRegistration.IsolatedGroup with {
-                Filters = (Gain == Factor.Unit ? [] : Seq<Filter>(Filter.Css.Validated(FilterFunction.Brightness, (float)Gain).ThrowIfFail()))
+                Filters = (Gain == Factor.Unit ? [] : Seq<FilterEffect>(FilterEffect.Css.Validated(FilterFunction.Brightness, (float)Gain).ThrowIfFail()))
                     + Scale.Map(s_scaled).ToSeq(),
             });
     }
@@ -62,19 +62,16 @@ public closed record ComparisonMode {
         internal TrackPartition Shared(int count, Option<int> chosen, Option<int> hovered) {
             float least = float.Min(1f / count, LeastShare);
             Option<int> anchor = chosen.Filter(_ => count > 1 && ChosenShare.IsSome);
-            float held = ChosenShare.Filter(_ => anchor.IsSome).Map(share => float.Clamp(share, least, float.Max(least, 1f - (count - 1) * least))).IfNone(0f);
-            int resting = count - (anchor.IsSome ? 1 : 0);
-            float even = (1f - held) / resting;
-            Option<int> focus = hovered.Filter(index => anchor != Some(index));
-            float wide = focus.Map(_ => float.Clamp(HoveredShare, even, float.Max(even, 1f - held - (resting - 1) * least))).IfNone(0f);
-            float rest = (1f - held - wide) / int.Max(1, resting - (focus.IsSome ? 1 : 0));
-            return TrackPartition.FromWidths(toSeq(Range(0, count)).Map(index => anchor == Some(index) ? held : focus == Some(index) ? wide : rest));
+            float held = anchor.Bind(_ => ChosenShare).Map(share => float.Clamp(share, least, float.Max(least, 1f - (count - 1) * least))).IfNone(0f);
+            float even = (1f - held) / (anchor.IsSome ? count - 1 : count);
+            return TrackPartition.FromWidths(TrackSize.Distributed(toSeq(Range(0, count)).Map(index => anchor == Some(index) ? new TrackSize(held)
+                : hovered == Some(index) ? new TrackSize(float.Max(HoveredShare, even), Floor: least, Tier: 0) : new TrackSize(least, Weight: 1f)), 1f));
         }
     }
 
     private static readonly StyleRole s_measured = new();
     private static readonly SKBlender s_difference = SKBlender.CreateBlendMode(SKBlendMode.Difference);
-    private static readonly Func<ColorRamp, Filter> s_scaled = memo<ColorRamp, Filter>(static ramp => Filter.Effect.Validated(
+    private static readonly Func<ColorRamp, FilterEffect> s_scaled = memo<ColorRamp, FilterEffect>(static ramp => FilterEffect.Runtime.Validated(
         """
         uniform shader ramp;
         uniform float2 size;

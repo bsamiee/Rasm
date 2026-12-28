@@ -179,7 +179,7 @@ public closed record ImageMark {
         };
 }
 
-public sealed record Loupe(UnitRect Lens, Option<Filter.Magnify> Magnify = default) {
+public sealed record Loupe(UnitRect Lens, Option<FilterEffect.Magnify> Magnify = default) {
     private static readonly StyleRole s_lens = new();
     private static readonly StyleRole s_shell = new();
     private static readonly ViewStyle s_replacement = ImageRegistration.Viewport with { Blend = SKBlender.CreateBlendMode(SKBlendMode.Src) };
@@ -190,7 +190,7 @@ public sealed record Loupe(UnitRect Lens, Option<Filter.Magnify> Magnify = defau
 
     internal Option<View> Drawn(View image)
         => ImageView.Projected(image, ImageRegistration.Bounds(Lens)).Map<View>(placed => new View.Layers(
-            placed.Grown() with { Style = ElementStyle.Styled(s_lens, s_replacement with { Filters = Magnify.Map<Filter>(static held => held).ToSeq() }) },
+            placed.Grown() with { Style = ElementStyle.Styled(s_lens, s_replacement with { Filters = Magnify.Map<FilterEffect>(static held => held).ToSeq() }) },
             new View.Layers { Style = ElementStyle.Styled(StyleRole.Ring, ViewStyle.Empty with { Shape = Shape }) }.Grown()) {
             Style = ElementStyle.Styled(s_shell, ViewStyle.Unpainted with { Clips = true, Shape = Shape }),
         });

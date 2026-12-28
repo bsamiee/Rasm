@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json.Serialization;
 using Darkroom.Grading;
@@ -9,6 +10,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Render;
@@ -22,6 +24,7 @@ using Rasm.Storage.Serialization;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.Render;
 
 namespace Darkroom.Queue;
 
@@ -34,7 +37,7 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
     [JsonIgnore] internal Seq<(Option<Guid> Id, RenderView View)> Sources { get; init; }
     [JsonIgnore] public Seq<RenderView> Offered => Sources.Map(static source => source.View);
     [JsonIgnore] public Seq<RenderSize> Sizes { get; init; }
-    [JsonIgnore] public RenderSize DocumentSize { get; init; } = new RenderSize.Viewport();
+    [JsonIgnore] public RenderSize DocumentSize { get; init; } = new();
     public QueueTarget Target { get; init; } = new QueueTarget.Here();
     public int Priority { get; init; }
     public Option<LocalTime> Starts { get; init; }
@@ -76,20 +79,20 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
 
     public static IO<ViewList> Read(RhinoDoc doc)
         => from source in RenderSettingsSource.Read(doc, static settings =>
-               RenderSettingsSource.Dictionary(new RenderSettingsSource.Detached(settings)).Load(s_codec)
+               RenderSettingsSource.Dictionary(settings).Load(s_codec)
                    .Map(held => (Queue: held.IfNone(Empty), Size: RenderSize.Of(settings)))).OnMainThread
            from named in s_named.Read(doc)
            from queue in IO.lift(() => {
                ViewList stored = source.Queue;
                Seq<(Option<Guid> Id, RenderView View)> sources = Conversions.Rows(doc.Views.GetViewList(ViewTypeFilter.Model))
-                   .Map(static view => (Id: Conversions.Present(view.ActiveViewport.Id), View: (RenderView)new RenderView.Specific(view.ActiveViewport.Name)))
+                   .Map(static view => (Id: Conversions.Present(view.ActiveViewport.Id), View: RenderView.Viewport(view.ActiveViewport.Name)))
                    .Strict() + named.Map(static state => (state.Id, View: state is SnapshotState
-                       ? (RenderView)new RenderView.Snapshot(state.Name) : new RenderView.Named(state.Name)));
+                       ? RenderView.Snapshot(state.Name) : RenderView.Named(state.Name)));
                return stored with {
                    Entries = stored.Entries.Map(entry => sources.Find(source => entry.SourceId.Match(Some: id => source.Id == Some(id),
                            None: () => source.View == entry.View))
                        .Map(source => entry with { View = source.View, SourceId = source.Id }).IfNone(entry)).Strict(),
-                   Sources = [(None, new RenderView.Active()), .. sources],
+                   Sources = [(None, RenderView.Active), .. sources],
                    Sizes = RenderSize.Offered(doc.CustomRenderSizes),
                    DocumentSize = source.Size,
                };
@@ -103,11 +106,11 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
            select added;
 
     internal static IO<QueuedRender> AddedAnimation(RhinoDoc doc, AnimationSequence sequence, QueuedRender draft)
-        => from source in IO.pure(sequence.ViewportName.Map<RenderView>(static name => new RenderView.Specific(name)).IfNone(draft.View))
+        => from source in IO.pure(sequence.ViewportName.Map<RenderView>(static name => RenderView.Viewport(name)).IfNone(draft.View))
            from id in QueuedRender.Identify(doc, source)
            let entry = draft with { View = source, SourceId = id }
            let series = new AnimationSeries(sequence)
-           from opening in series.Moves && source is RenderView.Active or RenderView.Specific
+           from opening in series.Moves && source.Source is RenderSettings.RenderingSources.ActiveViewport or RenderSettings.RenderingSources.SpecificViewport
                ? entry.SourceCamera(doc).Map(Some) : IO.pure(Option<CameraView>.None)
            from added in Add(doc, entry with { Series = Some(series with { Opening = opening }) })
            select added;
@@ -151,30 +154,25 @@ internal sealed record ViewSet(Seq<QueuedRender> Entries, OutputCapture Output) 
     public Option<LocalDate> Date { get; init; }
     public HashMap<Guid, EncodedBytes> Grades { get; init; }
     public HashMap<Guid, HashSet<SequenceNumber>> Saved { get; init; }
-    public bool Delivers { get; init; }
-
-    internal bool HasSidecars => Delivers && (Output.ExportLut || Output.ExportStMap);
 
     public static IO<ViewSet> Of(RhinoDoc doc, ViewList queue)
-        => IO.lift(() => new ViewSet(queue.Entries.Filter(static entry => entry.Active).Strict(), queue.Output) {
-            Document = Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption()),
+        => IO.lift(() => new ViewSet(queue.Entries.Filter(static entry => entry.Active).Strict(),
+            queue.Output with { Delivers = queue.Output.Delivers || queue.Target is QueueTarget.JobFile }) {
+            Document = doc.SavedFile,
             Date = Some(DarkroomPlugIn.Today),
-            Delivers = queue.Target is QueueTarget.JobFile,
         }).OnMainThread;
 }
 
-internal sealed record ViewWork(Guid Run, QueuedRender Entry, EncodedBytes Grade, OutputCapture Output) {
+[Description("One view as it is queued. Its look is the one it had then, or none where that could not be read")]
+internal sealed record ViewWork(Guid Run, QueuedRender Entry, Option<EncodedBytes> Grade, OutputCapture Output) {
     private static readonly StoreCodec<EffectChain> s_effects = EffectCatalog.Standard.Info;
     private static readonly StoreCodec<ViewWork> s_codec = RhinoJson.Info<ViewWork>();
     private static readonly StoreCodec<DocumentStamp> s_stamp = RhinoJson.Info<DocumentStamp>();
 
     public Option<FilePath> Document { get; init; }
     public Option<LocalDate> Date { get; init; }
-    public bool Delivers { get; init; }
 
-    internal ViewSet Alone => new([Entry], Output) {
-        Document = Document, Date = Date, Delivers = Delivers, Grades = HashMap((Entry.Id, Grade)),
-    };
+    internal ViewSet Alone => new([Entry], Output) { Document = Document, Date = Date, Grades = toHashMap(Grade.Map(held => (Entry.Id, held)).ToSeq()) };
 
     internal Fin<string> Key(DocumentStamp stamp)
         => from work in s_codec.Encode(this with { Run = Guid.Empty, Entry = Entry.RenderIdentity(), Date = None })
@@ -190,5 +188,8 @@ internal sealed record ViewWork(Guid Run, QueuedRender Entry, EncodedBytes Grade
 }
 
 internal sealed record ViewFrames(HashMap<int, KeptGeneration> Frames) {
-    internal ViewFrames With(KeptGeneration frame) => new(Frames.AddOrUpdate(frame.Moment.To(), frame));
+    [Description("The look it rendered with, where the view was queued without one")]
+    public Option<EncodedBytes> Grade { get; init; }
+
+    internal ViewFrames With(KeptGeneration frame) => this with { Frames = Frames.AddOrUpdate(frame.Moment.To(), frame) };
 }

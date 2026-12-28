@@ -47,6 +47,8 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
 
     private Option<(PhysicalAxis Along, Axis Axis)> Track => Single(Frame.Plane);
 
+    private DragStyle Stated => Aim.Owner.Layout.Inner.Sheet.Of<DragStyle>();
+
     private bool Walks => Drag.Walks && Drag.Choosing.IsSome;
 
     private int Rising => Track.Map(static axis => MathF.Sign(axis.Axis.Domain.Span)).IfNone(1);
@@ -272,7 +274,7 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
         bool free = travel == Vector2.Zero || press.Bypasses;
         HashSet<Key> cohort = start.Selection.Holds(key) ? toHashSet(start.Selection.Ordered) : [key];
         (Seq<Grip> moving, Seq<Grip> still) = read.Partition(grip => cohort.Contains(grip.Key));
-        Option<float> grid = !free && press.Modifiers.HasFlag(KeyModifiers.Shift) != Drag.Snaps ? Some(Spacing) : None;
+        Option<float> grid = !free && press.Modifiers.HasFlag(KeyModifiers.Shift) != Stated.Snaps.IfNone(noneValue: false) ? Some(Spacing) : None;
         Seq<(PhysicalAxis Along, Axis Axis)> axes = Frame.Plane.Dimensions;
         Seq<Grip> targets = moving switch {
             [] => [],
@@ -312,7 +314,7 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
 
     private DragMotion Travelled(DragMotion previous, Gesture.Press press) {
         bool wraps = Drag.Travel.IsNone && Frame.Plane.Dimensions.Exists(static axis => axis.Axis.Periodic);
-        double rate = press.Bypasses ? Drag.Fine.Map(static fine => (double)(float)fine).IfNone(StepSize.Fine.Factor) : 1d;
+        double rate = press.Bypasses ? Stated.Fine.Map(static fine => (double)(float)fine).IfNone(StepSize.Fine.Factor) : 1d;
         (SKPoint anchor, (double X, double Y) offset) = previous.At.Match(
             Some: at => !wraps && rate == previous.Rate ? (previous.Anchor, previous.Offset) : (at, previous.Travel),
             None: () => (press.From, (0d, 0d)));

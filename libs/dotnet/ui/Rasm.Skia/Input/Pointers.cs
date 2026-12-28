@@ -266,9 +266,9 @@ internal sealed record Pointers {
            select preview(at);
 
     internal static Option<(Seq<Key> Path, Fin<IO<Unit>> Answer)> Accepted(
-        Seq<(Seq<Key> Target, Drop Drop, Option<Key> Child, Placement Placement)> targets, DataTransfer transfer, Seq<Key> held = default) {
+        Seq<(Seq<Key> Target, Drop Drop, Option<Key> Child, DropPosition Position)> targets, DataTransfer transfer, Seq<Key> held = default) {
         Seq<(Seq<Key> Path, Fin<IO<Unit>> Answer)> replies = targets.Map(target =>
-            (target.Target, target.Drop.Own.Bind(own => own(held, target.Placement)).IfNone(() => target.Drop.Accepted(transfer, target.Child, target.Placement))));
+            (target.Target, target.Drop.Own.Bind(own => own(held, target.Position)).IfNone(() => target.Drop.Accepted(transfer, target.Child, target.Position))));
         return replies.Find(reply => !Unfit(reply.Answer, transfer)) || replies.Head;
     }
 

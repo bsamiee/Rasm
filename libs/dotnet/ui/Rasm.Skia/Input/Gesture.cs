@@ -40,7 +40,7 @@ internal closed record TextEditCommand {
 internal closed record Gesture(KeyModifiers Modifiers = KeyModifiers.None) {
     internal sealed record Press(SKPoint From, Option<SKPoint> Dragged, PointerButton Button, int Clicks) : Gesture {
         internal SKPoint Pointer { get; init; } = From;
-        internal Seq<StrokePoint> Trail { get; init; }
+        internal Seq<PointerPoint> Trail { get; init; }
         internal bool RecordsTrail { get; init; } = true;
         internal Vector2 Scrolled { get; init => field = InputCoordinates.Finite(value); }
         internal bool Ended { get; init; }
@@ -60,7 +60,7 @@ internal closed record Gesture(KeyModifiers Modifiers = KeyModifiers.None) {
             return !present || (at == Pointer && dragged == Dragged && !append) ? this : this with {
                 Pointer = at,
                 Dragged = dragged,
-                Trail = append ? Trail.Add(new StrokePoint(position, now) { Stylus = stylus }) : Trail,
+                Trail = append ? Trail.Add(new PointerPoint(position, now) { Stylus = stylus }) : Trail,
             };
         }
 

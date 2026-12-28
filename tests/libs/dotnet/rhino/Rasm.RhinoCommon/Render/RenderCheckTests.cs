@@ -11,16 +11,16 @@ namespace Rasm.RhinoCommon.Tests.Render;
 public sealed class RenderCheckTests(Fixtures fixtures) {
     [Fact]
     public async Task PreflightKeepsRefusalsInCheckOrderWithTheirJobNumbersAndExcludesCautionsFromFailure() {
-        RenderJob view = new() { View = Some<RenderView>(new RenderView.Named("Absent")) };
-        RenderJob snapshot = new() { View = Some<RenderView>(new RenderView.Snapshot("Absent")), Overscan = 0.1d };
-        RenderCheck advice = new(static _ => IO.pure(Seq(new RenderFinding(CheckGrade.Caution, Fault.Of(RhinoReason.Unavailable, nameof(CheckGrade.Caution))))));
+        RenderJob view = new() { View = RenderView.Named("Absent") };
+        RenderJob snapshot = new() { View = RenderView.Snapshot("Absent"), Overscan = 0.1d };
+        RenderCheck advice = new(static _ => IO.pure(Seq(new RenderFinding(Fault.Of(RhinoReason.Unavailable, nameof(RenderCheck))))));
 
-        RenderFindings findings = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            RenderFindings.Of(new RenderPlan(doc, [new RenderJob(), view, snapshot], []), Some(Seq(RenderCheck.OverscanPossible, advice, RenderCheck.ViewExists)))));
+        Seq<RenderFinding> findings = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            new RenderPlan(doc, [new RenderJob(), view, snapshot]).Check(Some(Seq(RenderCheck.OverscanPossible, advice, RenderCheck.ViewExists)))));
 
-        Assert.Equal<Seq<int>>([[2], [], [1], [2]], findings.Found.Map(static finding => finding.Jobs));
+        Assert.Equal<Seq<int>>([[2], [], [1], [2]], findings.Map(static finding => finding.Jobs));
         Assert.Equal([RhinoReason.Unsupported, RhinoReason.Missing, RhinoReason.Missing],
-            findings.Accepted.RequireFailure().Failures<Fault<RhinoReason>>().Choose(static refusal => refusal.Reason));
+            RenderFinding.Accepted(findings).RequireFailure().Failures<Fault<RhinoReason>>().Choose(static refusal => refusal.Reason));
     }
 
     [Theory]
@@ -33,7 +33,7 @@ public sealed class RenderCheckTests(Fixtures fixtures) {
         string last = selfReference ? first : Path.Join(folder.FullName, "last.3dm");
         string missing = Path.Join(folder.FullName, "missing.3dm");
 
-        RenderFindings findings = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+        Seq<RenderFinding> findings = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from linked in IO.lift(() => {
                 Save(root);
                 using LineCurve line = new(Point3d.Origin, new Point3d(1, 0, 0));
@@ -47,11 +47,11 @@ public sealed class RenderCheckTests(Fixtures fixtures) {
                 Save(root, missing, first);
                 File.Delete(missing);
             })
-            from found in RenderFindings.Of(new RenderPlan(doc, [], []), Some(Seq(RenderCheck.LinksReadable)))
+            from found in new RenderPlan(doc, []).Check(Some(Seq(RenderCheck.LinksReadable)))
             select found));
 
-        Seq<object?> subjects = findings.Found.Map(static finding => {
-            Assert.Equal(CheckGrade.Refusal, finding.Grade);
+        Seq<object?> subjects = findings.Map(static finding => {
+            Assert.True(finding.Refuses);
             Fault<RhinoReason> refusal = Assert.IsType<Fault<RhinoReason>>(finding.Reason);
             Assert.Equal(Some(RhinoReason.Unreadable), refusal.Reason);
             return refusal.Subject;

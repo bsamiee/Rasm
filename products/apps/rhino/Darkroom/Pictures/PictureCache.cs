@@ -30,6 +30,9 @@ internal sealed record PictureKey(Guid SourceId, long SourceRevision, PictureKin
     public bool Fine { get; init; }
     internal Option<KeptGeneration> Kept { get; init; }
     internal Option<ComparisonPage> Comparison { get; init; }
+
+    [Description("All of a picture at its own size. One of a document is kept, for as long as the loupe is over it")]
+    internal bool Native => Fine && Crop == UnitRect.Unit;
 }
 
 internal sealed record CaptureKey(ViewportCapture Capture, DocumentStamp Scene, Option<ComparisonPage> Comparison, Option<StyleRevision> Appearance);
@@ -77,12 +80,15 @@ internal sealed class PictureCache : IDisposable {
     internal IO<T> Read<T>(IO<T> read)
         => IO.env.Bind(scope => Serialized(_reading, read.Scoped(Some(scope))));
 
-    private static IO<T> Serialized<T>(Channel<Unit> gate, IO<T> work)
+    internal static IO<T> Serialized<T>(Channel<Unit> gate, IO<T> work)
         => IO.liftVAsync(scope => gate.Writer.WriteAsync(unit, scope.Token).ToUnit())
             .Using(_ => work, _ => IO.lift(() => ignore(gate.Reader.TryRead(out _))));
 
     public IO<TextureLease> GetOrRender(PictureKey key, Func<IO<TextureLease>> render)
-        => Used(key, () => render().Map(static texture => new Rendered(texture, None)),
+        => Used(key, () => render().Map(texture => {
+            Drop(_pictures, old => key.Native && old.Native && old != key);
+            return new Rendered(texture, None);
+        }),
             static picture => IO.lift(() => picture.Texture.Retain().ToFin(Errors.Cancelled)));
 
     [Description("States what a comparison of styles shows now. Its captures of an earlier scene or camera leave, and one that still waits is given up, so the styles keep up with a light that is dragged")]
@@ -126,6 +132,7 @@ internal sealed class PictureCache : IDisposable {
                         Drop(_pictures, key => key.Comparison.IsSome && key.Comparison != page);
                         Drop(_captures, key => key.Comparison.IsSome && key.Comparison != page);
                     })).Scoped(Some(Lifetime))).As()
+                from freed in unless(view.Exists(static held => held.Loupe), IO.lift(() => Drop(_pictures, static key => key.Native))).As()
                 select unit).Scoped(Some(Lifetime));
 
     internal IO<Workspace> Standing(Workspace workspace)

@@ -74,8 +74,8 @@ internal static class BaseAdjustments {
     internal static Seq<Property<Workspace>> Main { get; } = [Light, s_kelvin, Contrast];
 
     internal static Seq<Property<Workspace>> Further { get; } = [
-        Base(static (ToneZones grade) => grade.Zones.Highlights.Master, "Picture.Highlights"),
-        Base(static (ToneZones grade) => grade.Zones.Shadows.Master, "Picture.Shadows"),
+        Base(static (ToneZones grade) => grade.Highlights.Master, "Picture.Highlights"),
+        Base(static (ToneZones grade) => grade.Shadows.Master, "Picture.Shadows"),
         Base<WhiteBalance, double>(Property.Of(static (WhiteBalance balance) => balance.White.Duv,
             static (balance, duv) => balance with { White = new Wacton.Unicolour.Temperature(balance.White.Cct, duv) }), "Picture.Tint"),
         .. Seq<Expression<Func<PrimaryGrade, float>>>(static grade => grade.Pivot, static grade => grade.Vibrance, static grade => grade.Saturation,

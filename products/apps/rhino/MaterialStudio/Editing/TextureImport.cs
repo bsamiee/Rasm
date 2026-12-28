@@ -6,6 +6,7 @@ using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
@@ -47,7 +48,7 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
             var images => MaterialBake.InBackground(TextureSet.Match(images.Map(static file => file.To())).Bind(static matches => Converts(matches)
                     ? new TextureSet().Read(matches).Map(static read => read.Head) : IO.pure(Option<MaterialImport>.None))).Bind(read => read.Match(
                 Some: import => import.AssumedWidth.Match(
-                    Some: width => StudioPanel.Interface.Ask(state.Document, Sized(width), real => MaterialBake.InBackground(IO.lift(() => import.Maps.At(real))).Bind(maps => Laid(state, import.Name, maps, add))),
+                    Some: width => StudioPanel.Interface.Ask(state.Document, Sized("Size of the images", "Repeat width", width, "The images don't say how wide they are. Their relief grows with the width."), real => MaterialBake.InBackground(IO.lift(() => import.Maps.At(real))).Bind(maps => Laid(state, import.Name, maps, add))),
                     None: () => Laid(state, import.Name, import.Maps, add)),
                 None: () => StudioPanel.Interface.Ask(state.Document, Plan(images, add), chosen => chosen.Create(state, add)))),
         });
@@ -56,12 +57,10 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
         => MaterialBake.Import(maps, Some(state.Document)).Bind(material => add
             ? state.Mapped(current => current.WithTextures(maps, material)) : StudioState.Draft(state.Document, material, Some(name)));
 
-    private static Question<UnitsNet.Length> Sized(UnitsNet.Length assumed)
-        => new("Size of the images", assumed, new Group<UnitsNet.Length>(Row.Of<UnitsNet.Length, double>(
-            "Repeat width", static width => Some(width.Meters.ToDouble()), static (_, meters) => UnitsNet.Length.FromMeters(Quantities.Exact(meters)),
-            static _ => new Domain<double>.Measured(Scale.Length.Above(double.Epsilon))) with {
-            Help = "The images don't say how wide they are. Their relief grows with the width.",
-        })) { Accept = "Use Width" };
+    internal static Question<UnitsNet.Length> Sized(string title, string side, UnitsNet.Length assumed, string help)
+        => new(title, assumed, new Group<UnitsNet.Length>(Row.Of<UnitsNet.Length, double>(
+            side, static width => Some(width.Meters.ToDouble()), static (_, meters) => UnitsNet.Length.FromMeters(Quantities.Exact(meters)),
+            static _ => new Domain<double>.Measured(Scale.Length.Above(double.Epsilon))) with { Help = help })) { Accept = "Use This Size" };
 
     private static bool Converts(Seq<TextureMatch> matches)
         => matches.ForAll(static match => match.File.IsSome) && matches.Exists(static match => match.Evidence is TextureEvidence.Stated
@@ -69,7 +68,7 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
 
     private static IO<Seq<FilePath>> Images(RhinoDoc doc, FilePath file)
         => file.Extension.Exists(static extension => string.Equals(extension.Name, "zip", StringComparison.OrdinalIgnoreCase))
-            ? from model in IO.lift(() => Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption())).OnMainThread
+            ? from model in IO.lift(() => doc.SavedFile).OnMainThread
               from folder in IO.lift(() => FolderPath.From(model.Match(
                   Some: static path => Path.Join(path.Folder.To(), $"{Path.GetFileNameWithoutExtension(path.To())} textures"),
                   None: static () => Path.Join(FileSettings.LocalProfileDataFolder, nameof(MaterialTexture))))).OnMainThread

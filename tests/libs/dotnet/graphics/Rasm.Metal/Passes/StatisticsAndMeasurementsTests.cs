@@ -190,7 +190,7 @@ public sealed class StatisticsAndMeasurementsTests {
         ], extent);
 
         Seq<float> measured = TestHost.Renderer.Measured(source.Read(
-            new Measurement.Percentiles(Fraction.MaxValue, Fraction.MinValue, Fraction.Create(0.75f), Fraction.Create(0.25f), Fraction.Half) { Of = imaging_measure.peak })).Run();
+            new Measurement.Percentiles(Fraction.MaxValue, Fraction.MinValue, Fraction.Create(0.75f), Fraction.Create(0.25f), Fraction.Half) { Of = PixelMeasure.Peak })).Run();
 
         Expect.Close([4f, 0.125f, 2f, 0.25f, 1f], [.. measured], 1e-5f);
     }
@@ -227,7 +227,7 @@ public sealed class StatisticsAndMeasurementsTests {
         { new() { Region = s_left }, new(0.75f, 0.25f, 0.25f) },
         { new() { Region = s_left, LightPower = 1f, ChromaPower = 1f }, Vector3.UnitX },
         { new() { Region = new UnitRect(UnitPoint.Top, UnitPoint.BottomTrailing), LightPower = 1f, Offset = -0.5f }, Vector3.One },
-        { new(imaging_measure.spread, imaging_measure.spread, imaging_measure.spread), new(0.25f) },
+        { new(PixelMeasure.Spread, PixelMeasure.Spread, PixelMeasure.Spread), new(0.25f) },
     };
 
     [Theory]

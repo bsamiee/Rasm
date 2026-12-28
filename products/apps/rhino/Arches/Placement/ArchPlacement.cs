@@ -149,7 +149,10 @@ internal static class ArchPlacement {
         Dimension(ArchParameters.Joint, s_length),
         Dimension(ArchParameters.Rings, s_count),
         Dimension(ArchParameters.RingStep, s_length, when: static placing => placing.Rings > 1),
+        Dimension(ArchParameters.HeadersDeep, s_count),
         Dimension(ArchParameters.WholeBricks, new Domain<bool>.Any()),
+        Dimension(ArchParameters.EdgeStrip, new Domain<bool>.Any()),
+        Dimension(ArchParameters.LevelCourses, new Domain<double>.Measured(Scale.Percent), static shape => !shape.Type.HasSkewback),
         Dimension(ArchParameters.KeyProjection, s_length),
         Dimension(ArchParameters.KeyWidth, new Domain<double>.Measured(Scale.Free)),
         Dimension(ArchParts.Left.Member, s_angle),
@@ -273,7 +276,7 @@ internal static class ArchPlacement {
             .DistinctBy(static property => property.Key)).Strict();
         IO<PlacementSession> Reopened() => Current(review).Map(state => stage with { Site = review with { Refusals = [], Snapshot = state } });
         IO<PlacementSession> Edited(Commit<ArchState> change) => review.Source.Write(change).Bind(_ => Reopened());
-        Seq<Rasm.Editing.Fields.Command<ArchState>> rows = opening ? [] : ArchEditing.RowOptions(doc, review.Source, review.Source.Write);
+        Seq<Command<ArchState>> rows = opening ? [] : ArchEditing.RowOptions(doc, review.Source, review.Source.Write);
         return Prompt.Of("Review the arch or press Enter to place it", Cutting(stage, new WidgetRequest<ArchState>(opening ? ArchWidget.Opening : ArchWidget.Review, review.Source)),
             state => Finished(doc, stage, review.Ground, state.Arch, state.Arch == review.Snapshot.Arch ? review.Refusals : []))
             .Offering(properties, review.Snapshot, Edited, [.. rows], Some(Reopened));

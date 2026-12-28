@@ -20,7 +20,7 @@ public sealed record TextureStatistics([property: Description("Wavelength of the
 
 [Description("How a picture looks, in the few numbers a search compares. Store it beside the picture it measures")]
 [JsonConverter(typeof(AppearanceConverter))]
-public sealed record Appearance {
+public sealed record PictureAppearance {
     public required Palette Palette { get; init; }
 
     [Description("None for colors stated without a picture, or a part under sixteen pixels across")]
@@ -45,12 +45,12 @@ public sealed record Appearance {
 
     // --- [CREATION]
 
-    public static Appearance Of(Palette colors) => new() { Palette = colors };
+    public static PictureAppearance Of(Palette colors) => new() { Palette = colors };
 
-    public static Fin<Appearance> Measured(PixelFrame picture, PictureRegion region)
+    public static Fin<PictureAppearance> Measured(PixelFrame picture, PictureRegion region)
         => region.Swatch(picture).Bind(swatch => Read(swatch, region.Width));
 
-    private static unsafe Fin<Appearance> Read(PixelFrame swatch, Option<UnitsNet.Length> width) {
+    private static unsafe Fin<PictureAppearance> Read(PixelFrame swatch, Option<UnitsNet.Length> width) {
         (uint columns, uint rows) = ((uint)swatch.Size.Width, (uint)swatch.Size.Height);
         using SpanOwner<float> workspace = SpanOwner<float>.Allocate((int)appearance_workspace(columns, rows));
         Appearance_measurement measured;
@@ -59,7 +59,7 @@ public sealed record Appearance {
             measured = appearance_measured((Vector4*)pixels, columns, rows, 0f, scratch);
         return measured.color_count is 0u
             ? Fault.Of(ImagingReason.NoSamples, (columns, rows))
-            : new Appearance {
+            : new PictureAppearance {
                 Palette = new Palette(toSeq(((ReadOnlySpan<Appearance_color>)measured.colors)[..(int)measured.color_count].ToArray()).Map(static color => new PaletteColor(color.lab, color.share))),
                 Texture = measured.octave_count > 0u
                     ? Some(new TextureStatistics(measured.finest, toSeq(((ReadOnlySpan<Appearance_octave>)measured.octaves)[..(int)measured.octave_count].ToArray())))
@@ -71,28 +71,28 @@ public sealed record Appearance {
     private static unsafe Appearance_color[] Gathered(Appearance_color[] colors) {
         Appearance_color* held = stackalloc Appearance_color[2 * appearance_most_colors];
         fixed (Appearance_color* stated = colors)
-            return new ReadOnlySpan<Appearance_color>(held, appearance_ranked(held, appearance_gathered(stated, colors.Length, held, held + appearance_most_colors))).ToArray();
+            return new ReadOnlySpan<Appearance_color>(held, appearance_gathered(stated, colors.Length, held, held + appearance_most_colors)).ToArray();
     }
 }
 
-file sealed class AppearanceConverter : JsonConverter<Appearance> {
+file sealed class AppearanceConverter : JsonConverter<PictureAppearance> {
     private sealed record Stored(Palette Colors, float[] Octaves, float Finest, double Width);
 
     private static readonly JsonSerializerOptions s_json = new(JsonSerializerOptions.Strict) { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 
-    public override Appearance Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        Stored stored = JsonSerializer.Deserialize<Stored>(ref reader, s_json) ?? throw new JsonException(nameof(Appearance));
+    public override PictureAppearance Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
+        Stored stored = JsonSerializer.Deserialize<Stored>(ref reader, s_json) ?? throw new JsonException(nameof(PictureAppearance));
         Appearance_octave[] octaves = MemoryMarshal.Cast<float, Appearance_octave>(stored.Octaves).ToArray();
         return octaves.Length <= appearance_most_octaves && MemoryMarshal.Cast<Appearance_octave, float>(octaves).Length == stored.Octaves.Length
-            ? new Appearance {
+            ? new PictureAppearance {
                 Palette = stored.Colors,
                 Texture = octaves.Length > 0 ? Some(new TextureStatistics(stored.Finest, toSeq(octaves))) : None,
                 Width = stored.Width > 0d ? Some(UnitsNet.Length.FromMeters(stored.Width)) : None,
             }
-            : throw new JsonException($"{nameof(Appearance)} holds {stored.Octaves.Length} numbers for up to {appearance_most_octaves} octaves");
+            : throw new JsonException($"{nameof(PictureAppearance)} holds {stored.Octaves.Length} numbers for up to {appearance_most_octaves} octaves");
     }
 
-    public override void Write(Utf8JsonWriter writer, Appearance value, JsonSerializerOptions options)
+    public override void Write(Utf8JsonWriter writer, PictureAppearance value, JsonSerializerOptions options)
         => JsonSerializer.Serialize(writer, new Stored(
             value.Palette,
             MemoryMarshal.Cast<Appearance_octave, float>(value.Texture.Map(static texture => texture.Octaves.ToArray()).IfNone([])).ToArray(),
@@ -184,10 +184,10 @@ public sealed record AppearanceSearch {
     [Description("Whether a pattern that runs another way is a different pattern")]
     public bool Upright { get; init; }
 
-    public AppearanceDifference Difference(Appearance first, Appearance second) => Rank(first, Seq(second), identity)[0].Difference;
+    public AppearanceDifference Difference(PictureAppearance first, PictureAppearance second) => Rank(first, Seq(second), identity)[0].Difference;
 
     [Description("Every candidate with its difference from the query, nearest first")]
-    public Seq<(T Item, AppearanceDifference Difference)> Rank<T>(Appearance query, Seq<T> candidates, Func<T, Appearance> appearance) {
+    public Seq<(T Item, AppearanceDifference Difference)> Rank<T>(PictureAppearance query, Seq<T> candidates, Func<T, PictureAppearance> appearance) {
         Appearance_measurement first = query.Measurement;
         Appearance_measurement[] looks = [.. candidates.Map(candidate => appearance(candidate).Measurement)];
         Appearance_difference[] found = new Appearance_difference[looks.Length];

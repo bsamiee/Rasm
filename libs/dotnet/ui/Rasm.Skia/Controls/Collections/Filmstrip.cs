@@ -35,7 +35,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
         return Frames.Compact.Match(
             Some: compact => context.Width < theme.Points(compact.BelowWidth)
                 ? Composed(compact.Compact)
-                : new View.Fitted(Composed(Frames) with { BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content with { Limits = new Limits(compact.BelowHeight, None) }) },
+                : new View.Fitted(Composed(Frames) with { BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content with { Min = compact.BelowHeight }) },
                     Composed(compact.Compact)) { Along = PhysicalAxis.Vertical },
             None: () => Composed(Frames));
 
@@ -80,7 +80,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
         SolvedTheme theme = frame.Theme;
         bool weighed = Collection.Weight.IsSome;
         float rest = float.Max(1f, film.Rest.Based(size.Height, size.Width, theme));
-        float least = float.Max(1f, film.Rest.Limits.Solved(theme).Least);
+        float least = float.Max(1f, film.Rest.Bounds(theme).Least);
         float selected = film.Chosen.Map(theme.Points).IfNone(float.Max(rest, size.Height * (float)Collection.Aspect));
         float hoveredWidth = rest + float.Max(0f, film.Hovered.Map(theme.Points).IfNone((selected - rest) * (float)Fraction.Half));
         float magnifiedWidth = film.Magnified.Map(theme.Points).IfNone(() => film.Hovered.Map(delta => rest + float.Max(0f, theme.Points(delta))).IfNone(rest));
@@ -90,34 +90,19 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
             && frame.Count * rest + (frame.Lead.IsSome ? float.Max(0f, selected - rest) : 0f) > Extents.WithoutGaps(size.Width, gap, frame.Count);
         float spacing = dense ? film.DenseGap.Map(theme.Points).IfNone(gap) : gap;
         float room = float.Max(0f, Extents.WithoutGaps(size.Width, spacing, frame.Count) - (adding ? size.Height + spacing : 0f));
-        double totalWeight = frame.Weights.Sum(static weight => (double)weight);
-        float Clamped(float width) => float.Clamp(width, least, float.Max(rest, least));
-        int siblings = frame.Count - (frame.Lead.IsSome ? 1 : 0);
-        float selectedWidth = dense && film.Widths != FramePolicy.PinnedChosen && frame.Lead.IsSome
-            ? float.Clamp(room - siblings * least, least, float.Max(least, selected)) : selected;
-        float reserve = frame.Lead.IsSome ? selectedWidth : 0f;
-        float basis = Clamped((room - reserve) / int.Max(1, siblings));
-        int? hovered = frame.Over.ToNullable();
-        Seq<Option<float>> fixedWidths = frame.Weights.Map((weight, index) => (weighed, frame.Lead == Some(index), dense, hovered) switch {
-            (true, _, _, _) => Some((float)(room * (weight / totalWeight))),
-            (false, true, _, _) => Some(selectedWidth),
-            (false, false, false, int at) when at == index => Some(hoveredWidth),
-            (false, false, false, _) => Some(rest),
-            (false, false, true, int at) when at == index => Some(float.Max(basis, magnifiedWidth)),
-            (false, false, true, int at) => neighbors.At(int.Abs(index - at) - 1).Map(neighbor => float.Max(basis, neighbor)),
-            (false, false, true, null) => None,
-        }).Strict();
-
-        (int elastic, float fixedTotal) = fixedWidths.Fold((Elastic: 0, Fixed: 0f), static (totals, width) =>
-            (totals.Elastic + (width.IsNone ? 1 : 0), totals.Fixed + width.IfNone(0f)));
-        float normal = elastic is 0 ? rest : Clamped((room - fixedTotal) / elastic);
-        float excess = fixedTotal - reserve - (siblings - elastic) * least;
-        float reduction = dense && excess > 0f ? float.Clamp((room - reserve - siblings * least) / excess, 0f, 1f) : 1f;
-        float Reduced(float width) => float.Lerp(least, float.Max(least, width), reduction);
-        Seq<float> widths = fixedWidths.Map((width, index) => weighed ? width.IfNone(0f) : float.Max(least,
-            (dense && frame.Lead != Some(index) ? width.Map(Reduced) : width).IfNone(normal))).Strict();
+        float share = float.Clamp((room - (frame.Lead.IsSome ? selected : 0f)) / int.Max(1, frame.Count - (frame.Lead.IsSome ? 1 : 0)), least, float.Max(rest, least));
+        Seq<float> widths = TrackSize.Distributed(frame.Weights.Map((weight, index) =>
+            (weighed, frame.Lead == Some(index), frame.Over.Map(at => int.Abs(index - at)).ToNullable()) switch {
+                (true, _, _) => new TrackSize(0f, Weight: weight),
+                (false, true, _) => Yielding(selected, tier: 2, firm: film.Widths == FramePolicy.PinnedChosen),
+                (false, false, 0) => Yielding(dense ? float.Max(share, magnifiedWidth) : hoveredWidth, tier: 1),
+                (false, false, int away) when dense && neighbors.At(away - 1).ToNullable() is float near => Yielding(float.Max(share, near), tier: 1),
+                (false, false, _) => Yielding(rest, tier: 0),
+            }), weighed || dense ? room : float.PositiveInfinity);
         float declared = float.Max(float.Max(selected, hoveredWidth), float.Max(magnifiedWidth, neighbors.Max(rest)));
         return (spacing, widths, new SKSize(float.Max(widths.Max(0f), float.Min(size.Width, declared)), size.Height));
+
+        TrackSize Yielding(float width, int tier, bool firm = false) => new(float.Max(least, width), Floor: firm ? float.Max(least, width) : least, Tier: tier);
     }
 
     // --- [COMPARISON]
@@ -133,7 +118,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
         ImageComparison joined = compared with {
             Pictures = compared.Pictures + frame.Rows.Rows.Map(row => Pictured(row, rules)),
             Shown = compared.Shown is ComparisonMode.Slices slices
-                ? slices with { LeastShare = Fraction.Clamped(float.Max(slices.LeastShare, film.Rest.Limits.Solved(frame.Theme).Least / room)) } : compared.Shown,
+                ? slices with { LeastShare = Fraction.Clamped(float.Max(slices.LeastShare, film.Rest.Bounds(frame.Theme).Least / room)) } : compared.Shown,
             Rules = rules,
             Spacing = new StyleLength(gap),
             Hover = frame.Over.Map(index => frame.Rows.Keys[index]),
@@ -174,9 +159,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
             && (piece.IsSome || hovered || frame.Lead == Some(index) || Collection.Weight.IsSome));
         Option<ElementStyle> overlay = film.CaptionMin.Map(_ => new ElementStyle(StyleRole.OverlayCaption) {
             Opacity = captioned ? Fraction.MaxValue : Fraction.MinValue,
-            Rules = frame.Theme.Motion == MotionLevel.None
-                ? StyleSheet.Empty
-                : new([(StyleRole.OverlayCaption, new ViewStyle { Transition = frame.Theme.Timing.Fade })]),
+            Rules = new([(StyleRole.OverlayCaption, new ViewStyle { Transition = frame.Theme.Timing.Fade })]),
         });
         return new Card<T>(Collection, frame.Rows, row) {
             BoxSizing = BoxSizing.Fixed(size),
@@ -197,9 +180,9 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
 
     private (TrackPartition Partition, Option<double> PointExtent) Sampled(TrackPartition target, Seq<Key> keys, Option<Key> scope, SolvedTheme theme)
         => (from motion in Collection.Motion
-            where theme.Motion != MotionLevel.None && motion.Value.Count == target.Count && (!motion.Keys.IsEmpty ? motion.Keys == keys
+            where theme.Motion != MotionLevel.None && motion.Value.Count == target.Count && (!motion.Keys.IsEmpty ? Keyed.Same(motion.Keys, keys)
                 : scope == Some(motion.Target) || Collection.Key == Some(motion.Target) || Collection.Items.Key == motion.Target || keys.Exists(key => key == motion.Target)
-                    || (motion.Target is Key.Path path && path.Segments == keys))
+                    || (motion.Target is Key.Path path && Keyed.Same(path.Segments, keys)))
             select Collection.Clock.Map(motion.Sample).Map(static sample => (sample.Value, sample.PointExtent)).IfNone((motion.Value, motion.PointExtent)))
             .IfNone((target, None));
 

@@ -74,10 +74,8 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
     public Option<View> Label { get; init; }
     public Seq<View> Behind { get; init; }
     public bool Ends { get; init; }
-    public bool Snaps { get; init; }
     public Option<int> Primary { get; init; }
     public Option<double> Neutral { get; init; }
-    public Option<Factor> Fine { get; init; }
     public Option<(Factor Pitch, Factor Spacing, Seq<Factor> Steps)> Ladder { get; init; }
     private Option<Key> SharedColumns { get; init; }
 
@@ -104,7 +102,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
 
     private View Shown(Measurement<T> value, SliderStyle style, BuildContext context) {
         Measurement<T> measured = value with {
-            Fine = Fine,
+            Fine = context.Style<DragStyle>().Fine,
             Ordered = Ends,
             Neutral = Neutral || style.MarksDefault.Filter(identity).Bind(_ => Value.Default).Bind(rest => value.Numbers.Read(rest) is [var only] ? Some(only) : None),
         };
@@ -169,7 +167,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
                     .IfNone(() => new StyleLength(context.Length(StyleRole.Handle, LengthProperty.Extent)))));
 
         View Arrowed(View middle)
-            => Value.Settable && style.ShowsArrows.IfNone(true) && (measured.Scale.HasStep || measured.Numbers.Ordered) ? Between(measured, track, middle.Grown(), context) : middle;
+            => Value.Settable && style.ShowsArrows.IfNone(noneValue: true) && (measured.Scale.HasStep || measured.Numbers.Ordered) ? Between(measured, track, middle.Grown(), context) : middle;
     }
 
     // --- [TRACKS]
@@ -195,7 +193,6 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
                 number => track.At((float)scale.Share(number), track is ValueTrack.Arc ? 1f : (float)Fraction.Half),
                 (at, size) => measured.At(track.Share(at), size), held);
             View drawn = (drag with {
-                Snaps = Snaps,
                 Face = (key, at) => drag.Face(key, at) with {
                     BoxSizing = style.Thumb.IfNone(BoxSizing.Content),
                     Style = new(StyleRole.Handle) { Rules = Primary.Map(index => key == Grips.Keyed(index) ? s_mark : s_soft).IfNone(StyleSheet.Empty) },
@@ -231,7 +228,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
         Interaction.Drag<T> drag = measured.Drag(number => track.At((float)scale.Share(number), (float)Fraction.Half),
             (at, size) => travel.IsSome && size != StepSize.Coarse ? scale.AtShare(track.Share(at)) : measured.At(track.Share(at), size), index);
         return FieldGrips.Scrubbed(
-            drag with { Grips = drag.Grips.Grasped(), Snaps = Snaps, Travel = travel },
+            drag with { Grips = drag.Grips.Grasped(), Travel = travel },
             measured.Entry,
             ladder.Map(View (steps) => new Flex(PhysicalAxis.Vertical,
                 steps.Steps.Rev().Map(View (step) => new Text(measured.Format.Write(scale.Notation, (float)step)) {

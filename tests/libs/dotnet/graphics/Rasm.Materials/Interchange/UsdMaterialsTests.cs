@@ -89,7 +89,7 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
     [InlineData(true)]
     [InlineData(false)]
     public async Task LightReadsInTheLuminanceItsFileStatesForOne(bool openPbr) {
-        MaterialMaps lamp = MaterialMaps.Of(MaterialValues.Empty.With(material_property.emission, [1f, 0.5f, 0.25f, 4f])).ThrowIfFail();
+        MaterialMaps lamp = MaterialMaps.Of(MaterialValues.Empty.With(MaterialProperty.Emission, [1f, 0.5f, 0.25f, 4f])).ThrowIfFail();
         string path = await fixtures.PathAsync("lamp.usda");
         _ = await new UsdMaterials { OpenPbr = openPbr }.Write(lamp, path).RunAsync(TestContext.Current.CancellationToken);
         string layer = await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken);
@@ -102,8 +102,8 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
     [Fact]
     public async Task APackageHoldsItsFilesUncompressedAtMultiplesOf64Bytes() {
         PixelExtent size = PixelExtent.Validated(32, 16).ThrowIfFail();
-        MaterialMaps tile = MaterialMaps.Of(size, new(0, 0, size.Width, size.Height), [material_property.@base, material_property.specular_roughness], static index =>
-            material_texel.Unformed.With(material_property.@base, [index % 32 / 31f, 0.5f, 0.25f, 1f]).With(material_property.specular_roughness, [0.3f + (index % 32 / 62f)])).ThrowIfFail();
+        MaterialMaps tile = MaterialMaps.Of(size, new(0, 0, size.Width, size.Height), [MaterialProperty.Base, MaterialProperty.SpecularRoughness], static index =>
+            material_texel.Unformed.With(MaterialProperty.Base, [index % 32 / 31f, 0.5f, 0.25f, 1f]).With(MaterialProperty.SpecularRoughness, [0.3f + (index % 32 / 62f)])).ThrowIfFail();
         string path = await fixtures.PathAsync("tile.usdz");
         _ = await new UsdMaterials().Write(tile, path).RunAsync(TestContext.Current.CancellationToken);
         byte[] data = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
@@ -123,7 +123,7 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
             Frame = new(0.001f, 0f, 0f, 0f, 0f, 0f, -0.001f, 0f, 0f, 0.001f, 0f, 0f, 0f, 0f, 0f, 1f), Origin = (512345.678d, 0d, 4123456.789d),
             Normals = new(new[] { Vector3.UnitZ }, new uint[] { 0, 0, 0 }), Coordinates = new(new[] { Vector2.Zero, Vector2.UnitX, Vector2.UnitY }),
         };
-        MaterialMaps glass = MaterialMaps.Of(MaterialValues.Empty.With(material_property.transmission, [0.5f, 0.75f, 1f, 1f]).With(material_property.transmission_depth, [0.02f])).ThrowIfFail();
+        MaterialMaps glass = MaterialMaps.Of(MaterialValues.Empty.With(MaterialProperty.Transmission, [0.5f, 0.75f, 1f, 1f]).With(MaterialProperty.TransmissionDepth, [0.02f])).ThrowIfFail();
         string path = await fixtures.PathAsync("pane.usda");
         _ = await new UsdMaterials { Shape = Some<MaterialShape>(new MaterialShape.Mesh(body)) }.Write(glass, path).RunAsync(TestContext.Current.CancellationToken);
         string layer = Spaces.Replace(await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken), " ");

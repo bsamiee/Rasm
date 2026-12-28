@@ -178,10 +178,13 @@ public sealed record DepthRelight : IEffect<DepthRelight> {
         => Lamps.Fold(new EffectNeeds { Guides = [PlaneRole.Depth], OptionalGuides = [PlaneRole.Normal, PlaneRole.Albedo] }, static (needs, lamp) => needs + lamp.Place.Needs)
             + Search.Clock.Reseeding;
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Over(input, context).Map(static lit => Some<EffectResult>(lit));
+
+    [Description("A picture of the surfaces in view under these lamps")]
+    internal Fin<Picture> Over(Picture input, EffectContext context)
         => from surface in context.Sampled(Search.Clock)
            from lamps in Lamps.Traverse(lamp => lamp.In(context)).As()
-           select Some<EffectResult>(surface.Drawn(this with { Lamps = lamps.Somes().Strict() }, input));
+           select surface.Drawn(this with { Lamps = lamps.Somes().Strict() }, input);
 
     internal Picture Lit(Picture input, ViewSurface surface) {
         bool evens = Retained < 1f;
@@ -353,7 +356,7 @@ public sealed record SurfaceTones(
 }
 
 [Description("A picture laid over surfaces again and again from the planes they face. It gives a color, over the picture drawn on, or the normals of its relief")]
-public sealed record SurfaceTexture(
+public sealed record TriplanarTexture(
     [property: Description("Linear color, or directions with right in red and up in green, its first row at the top")] Picture Picture,
     [property: Description("Width and height of one repeat")] UnitsNet.Length Tile) {
     [Description("Plane it starts on, upright along its up. It lies on the planes square to that one as well")]

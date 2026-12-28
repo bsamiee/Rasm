@@ -22,7 +22,7 @@ class CommandWord extends Data.Class<{ readonly field: Field; readonly exact: bo
     }
 
     static positional(words: readonly CommandWord[]): Scope['positional'] {
-        return words.every(({ exact }) => exact) ? Option.some(words.map(({ parameter }) => parameter)) : Option.none();
+        return Option.all(words.values().map((word) => (word.exact ? Option.some(word.parameter) : Option.none<Parameter>())));
     }
 
     // --- [IDENTITY]
@@ -35,16 +35,14 @@ class CommandWord extends Data.Class<{ readonly field: Field; readonly exact: bo
         return that instanceof CommandWord && this.exact === that.exact && Equal.equals(this.field, that.field) && Option.getOrUndefined(this.node) === Option.getOrUndefined(that.node);
     }
 
-    get text(): Option.Option<string> {
-        return this.exact ? this.field.text : Option.none();
-    }
+    readonly text = this.exact ? this.field.text : Option.none<string>();
 
     get program(): Option.Option<string> {
         return Option.map(this.text, (path) => path.slice(path.lastIndexOf('/') + 1));
     }
 
     get parameter(): Parameter {
-        return Parameter.from(this.text, this.field.origins);
+        return Option.match(this.text, { onNone: () => Parameter.unknown(this.field.origins), onSome: Parameter.of });
     }
 
     spells(...words: readonly string[]): boolean {

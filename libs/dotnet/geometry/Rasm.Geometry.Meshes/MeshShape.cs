@@ -1,7 +1,10 @@
 using System.ComponentModel;
+using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.ClangSharp;
+using Rasm.Traversals;
+using UnitsNet;
 using static Rasm.Geometry.Meshes.MeshCalls;
 
 namespace Rasm.Geometry.Meshes;
@@ -14,8 +17,11 @@ public sealed unsafe class MeshShape : IDisposable {
 
     public (double X, double Y, double Z) Origin { get; }
 
-    private MeshShape(nint shape, MeshBody body) => (_shape, _corners, Origin) = (
-        new NativeResource(shape, static address => NativeMethods.mesh_shape_destroy((mesh_shape*)address)), body.Triangles.Length, body.Origin);
+    private MeshShape(nint shape, MeshBody body) {
+        _shape = new(shape, static address => NativeMethods.mesh_shape_destroy((mesh_shape*)address));
+        _corners = body.Triangles.Length;
+        Origin = body.Origin;
+    }
 
     public void Dispose() => _shape.Dispose();
 
@@ -28,8 +34,8 @@ public sealed unsafe class MeshShape : IDisposable {
     public static IO<Seq<MeshShape>> Prepared(Seq<MeshBody> bodies, Option<IProgress<double>> progress = default)
         => (from loaded in Loaded
             from token in cancelToken
-            from pinned in bodies.Map(static (body, index) => (Body: body, Index: index)).TraverseM(static row => use(IO.lift(row.Body.Pin()
-                .MapFail(error => Fault.Contextualize(error, MeshReason.Invalid, nameof(MeshBody), row.Index))))).As()
+            from pinned in bodies.Map(static (body, index) => (Body: body, Index: index)).MapM(static row => use(IO.lift(row.Body.Pin()
+                .MapFail(error => Fault.Contextualize(error, MeshReason.Invalid, nameof(MeshBody), row.Index)))))
             from shapes in IO.lift(() => {
                 mesh_body[] stated = Rows(pinned.Map(static mesh => mesh.Body));
                 nint[] made = Rows<nint>(stated.Length);
@@ -60,14 +66,16 @@ public sealed unsafe class MeshShape : IDisposable {
         });
 
     [Description("Lower left corners of the texture tiles the mapping of a material slot covers, by rising v and then u")]
-    public Fin<ReadOnlyMemory<Vector2>> Tiles(uint slot = uint.MaxValue)
-        => _shape.Retained(shape => Listed<Vector2>(nameof(Tiles), (rows, capacity, count) => NativeMethods.mesh_shape_tiles_read((mesh_shape*)shape, slot, rows, capacity, count)));
+    public Fin<ReadOnlyMemory<Vector2>> Tiles(Option<int> slot = default)
+        => _shape.Retained(shape => Listed<Vector2>(nameof(Tiles), (rows, capacity, count) => NativeMethods.mesh_shape_tiles_read((mesh_shape*)shape, Chosen(slot), rows, capacity, count)));
 
-    public IO<MeshAtlas> Atlas(mesh_raster raster, Option<IProgress<double>> progress = default)
+    [Description("Lays one texture tile over the charts of the shape, the one whose lower left corner Tiles gives and the first where it is omitted. "
+        + "The reach is how many texels past the border of a chart show the surface where it goes on, and every slot is laid where none is given")]
+    public IO<MeshAtlas> Atlas(Size size, int reach = 0, Option<int> slot = default, Vector2 corner = default, Option<IProgress<double>> progress = default)
         => _shape.Walked(progress, (shape, cancelled, share) => {
             float[] pitch = Rows<float>(1);
-            return Made(raster, atlas => new MeshAtlas(atlas, raster, pitch[0]), made => {
-                mesh_raster stated = raster;
+            return Made(size, atlas => new MeshAtlas(atlas, size, Length.FromMeters(pitch[0])), made => {
+                mesh_raster stated = new() { slot = Chosen(slot), corner = corner, width = (uint)size.Width, height = (uint)size.Height, reach = (uint)reach };
                 return NativeMethods.mesh_atlas_create((mesh_shape*)shape, &stated, cancelled, share, First(pitch), (mesh_atlas**)made);
             });
         });
@@ -84,19 +92,21 @@ internal static unsafe class MeshCalls {
 
     extension(NativeResource native) {
         public IO<T> Walked<T>(Option<IProgress<double>> progress, Walk<T> walk)
-            => from token in cancelToken
-               from walked in IO.lift(() => native.Retained(held => NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) => walk(held, cancelled, share), token)))
-               select walked;
+            => cancelToken.Bind(token => IO.lift(() => native.Retained(held =>
+                NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) => walk(held, cancelled, share), token))));
     }
 
-    extension(mesh_window window) {
-        public int Count => checked((int)(window.width * window.height));
+    extension(Rectangle window) {
+        public int Count => checked(window.Width * window.Height);
     }
 
     [Description("Asks the library whether it was built from the headers of these bindings")]
     public static IO<Unit> Loaded
         => IO.lift(() => Checked(NativeMethods.mesh_interface_verify(NativeMethods.InterfaceDigest), typeof(NativeMethods)))
             .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MeshReason.Missing, typeof(NativeMethods), inner: error) : error);
+
+    [Description("The greatest index stands for every one")]
+    public static uint Chosen(Option<int> stated) => stated.Match(Some: static index => (uint)index, None: static () => uint.MaxValue);
 
     public static T[] Rows<T>(int count) where T : unmanaged => GC.AllocateUninitializedArray<T>(count, pinned: true);
 

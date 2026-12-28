@@ -33,13 +33,7 @@ public closed record SkinLoad {
 
     public sealed record Ready : SkinLoad;
 
-    private Option<(long Done, long Total)> Work
-        => this switch {
-            Loading { Expected: > 0 and var total, Ended: var done } => Some((Done: (long)int.Clamp(done, 0, total), Total: (long)total)),
-            Starting or Loading or Ready => None,
-        };
-
-    public Option<int> Percent => Work.Map(static work => (int)(work.Done * 100 / work.Total));
+    public Option<int> Percent => this is Loading { Expected: > 0 and var total, Ended: var done } ? Some((int)(100L * int.Clamp(done, 0, total) / total)) : None;
 
     public string Status
         => (this switch {
@@ -49,26 +43,20 @@ public closed record SkinLoad {
         }).Local;
 }
 
-public sealed record SkinMembers(Func<bool> HasBootSplash, Action DismissBootSplash, Action<int> SetBootSplashProgress, Func<string, RhinoDoc?> OpenNewDocument);
-
-public sealed record SkinSplash(Control Content, Func<SkinLoad, IO<Unit>> Advanced) {
-    public static IO<SkinSplash> Progress { get; }
-        = from status in use(static () => new Label { TextAlignment = TextAlignment.Center })
-          from bar in use(static () => new ProgressBar { MinValue = 0, MaxValue = 100, Indeterminate = true })
-          from content in use(() => new StackLayout(status, bar) { HorizontalContentAlignment = HorizontalAlignment.Stretch, Spacing = 8 })
-          select new SkinSplash(content, load => IO.lift(() => {
-              status.Text = load.Status;
-              bar.Indeterminate = load.Percent.IsNone && load is not SkinLoad.Ready;
-              bar.Value = load is SkinLoad.Ready ? bar.MaxValue : load.Percent.IfNone(bar.MinValue);
-          }));
-}
-
 public sealed record SkinDefinition {
     public Func<Either<Skin, PlugIn>, Assembly, IO<ILogger>> Logger { get; init; } = static (_, assembly) => CommandWindowLoggerProvider.Logger(assembly);
     public Seq<PlugInReference> PlugIns { get; init; }
     public Option<string> ApplicationName { get; init; }
     public bool ReplaceBootSplash { get; init; }
-    public IO<SkinSplash> Splash { get; init; } = SkinSplash.Progress;
+    public IO<(Control Content, Func<SkinLoad, IO<Unit>> Advanced)> Splash { get; init; }
+        = from status in use(static () => new Label { TextAlignment = TextAlignment.Center })
+          from bar in use(static () => new ProgressBar { MinValue = 0, MaxValue = 100, Indeterminate = true })
+          from content in use(() => new StackLayout(status, bar) { HorizontalContentAlignment = HorizontalAlignment.Stretch, Spacing = 8 })
+          select (Content: (Control)content, Advanced: (Func<SkinLoad, IO<Unit>>)(load => IO.lift(() => {
+              status.Text = load.Status;
+              bar.Indeterminate = load.Percent.IsNone && load is not SkinLoad.Ready;
+              bar.Value = load is SkinLoad.Ready ? bar.MaxValue : load.Percent.IfNone(bar.MinValue);
+          })));
     public Option<IO<Control>> About { get; init; }
     public Option<FolderPath> TemplateFolder { get; init; }
     public IO<Seq<FilePath>> Recent { get; init; } = IO.lift(static () => toSeq(FileSettings.RecentlyOpenedFiles()).Choose(static path => FilePath.From(path).ToOption()).Strict()).OnMainThread;
@@ -83,16 +71,17 @@ public sealed record SkinDefinition {
 
 public sealed class SkinBody {
     private readonly Atom<SkinLoad> _load = Atom<SkinLoad>(new SkinLoad.Starting());
-    private readonly Ref<Option<Owned<(Form Window, SkinSplash Splash)>>> _splash = Ref(Option<Owned<(Form Window, SkinSplash Splash)>>.None);
+    private readonly Ref<Option<Owned<(Form Window, Func<SkinLoad, IO<Unit>> Advanced)>>> _splash = Ref(Option<Owned<(Form Window, Func<SkinLoad, IO<Unit>> Advanced)>>.None);
     private readonly Assembly _assembly;
     private readonly SkinDefinition _definition;
-    private readonly SkinMembers _members;
     private readonly Lazy<Fin<HostSession>> _started;
 
     public string ApplicationName { get; }
 
-    internal SkinBody(Skin host, Assembly assembly, SkinDefinition definition, SkinMembers members) {
-        (_assembly, _definition, _members) = (assembly, definition, members);
+    public static SkinBody Of<TDefinition>(Skin host) where TDefinition : IDefined<SkinDefinition> => new(host, typeof(TDefinition).Assembly, TDefinition.Definition);
+
+    private SkinBody(Skin host, Assembly assembly, SkinDefinition definition) {
+        (_assembly, _definition) = (assembly, definition);
         ApplicationName = definition.ApplicationName
             .IfNone(() => assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? assembly.GetName().Name ?? assembly.ManifestModule.Name);
         _started = new(() => SessionLogger.Open(host, assembly, definition.Logger(host, assembly), owner => ApplicationEvents.Closing.Within(_ => owner.Close)));
@@ -137,9 +126,9 @@ public sealed class SkinBody {
             from advanced in when(current != next,
                 from written in _load.SwapIO(_ => next)
                 from loading in _definition.Loading(next)
-                from progress in when(_members.HasBootSplash(),
-                    IO.lift(() => next.Percent.Filter(percent => current.Percent != Some(percent)).Iter(_members.SetBootSplashProgress))).As()
-                from shown in _splash.Value.Traverse(owned => owned.Value.Splash.Advanced(next) >> Placed(owned.Value.Window)).As()
+                from progress in when(Skin.HasBootSplash,
+                    IO.lift(() => next.Percent.Filter(percent => current.Percent != Some(percent)).Iter(Skin.SetBootSplashProgress))).As()
+                from shown in _splash.Value.Traverse(owned => owned.Value.Advanced(next) >> Placed(owned.Value.Window)).As()
                 select unit).As()
             select unit).OnMainThread;
 
@@ -155,13 +144,13 @@ public sealed class SkinBody {
     // --- [SPLASH]
 
     public void ShowSplash()
-        => ignore(Run(IO.lift(() => Application.Instance is not null && _splash.Value.IsNone && (_definition.ReplaceBootSplash || !_members.HasBootSplash()))
-            .Bind(needed => when(needed,
-                Scopes.Replace(_splash, Splashed).Scoped().Bind(_ => IO.lift(_members.DismissBootSplash))).As()).OnMainThread));
+        => ignore(Application.Instance is null || _splash.Value.IsSome || (Skin.HasBootSplash && !_definition.ReplaceBootSplash)
+            ? unit
+            : Run(Scopes.Replace(_splash, Splashed).Scoped().Bind(static _ => IO.lift(Skin.DismissBootSplash)).OnMainThread));
 
     public void HideSplash() => ignore(Run(Scopes.Clear(_splash).Scoped().OnMainThread));
 
-    private IO<(Form Window, SkinSplash Splash)> Splashed
+    private IO<(Form Window, Func<SkinLoad, IO<Unit>> Advanced)> Splashed
         => from splash in _definition.Splash
            from started in _load.ValueIO.Bind(splash.Advanced)
            from content in Framed(splash.Content)
@@ -172,7 +161,7 @@ public sealed class SkinBody {
            from styled in IO.lift(window.UseRhinoStyle)
            from placed in Placed(window)
            from shown in IO.lift(window.Show)
-           select (window, splash);
+           select (window, splash.Advanced);
 
     private static IO<Unit> Detached(Window window) => IO.lift(() => ignore(window.Content = null)).Ensuring(IO.lift(window.Dispose)).OnMainThread;
 
@@ -194,7 +183,7 @@ public sealed class SkinBody {
             from path in StockDialog.File("New from Template",
                 new FileRules(FileChoice.Open) { Kinds = [(LocalText.Of("Rhino Templates").Local, Seq(".3dm"))] }, folder: folder)
             from available in IO.lift(() => Fault.Unless(File.Exists(path.To()), RhinoReason.Missing, path))
-            from opened in IO.lift(() => Conversions.Required(_members.OpenNewDocument(path.To()), subject: path))
+            from opened in IO.lift(() => Conversions.Required(Skin.OpenNewDocument(path.To()), subject: path))
             select unit))));
 
     public void ShowChooseRecent()

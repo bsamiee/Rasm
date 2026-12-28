@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -119,8 +118,7 @@ public sealed record ViewConduit(RhinoDoc Document) {
     private IO<Seq<rhino_handle>> Hosts(Attachment next) {
         bool acts = !next.Lists.IsEmpty || !next.Looks.IsEmpty || Lighting.IsSome || !ClippingPlanes.IsEmpty || DepthRange.IsSome;
         Seq<Guid> views = next.Views.Map(static held => toSeq(held.Keys)).IfNone([]).Strict();
-        return !acts || (next.Views.IsSome && views.IsEmpty) ? IO.pure(Seq<rhino_handle>())
-            : Native.Available ? Attached(next, views).Map(static host => Seq(host)) : IO.fail<Seq<rhino_handle>>(Native.Unavailable);
+        return !acts || (next.Views.IsSome && views.IsEmpty) ? IO.pure(Seq<rhino_handle>()) : Attached(next, views).Map(static host => Seq(host));
     }
 
     private unsafe IO<rhino_handle> Attached(Attachment next, Seq<Guid> views)
@@ -248,36 +246,17 @@ internal sealed class ConduitHandlers {
 
     // --- [BACKGROUND]
 
-    private unsafe IO<Unit> Filled(Func<Guid, ActiveSpace, Option<(Color TopLeft, Color BottomLeft, Color TopRight, Color BottomRight)>> fill) {
-        Option<(Color TopLeft, Color BottomLeft, Color TopRight, Color BottomRight)> Colors(uint document, Guid viewport, ActiveSpace space)
-            => document == _owner.Document.RuntimeSerialNumber && Reaches(viewport, space)
-                ? Try.lift(() => fill(viewport, space)).Run().IfFail(static error => Session.Failed(error, nameof(ViewConduit.Background)).Return(Option<(Color, Color, Color, Color)>.None))
-                : None;
-
-        Action<rhino_frame_start> start = frame => Colors(frame.document, frame.viewport, frame.page_space ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace)
-            .Iter(colors => *frame.fill = new() {
-                top_left = Native.Argb(colors.TopLeft), bottom_left = Native.Argb(colors.BottomLeft),
-                top_right = Native.Argb(colors.TopRight), bottom_right = Native.Argb(colors.BottomRight), set = true,
-            });
-        return _owner.Presence is not ConduitPresence.LiveOnly && Native.Available
-            ? Native.Register(nameof(ViewConduit.Background), start, static (session, context, handle) =>
-                HostNative.rhino_frame_start_add(session, new() { @on = &Begin, released = &Native.Released, context = context }, handle)).Map(unit)
-            : HostEvent.Of<InitFrameBufferEventArgs>(static h => DisplayPipeline.InitFrameBuffer += h, static h => DisplayPipeline.InitFrameBuffer -= h)
-                .Choose(args => Optional(Native.Pipeline(ManagedPipeline(args))).Filter(pipeline => _owner.Presence is not ConduitPresence.LiveOnly || !pipeline.IsCapturing)
-                    .Bind(static pipeline => Optional(pipeline.Viewport)).Bind(viewport => Colors(viewport.ParentView?.Document?.RuntimeSerialNumber ?? 0u, viewport.Id, SpaceOf(viewport)))
-                    .Map(colors => (Args: args, Colors: colors)))
-                .Subscribe(static filled => filled.Args.SetFill(filled.Colors.TopLeft, filled.Colors.BottomLeft, filled.Colors.TopRight, filled.Colors.BottomRight));
-    }
+    private IO<Unit> Filled(Func<Guid, ActiveSpace, Option<(Color TopLeft, Color BottomLeft, Color TopRight, Color BottomRight)>> fill)
+        => HostEvent.Of<InitFrameBufferEventArgs>(static h => DisplayPipeline.InitFrameBuffer += h, static h => DisplayPipeline.InitFrameBuffer -= h)
+            .Choose(args => Some(Started(ManagedPipeline(args), 0u)).Filter(frame => Owns(frame) && Reaches(frame)).Bind(static frame => Optional(frame.Viewport))
+                .Bind(viewport => fill(viewport.Id, SpaceOf(viewport))).Map(colors => (Args: args, Colors: colors)))
+            .Subscribe(static filled => filled.Args.SetFill(filled.Colors.TopLeft, filled.Colors.BottomLeft, filled.Colors.TopRight, filled.Colors.BottomRight));
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_pDisplayPipeline")]
     private static extern ref nint ManagedPipeline(InitFrameBufferEventArgs args);
 
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe rhino_status Begin(void* context, rhino_frame_start* frame)
-        => Native.Dispatch<Action<rhino_frame_start>>(context, start => {
-            start(*frame);
-            return rhino_status.done;
-        });
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    private static extern DrawEventArgs Started(nint pipeline, uint conduit);
 
     // --- [CONDUITS]
 

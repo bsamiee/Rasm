@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
+using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Queues;
 using Rasm.Storage;
 using Rasm.Storage.Digests;
@@ -75,6 +76,27 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
         Assert.Equal([0, 0, 0, 0], begun.Value);
         Assert.Equal([("first", true), ("first", false), ("second", true), ("second", false)], failed.Value);
         Assert.All(jobs, static job => Assert.True(job is { State: JobState.Failed, Saved: 0 }));
+    }
+
+    [Fact]
+    public async Task AFrameWhoseFilesReadTheNextOneWaitsForItAndEachIsRenderedOnce() {
+        Atom<Seq<int>> drawn = Atom(Seq<int>());
+        JobPlan plan = s_plan with {
+            Frames = Numbered(3),
+            Files = (frame, _) => drawn.SwapIO(rows => rows.Add(frame.Position.To())) >> Graded(frame),
+            RecoverFiles = frame => drawn.ValueIO.Bind(held => held.Exists(number => number == frame.Position.To()) ? Graded(frame).Map(Some) : IO.pure(Option<Seq<StagedFile>>.None)),
+        };
+
+        Seq<QueuedJob> jobs = await RhinoHost.RunAsync(RhinoHost.Headless(doc => RenderWorker.Render(doc, TimeProvider.System, [("film", plan)])));
+
+        Assert.Equal([0, 1, 2], drawn.Value);
+        Assert.Equal([0, 1, 2], Assert.Single(jobs).Rendered.Map(static frame => frame.Number.To()));
+
+        IO<Seq<StagedFile>> Graded(JobFrame frame)
+            => from held in drawn.ValueIO
+               let next = frame.Position.To() + 1
+               from read in IO.lift(Fault.Unless(next is 3 || held.Exists(number => number == next), RhinoReason.Missing, (nameof(FrameSequence), SequenceNumber.From(next).ThrowIfFail())))
+               select Seq<StagedFile>();
     }
 
     [Fact]

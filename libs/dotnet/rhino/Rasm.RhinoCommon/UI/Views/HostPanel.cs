@@ -106,14 +106,9 @@ public sealed record HostPanel(Guid Id) {
             select unit).OnMainThread;
 
     private IO<Unit> Restore(Option<RhinoDoc> doc)
-        => IO.lift(() => Placement switch {
-            DockPlacement.Beside when doc.Exists(static open => RhinoDoc.ActiveDoc?.RuntimeSerialNumber != open.RuntimeSerialNumber) || !Bars().IsEmpty => new DockPlacement.Last(),
-            DockPlacement.Beside { Panel: var sibling } when HostUtils.RunningOnOSX => new HostPanel(sibling).Bars() switch {
-                [var bar] => new DockPlacement.Into(bar),
-                _ => new DockPlacement.Last(),
-            },
-            _ => Placement,
-        }).Bind(at => Place(at, doc)).OnMainThread;
+        => IO.lift(() => Placement is DockPlacement.Beside && (doc.Exists(static open => RhinoDoc.ActiveDoc?.RuntimeSerialNumber != open.RuntimeSerialNumber) || !Bars().IsEmpty))
+            .Bind(held => held ? Show(doc) : Place(Placement, doc)
+                | @catch(error => Placement is DockPlacement.Beside && error.Only(RhinoReason.Missing, RhinoReason.Unqualified), _ => Show(doc))).OnMainThread;
 
     public IO<Unit> Place(DockPlacement at, Option<RhinoDoc> doc = default)
         => at switch {

@@ -34,6 +34,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
     internal Seq<LaidPane> Panes { get; private init { field = value; _trees = TreeIndex(); } }
     internal HashMap<Key, (PaneFrame Frame, PaneTree Tree, bool Captured, Option<Seq<Key>> Landing)> Closing { get; private init { field = value; _trees = TreeIndex(); } }
     private readonly Lazy<HashMap<Key, PaneTree>>? _trees;
+    private (NodaTime.Duration At, Tweens Tweens, object? Trees) SampledFrom { get; init; } = (NodaTime.Duration.Zero, Tweens.Idle, null);
     private HashSet<Seq<Key>> SpokenOpenings { get; init; }
     internal HashMap<Key, SkiaReason> Unfit { get; init; }
     internal Openings Openings { get; init; } = Openings.Idle;
@@ -140,7 +141,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
     private bool IsPaneVisible(PaneFrame frame, NodaTime.Duration now) {
         SKRect stageBounds = VisibleBounds(frame);
         return Stage.Phase != StagePhase.Hidden && (frame.Frame.IntersectsWith(stageBounds)
-            || Tweens.Pane(frame.Pane, new Tween(frame.Frame, Fraction.MaxValue), now).Bounds().IntersectsWith(stageBounds));
+            || Tweens.Pane(frame.Pane, new Tween(frame.Frame), now).Bounds().IntersectsWith(stageBounds));
     }
 
     internal Option<(SKRect At, Option<Key> Region)> Located(Key key)
@@ -150,17 +151,13 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
 
     // --- [ARRANGEMENT]
 
-    internal Fin<(StageLayout Next, Dispatch Dispatch)> Arranged(Pointers pointers, Func<StageLayout, HashSet<LiveState>> live, NodaTime.Duration now, bool resizing)
-        => Arranged(Wanted(pointers), pointers, live, now, resizing, []);
-
-    private Fin<(StageLayout Next, Dispatch Dispatch)> Arranged(Seq<PaneContent> asked, Pointers pointers, Func<StageLayout, HashSet<LiveState>> live,
-        NodaTime.Duration now, bool resizing, HashSet<Seq<Key>> seen) {
-        Seq<Key> keys = asked.Map(static content => content.Pane).Strict();
-        HashSet<Seq<Key>> visited = seen.TryAdd(keys);
-        return Laid(asked, pointers, live, now, resizing).Bind(Fin<(StageLayout Next, Dispatch Dispatch)> (laid) => laid.Next.Wanted(pointers) switch {
-            var wanted when wanted.Map(static content => content.Pane) is var next && (next == keys || visited.Contains(next)) => laid,
-            var wanted => laid.Next.Arranged(wanted, pointers, live, now, resizing, visited).Map(next => (next.Next, laid.Dispatch.Combine(next.Dispatch))),
-        });
+    internal Fin<(StageLayout Next, Dispatch Dispatch)> Arranged(Pointers pointers, Func<StageLayout, HashSet<LiveState>> live, NodaTime.Duration now, bool resizing,
+        HashSet<Seq<Key>> seen = default) {
+        Seq<PaneContent> asked = Wanted(pointers).Strict();
+        HashSet<Seq<Key>> visited = seen.TryAdd(asked.Map(static content => content.Pane).Strict());
+        return Laid(asked, pointers, live, now, resizing).Bind(Fin<(StageLayout Next, Dispatch Dispatch)> (laid) =>
+            visited.Contains(laid.Next.Wanted(pointers).Map(static content => content.Pane)) ? laid
+                : laid.Next.Arranged(pointers, live, now, resizing, visited).Map(next => (next.Next, laid.Dispatch.Combine(next.Dispatch))));
     }
 
     private Seq<PaneContent> Wanted(Pointers pointers)
@@ -206,8 +203,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
     private PaneAsk Asking(Option<OpenedView> opening, PaneContent content, Pointers pointers, HashSet<LiveState> live,
         ConcurrentDictionary<(Key Pane, float Width), LayoutNode> fitted) {
         Option<(SKRect At, Option<Key> Region)> source = Source(opening, content, pointers);
-        PaneAsk ask = new(content.Pane, content.Place, content.Tier, content.Width, width => Fitted(content, width, live, pointers.Hover.Head, fitted)) {
-            Height = content.Height,
+        PaneAsk ask = new(content, width => Fitted(content, width, live, pointers.Hover.Head, fitted)) {
             Source = source.Map(static held => held.At),
             Region = source.Bind(static held => held.Region),
             Kept = Panes.Filter(held => held.Pane == content.Pane || held.Frame.Region.Exists(region => region.Under(content.Pane) == held.Pane))
@@ -217,7 +213,10 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
             Some: view => ask with { Side = view.Opening.Side, Flips = view.Opening.Flips, Gap = view.Opening.Gap },
             None: () => content.Place is Place.Beside beside ? Standing(ask, beside) : ask);
         return pointers.Grip.Filter(grip => grip.Owner.Head == Some(content.Pane)).Match(
-            Some: grip => opened with { Moved = grip.At, Width = grip.Width.Map(static width => (Sizing)new Sizing.Fixed(new StyleLength(width))).IfNone(opened.Width) },
+            Some: grip => opened with {
+                Moved = grip.At,
+                Content = content with { Width = grip.Width.Map(static width => (Sizing)new Sizing.Fixed(new StyleLength(width))).IfNone(content.Width) },
+            },
             None: () => opened);
     }
 
@@ -225,7 +224,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
         PaneAsk stated = ask with { Side = place.Side.IfNone(UnitPoint.Bottom), Flips = place.Flips, Gap = place.Gap };
         return place.Side.IsSome ? stated : (
             from source in ask.Source
-            from pane in place.Source.Bind(Resolved).Bind(static path => path.Head).Filter(held => held != ask.Pane)
+            from pane in place.Source.Bind(Resolved).Bind(static path => path.Head).Filter(held => held != ask.Content.Pane)
             from host in Map.PresentedFrame(pane).Map(static held => held.Frame)
             let bounds = Stage.Detached(ask.Region).IfNone(Stage.Bounds)
             let across = host.Width > host.Height
@@ -303,9 +302,8 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
     }
 
     private static (PaneFrame Frame, PaneContent Content) Keyed(PaneFrame frame, PaneContent content)
-        => frame.Region.Filter(_ => content.Place is Place.Floating { Region: var spread } && spread == Region.Each).Match(
-            Some: region => (frame with { Pane = region.Under(content.Pane) }, content with { Pane = region.Under(content.Pane) }),
-            None: () => (frame, content));
+        => frame.Region.Filter(_ => content.Place is Place.Floating { Region: var spread } && spread == Region.Each).Map(region => region.Under(content.Pane))
+            .Match(Some: pane => (frame with { Pane = pane }, content with { Pane = pane }), None: () => (frame, content));
 
     private (StageLayout Next, Dispatch Dispatch) Framed(Seq<(PaneFrame Frame, PaneContent Content, Reconciliation Laid)> laid,
         Option<PointerCapture.Pane> grip, NodaTime.Duration now, bool resizing) {
@@ -314,29 +312,13 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
         Seq<(PaneFrame Frame, PaneTree Tree, PaneContent Content, TimingCurve Curve)> exits = reduced ? [] :
             (from pane in Panes
              where !trees.ContainsKey(pane.Pane)
-             let curve = Curve(pane.Content, pane.Frame, pane.Tree.Layout)
+             let curve = Curve(pane.Content, pane.Tree.Layout)
              where curve.Animates && IsPaneVisible(pane.Frame, now)
              select (pane.Frame, pane.Tree, pane.Content, curve)).Strict();
         Seq<(Key Pane, Seq<Key> Lands, Seq<Key> Left, PaneTree Tree, SKRect From, SKRect To, TimingCurve Curve)> flights = reduced ? [] : Flying(trees, laid);
-        Tweens entered = reduced ? Tweens.Idle : laid.Fold(Tweens, (held, pane) => Trees.Find(pane.Frame.Pane).Match(
-            Some: prior => resizing ? held.Sized(pane.Frame.Pane) : held.Started(Some(prior), pane.Laid.Tree, now).Restyled(prior, pane.Laid.Tree, now),
-            None: () => held).Moved(
-                pane.Frame.Pane,
-                (Map.Frame(pane.Frame.Pane).Map(was => held.Pane(pane.Frame.Pane, new Tween(was.Frame, Fraction.MaxValue), now))
-                    | Closing.Find(pane.Frame.Pane).Map(was => held.Pane(pane.Frame.Pane, new Tween(was.Frame.Frame, Fraction.MaxValue), now)))
-                    .IfNone(() => Entered(pane.Frame, pane.Content, pane.Laid.Tree.Layout)),
-                new Tween(pane.Frame.Frame, Fraction.MaxValue),
-                (Map.Frame(pane.Frame.Pane).IsSome || Closing.ContainsKey(pane.Frame.Pane),
-                    Thrown(pane.Content), resizing || grip.Exists(held => held.Owner.Head == Some(pane.Frame.Pane)), pane.Laid.Tree.Layout.Style.Motion == MotionLevel.Full) switch {
-                        (_, _, true, _) or (true, _, false, false) => TimingCurve.Instant,
-                        (true, true, false, true) => Tweens.Timed(pane.Laid.Tree.Layout).Throw,
-                        (true, false, false, true) => Tweens.Timed(pane.Laid.Tree.Layout).Move,
-                        (false, _, false, _) => Curve(pane.Content, pane.Frame, pane.Laid.Tree.Layout),
-                    },
-                now));
-        Tweens tweens = reduced ? Tweens.Idle : flights.Fold(exits.Fold(entered, (held, exit) =>
+        Tweens tweens = reduced ? Tweens.Idle : flights.Fold(exits.Fold(laid.Fold(Tweens, Placed), (held, exit) =>
                 held.Closing(exit.Tree, exit.Frame.Frame, Entered(exit.Frame, exit.Content, exit.Tree.Layout), exit.Curve, now)),
-            (held, flight) => held.Flying(flight.Pane, flight.Left, new Tween(flight.From, Fraction.MaxValue), new Tween(flight.To, Fraction.MaxValue), flight.Curve, now));
+            (held, flight) => held.Flying(flight.Pane, flight.Left, new Tween(flight.From), new Tween(flight.To), flight.Curve, now));
         return ((this with {
             Panes = laid.Map(static held => new LaidPane(held.Frame, held.Content, held.Laid.Tree)).Strict(),
             Closing = reduced ? [] : Closing.Filter((pane, _) => !trees.ContainsKey(pane))
@@ -345,34 +327,39 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
                     (new PaneFrame(flight.Pane, flight.From, PanePlane.Above), flight.Tree, false, Some(flight.Lands))))),
             Tweens = tweens,
         }).Indexed(), Dispatch.Empty with { Damaged = toHashMap(laid.Map(static held => (held.Frame.Pane, held.Laid.Damage))) });
+
+        Tweens Placed(Tweens held, (PaneFrame Frame, PaneContent Content, Reconciliation Laid) pane) {
+            (Key key, PaneTree tree) = (pane.Frame.Pane, pane.Laid.Tree);
+            Option<PaneFrame> was = Map.Frame(key) | Closing.Find(key).Map(static closing => closing.Frame);
+            return Trees.Find(key).Fold(held, (open, prior) => resizing ? open.Sized(key) : open.Started(prior, tree, now).Restyled(prior, tree, now)).Moved(key,
+                was.Map(from => held.Pane(key, new Tween(from.Frame), now)).IfNone(() => Entered(pane.Frame, pane.Content, tree.Layout)), new Tween(pane.Frame.Frame),
+                (was.IsSome, Thrown(pane.Content), resizing || grip.Exists(moved => moved.Owner.Head == Some(key)), tree.Layout.Style.Motion == MotionLevel.Full) switch {
+                    (_, _, true, _) or (true, _, false, false) => TimingCurve.Instant,
+                    (true, true, false, true) => Tweens.Timed(tree.Layout).Throw,
+                    (true, false, false, true) => Tweens.Timed(tree.Layout).Move,
+                    (false, _, false, _) => Curve(pane.Content, tree.Layout),
+                }, now);
+        }
     }
 
     private Seq<(Key Pane, Seq<Key> Lands, Seq<Key> Left, PaneTree Tree, SKRect From, SKRect To, TimingCurve Curve)> Flying(
         HashMap<Key, PaneTree> trees, Seq<(PaneFrame Frame, PaneContent Content, Reconciliation Laid)> laid) {
-        Seq<(Key Key, (PaneTree Tree, LayoutNode Node, SKRect At) Gone)> departed = Panes
-            .Bind(held => held.Tree.Transiting.Filter(layout => !trees.Find(held.Tree.Pane).Exists(tree => tree.Index.ContainsKey(layout.Path))).Choose(layout =>
-                from key in layout.View.Key
-                from at in held.Tree.Frame(layout.Path)
-                select (Key: key, Gone: (held.Tree, layout, NodePlace.Absolute(at, held.Frame.Frame.Location))))).Strict();
-        HashMap<Key, (PaneTree Tree, LayoutNode Node, SKRect At)> left = toHashMap(departed
-            .GroupBy(static held => held.Key)
-            .Where(static group => group.Count() is 1)
-            .Select(static group => group.First()));
-        Seq<(Key Key, PaneFrame Frame, PaneTree Tree, LayoutNode Node)> arrived = laid
-            .Bind(pane => pane.Laid.Tree.Transiting.Filter(layout => !Trees.Find(pane.Frame.Pane).Exists(tree => tree.Index.ContainsKey(layout.Path))).Choose(layout =>
-                layout.View.Key.Map(key => (Key: key, pane.Frame, pane.Laid.Tree, Node: layout)))).Strict();
-        HashSet<Key> uniqueArrived = toHashSet(arrived
-            .GroupBy(static held => held.Key)
-            .Where(static group => group.Count() is 1)
-            .Select(static group => group.Key));
-        return arrived.Filter(entry => uniqueArrived.Contains(entry.Key)).Choose(entry =>
+        HashMap<Key, (PaneTree Tree, LayoutNode Node, SKRect At)> left = Single(Panes.Map(static held => (held.Frame, held.Tree)), trees);
+        return toSeq(Single(laid.Map(static held => (held.Frame, held.Laid.Tree)), Trees).AsIterable()).Choose(entry =>
             from gone in left.Find(entry.Key)
-            where gone.Tree.Pane != entry.Frame.Pane && entry.Node.Style.Motion == MotionLevel.Full
-            from at in entry.Tree.Frame(entry.Node.Path)
-            let curve = entry.Node.Style.Transition.IfNone(() => Tweens.Timed(entry.Node).Move)
+            let node = entry.Value.Node
+            where gone.Tree.Pane != entry.Value.Tree.Pane && node.Style.Motion == MotionLevel.Full
+            let curve = node.Style.Transition.IfNone(() => Tweens.Timed(node).Move)
             where curve.Animates
-            let flight = new Key.Path(entry.Node.Path).Under(Slots.Flight)
-            select (flight, entry.Node.Path, gone.Node.Path, gone.Tree.Flown(flight, gone.Node), gone.At, NodePlace.Absolute(at, entry.Frame.Frame.Location), curve)).Strict();
+            let flight = new Key.Path(node.Path).Under(Slots.Flight)
+            select (flight, node.Path, gone.Node.Path, gone.Tree.Flown(flight, gone.Node), gone.At, entry.Value.At, curve)).Strict();
+
+        static HashMap<Key, (PaneTree Tree, LayoutNode Node, SKRect At)> Single(Seq<(PaneFrame Frame, PaneTree Tree)> panes, HashMap<Key, PaneTree> others)
+            => toHashMap(panes.Bind(pane => pane.Tree.Transiting.Filter(layout => !others.Find(pane.Frame.Pane).Exists(tree => tree.Index.ContainsKey(layout.Path))).Choose(layout =>
+                    from key in layout.View.Key
+                    from at in pane.Tree.Frame(layout.Path)
+                    select (Key: key, Held: (pane.Tree, Node: layout, At: NodePlace.Absolute(at, pane.Frame.Frame.Location)))))
+                .GroupBy(static held => held.Key).Where(static group => group.Count() is 1).Select(static group => group.First()));
     }
 
     private bool Thrown(PaneContent content)
@@ -380,7 +367,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
             && content.Place is Place.Floating { Movable: true } next && held.At != next.At);
 
     private Tween Entered(PaneFrame frame, PaneContent content, LayoutNode root) {
-        Tween final = new(frame.Frame, Fraction.MaxValue);
+        Tween final = new(frame.Frame);
         return (root.Style.Motion == MotionLevel.Full, Arrival(content)) switch {
             (_, Entrance.Cut) => final,
             (false, Entrance) or (true, Entrance.Fade) => final with { Alpha = Fraction.MinValue },
@@ -407,7 +394,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
             Place.Pointer or Place.Floating or Place.Modal => new Entrance.Fade(),
         });
 
-    private static TimingCurve Curve(PaneContent content, PaneFrame frame, LayoutNode root)
+    private static TimingCurve Curve(PaneContent content, LayoutNode root)
         => (root.Style.Motion == MotionLevel.Full, Arrival(content)) switch {
             (_, Entrance.Cut) => TimingCurve.Instant,
             (false, Entrance) or (true, Entrance.Fade) => Tweens.Timed(root).Fade,
@@ -436,7 +423,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
              let applied = held.Next.Applied(laid)
              let next = Theme.Motion == MotionLevel.None || ReferenceEquals(item.Tree, laid.Tree)
                  ? applied.Next
-                 : applied.Next with { Tweens = applied.Next.Tweens.Started(Some(item.Tree), laid.Tree, now) }
+                 : applied.Next with { Tweens = applied.Next.Tweens.Started(item.Tree, laid.Tree, now) }
              select (next, held.Dispatch.Combine(applied.Dispatch))).IfNone(held));
 
     internal (StageLayout Next, Dispatch Dispatch) Listing(StageLayout prior, Func<StageLayout, HashSet<LiveState>> live, Option<Seq<Key>> hovered, NodaTime.Duration now) {
@@ -458,30 +445,25 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
     private StageLayout Indexed(HashMap<Key, PaneTree> sampled, HashMap<Key, PaneFrame> sampledFrames) {
         Seq<(PaneFrame Frame, PaneTree Tree)> panes = Panes.Rev().Map(static pane => (pane.Frame, pane.Tree)).Strict();
         HashSet<Seq<Key>> open = toHashSet(Openings.Open.Keys);
-        return open == SpokenOpenings && panes == Map.Panes && sampled == Map.Sampled && sampledFrames == Map.SampledFrames
-            ? this : SpokenLayout(panes, open, sampled, sampledFrames);
-    }
+        StageLayout spoken = open == SpokenOpenings && panes == Map.Panes ? this : Spoken();
+        return sampled == spoken.Map.Sampled && sampledFrames == spoken.Map.SampledFrames ? spoken
+            : spoken with { Map = spoken.Map with { Sampled = sampled, SampledFrames = sampledFrames } };
 
-    private StageLayout SpokenLayout(Seq<(PaneFrame Frame, PaneTree Tree)> panes, HashSet<Seq<Key>> open,
-        HashMap<Key, PaneTree> sampled, HashMap<Key, PaneFrame> sampledFrames) {
-        HitMap map = new(panes) { Sampled = sampled, SampledFrames = sampledFrames };
-        HashSet<Key> expanded = toHashSet(open.SymmetricExcept(SpokenOpenings).ToSeq().Choose(static path => path.Head));
-        HashMap<Key, AccessibilityTree> spoken = toHashMap(panes.Map(held => {
-            Key pane = held.Tree.Pane;
-            PaneTree presented = sampled.Find(pane).IfNone(held.Tree);
-            AccessibilityTree tree = Accessibility.Find(pane).Filter(_ => !expanded.Contains(pane) && map.Inert(pane) == Map.Inert(pane)
-                && Map.Presented(pane).Exists(prior => ReferenceEquals(prior.Layout, presented.Layout) && prior.Offsets == presented.Offsets))
-                .IfNone(() => AccessibilityTree.Of(map, presented, open));
-            return (pane, tree);
-        }));
-        Seq<PaneFrame> positions = Panes.Map(pane => sampledFrames.Find(pane.Pane).IfNone(pane.Frame)).Strict();
-        bool retained = Map.Panes.Rev().Choose(held => Map.PresentedFrame(held.Frame.Pane)) == positions
-            && Accessibility.Count == spoken.Count && spoken.AsIterable().All(entry => Accessibility.Find(entry.Key).Exists(prior => ReferenceEquals(prior, entry.Value)));
-        return this with {
-            Map = map with { Accessibility = spoken },
-            SpokenOpenings = open,
-            Order = retained ? Order : new(positions, spoken),
-        };
+        StageLayout Spoken() {
+            HitMap map = new(panes) { Sampled = Map.Sampled, SampledFrames = Map.SampledFrames };
+            HashSet<Key> expanded = toHashSet(open.SymmetricExcept(SpokenOpenings).ToSeq().Choose(static path => path.Head));
+            HashMap<Key, AccessibilityTree> trees = toHashMap(panes.Map(held => (held.Frame.Pane, Accessibility.Find(held.Frame.Pane)
+                .Filter(_ => !expanded.Contains(held.Frame.Pane) && map.Inert(held.Frame.Pane) == Map.Inert(held.Frame.Pane)
+                    && Map.Tree([held.Frame.Pane]).Exists(prior => ReferenceEquals(prior.Layout, held.Tree.Layout) && prior.Offsets == held.Tree.Offsets))
+                .IfNone(() => AccessibilityTree.Of(map, held.Tree, open)))));
+            Seq<PaneFrame> frames = Panes.Map(static pane => pane.Frame).Strict();
+            return this with {
+                Map = map with { Accessibility = trees },
+                SpokenOpenings = open,
+                Order = Map.Panes.Rev().Map(static held => held.Frame) == frames && Accessibility.Count == trees.Count
+                    && trees.AsIterable().All(entry => Accessibility.Find(entry.Key).Exists(prior => ReferenceEquals(prior, entry.Value))) ? Order : new(frames, trees),
+            };
+        }
     }
 
     // --- [MOTION]
@@ -534,47 +516,33 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
         => (Theme.Motion == MotionLevel.None, Tweens.Running || !Closing.IsEmpty || !Map.Sampled.IsEmpty || !Map.SampledFrames.IsEmpty) switch {
             (true, true) => Revealed,
             (true, false) => this,
-            (false, _) => Interpolated(now),
+            (false, _) => SampledFrom.At == now && ReferenceEquals(SampledFrom.Trees, _trees)
+                && SampledFrom.Tweens.Transitions == Tweens.Transitions && SampledFrom.Tweens.Panes == Tweens.Panes ? Indexed() : Interpolated(now),
         };
 
     private StageLayout Interpolated(NodaTime.Duration now) {
-        Tweens activeTweens = Tweens.Culled(this);
-        HashMap<Key, PaneTree> sampled = activeTweens.AnimatedPaths.IsEmpty ? []
-            : toHashMap(Trees.Values.ToSeq().Map(tree => (Target: tree, Shown: activeTweens.Sampled(tree, now)))
-                .Filter(static pane => !ReferenceEquals(pane.Target, pane.Shown)).Map(static pane => (pane.Shown.Pane, pane.Shown)));
-        HashMap<Key, PaneFrame> sampledFrames = activeTweens.Panes.IsEmpty
-            ? []
-            : toHashMap(Panes.Map(static pane => pane.Frame).Choose(frame => activeTweens.Panes.Find(frame.Pane).Map(morph => {
-                Tween tween = morph.At(now);
-                return (frame.Pane, frame with { Frame = SKRect.Create(tween.Frame.Location, frame.Frame.Size) });
-            })));
-        StageLayout updated = ReferenceEquals(activeTweens, Tweens) ? this : this with { Tweens = activeTweens };
-        return updated.Indexed(sampled, sampledFrames);
+        Tweens shown = Tweens.Culled(this);
+        return (this with { Tweens = shown, SampledFrom = (now, shown, _trees) }).Indexed(
+            toHashMap(Trees.Values.ToSeq().Map(tree => (Target: tree, Shown: shown.Sampled(tree, now)))
+                .Filter(static pane => !ReferenceEquals(pane.Target, pane.Shown)).Map(static pane => (pane.Shown.Pane, pane.Shown))),
+            toHashMap(Panes.Choose(pane => shown.Panes.Find(pane.Pane).Map(morph =>
+                (pane.Pane, pane.Frame with { Frame = SKRect.Create(morph.At(now).Frame.Location, pane.Frame.Frame.Size) })))));
     }
 
     internal (StageLayout Next, Dispatch Dispatch) Ticked(NodaTime.Duration now)
-        => Theme.Motion == MotionLevel.None ? Settled(now) : Advanced(now);
-
-    private (StageLayout Next, Dispatch Dispatch) Settled(NodaTime.Duration now) {
-        StageLayout settled = Revealed with { LastTick = now };
-        return (settled, settled.Damaged(Landings, []));
-    }
+        => Theme.Motion == MotionLevel.None && Revealed with { LastTick = now } is var settled ? (settled, settled.Damaged(Landings, [])) : Advanced(now);
 
     private (StageLayout Next, Dispatch Dispatch) Advanced(NodaTime.Duration now) {
-        StageLayout nextSampled = Sampled(now);
-        HashSet<Key> offscreenClosing = toHashSet(Closing.AsIterable()
-            .Filter(entry => !IsPaneVisible(entry.Value.Frame, now))
-            .Select(static entry => entry.Key));
-        (Tweens ticked, HashMap<Key, Damage> reach) = nextSampled.Tweens.Tick(
-            Trees, Map.Sampled, nextSampled.Map.Sampled, toHashSet(Closing.Keys).Except(offscreenClosing), Tweens, now);
-        HashSet<Key> closed = toHashSet(Closing.Keys.Filter(pane => offscreenClosing.Contains(pane) || ticked.Closed(pane, now)));
-        Seq<Seq<Key>> landed = closed.ToSeq().Choose(pane => Closing.Find(pane).Bind(static closing => closing.Landing)).Strict();
-        StageLayout after = (nextSampled with {
-            Tweens = ticked with { Leaving = ticked.Leaving.RemoveRange(closed.Map(static pane => Seq(pane))), Panes = ticked.Panes.RemoveRange(closed) },
+        HashSet<Key> shown = toHashSet(Closing.Filter(closing => IsPaneVisible(closing.Frame, now)).Keys);
+        Tweens moving = Tweens.Unsettled(shown, now);
+        Seq<Key> closed = Closing.Keys.ToSeq().Filter(pane => !shown.Contains(pane) || moving.Closed(pane, now)).Strict();
+        StageLayout after = (this with {
+            Tweens = moving with { Leaving = moving.Leaving.RemoveRange(closed.Map(static pane => Seq(pane))), Panes = moving.Panes.RemoveRange(closed) },
             Closing = Closing.RemoveRange(closed),
             LastTick = now,
         }).Sampled(now);
-        return (after, after.Damaged(after.Clocks + landed, reach));
+        return (after, after.Damaged(after.Clocks + closed.Choose(pane => Closing.Find(pane).Bind(static closing => closing.Landing)), Trees.Map((pane, tree) =>
+            Tweens.Reach(tree, Map.Sampled.Find(pane).IfNone(tree), after.Map.Sampled.Find(pane).IfNone(tree)))));
     }
 
     private Dispatch Damaged(Seq<Seq<Key>> changed, HashMap<Key, Damage> motion)
@@ -600,7 +568,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
     private PresentedPane Presented(PaneFrame frame, PaneTree tree, bool captured, bool closing, HashSet<LiveState> active,
         Option<Focus> focus, Pointers pointers, Option<TextSession> entering, NodaTime.Duration now) {
         PaneTree shown = Map.Sampled.Find(frame.Pane).IfNone(tree);
-        Tween tween = Tweens.Pane(frame.Pane, new Tween(frame.Frame, Fraction.MaxValue), now);
+        Tween tween = Tweens.Pane(frame.Pane, new Tween(frame.Frame), now);
         (Seq<Seq<Key>> kept, float rest) = Resting(frame.Pane, now);
         Seq<PlacedNode> held = kept.Choose(shown.At).Strict();
         return new PresentedPane(frame.Pane, frame.Plane, SKRect.Create(tween.Frame.Location, frame.Frame.Size),

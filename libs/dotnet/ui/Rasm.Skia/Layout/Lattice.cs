@@ -28,8 +28,6 @@ public sealed record TrackPartition : IInterpolated<TrackPartition> {
         return new(toSeq(Range(0, count + 1)).Map(edge => (float)(edge <= index ? edge * other : 1d - (count - edge) * other)).Strict());
     }
 
-    public static TrackPartition Weighted(Seq<Fraction> weights) => FromWidths(weights.Map(static weight => (float)weight));
-
     public static TrackPartition FromEdges(Seq<float> edges) {
         Seq<float> strict = edges.Strict();
         return strict.Count <= 1 ? Equal(0) : new([
@@ -159,15 +157,15 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
     private Ruler Ruled(PhysicalAxis along, Seq<(int Index, int Span, LayoutNode Layout)> spans, float space) {
         bool lines = along == Axis;
         float gap = Layout.Gap;
-        return (lines ? Layout.Virtual.Map(static held => new Ruler(held.Index.LineCount, held.Index.Total, held.Index.LineSpan))
+        return (lines ? Layout.Virtual.Map(static held => new Ruler(held.LineCount, held.Total, held.LineSpan))
             || Line.Map(extent => Ruler.Uniform(Count, extent, gap)) : None).IfNone(Solved);
 
         Ruler Solved() {
             HashMap<int, float> widest = Widest(spans, along);
             float room = lines ? float.PositiveInfinity : Extents.WithoutGaps(space, gap, Tracks.Count);
             SolvedTheme theme = Layout.Cascade.Theme;
-            Seq<(float Basis, float Most, float Weight, float Floor, Option<int> Tier)> tracks = lines
-                ? toSeq(Range(0, Count)).Map(index => (Basis: widest.Find(index).IfNone(0f), Most: float.PositiveInfinity, Weight: 0f, Floor: 0f, Tier: Option<int>.None)).Strict()
+            Seq<TrackSize> tracks = lines
+                ? toSeq(Range(0, Count)).Map(index => new TrackSize(widest.Find(index).IfNone(0f))).Strict()
                 : Tracks.Map((sizing, index) => sizing.Track(
                     float.Max(widest.Find(index).IfNone(0f), sizing is Sizing.Fit ? Layout.Columns.Find(index).IfNone(0f) : 0f), room, theme)).Strict();
             HashMap<int, float> expanded = spans.Filter(static span => span.Span > 1).Fold(HashMap<int, float>(), (held, span) => {
@@ -180,8 +178,7 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
                 float target = Extents.WithoutGaps(span.Layout.Basis(along, float.PositiveInfinity), gap, span.Span);
                 return held.AddOrUpdateRange(Sizing.Shared(covered, target).Map((width, index) => (span.Index + index, width)));
             });
-            return Ruler.Of(Extents.Distributed(tracks.Map((track, index) =>
-                (Basis: expanded.Find(index).IfNone(track.Basis), track.Most, track.Weight, track.Floor, track.Tier)), room), gap);
+            return Ruler.Of(TrackSize.Distributed(tracks.Map((track, index) => track with { Basis = expanded.Find(index).IfNone(track.Basis) }), room), gap);
         }
     }
 
@@ -227,29 +224,18 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
     internal static Lattice Of(LayoutNode layout, View.List list, Seq<(Key Key, float Extent)> measured = default) {
         Tracks across = list.Across.IfNone(s_singleTrack);
         int perLine = PerLine(layout, across, list.Axis.Cross, list.Keys.Count);
-        float defaultExtent = list.Extent.Map(layout.Cascade.Theme.Points).IfNone(() => layout.Within(list.Rows)[LengthProperty.Extent]);
-        float cross = list.Axis.Cross.Of(layout.ContentBox.Size);
-        Option<(float CrossExtent, VirtualExtentIndex Index)> current = list.UsesVariableExtent
-            ? Some((cross, VirtualExtentIndex.Build(list.Keys, perLine, defaultExtent, layout.Gap, list.Estimate,
-                layout.Virtual.Filter(held => held.Index.PerLine == perLine && held.CrossExtent.CompareTo(cross) is 0).Map(held => {
-                    HashMap<Key, float> extents = held.Index.Measured;
-                    return extents.IsEmpty || held.Index.Keys == list.Keys ? extents : Retained(extents);
-                }).IfNone([]).AddOrUpdateRange(measured), list.ExactExtent, layout.Virtual.Map(static held => held.Index))))
-            : None;
-        return new(current == layout.Virtual ? layout : layout with { Virtual = current }, list.Axis,
-            list.Keys.IsEmpty ? 0 : 1 + (list.Keys.Count - 1) / perLine, current.IsSome ? None : Some(defaultExtent),
+        float extent = list.Extent.Map(layout.Cascade.Theme.Points).IfNone(() => layout.Within(list.Rows)[LengthProperty.Extent]);
+        Option<VirtualExtentIndex> index = list.UsesVariableExtent
+            ? Some(VirtualExtentIndex.Of(list, perLine, list.Axis.Cross.Of(layout.ContentBox.Size), extent, layout.Gap, layout.Virtual).Measured(measured)) : None;
+        return new(index == layout.Virtual ? layout : layout with { Virtual = index }, list.Axis,
+            list.Keys.IsEmpty ? 0 : 1 + (list.Keys.Count - 1) / perLine, index.IsSome ? None : Some(extent),
             Sizes(across, perLine),
             layout.Members.Zip(layout.Ordinals.Map(ordinal => int.DivRem(ordinal, perLine)),
                 static (member, at) => new Cell(at.Quotient, at.Remainder, member))) { Align = list.Align };
-
-        HashMap<Key, float> Retained(HashMap<Key, float> extents) {
-            HashSet<Key> active = toHashSet(list.Keys);
-            return extents.Filter((key, _) => active.Contains(key));
-        }
     }
 
     internal static int PerLine(LayoutNode layout, View.List list)
-        => layout.Virtual.Map(static held => held.Index.PerLine).IfNone(() =>
+        => layout.Virtual.Map(static held => held.PerLine).IfNone(() =>
             PerLine(layout, list.Across.IfNone(s_singleTrack), list.Axis.Cross, list.Keys.Count));
 
     internal Seq<(Key Key, int Index)> Visible(LayoutPass pass, View.List list) {
@@ -258,11 +244,11 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
         Vector2 viewport = shown.Size.ToPoint();
         Vector2 low = offset - viewport;
         Vector2 high = offset + 2f * viewport;
-        (int first, int last) = Layout.Virtual.Map(held => held.Index.VisibleLines(list.Axis.Of(low), list.Axis.Of(high)))
+        (int first, int last) = Layout.Virtual.Map(held => held.VisibleLines(list.Axis.Of(low), list.Axis.Of(high)))
             .IfNone(() => Line.Map(extent => ((double)extent + Layout.Gap) switch {
-                > 0d and var step => (FirstLine: FixedLine(list.Axis.Of(low), step), LastLine: FixedLine(list.Axis.Of(high), step)),
-                _ => (FirstLine: 0, LastLine: Count - 1),
-            }).IfNone((FirstLine: 0, LastLine: -1)));
+                > 0d and var step => (First: FixedLine(list.Axis.Of(low), step), Last: FixedLine(list.Axis.Of(high), step)),
+                _ => (First: 0, Last: Count - 1),
+            }).IfNone((First: 0, Last: -1)));
         return Count is 0 || last < first ? [] : Window();
 
         int FixedLine(float at, double step) => int.Clamp(int.CreateSaturating(double.Floor(at / step)), 0, int.Max(0, Count - 1));
@@ -287,7 +273,7 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
         Lattice lattice = Of(layout, list);
         SKRect box = layout.ContentBox;
         Option<(int Track, float Start, float Extent)> slot = lattice.Layout.Virtual.Match(
-            Some: index => index.Index.SlotOf(key).Map(static held => (held.Track, held.Start, held.Extent)),
+            Some: index => index.SlotOf(key),
             None: () => from index in list.Keys.Position(key)
                         from extent in lattice.Line
                         let at = int.DivRem(index, lattice.Tracks.Count)

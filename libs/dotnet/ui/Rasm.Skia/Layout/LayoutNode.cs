@@ -8,6 +8,7 @@ using Rasm.Editing.Quantities;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Media;
+using Rasm.Skia.Motion;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
@@ -40,6 +41,8 @@ internal sealed partial class NodeTrait {
         layout.View is View.Image { Source.Info: { ColorType: SKColorType.RgbaF16 or SKColorType.RgbaF32 } or { ColorSpace.IsSrgb: false } });
     public static readonly NodeTrait LivePicture = new(1u << 13, static layout => layout.View is Controls.Images.LivePicture);
     public static readonly NodeTrait Opening = new(1u << 14, static layout => layout.View is View.Opening || !layout.View.Behavior.Menu.IsEmpty);
+    public static readonly NodeTrait Realigning = new(1u << 15, static layout => layout.View is View.Plotted plot && layout.Style.Transition.IsNone
+        && plot.Plane.Dimensions.Exists(static dimension => dimension.Axis is Axis.Aligned) && Tweens.Timed(layout).Move.Animates);
 
     [UseDelegateFromConstructor]
     internal partial bool Marks(LayoutNode layout);
@@ -103,7 +106,7 @@ internal closed record LayoutNode {
     internal required RoleStyle Style { get; init; }
     internal HashSet<StyleState> Live { get; init; }
     internal HashMap<int, float> Columns { get; init { field = value; _structure = new(); } }
-    internal Option<(float CrossExtent, VirtualExtentIndex Index)> Virtual { get; init; }
+    internal Option<VirtualExtentIndex> Virtual { get; init; }
     internal bool Mirrors { get; init; }
     internal SKSize Offer { get; init; }
     internal Option<BuildContext.Measurement> Scope { get; init; }
@@ -139,7 +142,7 @@ internal closed record LayoutNode {
     internal float MinimumWidth {
         get {
             Sizing sizing = Sized(PhysicalAxis.Horizontal);
-            return sizing.Definite(Cascade.Theme).IfNone(() => sizing.Limits.Clamped(Least.Value, Cascade.Theme));
+            return sizing.Definite(Cascade.Theme).IfNone(() => sizing.Clamped(Least.Value, Cascade.Theme));
         }
     }
 
@@ -174,11 +177,11 @@ internal closed record LayoutNode {
 
     private SKRect LayerBounds => Settled.Map(static held => held.Reach).IfNone(InkBounds);
 
-    internal Seq<Filter> Filters => View.Style.Role.IsSome ? Style.Filters : [];
+    internal Seq<FilterEffect> Filters => View.Style.Role.IsSome ? Style.Filters : [];
 
-    internal SKRect Painted => Filter.Expand(Filters, InkBounds);
+    internal SKRect Painted => FilterEffect.Expand(Filters, InkBounds);
 
-    internal SKRect SubtreeBounds => Filter.Expand(Filters, LayerBounds);
+    internal SKRect SubtreeBounds => FilterEffect.Expand(Filters, LayerBounds);
 
     internal SKRect Touch => Settled.Map(static held => held.Touch).IfNone(InkBounds);
 

@@ -22,7 +22,7 @@ public closed record WarpMap {
     public sealed record Faces(Seq<(Matrix4x4 Onto, Matrix4x4 Taken)> Planes) : WarpMap;
 
     [Description("Turn between the lens the result is seen through and the one that took the picture")]
-    public sealed record Lens(Projection Output, Projection Input, Quaternion Turn) : WarpMap;
+    public sealed record Lens(LensProjection Output, LensProjection Input, Quaternion Turn) : WarpMap;
 
     [Description("Reads the place itself, as shares of the picture with coverage in the fourth lane. Other programs count the shares of its height upward")]
     public sealed record Places(Picture Plane, bool Upward = false) : WarpMap;

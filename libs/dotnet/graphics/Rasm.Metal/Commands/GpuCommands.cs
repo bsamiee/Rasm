@@ -16,7 +16,7 @@ public readonly union GpuCommands(IMTLCommandBuffer, MTL4CommitOptions, (IMTLSha
         return this switch {
             CommandStream stream => stream.Resources.Keep(owner),
             IMTLCommandBuffer { Status: MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued } command => WorkEnd.Follow(command, _ => owner.Dispose()),
-            IMTLCommandBuffer command => ignore(CommandStream.SubmitAsync(command).ContinueWith(_ => owner.Dispose(), TaskScheduler.Default)),
+            IMTLCommandBuffer command => ignore(CommandStream.EndAsync(command).ContinueWith(_ => owner.Dispose(), TaskScheduler.Default)),
             MTL4CommitOptions commit => Ended(end => commit.AddFeedbackHandler(_ => end.Reached(None))),
             ValueTuple<IMTLSharedEvent, ulong>(var signaled, var value) => Ended(end => signaled.NotifyListener(MTLSharedEventListener.SharedListener, value, (_, _) => end.Reached(None))),
         };
@@ -54,6 +54,7 @@ internal sealed partial class WorkEnd(Action<Option<IMTLCommandBuffer>> ended) {
         GC.SuppressFinalize(this);
         Action<Option<IMTLCommandBuffer>> action = _ended.Target;
         _ended.Dispose();
+        using NSAutoreleasePool pool = new();
         ignore(Try.lift(() => action(commands)).Run());
     }
 
@@ -64,19 +65,20 @@ internal sealed partial class WorkEnd(Action<Option<IMTLCommandBuffer>> ended) {
 [Description("Work a renderer has committed. What it reads and writes stays until the GPU ends, whether or not anyone waits")]
 public sealed class Submission : IDisposable {
     private readonly IMTLCommandBuffer _command;
+    private readonly Task<Fin<Unit>> _ended;
 
-    private Submission(IMTLCommandBuffer command) => _command = command;
+    private Submission(IMTLCommandBuffer command) => (_command, _ended) = (command, CommandStream.EndAsync(command));
 
     [Description("Commits a command buffer unless its owner already has, to be waited for as a renderer's own work is")]
     public static IO<Submission> Of(IMTLCommandBuffer command)
         => IO.lift(() => {
-            ignore(CommandStream.SubmitAsync(command));
-            return new Submission(command);
+            Submission submission = new(command);
+            ignore(command is CommandStream or { Status: MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued } ? fun(command.Commit)() : unit);
+            return submission;
         });
 
     [Description("Waits for the GPU. Cancelling ends the wait and leaves the work running")]
-    public IO<Unit> Completed
-        => IO.liftAsync(environment => CommandStream.SubmitAsync(_command, environment.Token)).Bind(static outcome => IO.lift(outcome));
+    public IO<Unit> Completed => IO.liftAsync(environment => _ended.WaitAsync(environment.Token)).Bind(static outcome => IO.lift(outcome));
 
     [Description("The value of a reading the frame was encoded with, once it has ended. Commands a renderer did not record measure none")]
     public IO<T> Measured<T>(Reading<T> reading)

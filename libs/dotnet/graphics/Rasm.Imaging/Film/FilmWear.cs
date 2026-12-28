@@ -48,7 +48,8 @@ public sealed partial record FilmGauge {
         NodaTime.Duration stood = stop.Map(held => held.Stood(time)).IfNone(NodaTime.Duration.Zero);
         NodaTime.Duration began = Runs ? NodaTime.Duration.FromSeconds(Shown(time - stood) / (double)Rate.Hertz) : time - stood;
         return clock.When(context, began).Filter(shown => (Runs || stood > NodaTime.Duration.Zero) && context.Numbered(shown) != context.Number)
-            .Map(shown => stood > NodaTime.Duration.Zero ? context.At(shown) : context.At(shown).IfFail(_ => (input, context)))
+            .Map(shown => stood > NodaTime.Duration.Zero ? context.At(shown)
+                : context.Neighbor(context.Numbered(shown)).Map(found => found.Map(static held => (held.Input, held.Context)).IfNone((input, context))))
             .IfNone((input, context));
     }
 }
@@ -88,7 +89,8 @@ public sealed record FilmWear : INamedValues<FilmWear> {
     [Description("Whether the strip itself shows age or marks")]
     public bool Wears
         => Damage is not { FadingCyan: 0f, FadingMagenta: 0f, FadingYellow: 0f, Stain: 0f, Unevenness: 0f }
-            || Marks.Exists(marks => marks.Place is FilmPlace.Strip && (marks.Density is 0f || Damage.Marking.Amount > 0f));
+            || Marks.Exists(marks => marks.Place is FilmPlace.Strip && (marks is { Density: 0f, Gained: 0f }
+                || (Damage.Marking.Amount > 0f && (marks.Density > 0f || Damage.Marking.Runs > 0))));
 }
 
 [Description("Frame of film a picture is drawn as")]

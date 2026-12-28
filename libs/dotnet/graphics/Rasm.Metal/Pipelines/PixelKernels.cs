@@ -58,13 +58,13 @@ internal static class PixelKernels {
                     });
                 }).Called(ShaderFunction.ImagingOverlaid),
             PositionalOperation.Pull pull => pull.Field switch {
-                PullField.Illumination illumination => KernelRecord.Of(bind => new Lens_vignette {
+                PullField.Illumination illumination => KernelRecord.Of(bind => new imaging_vignette {
                     color = bind(ColorKernels.Lit(pull.Color)), lens = new() { projection = illumination.Lens.Parameters() },
                     opacity = pull.Color.Linear.W, strength = illumination.Reach, highlights = pull.Highlights,
                 }),
                 PullField.Coverage coverage =>
-                    KernelRecord.Shaped(coverage.Field, Matrix3x2.Identity, program => KernelRecord.Of(bind => new Shape_vignette {
-                        color = bind(ColorKernels.Lit(pull.Color)), program = program, opacity = pull.Color.Linear.W, falloff = coverage.Band, highlights = pull.Highlights,
+                    KernelRecord.Shaped(coverage.Field, Matrix3x2.Identity, program => KernelRecord.Of(bind => new imaging_vignette {
+                        color = bind(ColorKernels.Lit(pull.Color)), shape = program, opacity = pull.Color.Linear.W, falloff = coverage.Band, highlights = pull.Highlights,
                     })),
             },
             PositionalOperation.Matte matte => KernelRecord.Of(bind => new Matte_parameters { table = bind(matte.Table) }),

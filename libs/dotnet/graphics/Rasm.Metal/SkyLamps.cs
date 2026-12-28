@@ -17,7 +17,7 @@ public static class SkyLamps {
     extension(Sky sky) {
         [Description("The suns and moons as they light a place in the world, after the air and before any cloud. Dark once they have set. A panorama without discs lights the same scene beside them")]
         public unsafe Seq<EffectLamp.Distant> Lamps(Vector3 place = default) {
-            effect_sky_scene seen = Atmospheres.Lit(sky, new Camera(Matrix4x4.CreateTranslation(place), new Projection.Equirectangular(PixelExtent.Reference), None));
+            effect_sky_scene seen = Atmospheres.Lit(sky, new Camera(Matrix4x4.CreateTranslation(place), new LensProjection.Equirectangular(PixelExtent.Reference), None));
             metal_light[] lights = new metal_light[sky.Lights.Count];
             fixed (metal_light* first = lights)
                 return toSeq(lights).Take((int)NativeMethods.effect_sky_lights_read(&seen, first))

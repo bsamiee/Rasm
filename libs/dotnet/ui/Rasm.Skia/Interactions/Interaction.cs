@@ -18,8 +18,20 @@ namespace Rasm.Skia.Interactions;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly record struct StrokePoint(Vector2 At, NodaTime.Duration Time) {
+public readonly record struct PointerPoint(Vector2 At, NodaTime.Duration Time) {
     public Option<Stylus> Stylus { get; init; }
+}
+
+[Description("How people drag grips below a view, stated by a theme, a panel or one control")]
+public sealed record DragStyle : Monoid<DragStyle> {
+    public static DragStyle Empty { get; } = new();
+
+    [Description("How much slower a grip goes while Option is held")]
+    public Option<Factor> Fine { get; init; }
+    [Description("Whether a drag lands on the grid. Shift turns it the other way")]
+    public Option<bool> Snaps { get; init; }
+
+    public DragStyle Combine(DragStyle rhs) => new() { Fine = rhs.Fine | Fine, Snaps = rhs.Snaps | Snaps };
 }
 
 public closed record Interaction {
@@ -151,10 +163,6 @@ public closed record Interaction {
         public bool Walks { get; init; }
         [Description("Places a grip catches on, beside the default of the value and the other grips")]
         public Seq<Vector2> Detents { get; init; } = [];
-        [Description("Whether a drag lands on the grid. Shift turns it the other way")]
-        public bool Snaps { get; init; }
-        [Description("How much slower a grip goes while Option is held")]
-        public Option<Factor> Fine { get; init; }
         [Description("How far a value moves as the pointer does, where the plane does not say. The function gets how far the pointer went along each axis of the plane, in points")]
         public Option<Func<Vector2, Vector2>> Travel { get; init; }
         public Option<Func<SKRect, IO<Unit>>> Activated { get; init; }
@@ -276,18 +284,18 @@ public closed record Interaction {
     // --- [TRACING]
 
     [Description("Draws freehand. The function gets the whole stroke so far, in units of the plane")]
-    public sealed record Trace(Func<Seq<StrokePoint>, EditPhase, IO<Unit>> Drawn) : Interaction {
+    public sealed record Trace(Func<Seq<PointerPoint>, EditPhase, IO<Unit>> Drawn) : Interaction {
         [Description("Whether letting go joins the stroke to its start")]
         public bool Closed { get; init; }
 
         internal Option<Reply> Began(Gesture.Press press, HitTarget aim)
             => aim.Frame.Bind(frame => {
-                Seq<StrokePoint> Projected(Seq<StrokePoint> trail)
+                Seq<PointerPoint> Projected(Seq<PointerPoint> trail)
                     => trail.Filter(static point => Figure.Placeable(point.At))
                         .Choose(point => frame.At(point.At).Filter(Figure.Placeable).Map(at => point with { At = at })).Strict();
 
-                return new Tracking<(int Seen, Seq<StrokePoint> Points)>((0, []),
-                    [Tracking<(int Seen, Seq<StrokePoint> Points)>.Observe(static state => state.Points, (phase, points) => Drawn(points, phase))],
+                return new Tracking<(int Seen, Seq<PointerPoint> Points)>((0, []),
+                    [Tracking<(int Seen, Seq<PointerPoint> Points)>.Observe(static state => state.Points, (phase, points) => Drawn(points, phase))],
                     CursorShape.Crosshair) {
                     Step = (_, last, next) => next is Gesture.Press traced
                         ? Some((traced.Trail.Count, traced.Trail.Count >= last.Seen

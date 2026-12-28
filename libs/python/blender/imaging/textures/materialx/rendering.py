@@ -1,6 +1,7 @@
 """Outputs of a MaterialX node graph rendered in texture space with Metal, from a copy of the document prepared for it."""
 
-from collections.abc import Callable, Iterable, Mapping
+from collections import Counter
+from collections.abc import Callable, Collection, Iterable, Mapping
 from ctypes import c_float
 from functools import cache, partial
 from importlib import import_module
@@ -22,10 +23,12 @@ from MaterialX.PyMaterialXCore import (
     Input,
     LinearUnitConverter,
     Matrix44,
+    MULTI_OUTPUT_TYPE_STRING,
     Node,
     NodeDef,
     NodeGraph,
     Output,
+    PortElement,
     TypedValue_float,
     UDIM_TOKEN,
     UnitConverterRegistry,
@@ -47,7 +50,9 @@ from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import headers, opened, read_pixels
 from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
+from rasm.textures.errors import TextureReason
 from rasm.textures.materialx.documents import data_library, read_document, resolved_filename, search_path
+from rasm.textures.materialx.networks import component_count
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -109,8 +114,8 @@ def bake_outputs(
 ) -> Outcome[Path]:
     """Samples MaterialX outputs from a file or document on a planar UV chart and writes their OpenEXR parts.
 
-    A tile selects filenames through UDIM or UVTILE substitution. The chart sets the
-    coordinates used by the shader. Color texels enter scene-linear space before
+    A tile selects filenames through UDIM or UVTILE substitution, their images repeating so that any range of the
+    chart finds them. The chart sets the coordinates used by the shader, whatever UV map it names. Color texels enter scene-linear space before
     filtering, and color parts convert to the requested encoding after evaluation.
     Numeric components, signed values, and alpha retain their authored interpretation.
     A node whose implementation the document brings along runs as written, so its loops have to end.
@@ -122,7 +127,7 @@ def bake_outputs(
         case "darwin":
             pass
         case platform:
-            return Error(Fault.of(Reason.OUTSIDE, platform, member="Metal"))
+            return Error(Fault.of(Reason.UNMET, platform, "MaterialX graphs render on a Mac", member="Metal"))
 
     def copied(held: Document) -> Document:
         document = held.copy()
@@ -198,6 +203,86 @@ def bake_outputs(
             )
     except (ExceptionFileMissing, ExceptionParseError, ImportError, LookupError, MemoryError, OSError, PyOpenColorIO.Exception, RuntimeError, TypeError, ValueError) as error:
         return Error(Fault.of(Reason.FAILED, document, error.with_traceback(None)))
+
+
+def chart_outputs(document: Document, names: Collection[str] = (), /) -> Outcome[tuple[dict[Pass, str], tuple[Fault, ...]]]:
+    """Finds what a document can show over a UV chart, adding each linked input of its shaders to it as an output of its own.
+
+    An input goes by its name, as `base_color`, and an output by its own, or by its path. Where two share a name, what holds
+    each stands before it. A normal map shows the picture it decodes, and an output that feeds a shader shows as the input it feeds.
+
+    Args:
+        document: Document of any program, which takes the outputs.
+        names: What to show, everything where none is named.
+
+    Returns:
+        Passes with the outputs `bake_outputs` takes, and each value left out as it follows a mesh.
+    """
+    scopes = (document, *(graph for graph in document.getNodeGraphs() if graph.getDocument() is document and graph.getNodeDef() is None))
+
+    def is_shown(port: PortElement, /) -> bool:
+        return _connected(port) and component_count(port.getType()) > 0 and port.getType() not in {"boolean", "integer"}
+
+    def decoded(port: Input, /) -> Input:
+        node = port.getConnectedNode()
+        source = node.getInput("in") if node is not None and node.getCategory() == "normalmap" else None
+        return port if source is None or not is_shown(source) else source
+
+    shaders = (node for scope in scopes for node in scope.getNodes() if component_count(node.getType()) == 0 and node.getType() != MULTI_OUTPUT_TYPE_STRING)
+    fed = tuple(port for node in shaders for port in node.getInputs() if is_shown(port))
+    feeding = {output.getNamePath() for port in fed if (output := port.getConnectedOutput()) is not None}
+    rows = (
+        *((port.getName(), port.getParent(), decoded(port)) for port in fed),
+        *((output.getName(), scope, output) for scope in scopes for output in scope.getOutputs() if is_shown(output) and output.getNamePath() not in feeding),
+    )
+    counts, subject = Counter(name for name, _, _ in rows), document.getSourceUri() or "The graph"
+    labels = {(f"{owner.getName()}.{name}" if counts[name] > 1 and owner.getName() else name): ({name, port.getNamePath()}, port) for name, owner, port in rows}
+    if not labels:
+        return Error(Fault.of(Reason.ABSENT, subject, member="output or linked shader input"))
+    if unknown := [name for name in names if not any(name == label or name in held for label, (held, _) in labels.items())]:
+        return Error(Fault.of(Reason.OUTSIDE, subject, ", ".join(unknown), member=", ".join(labels)))
+
+    def placed(label: str, port: PortElement, /) -> Output:
+        if isinstance(port, Output):
+            return port
+        scope = port.getParent().getParent()
+        output = scope.addOutput(scope.createValidChildName(label), port.getType())
+        output.copyContentFrom(port)
+        return output
+
+    outputs = {label: placed(label, port) for label, (held, port) in labels.items() if not names or not held.union((label,)).isdisjoint(names)}
+    left = tuple(
+        fault for label, output in outputs.items() if _follows_mesh(output) for fault in Fault.of(TextureReason.OMITTED, "A flat chart", "It follows the shape or a property of a mesh", member=label)
+    )
+    shown = {_pass(label, output): output.getNamePath() for label, output in outputs.items() if label not in {fault.member for fault in left}}
+    match left:
+        case (first, *rest) if not shown:
+            return Error((first, *rest))
+        case _:
+            return Ok((shown, left))
+
+
+def _pass(label: str, output: Output, /) -> Pass:
+    channels = ("RGBA" if output.isColorType() else "XYZW")[: component_count(output.getType())]
+    return Pass(layer=label, channels=tuple(channels), role=PassRole.COLOR if output.isColorType() else PassRole.DATA)
+
+
+def _is_chart(node: Node, /) -> bool:
+    """Whether a node reads UV coordinates, by number or by the name of their map."""
+    return node.getCategory() == "texcoord" or (node.getType() == "vector2" and node.getCategory() in {"geompropvalue", "UsdPrimvarReader"})
+
+
+def _follows_mesh(output: Output, /) -> bool:
+    """Whether a value reads more of a mesh than its UV coordinates, stated or by the default of an input left open."""
+
+    def follows(node: Node, /) -> bool:
+        if _is_chart(node) or (definition := node.getNodeDef()) is None:
+            return False
+        body, opened = definition.getImplementation(), (port for port in definition.getActiveInputs() if node.getActiveInput(port.getName()) is None)
+        implied = any(port.getDefaultGeomPropString() not in {"", "UV0"} for port in opened)
+        return implied or definition.getNodeGroup() == "geometric" or (isinstance(body, NodeGraph) and any(map(_follows_mesh, body.getActiveOutputs())))
+
+    return any(map(follows, reachable_nodes((output,))))
 
 
 def _capture(
@@ -315,7 +400,7 @@ def read_texture(path: Path, layer: str, width: int, encoding: str | None, targe
     return opened(path, decoded, straight=True)
 
 
-def _connected(port: Input, /) -> bool:
+def _connected(port: PortElement, /) -> bool:
     return bool(port.getNodeName() or port.getNodeGraphString() or port.getOutputString())
 
 
@@ -348,11 +433,21 @@ def _texture_definition(node: Node, target: str, /) -> NodeDef | None:
 
 
 def expand_graph(source: Document, library: Document, context: GenContext, paths: FileSearchPath, tile: int | None, outputs: tuple[Output, ...], /) -> None:
-    """Anchors filename and color ports, bridges subgraph outputs, and flattens texture-bearing subgraphs."""
+    """Reads every UV map from the one chart, anchors filename and color ports, bridges subgraph outputs, and flattens texture-bearing subgraphs."""
     target = context.getShaderGenerator().getTarget()
+
+    def charted(node: Node) -> None:
+        seq.iter(node.removeInput)(tuple(port.getName() for port in node.getInputs()))
+        node.removeAttribute(node.NODE_DEF_ATTRIBUTE)
+        node.setCategory("texcoord")
+
+    seq.iter(charted)(tuple(node for node in source.traverseTree() if isinstance(node, Node) and _is_chart(node)))
 
     def anchored(port: Input) -> None:
         if port.getType() == FILENAME_TYPE_STRING and port.getValueString():
+            if tile is not None and any(token in port.getValueString() for token in (UDIM_TOKEN, UV_TILE_TOKEN)):
+                stated = (port.getParent().getInput(name) for name in ("uaddressmode", "vaddressmode"))
+                seq.iter(lambda mode: mode.setValueString("periodic"))(mode for mode in stated if mode is not None)
             port.setSourceUri(port.getActiveSourceUri())
             port.setColorSpace(port.getActiveColorSpace())
             port.setValueString(resolved_filename(port, paths, tile=tile))
@@ -486,4 +581,4 @@ def linearize_literals(nodes: Iterable[Node], config: PyOpenColorIO.Config, work
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["bake_outputs"]
+__all__ = ["bake_outputs", "chart_outputs"]

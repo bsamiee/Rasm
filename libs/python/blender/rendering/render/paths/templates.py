@@ -27,7 +27,6 @@ from rasm.addons.settings.definitions import reconciling
 from rasm.addons.settings.presets import Preset
 from rasm.blend_files.session import BlendFile
 from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -40,7 +39,7 @@ from rasm.records.fields import Identifier
 from rasm.records.files import nearest_folder
 from rasm.records.transactions import commit, unwrap
 from rasm.render.cameras import render_views
-from rasm.render.paths.edits import Bump, output_replace, output_version, Replace
+from rasm.render.paths.edits import output_replace, output_version
 from rasm.render.paths.images import frame_file, NATIVE, project_path_variable
 from rasm.render_jobs.outputs import Field, Fields, NumberField, NumberKey, Output, OutputName, TextField, TextKey
 
@@ -109,10 +108,9 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
         def filled(name: OutputName, stated: OutputName, root: tuple[str, Path]) -> Outcome[Self]:
             found = Ok(Fields()) if name.keys.isdisjoint(stated.keys) else Error(Fault.of(BlenderReason.REQUIRED, SAVED_FILE.message)) if source is None else stated.parse(source.stem)
             texts = {
-                TextKey.SCENE: scene.name,
+                **_scene_texts(scene),
                 TextKey.DATE: (datetime.datetime.now(datetime.UTC).astimezone().date() if day is None else day).isoformat(),
                 TextKey.FILE: bpy.app.translations.pgettext_data("Unsaved") if source is None else source.stem,
-                **({} if scene.camera is None else {TextKey.CAMERA: scene.camera.name}),
             }
             return found.map(
                 lambda held: cls(
@@ -197,13 +195,14 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
 
     @staticmethod
     def read(scene: bpy.types.Scene, /, *, namespace: str, file: Path | None = None) -> "Outcome[Option[OutputPath]]":
-        """Returns the path `write` gave a scene, a folder named from the file it is in found from there. `file` is the one a copy was made of, `None` for the open one."""
+        """Returns the path `write` gave a scene, under the name and camera it has now, a folder named from the file it is in found from there. `file` is the one a copy was made of, `None` for the open one."""
 
         def found(path: OutputPath) -> OutputPath:
+            held = msgspec.structs.replace(path, fields=msgspec.structs.replace(path.fields, texts={**path.fields.texts, **_scene_texts(scene)}))
             if not path.root.startswith("//"):
-                return path
+                return held
             folder = bpy.path.abspath(path.root.format(), start=None if file is None else str(file.parent))
-            return msgspec.structs.replace(path, base=Path(os.path.abspath(folder)))
+            return msgspec.structs.replace(held, base=Path(os.path.abspath(folder)))
 
         return _stored(namespace).read(scene).map(lambda held: held.map(found))
 
@@ -244,6 +243,10 @@ def relative_text(path: str, folder: Path, /) -> str:
     return f"{named}/" if path.endswith(("/", os.sep)) and not named.endswith("/") else named
 
 
+def _scene_texts(scene: bpy.types.Scene, /) -> dict[TextKey, str]:
+    return {TextKey.SCENE: scene.name, **({} if scene.camera is None else {TextKey.CAMERA: scene.camera.name})}
+
+
 def _escaped(text: str, /) -> str:
     return os.fsdecode(bpy.path.template_escape(text))
 
@@ -276,19 +279,13 @@ def _root(folder: Path | str | None, variable: str | None, source: Path | None, 
 # --- [SETTINGS]
 
 
-def _recomposed(addon: Addon, scene: bpy.types.Scene, file: Path | None = None) -> Outcome[None]:
-    return ScenePaths.path(addon, scene, file=file).bind(lambda path: path.picture(scene)).bind(lambda text: write(scene.render, {"filepath": text})).map(lambda _: None)
-
-
 def _refreshed(addon: Addon, file: Path | None = None) -> Outcome[None]:
     """Recomposes the path of each scene that has settings, except scenes no file keeps."""
-    return ScenePaths.attachment.bound(addon).bind(
-        lambda held: accumulated(_recomposed(addon, scene, file) for scene in bpy.data.scenes if held.stored(scene) and not scene.is_runtime_data).map(lambda _: None)
-    )
 
+    def recomposed(scene: bpy.types.Scene) -> Outcome[object]:
+        return ScenePaths.path(addon, scene, file=file).bind(lambda path: path.picture(scene)).bind(lambda text: write(scene.render, {"filepath": text}))
 
-def _changed(reference: IdReference[bpy.types.Scene], addon: Addon) -> Outcome[Option[str]]:
-    return reference.resolve().bind(partial(_recomposed, addon)).map(lambda _: NOTHING)
+    return ScenePaths.attachment.bound(addon).bind(lambda held: accumulated(recomposed(scene) for scene in bpy.data.scenes if held.stored(scene) and not scene.is_runtime_data).map(lambda _: None))
 
 
 # --- [COMMANDS]
@@ -322,18 +319,16 @@ def output_folder(call: Call) -> Outcome[OperatorResult]:
 class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
     """Output settings of every scene, which keep `render.filepath` to them, with their commands and panel.
 
-    The panel shows the take, the folder, and the settings with their presets. `replace` and `step` edit File Output nodes, for a menu of the node editor.
+    The panel shows the take, the folder, and the settings with their presets. `output_replace` and `output_version` edit File Output nodes, for a menu of the node editor.
     """
 
     key: ClassVar[Identifier] = "output_paths"
 
-    attachment: ClassVar[Attachment[Outputs]] = Attachment(key="outputs", form=Outputs, owner=bpy.types.Scene, update=reconciling(bpy.types.Scene, _changed))
+    attachment: ClassVar[Attachment[Outputs]] = Attachment(
+        key="outputs", form=Outputs, owner=bpy.types.Scene, update=reconciling(bpy.types.Scene, lambda _scene, addon: _refreshed(addon).map(lambda _: NOTHING))
+    )
     prerequisites: ClassVar[tuple[Declaration, ...]] = (attachment,)
-    take: ClassVar[Operator] = output_take
-    folder: ClassVar[Operator] = output_folder
-    replace: ClassVar[Operator[Replace]] = output_replace
-    step: ClassVar[Operator[Bump]] = output_version
-    panel: ClassVar[Panel] = Panel(key=key, items=(Button(take), Button(folder), Form(attachment, presets=Preset(key=key, decoder=msgspec.json.Decoder(Snapshot)))), default_closed=True)
+    panel: ClassVar[Panel] = Panel(key=key, items=(Button(output_take), Button(output_folder), Form(attachment, presets=Preset(key=key, decoder=msgspec.json.Decoder(Snapshot)))), default_closed=True)
 
     @classmethod
     def path(cls, addon: Addon, scene: bpy.types.Scene, /, *, day: datetime.date | None = None, file: Path | None = None) -> Outcome[OutputPath]:
@@ -344,24 +339,23 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
 
         return OutputPath.read(scene, namespace=addon.manifest.id, file=file).bind(lambda kept: kept.map(Ok).default_with(lambda: cls.attachment.read(addon, scene).bind(stated)))
 
+    @staticmethod
     @contextmanager
-    def declarations(self, addon: Addon) -> Generator[Declarations]:
+    def declarations(addon: Addon) -> Generator[Declarations]:
         """Returns the commands and what recomposes the paths: a load, a save, and a renamed layer or folder."""
         with addon.scheduler.deferred(lambda: _refreshed(addon).map(lambda _: NOTHING)) as schedule:
-
-            def queued() -> Outcome[None]:
-                schedule()
-                return Ok(None)
-
             yield (
-                self.replace,
-                self.step,
-                self.take,
-                self.folder,
+                output_replace,
+                output_version,
+                output_take,
+                output_folder,
                 Handler(bpy.app.handlers.load_post, lambda _: _refreshed(addon)),
                 Handler(bpy.app.handlers.save_pre, lambda path: _refreshed(addon, Path(path) if path else None)),
                 Handler(bpy.app.handlers.save_post, lambda _: _refreshed(addon)),
-                *(Subscription(owner, (key,), queued) for owner, key in ((bpy.types.ViewLayer, "name"), (bpy.types.Scene, "view_layers"), (bpy.types.PreferencesFilePaths, "render_output_directory"))),
+                *(
+                    Subscription(owner, (key,), lambda: Ok(schedule()))
+                    for owner, key in ((bpy.types.ViewLayer, "name"), (bpy.types.Scene, "view_layers"), (bpy.types.PreferencesFilePaths, "render_output_directory"))
+                ),
             )
 
 
@@ -372,4 +366,4 @@ def path_version(addon: Addon, scene: bpy.types.Scene, /) -> int | None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["OutputPath", "ScenePaths"]
+__all__ = ["OutputPath", "ScenePaths", "output_folder", "output_take"]

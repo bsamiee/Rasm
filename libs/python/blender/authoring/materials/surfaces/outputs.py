@@ -86,8 +86,9 @@ def install_surface(
 def subdivided(receiver: bpy.types.Object, material: bpy.types.Material, spacing_m: float | None, namespace: str, /, *, meters_per_unit: float = 1.0, scope: ExitStack | None = None) -> Outcome[None]:
     """Divides an object until its edges are at most `spacing_m` meters long while a material on it asks for that, `None` ending the request.
 
-    An object takes the finest spacing its slots ask for and keeps one modifier through renames.
-    Render engines divide it as they load the object, so the evaluated mesh stays as it was.
+    An object takes the finest spacing its slots ask for and keeps one modifier through renames, behind
+    every other, as Cycles divides by the last one alone. Render engines divide it as they load the object,
+    so the evaluated mesh stays as it was.
 
     Returns:
         Nothing, or the fault of a receiver that refuses the modifier.
@@ -118,6 +119,7 @@ def _spaced(scope: ExitStack, receiver: bpy.types.Object, material: bpy.types.Ma
                 "subdivision_type": "SIMPLE",
                 "uv_smooth": "NONE",
                 "levels": 0,
+                "use_pin_to_last": True,
                 "use_adaptive_subdivision": True,
                 "adaptive_space": "OBJECT",
                 "adaptive_object_edge_length": spacing / meters_per_unit / float(numpy.linalg.norm(numpy.asarray(receiver.matrix_world.to_3x3(), dtype=numpy.float64), ord=2)),

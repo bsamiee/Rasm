@@ -35,6 +35,8 @@ public sealed record ColorMatch(
     public Option<string> Measured { get; init; }
     [Description("Greatest change of any color as an Oklab distance")]
     [Range(0.01f, 2f)] public float Limit { get; init; } = 0.25f;
+    [Description("Oklab chroma at which a color stops counting as gray")]
+    [Range(0.001f, 1f), Usual(0.01d, 0.1d)] public float NeutralReach { get; init; } = 0.03f;
     [Description("Color to leave alone, such as skin")]
     public Unicolour ProtectedColor { get; init; } = new(ColourSpace.Oklab, 0.7d, 0.05d, 0.06d);
     [Description("Oklab distance over which the protected color is left alone")]
@@ -65,17 +67,14 @@ public sealed record ColorMatch(
             : from measured in Measured.Traverse(context.Image).As()
               from kept in Kept.Traverse(coverage => coverage.Plane(input, context)).As()
               from regions in parts.Traverse(part => Region(part, measured)).As()
-              select Some<EffectResult>(context.Field(new Matching.Apply(source, regions, kept.Flatten())).Converted(linear, context.Encoding));
+              select Some<EffectResult>(context.Field(new Matching.Apply(source, this, regions, kept.Flatten())).Converted(linear, context.Encoding));
 
-        Fin<Matching.Region> Region(MatchedPart part, Option<PixelFrame> measured)
+        Fin<(MatchedPart Part, Picture.Generated Changes, Option<Picture> Matte)> Region(MatchedPart part, Option<PixelFrame> measured)
             => from frames in part.Pictures.Traverse(context.Image).As()
                from matte in part.Where.Plane(input, context)
                from counted in measured.Match(Some: frame => part.Where.Plane(Picture.Of(frame, context.Encoding), context), None: () => Fin.Succ(matte))
-               select new Matching.Region(new Picture.Generated(Matching.Lattice.Extent, new Matching.Lattice(
-                   measured.Map(frame => Picture.Of(frame, linear)).IfNone(source), frames.Map(frame => Picture.Of(frame, linear))) { Matte = counted })) {
-                   Matte = matte, Strength = part.Strength, Tone = part.Tone, Color = part.Color, Limit = Limit, NeutralProtection = NeutralProtection, Protection = Protection,
-                   ProtectedColor = ColorAnchor.Lab(ProtectedColor), ProtectedReach = ProtectedReach, Anchors = part.Anchors.Map(static anchor => anchor.Move).Strict(),
-               };
+               select (part, new Picture.Generated(Matching.Lattice.Extent, new Matching.Lattice(
+                   measured.Map(frame => Picture.Of(frame, linear)).IfNone(source), frames.Map(frame => Picture.Of(frame, linear))) { Matte = counted }), matte);
     }
 }
 
@@ -103,9 +102,9 @@ public sealed record ColorAnchor(Unicolour From, Unicolour To) {
     [Description("How far around it the rest follows, in lightness, in chroma and across hue. All of the part when unset")]
     public Option<Vector3> Reach { get; init; }
 
-    internal (Vector3 From, Vector3 To, Vector3 Reach) Move => (Lab(From), Lab(To), Reach.IfNone(new Vector3(float.PositiveInfinity)));
-
-    internal static Vector3 Lab(Unicolour color) => new((float)color.Oklab.L, (float)color.Oklab.A, (float)color.Oklab.B);
+    [Description("The same in Oklab, as ColorTransform.Moves takes it")]
+    public (Vector3 From, Vector3 To, Vector3 Reach) Move()
+        => (Gamut.Vector(From.Oklab), Gamut.Vector(To.Oklab), Reach.IfNone(new Vector3(float.PositiveInfinity)));
 }
 
 public closed record Matching : ProceduralField {
@@ -126,21 +125,6 @@ public closed record Matching : ProceduralField {
         public float Peak { get; init; } = 1f;
     }
 
-    [Description("Gives every region the changes of its own table, in one pass over the picture")]
-    public sealed record Apply(Picture Source, Seq<Region> Regions, Option<Picture> Kept) : Matching;
-
-    [Description("How far a part of a picture follows its table. One without a matte takes what the others leave")]
-    public sealed record Region(Picture.Generated Transfer) {
-        [Description("Share of each pixel the region takes, in red")] public Option<Picture> Matte { get; init; }
-        public float Strength { get; init; } = 1f;
-        public float Tone { get; init; } = 1f;
-        public float Color { get; init; } = 1f;
-        public float Limit { get; init; } = 0.25f;
-        public float NeutralProtection { get; init; }
-        public float NeutralReach { get; init; } = 0.03f;
-        public Vector3 ProtectedColor { get; init; }
-        public float ProtectedReach { get; init; } = 0.1f;
-        public float Protection { get; init; }
-        [Description("Oklab colors that have to arrive, each with its reach in lightness, in chroma and across hue")] public Seq<(Vector3 From, Vector3 To, Vector3 Reach)> Anchors { get; init; }
-    }
+    [Description("Gives every part the changes of its own table, in one pass over the picture. A matte says how much of each pixel a part takes, in red, and a part without one takes what the others leave")]
+    public sealed record Apply(Picture Source, ColorMatch Match, Seq<(MatchedPart Part, Picture.Generated Changes, Option<Picture> Matte)> Parts, Option<Picture> Kept) : Matching;
 }

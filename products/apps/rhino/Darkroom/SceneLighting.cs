@@ -271,7 +271,7 @@ internal static class SceneLighting {
 
     // --- [ROWS]
 
-    internal static Rasm.Editing.Fields.Group<Workspace> Rows { get; } = new(
+    internal static Group<Workspace> Rows { get; } = new(
         Row.Each(Property.Of(static (Workspace workspace) => workspace.SceneLights, Edited))
             .Styled(arrangement: new Arrangement.List { ExpandSelection = true }) with {
             Ordered = false,
@@ -281,7 +281,7 @@ internal static class SceneLighting {
                 Property.Of(static (Workspace workspace) => workspace.View.SceneLight, static (workspace, light) => workspace with { View = workspace.View with { SceneLight = light } })
                     .Mapped(static id => id.Map(PanelInterface.KeyOf), static key => key.Traverse(PanelInterface.IdOf).As())),
             Added = Row.Run<Workspace>(Word("Add"), static workspace => Editable(workspace).Map(_ =>
-                from groups in s_additions.MapM(group => group.Offered(workspace.Document).Map(rows => rows.Map(row => (Section: Conversions.Present(group.Verb is not "Add", Word(group.Verb)), row.Title, row.Add))))
+                from groups in s_additions.MapM(addition => addition.Offered(workspace.Document).Map(rows => rows.Map(row => (Section: Conversions.Present(addition.Verb is not "Add", Word(addition.Verb)), row.Title, row.Add))))
                 let offered = groups.Flatten().Strict()
                 from asked in FinishingPanel.Interface.Ask(workspace.Document, PanelLayout.Choices("SceneLight.Add", 0, toSeq(Range(0, offered.Count)),
                     index => new Item<int>(offered[index].Title) { Section = offered[index].Section }), index => Clicked(workspace.Document, offered[index].Add))
@@ -298,7 +298,7 @@ internal static class SceneLighting {
                     && mode.DisplayAttributes.LightingScheme is not DisplayPipelineAttributes.LightingSchema.SceneLighting));
             },
         }) {
-    Name = Word("Title"),
+        Name = Word("Title"),
         Actions = [
             Row.Run<Workspace>(Word("Pick"), static workspace => Clicked(workspace.Document, Found(workspace.Document))) with {
                 Shown = static workspace => CanEdit(workspace) && workspace.SceneLights.Exists(static light => light.Editable),
@@ -308,32 +308,32 @@ internal static class SceneLighting {
     }
 ;
 
-private static Item<LightState> Face(Workspace workspace, LightState light)
-    => new(Named(light)) {
-        Note = Some(Word(light.Editable ? light.Spec.Shape.Style.ToString() : "ReadOnly")),
-        On = Some(s_enabled),
-        Value = Some<Field<LightState>>(s_intensity),
-        Body = light.Editable ? [new Rasm.Editing.Fields.Group<LightState>(s_fields) {
+    private static Item<LightState> Face(Workspace workspace, LightState light)
+        => new(Named(light)) {
+            Note = Some(Word(light.Editable ? light.Spec.Shape.Style.ToString() : "ReadOnly")),
+            On = Some(s_enabled),
+            Value = Some<Field<LightState>>(s_intensity),
+            Body = light.Editable ? [new Group<LightState>(s_fields) {
                 Actions = [
                     .. s_edits.Map(edit => Row.Run<LightState>(Word(edit.Name), held => Clicked(workspace.Document, Placed(workspace.Document, edit, held))) with { Shown = edit.Fits }),
                     .. s_steps.Map(step => Row.Run<LightState>(Word(step.Name), held => Stepped(workspace.Document, step, held))),
                     Row.Run<LightState>(Word("Delete"), held => Deleted(workspace.Document, held)),
                 ],
             }] : [],
-    };
+        };
 
-private static Field<LightState, T> Stated<T>(Property<LightState, T> property) where T : notnull
-    => Row.Of(property) with { Shown = light => property.Read(light).IsSome };
+    private static Field<LightState, T> Stated<T>(Property<LightState, T> property) where T : notnull
+        => Row.Of(property) with { Shown = light => property.Read(light).IsSome };
 
-private static Display<Workspace> Note(string key, Func<Workspace, bool> shown)
-    => Row.Show<Workspace>(key, _ => new View.Text(Word(key)) { Role = TypeRole.Note }) with { Shown = shown };
+    private static Display<Workspace> Note(string key, Func<Workspace, bool> shown)
+        => Row.Show<Workspace>(key, _ => new View.Text(Word(key)) { Role = TypeRole.Note }) with { Shown = shown };
 
-// --- [COMMAND]
+    // --- [COMMAND]
 
-internal static CommandDefinition Command => new("DarkroomLight", static run => {
-    RhinoDoc doc = run.Document;
-    Seq<(string Verb, IO<Unit> Work)> verbs = [
-        .. s_additions.Map(group => (group.Verb, group.Offered(doc).Bind(rows => GradeCommands.Chosen(doc, $"SceneLight.{group.Verb}", rows, static row => row.Title)).Bind(static row => row.Add))),
+    internal static CommandDefinition Command => new("DarkroomLight", static run => {
+        RhinoDoc doc = run.Document;
+        Seq<(string Verb, IO<Unit> Work)> verbs = [
+            .. s_additions.Map(group => (group.Verb, group.Offered(doc).Bind(rows => GradeCommands.Chosen(doc, $"SceneLight.{group.Verb}", rows, static row => row.Title)).Bind(static row => row.Add))),
             ("Save", Saved(doc)),
             .. s_edits.Map(edit => (edit.Name, Selected(doc, edit).Bind(light => Placed(doc, edit, light)))),
             ("Edit", Selected(doc).Bind(light => run.Edit(Word("Edit"), Alone(State(doc), light.Id), static _ => [], [s_enabled, s_intensity, .. s_fields]))),
@@ -341,6 +341,6 @@ internal static CommandDefinition Command => new("DarkroomLight", static run => 
             ("Delete", Selected(doc).Bind(light => Deleted(doc, light))),
             ("Select", Found(doc)),
         ];
-    return GradeCommands.Worked(run, "Command.Light", verbs.Map(row => (row.Verb, Picking(doc, row.Work))).Strict());
-}) { Style = Rhino.Commands.Style.ScriptRunner, Refusal = GradeCommands.Refused };
+        return GradeCommands.Worked(run, "Command.Light", verbs.Map(row => (row.Verb, Picking(doc, row.Work))).Strict());
+    }) { Style = Rhino.Commands.Style.ScriptRunner, Refusal = GradeCommands.Refused };
 }

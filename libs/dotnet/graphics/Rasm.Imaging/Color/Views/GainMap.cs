@@ -57,7 +57,7 @@ public sealed record GainMap : IEffect<GainMap>, IDomains<GainMap> {
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Map.Traverse(path =>
             from map in context.Image(path)
-            let headroom = DisplayHeadroom.IfNone(() => (float)(context.Display.Peak.Nits.ToDouble() / DisplayDevice.Srgb.Peak.Nits.ToDouble()))
+            let headroom = DisplayHeadroom.IfNone(context.Display.Headroom)
             let light = context.Decoded(input)
             from adjusted in Decode(light, Picture.Of(map), headroom, context.Extent)
             select ReferenceEquals(light, adjusted) ? Option<EffectResult>.None

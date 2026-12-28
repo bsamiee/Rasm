@@ -26,12 +26,12 @@ namespace MaterialStudio.Library;
 internal sealed record MaterialTile(Key Key, string Name, string Source, object Content) {
     private const int LookPixels = 512;
 
-    internal static Seq<MaterialTile> Stock { get; } = MaterialCandidate.Of(MaterialListing.Current).Filter(static material => material.Role == Some(material_role.substance)).Map(Of).Strict();
+    internal static Seq<MaterialTile> Stock { get; } = MaterialListing.Current.Materials.Filter(static material => material.Role == Some(MaterialRole.Substance)).Map(Of).Strict();
 
     public Seq<string> Terms { get; init; }
     public Option<MaterialEntry> Entry { get; init; }
     public Option<PresetEntry<SavedDesign>> Kept { get; init; }
-    public Option<Appearance> Given { get; init; }
+    public Option<PictureAppearance> Given { get; init; }
     public bool IsListed { get; init; }
     public bool IsLaid { get; init; }
 
@@ -56,23 +56,12 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
             Terms = [SavedDesigns.Source(preset)], Kept = Some(preset), Id = preset.Id, Read = Some(new Lazy<Fin<MaterialDesign>>(() => SavedDesigns.Read(preset))),
         };
 
-    private static MaterialTile Of(MaterialCandidate material) {
-        (string shelf, Seq<string> terms) = material switch {
-            MaterialCandidate.Preset { Record.Title: var title, Look: { Synonyms: var synonyms, Source: var source } } => (title, title.Cons(synonyms + source.ToSeq())),
-            MaterialCandidate.Chain { Stages: { Synonyms: var synonyms, Source: var source } } => ("Several Layers", synonyms + source.ToSeq()),
-            MaterialCandidate.Own { Title: var title, Terms: var own } => (title, own),
+    private static MaterialTile Of(ListedMaterial material)
+        => new(KeyOf(material), material.Title, $"Library: {material.Kind.IfNone("Several Layers")}", KeyOf(material)) {
+            Terms = material.Kind.ToSeq() + material.Terms + material.Source.ToSeq(), Given = material.Appearance, IsListed = true, Read = Some(new Lazy<Fin<MaterialDesign>>(() => material.Open())),
         };
-        return new(KeyOf(material), material.Title, $"Library: {shelf}", KeyOf(material)) {
-            Terms = terms, Given = material.Appearance, IsListed = true, Read = Some(new Lazy<Fin<MaterialDesign>>(() => material.Open())),
-        };
-    }
 
-    internal static Key KeyOf(MaterialCandidate material)
-        => material switch {
-            MaterialCandidate.Own { Id: var id } => new Key.Named(id),
-            MaterialCandidate.Preset { Record.Name: var record, Look.Name: var look } => new Key.Named(look).Under(new Key.Named(record)),
-            MaterialCandidate.Chain { Name: var chain } => new Key.Named(chain),
-        };
+    internal static Key KeyOf(ListedMaterial material) => new Key.Named(material.Name);
 
     internal static MaterialTile Laid(Key body, string title, string source, object content, Seq<string> layers, Func<Fin<MaterialDesign>> made)
         => new(layers.Fold(body, static (key, layer) => new Key.Named(layer).Under(key)), string.Join(", ", title.Cons(layers)), source, content) {
@@ -96,12 +85,12 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
 
     private Option<SavedDesign> Earlier => Kept.Bind(static preset => preset.Value.ToOption());
 
-    internal IO<Appearance> Look(RhinoDoc doc)
+    internal IO<PictureAppearance> Look(RhinoDoc doc)
         => MaterialBake.InBackground(Entry.Filter(_ => !IsDesign).Match(
             Some: entry => Surface(doc, entry),
             None: () => Sample(doc).Bind(static sample => Measured(sample.Picture, Some(sample.Width)))));
 
-    internal IO<(Option<Appearance> Look, Option<string> Picture)> Seen(RhinoDoc doc)
+    internal IO<(Option<PictureAppearance> Look, Option<string> Picture)> Seen(RhinoDoc doc)
         => Earlier.Filter(static saved => saved.Picture.IsSome).Map(static saved => IO.pure((saved.Look, saved.Picture))).IfNone(() => DesignMaterial.Forming.IsSucc
             ? MaterialBake.InBackground(from sample in Sample(doc)
                                         from look in Measured(sample.Picture, Some(sample.Width))
@@ -122,10 +111,10 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
            from picture in IO.lift(drawn.ToFin(Errors.Cancelled))
            select picture;
 
-    private static IO<Appearance> Measured(PixelFrame picture, Option<UnitsNet.Length> width)
-        => IO.lift(() => Appearance.Measured(picture, PictureRegion.Whole(picture.Size) with { Width = width }));
+    private static IO<PictureAppearance> Measured(PixelFrame picture, Option<UnitsNet.Length> width)
+        => IO.lift(() => PictureAppearance.Measured(picture, PictureRegion.Whole(picture.Size) with { Width = width }));
 
-    private static IO<Appearance> Surface(RhinoDoc doc, MaterialEntry entry)
+    private static IO<PictureAppearance> Surface(RhinoDoc doc, MaterialEntry entry)
         => from content in entry.Content(doc)
            from surface in MaterialAppearance.Read(content)
            from look in surface switch {
@@ -136,7 +125,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
            }
            select look;
 
-    private static Appearance Plain(Color4f color) => Appearance.Of(Palette.Of(RhinoTheme.ToUnicolour(color)));
+    private static PictureAppearance Plain(Color4f color) => PictureAppearance.Of(Palette.Of(RhinoTheme.ToUnicolour(color)));
 
     // --- [PICTURES]
 

@@ -62,12 +62,12 @@ public sealed record PathBlur : IEffect<PathBlur> {
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Smeared(input, context).Map(smeared => Some<EffectResult>(new Picture.Filtered(input, smeared)));
 
     private Fin<ImageFilter.Smeared> Smeared(Picture input, EffectContext context)
-        => context.Varied(input, Amount).Map(amount => {
+        => (context.Varied(input, Amount), Follows ? context.Since(input, context.Encoding) : Option<(Picture Vectors, motion_field Field, float Seconds)>.None).Apply((amount, motion) => {
             float side = amount.Magnitude * context.Canvas.ShortSide;
             return new ImageFilter.Smeared(side * Travel, context.Working) {
                 Center = Center, Zoom = side * Zoom, Spin = side * Spin, Order = Order, Roundness = Roundness, Shutter = Shutter with { Seconds = Shutter.Seconds * amount.Magnitude },
-                Motion = (Follows ? context.Since(input, context.Encoding) : None).Map(static held => (held.Vectors, held.Field)), Reach = (float)Farthest.Pixels(context.Canvas),
+                Motion = motion.Map(static held => (held.Vectors, held.Field)), Reach = (float)Farthest.Pixels(context.Canvas),
                 Share = amount.Shares, Softness = Softness, Dispersion = Dispersion, Steadiness = Steadiness, Border = Border,
             };
-        });
+        }).As();
 }

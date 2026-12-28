@@ -1,99 +1,83 @@
-using System.Runtime.CompilerServices;
-using BitFaster.Caching.Lru;
+using System.ComponentModel;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Index.Strtree;
 using Rasm.Editing;
-using Rasm.Editing.Fields;
 using Rasm.Skia.Figures;
+using Rasm.Skia.Rendering;
 using SkiaSharp;
 
 namespace Rasm.Skia.Layout;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly record struct SpatialEntry<T>(SKRect Bounds, T Item, int Order) where T : notnull;
-
 public sealed class SpatialIndex<T> where T : notnull {
-    private sealed class EnvelopeDistance : IItemDistance<Envelope, (Envelope Bounds, SpatialEntry<T> Entry)> {
-        public double Distance(IBoundable<Envelope, (Envelope Bounds, SpatialEntry<T> Entry)> item1, IBoundable<Envelope, (Envelope Bounds, SpatialEntry<T> Entry)> item2)
-            => item1.Bounds.Distance(item2.Bounds);
+    private readonly record struct Entry(Envelope Box, SKRect Bounds, T Item, int Order);
+
+    private sealed class BoxDistance : IItemDistance<Envelope, Entry> {
+        public double Distance(IBoundable<Envelope, Entry> item1, IBoundable<Envelope, Entry> item2) => item1.Bounds.Distance(item2.Bounds);
     }
 
-    private static readonly EnvelopeDistance s_distance = new();
+    private static readonly BoxDistance s_distance = new();
 
-    private readonly ImmutableArray<(Envelope Bounds, SpatialEntry<T> Entry)> _entries;
-    private readonly Option<STRtree<(Envelope Bounds, SpatialEntry<T> Entry)>> _tree;
+    private readonly ImmutableArray<Entry> _entries;
+    private readonly Option<STRtree<Entry>> _tree;
 
     internal SpatialIndex(Seq<(SKRect Bounds, T Item)> items) {
-        _entries = [.. items.Map(static (item, order) => new SpatialEntry<T>(item.Bounds, item.Item, order))
-            .Filter(static entry => SpatialIndex.Finite(entry.Bounds))
-            .Map(static entry => (EnvelopeOf(entry.Bounds), entry with { Bounds = entry.Bounds.Standardized }))];
-        _tree = _entries.Length <= SpatialIndex.TreeThreshold ? None : Some(Build(_entries));
+        _entries = [.. items.Map(static (item, order) => (item.Bounds, item.Item, Order: order)).Filter(static held => SpatialIndex.Finite(held.Bounds))
+            .Map(static held => new Entry(BoxOf(held.Bounds), held.Bounds.Standardized, held.Item, held.Order))];
+        _tree = Some(_entries).Filter(static held => held.Length > SpatialIndex.TreeThreshold).Map(static held => {
+            STRtree<Entry> tree = new();
+            toSeq(held).Iter(entry => tree.Insert(entry.Box, entry));
+            tree.Build();
+            return tree;
+        });
     }
 
     public int Count => _entries.Length;
 
-    public Seq<T> Query(SKPoint point) => QueryEntries(point).Map(static entry => entry.Item);
+    public Seq<T> Query(SKPoint point) => Figure.Placeable(point) ? Within(BoxOf(point, 0d)).Map(static entry => entry.Item) : [];
 
     public Seq<T> Query(SKRect region) => QueryEntries(region).Map(static entry => entry.Item);
 
-    public Seq<SpatialEntry<T>> QueryEntries(SKPoint point)
-        => Figure.Placeable(point) ? QueryEntries(new Envelope(point.X, point.X, point.Y, point.Y)) : [];
+    [Description("Items that touch the region, with their box and their place in the order they were given")]
+    public Seq<(SKRect Bounds, T Item, int Order)> QueryEntries(SKRect region)
+        => SpatialIndex.Finite(region) ? Within(BoxOf(region)).Map(static entry => (entry.Bounds, entry.Item, entry.Order)) : [];
 
-    public Seq<SpatialEntry<T>> QueryEntries(SKRect region) => SpatialIndex.Finite(region) ? QueryEntries(EnvelopeOf(region)) : [];
-
-    private Seq<SpatialEntry<T>> QueryEntries(Envelope region)
+    private Seq<Entry> Within(Envelope region)
         => _tree.Match(
-            Some: tree => toSeq(tree.Query(region).Select(static item => item.Entry).OrderBy(static entry => entry.Order)).Strict(),
-            None: () => toSeq(from item in _entries where item.Bounds.Intersects(region) select item.Entry));
+            Some: tree => toSeq(tree.Query(region).OrderBy(static entry => entry.Order)).Strict(),
+            None: () => toSeq(_entries.Where(entry => entry.Box.Intersects(region))));
 
     public bool Overlaps(SKRect region) {
         SKRect box = region.Standardized;
         return box is { Width: > 0f, Height: > 0f } && SpatialIndex.Finite(box)
-            && _tree.Match(Some: tree => tree.Query(EnvelopeOf(box)).Any(Intersects), None: () => _entries.Any(Intersects));
+            && _tree.Match(Some: tree => tree.Query(BoxOf(box)).Any(Intersects), None: () => _entries.Any(Intersects));
 
-        bool Intersects((Envelope Bounds, SpatialEntry<T> Entry) item)
-            => item.Entry.Bounds is { Width: > 0f, Height: > 0f } bounds && bounds.IntersectsWith(box);
+        bool Intersects(Entry entry) => entry.Bounds is { Width: > 0f, Height: > 0f } bounds && bounds.IntersectsWith(box);
     }
 
     public Option<T> Nearest(SKPoint point, float maxDistance = float.PositiveInfinity) {
         return Count > 0 && Figure.Placeable(point) && maxDistance >= 0f ? Search() : None;
 
         Option<T> Search() {
-            Envelope probe = new(point.X, point.X, point.Y, point.Y);
-            return _tree.Match(
-                Some: tree => {
-                    (Envelope bounds, _) = tree.NearestNeighbour(probe, item: default, s_distance);
-                    double distance = bounds.Distance(probe);
-                    return distance <= maxDistance
-                        ? Some(tree.Query(new Envelope(
-                                double.BitDecrement(point.X - distance), double.BitIncrement(point.X + distance),
-                                double.BitDecrement(point.Y - distance), double.BitIncrement(point.Y + distance)))
-                            .Where(item => item.Bounds.Distance(probe) == distance)
-                            .MaxBy(static item => item.Entry.Order).Entry.Item)
-                        : None;
-                },
-                None: () => Some(_entries.Select(entry => (entry.Entry, Distance: entry.Bounds.Distance(probe)))
-                        .MinBy(static entry => (entry.Distance, -entry.Entry.Order)))
-                    .Filter(entry => entry.Distance <= maxDistance).Map(static entry => entry.Entry.Item));
+            Envelope probe = BoxOf(point, 0d);
+            double nearest = _tree.Match(Some: tree => tree.NearestNeighbour(probe, item: default, s_distance).Box.Distance(probe), None: () => _entries.Min(entry => entry.Box.Distance(probe)));
+            return nearest <= maxDistance
+                ? Within(BoxOf(point, nearest)).Filter(entry => entry.Box.Distance(probe) == nearest).Last.Map(static entry => entry.Item) : None;
         }
     }
 
-    private static STRtree<(Envelope Bounds, SpatialEntry<T> Entry)> Build(ImmutableArray<(Envelope Bounds, SpatialEntry<T> Entry)> entries) {
-        STRtree<(Envelope Bounds, SpatialEntry<T> Entry)> tree = new();
-        toSeq(entries).Iter(entry => tree.Insert(entry.Bounds, entry));
-        tree.Build();
-        return tree;
-    }
+    private static Envelope BoxOf(SKRect rect) => new(rect.Left, rect.Right, rect.Top, rect.Bottom);
 
-    private static Envelope EnvelopeOf(SKRect rect) => new(rect.Left, rect.Right, rect.Top, rect.Bottom);
+    private static Envelope BoxOf(SKPoint point, double reach)
+        => new(double.BitDecrement(point.X - reach), double.BitIncrement(point.X + reach), double.BitDecrement(point.Y - reach), double.BitIncrement(point.Y + reach));
 }
 
 public readonly record struct KeyedEntry<T>(Key Key, T Item, int Order) where T : notnull;
 
 public sealed class KeyedIndex<T> where T : notnull {
     private static class Cache<TOwner, TPolicy> where TOwner : class where TPolicy : notnull {
-        internal static readonly ConditionalWeakTable<TOwner, FastConcurrentLru<TPolicy, KeyedIndex<T>>> s_indexes = [];
+        internal static readonly DerivedCache<TOwner, TPolicy, KeyedIndex<T>> s_indexes = new(capacity: 4);
     }
 
     private readonly SpatialIndex<KeyedEntry<T>> _spatial;
@@ -113,7 +97,7 @@ public sealed class KeyedIndex<T> where T : notnull {
     }
 
     public static KeyedIndex<T> Cached<TOwner, TPolicy>(TOwner owner, TPolicy policy, Func<KeyedIndex<T>> build) where TOwner : class where TPolicy : notnull
-        => Cache<TOwner, TPolicy>.s_indexes.GetValue(owner, static _ => new FastConcurrentLru<TPolicy, KeyedIndex<T>>(capacity: 4)).GetOrAdd(policy, _ => build());
+        => Cache<TOwner, TPolicy>.s_indexes.GetOrAdd(owner, policy, (_, _) => build());
 
     public Seq<int> OrdersOf(Key key) => _orders.TryGetValue(key, out Seq<int> orders) ? orders : [];
 

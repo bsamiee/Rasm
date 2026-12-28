@@ -199,6 +199,7 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
     private readonly Atom<Option<RhinoDoc>> _document = Atom(Option<RhinoDoc>.None);
     private readonly Atom<Option<WorkOutcome>> _yields = Atom(Option<WorkOutcome>.None);
     private readonly Atom<Option<Error>> _unwritten = Atom(Option<Error>.None);
+    private readonly Atom<HashMap<SequenceNumber, QueuedFrame>> _drawn = Atom(HashMap<SequenceNumber, QueuedFrame>());
     private readonly CancellationTokenSource _stop = new();
     private readonly SemaphoreSlim _saving = new(1);
     private readonly long _taken = worker.Clock.GetTimestamp();
@@ -346,43 +347,58 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
             => from recovered in Recovered(scope)
                from destination in plan.Output.Traverse(output => _job.Value.Destination.Match(Some: IO.pure, None: () => output.Address(doc))).As()
                let saved = toHashSet(_job.Value.Rendered.Map(static frame => frame.Number))
-               from produced in plan.Planned.Zip(Option<CameraView>.None.Cons(plan.Planned.Map(static frame => frame.Camera)))
-                   .Filter(pair => !saved.Contains(pair.First.Position)).IterM(pair => Produced(destination, pair.First, pair.Second))
+               from produced in plan.Planned.Filter(frame => !saved.Contains(frame.Position)).IterM(frame => Produced(destination, frame))
                select unit;
 
-        IO<Unit> Produced(Option<OutputAddress> destination, JobFrame frame, Option<CameraView> previous)
-            => from tiles in IO.lift(Tiles.Bind(folder => NamePart.From(frame.Position.To().ToString(CultureInfo.InvariantCulture)).Bind(name => folder.Subfolder([name]))))
-               from ready in plan.RecoverFiles?.Invoke(frame) ?? IO.pure(Option<Seq<StagedFile>>.None)
-               from saved in ready.Match(
-                   Some: files => Published(destination, frame, files).Bind(published => Save(scope, Saved(frame.Position, made => made with { Files = published.Receipts }))).Map(unit),
-                   None: () => Drawn(destination, frame, previous, tiles))
-               from cleared in RenderQueue.Removed(tiles) | @catch(static error => IO.lift(() => Session.Failed(error)))
+        IO<Unit> Produced(Option<OutputAddress> destination, JobFrame frame)
+            => from stored in +Monad.recur(HashSet<SequenceNumber>(), read => Made(destination, frame).Map(Next.Done<HashSet<SequenceNumber>, (Seq<FilePath> Files, Seq<FileReceipt> Receipts, NodaTime.Duration Save)>)
+                   | @catch(error => Awaited(error, frame, read).IsSome, error => IO.lift(Awaited(error, frame, read).ToFin(error))
+                       .Bind(other => Drawn(other, static _ => unitIO).Bind(_ => Cleared(other)).Map(_ => Next.Loop<HashSet<SequenceNumber>, (Seq<FilePath> Files, Seq<FileReceipt> Receipts, NodaTime.Duration Save)>(read.TryAdd(other.Position))))))
+               from saved in Save(scope, Saved(frame.Position, made => made with { Save = made.Save + stored.Save, Files = stored.Receipts }))
+               from cleared in Cleared(frame)
+               from forecast in Forecast(saved.Rendered.Count)
+               from announced in worker.Report(new QueueEvent.Saved(Job, stored.Files) { Forecast = forecast })
+               from going in Yielding(saved.Rendered.Count)
                select unit;
 
-        IO<Unit> Drawn(Option<OutputAddress> destination, JobFrame frame, Option<CameraView> previous, FolderPath tiles)
-            => from released in Released(scope)
+        IO<(Seq<FilePath> Files, Seq<FileReceipt> Receipts, NodaTime.Duration Save)> Made(Option<OutputAddress> destination, JobFrame frame)
+            => (plan.RecoverFiles?.Invoke(frame) ?? IO.pure(Option<Seq<StagedFile>>.None)).Bind(ready => ready.Match(
+                Some: files => Stored(destination, frame, files), None: () => Drawn(frame, files => Stored(destination, frame, files))));
+
+        Option<JobFrame> Awaited(Error error, JobFrame frame, HashSet<SequenceNumber> read)
+            => plan.RecoverFiles is null ? None
+                : error.Faults<RhinoReason>().Filter(static fault => fault.HasReason(RhinoReason.Missing)).Choose(static fault => fault.SubjectAs<(string Sequence, SequenceNumber Number)>())
+                    .Bind(absent => plan.Planned.Filter(held => held.Position == absent.Number)).Find(other => other.Position != frame.Position && !read.Contains(other.Position));
+
+        IO<T> Drawn<T>(JobFrame frame, Func<Seq<StagedFile>, IO<T>> then)
+            => from tiles in IO.lift(Tiled(frame))
+               from released in Released(scope)
                from opened in IO.lift(worker.Clock.GetTimestamp)
                from now in worker.Queue.Now
                from begun in Save(scope, job => job with { Frame = Some(new QueuedFrame(frame.Position, owner, now)) })
                from shown in IO.lift(() => meter.Report((begun.Rendered.Count, opening.Title))).OnMainThread
                from told in worker.Report(new QueueEvent.Rendering(Job))
                from started in IO.lift(worker.Clock.GetTimestamp)
-               from drawn in plan.Job.At(frame, previous).Render(doc, view =>
+               from done in plan.Job.At(frame, plan.Planned.TakeWhile(held => held.Position != frame.Position).Last.Bind(static held => held.Camera)).Render(doc, view =>
                    from rendered in IO.lift(worker.Clock.GetTimestamp)
                    from files in plan.Files(frame, view)
-                   from published in Published(destination, frame, files)
-                   from committed in IO.lift(worker.Clock.GetTimestamp)
-                   select (Rendered: rendered, Committed: committed, published.Files, published.Receipts), Some(tiles))
-               from saved in Save(scope, Saved(frame.Position, made => made with {
-                   Setup = Elapsed(opened, started),
-                   Render = Elapsed(started, drawn.Rendered),
-                   Save = Elapsed(drawn.Rendered, drawn.Committed),
-                   Files = drawn.Receipts,
-               }))
-               from forecast in Forecast(saved.Rendered.Count)
-               from announced in worker.Report(new QueueEvent.Saved(Job, drawn.Files) { Forecast = forecast })
-               from going in Yielding(saved.Rendered.Count)
-               select unit;
+                   from kept in IO.lift(worker.Clock.GetTimestamp)
+                   from timed in _drawn.SwapIO(held => held.AddOrUpdate(frame.Position, new QueuedFrame(frame.Position, owner, now) {
+                       Setup = Elapsed(opened, started), Render = Elapsed(started, rendered), Save = Elapsed(rendered, kept),
+                   }))
+                   from after in then(files)
+                   select after, Some(tiles))
+               select done;
+
+        IO<(Seq<FilePath> Files, Seq<FileReceipt> Receipts, NodaTime.Duration Save)> Stored(Option<OutputAddress> destination, JobFrame frame, Seq<StagedFile> files)
+            => from opened in IO.lift(worker.Clock.GetTimestamp)
+               from published in Published(destination, frame, files)
+               from committed in IO.lift(worker.Clock.GetTimestamp)
+               select (published.Files, published.Receipts, Elapsed(opened, committed));
+
+        Fin<FolderPath> Tiled(JobFrame frame) => Tiles.Bind(folder => NamePart.From(frame.Position.To().ToString(CultureInfo.InvariantCulture)).Bind(name => folder.Subfolder([name])));
+
+        IO<Unit> Cleared(JobFrame frame) => IO.lift(Tiled(frame)).Bind(RenderQueue.Removed) | @catch(static error => IO.lift(() => Session.Failed(error)));
 
         IO<(Seq<FilePath> Files, Seq<FileReceipt> Receipts)> Published(Option<OutputAddress> destination, JobFrame frame, Seq<StagedFile> files)
             => (from output in plan.Output
@@ -403,7 +419,7 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
 
     private Func<QueuedJob, QueuedJob> Saved(SequenceNumber number, Func<QueuedFrame, QueuedFrame> made)
         => job => job with {
-            Rendered = job.Rendered.Add(made(job.Frame.Filter(held => held.Number == number).IfNone(new QueuedFrame(number, owner, job.Started.IfNone(place))))),
+            Rendered = job.Rendered.Add(made((_drawn.Value.Find(number) || job.Frame.Filter(held => held.Number == number)).IfNone(new QueuedFrame(number, owner, job.Started.IfNone(place))))),
             Frame = None,
             Pending = None,
             Attempt = lease.Attempt,

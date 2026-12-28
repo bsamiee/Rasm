@@ -1,13 +1,13 @@
 import { basename } from 'node:path';
 import { cpuUsage } from 'node:process';
 import { parseArgs } from 'node:util';
-import { detectPackageManager, getPackageManagerCommand, hashArray, type PostTasksExecution, type ProjectGraphProjectNode, readCachedProjectGraph, type TaskResult } from '@nx/devkit';
-import { isCacheableTask, nxVersion } from '@nx/devkit/internal';
+import { detectPackageManager, getPackageManagerCommand, hashArray, type PostTasksExecution, type ProjectGraphProjectNode, readCachedProjectGraph, type Task, type TaskResult } from '@nx/devkit';
+import { getUnparsedOverrideArgs, isCacheableTask, nxVersion } from '@nx/devkit/internal';
 import { ATTR_PROCESS_COMMAND_ARGS, ATTR_PROCESS_CREATION_TIME, ATTR_PROCESS_WORKING_DIRECTORY } from '@opentelemetry/semantic-conventions/incubating';
 import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Telemetry } from '@rasm/telemetry/telemetry';
-import { Array, Cause, Config, ConfigProvider, Console, Context, Effect, Exit, FileSystem, Layer, Logger, Metric, Number, Option, Order, Predicate, Record, Result, Schema, Struct, type Tracer, flow } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Console, Context, Effect, Exit, FileSystem, Formatter, Layer, Logger, Metric, Number, Option, Order, Predicate, Record, Result, Schema, Struct, type Tracer } from 'effect';
 import { CommandLine } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -42,8 +42,6 @@ const CompilerCache = Schema.fromJsonString(
 const LintCache = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({ hit_count: Schema.optionalKey(Schema.Finite), miss_count: Schema.optionalKey(Schema.Finite) })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeForwarded = flow(Schema.decodeUnknownSync(Schema.Struct({ __overrides_unparsed__: NxWorkspace.listOf(Schema.String) })), Struct.get('__overrides_unparsed__'));
 
 const nanos = (millis: number) => BigInt(Math.round(millis)) * 1_000_000n;
 
@@ -161,7 +159,7 @@ const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<R
 const handBack = Effect.fnUntraced(function* ({ argv, selection, taskResults, workspaceRoot }: Parameters<PostTasksExecution>[1]) {
     const graph = readCachedProjectGraph();
     const caller = NxWorkspace.caller(workspaceRoot);
-    const remotePlatforms = Option.match(caller, { onNone: () => [], onSome: Struct.get('remote') });
+    const remotePlatforms = new Set(Option.toArray(caller).flatMap(Struct.get('remote')));
     const requests = new Map(
         (selection ?? []).flatMap(({ id, target, named, dependencies }) => [
             [id, named] as const,
@@ -173,40 +171,45 @@ const handBack = Effect.fnUntraced(function* ({ argv, selection, taskResults, wo
                 .map((dependency) => [dependency, named] as const),
         ]),
     );
-    const rows = Array.sortWith(Record.values(taskResults), ({ task }) => task.id, Order.String).map(({ status, task: { id, target, overrides } }) => ({
-        ...target,
-        id,
-        status,
-        forwarded: decodeForwarded(overrides).filter((word) => word !== '--'),
-        isRequested: requests.has(id),
-        isNamed: requests.get(id) === true,
-        ...NxWorkspace.placement(graph.nodes[target.project]?.data.targets?.[target.target]?.metadata, target.configuration),
-    }));
+    const rows = Array.sortWith(Record.values(taskResults), ({ task }) => task.id, Order.String).map(({ status, task }) => {
+        const { id, target } = task;
+        const { runsOn, platforms } = NxWorkspace.placement(graph.nodes[target.project]?.data.targets?.[target.target]?.metadata, target.configuration);
+        const system = runsOn === 'remote' ? platforms.find((candidate) => remotePlatforms.has(candidate)) : undefined;
+        return { ...target, id, status, runsOn, platforms, system, forwarded: getUnparsedOverrideArgs(task), isRequested: requests.has(id), isNamed: requests.get(id) === true };
+    });
     const { own = [], caller: callerRows = [], remote = [], none = [] } = Array.groupBy(rows, Struct.get('runsOn'));
-    const [remoteRequests, unreachedRemotes] = Array.partition(remote, (row) => (row.isNamed ? Result.succeed(row) : Result.fail(row)));
-    const outermost = (candidates: typeof rows) => candidates.filter(({ project, target }) => !candidates.some((other) => other.project === project && target.startsWith(`${other.target}--`)));
-    const describeUnchecked = (candidates: typeof rows) => outermost(candidates.filter(Struct.get('isNamed'))).map(({ id, platforms }) => `${id} (${platforms.join(', ')})`);
-    const reachable = (platforms: readonly NodeJS.Platform[]) => platforms.find((system) => remotePlatforms.some((each) => each === system)) ?? '';
-    const outermostRequests = outermost(remoteRequests);
-    const uncheckedElsewhere = describeUnchecked(none);
-    const allUnchecked = describeUnchecked([...none, ...callerRows, ...remoteRequests]);
+    const unreachedRemotes = remote.filter(({ isNamed }) => !isNamed);
+    const requestsByDestination = (candidates: typeof rows) =>
+        Record.values(Array.groupBy(candidates.filter(Struct.get('isNamed')), ({ system, platforms, configuration, forwarded }) => Formatter.formatJson([system ?? platforms, configuration, forwarded]))).map((members) =>
+            members.filter(({ project, target }) => !members.some((other) => other.project === project && target.startsWith(`${other.target}--`))),
+        );
+    const describe = ({ id, platforms }: (typeof rows)[number]) => `${id} (${platforms.join(', ')})`;
+    const byTargets = <A extends Task['target']>(chosen: readonly A[]) =>
+        Record.toEntries(
+            Array.groupBy(Record.values(Array.groupBy(chosen, ({ project }) => project)), (targets) =>
+                targets
+                    .map(({ target }) => target)
+                    .toSorted()
+                    .join(),
+            ),
+        );
+    const destinations = requestsByDestination(remote);
+    const uncheckedElsewhere = requestsByDestination(none).flat().map(describe);
+    const allUnchecked = [...uncheckedElsewhere, ...requestsByDestination(callerRows).flat().map(describe), ...destinations.flat().map(describe)];
     yield* Effect.forEach(none, ({ id, platforms }) => Console.log(`not run: ${id}, runs on ${platforms.join(', ')}`), { discard: true });
-    yield* Effect.forEach(unreachedRemotes, ({ id, platforms }) => Console.log(`not run: ${id}, runs with: run-on ${reachable(platforms)} nx run ${id}`), { discard: true });
-    yield* Effect.when(Console.log(['unchecked:', ...allUnchecked].join(' ')), Effect.succeed(allUnchecked.length > 0));
+    yield* Effect.forEach(unreachedRemotes, ({ id, system }) => Console.log(`not run: ${id}, runs with: run-on ${system} nx run ${id}`), { discard: true });
+    yield* allUnchecked.length > 0 ? Console.log(['unchecked:', ...allUnchecked].join(' ')) : Effect.void;
     const callerCall = Option.all({ caller, call: Option.liftPredicate(argv.slice(2), Array.isArrayNonEmpty) });
     yield* Option.match(callerCall, {
         onNone: () => Effect.void,
         onSome: Effect.fnUntraced(function* ({ caller: { handBack: hand }, call: [verb, ...rest] }) {
             const hasLocalRequest = [...own, ...callerRows].some(({ isRequested, status, project, target }) => isRequested && status !== 'skipped' && graph.nodes[project]?.data.targets?.[target]?.executor !== 'nx:noop');
-            const batches = Record.values(
-                Array.groupBy(Record.values(Array.groupBy(outermostRequests, ({ project, configuration = '' }) => `${project}:${configuration}`)), (projectRequests) => [reachable(projectRequests[0].platforms), projectRequests[0].configuration ?? '', ...projectRequests.map(Struct.get('target'))].join()),
-            );
             yield* Effect.forEach(
-                batches,
-                (batch) => {
-                    const [[{ configuration, forwarded, platforms }]] = batch;
-                    const taskArguments = ['-t', batch[0].map(Struct.get('target')).join(','), ...(configuration === undefined ? [] : ['-c', configuration]), '-p', batch.map(([{ project }]) => project).join(',')];
-                    return Effect.fromResult(Result.all([CommandLine.join(['run-on', reachable(platforms), 'nx', 'run-many', ...taskArguments, ...(forwarded.length > 0 ? ['--', ...forwarded] : [])]), CommandLine.join(describeUnchecked(batch.flat()))])).pipe(
+                destinations.flatMap((members) => byTargets(members)),
+                ([targets, batch]) => {
+                    const [[{ configuration, forwarded, system }]] = batch;
+                    const taskArguments = ['-t', targets, ...(configuration === undefined ? [] : ['-c', configuration]), '-p', batch.map(([{ project }]) => project).join(',')];
+                    return Effect.fromResult(Result.all([CommandLine.join(['run-on', system ?? '', 'nx', 'run-many', ...taskArguments, ...(forwarded.length > 0 ? ['--', ...forwarded] : [])]), CommandLine.join(batch.flat().map(describe))])).pipe(
                         Effect.flatMap(([line, missed]) => hand(`{ ${line}; s=$?; case $s in 0) ;; ${hasLocalRequest ? `125) set -- "$@" ${missed} ;; ` : ''}*) failed=$s ;; esac; }`)),
                     );
                 },
@@ -222,34 +225,26 @@ const handBack = Effect.fnUntraced(function* ({ argv, selection, taskResults, wo
                     const edges = Record.values(graph.dependencies).flatMap(Array.map(({ source, target }) => [source, target] as const));
                     const selectedProjects = Array.intersection(Traversal(names, edges).reachable(returnedRows.map(Struct.get('project')), 'incoming'), rows.map(Struct.get('project')));
                     const chosen = (selection ?? []).map(Struct.get('target')).filter(({ project }) => selectedProjects.includes(project));
-                    const groups = Array.groupBy(Record.values(Array.groupBy(chosen, Struct.get('project'))), (targets) => targets.map(Struct.get('target')).toSorted().join());
                     const options = { exclude: { type: 'string' }, shard: { type: 'string' }, targets: { type: 'string', short: 't' }, target: { type: 'string' } } as const;
                     const { tokens } = parseArgs({ args: rest, options, strict: false, tokens: true });
                     const selectionIndexes = new Set(tokens.flatMap((token) => (token.kind === 'option' && Object.hasOwn(options, token.name) ? Array.range(token.index, token.index + globalThis.Number(token.inlineValue === false)) : [])));
                     const retained = rest.filter((_, index) => !selectionIndexes.has(index));
                     const calls = SELECTING.has(verb)
-                        ? Record.values(
-                              Record.map(groups, (projects, targets) => {
-                                  const included = projects.map(([{ project }]) => project);
-                                  const excluded = Array.min(
-                                      [Array.difference(names, included), ['*', ...included.map((name) => `!${name}`)]],
-                                      Order.mapInput(Order.Number, (patterns: readonly string[]) => patterns.join().length),
-                                  );
-                                  return ['nx', verb, '-t', targets, ...excluded.slice(0, 1).map(() => `--exclude=${excluded.join()}`), ...retained];
-                              }),
-                          )
+                        ? byTargets(chosen).map(([targets, projects]) => {
+                              const included = projects.map(([{ project }]) => project);
+                              const excluded = Array.min(
+                                  [Array.difference(names, included), ['*', ...included.map((name) => `!${name}`)]],
+                                  Order.mapInput(Order.Number, (patterns: readonly string[]) => patterns.join().length),
+                              );
+                              return ['nx', verb, '-t', targets, ...excluded.slice(0, 1).map(() => `--exclude=${excluded.join()}`), ...retained];
+                          })
                         : [['nx', verb, ...rest]];
-                    return Effect.fromResult(Result.all(calls.map((call) => CommandLine.join(call)))).pipe(
-                        Effect.flatMap((lines) => hand(`${preparation} && (status=0; ${lines.map((line) => `${line} || status=$?`).join('; ')}; exit "$status")`)),
-                    );
+                    return Effect.fromResult(Result.all(calls.map((call) => CommandLine.join(call)))).pipe(Effect.flatMap((lines) => hand(`${preparation} && (status=0; ${lines.map((line) => `${line} || status=$?`).join('; ')}; exit "$status")`)));
                 },
             });
-            yield* Effect.fromResult(CommandLine.join(uncheckedElsewhere)).pipe(
-                Effect.flatMap((missed) => hand(`{ set -- "$@" ${missed}; [ $# -eq 0 ] || echo "unchecked: $*"; }`)),
-                Effect.when(Effect.succeed(outermostRequests.length > 0 || (uncheckedElsewhere.length > 0 && callerRows.length > 0))),
-            );
-            yield* Effect.when(hand('(exit $failed)'), Effect.succeed(outermostRequests.length > 0));
-            yield* Effect.when(hand('false'), Effect.succeed(unreachedRemotes.some(Struct.get('isRequested')) && outermostRequests.length === 0 && !hasLocalRequest));
+            yield* destinations.length > 0 || (uncheckedElsewhere.length > 0 && callerRows.length > 0) ? Effect.fromResult(CommandLine.join(uncheckedElsewhere)).pipe(Effect.flatMap((missed) => hand(`{ set -- "$@" ${missed}; [ $# -eq 0 ] || echo "unchecked: $*"; }`))) : Effect.void;
+            yield* destinations.length > 0 ? hand('(exit $failed)') : Effect.void;
+            yield* destinations.length === 0 && !hasLocalRequest && unreachedRemotes.some(Struct.get('isRequested')) ? hand('false') : Effect.void;
         }),
     });
 });

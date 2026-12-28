@@ -22,18 +22,11 @@ class Turns extends Context.Service<Turns>()('@rasm/sazandeh/skills/mod-ui/templ
 const appendLine = (line: string) => (row: RenderElement) => ModElement.Box({ flexDirection: 'column', children: [row, ModElement.Text({ dimColor: true, children: `  ${line}` })] });
 const describeTotal = ({ calls, refused }: Total) => `calls ${calls} · refused ${refused}`;
 
-const totalSince = (records: readonly InstanceType<typeof ToolCalls.Record>[], turn: DateTime.Utc): Total => {
-    const calls = records.filter(({ start }) => DateTime.isGreaterThanOrEqualTo(start, turn));
-    return { calls: calls.length, refused: calls.filter(({ outcome }) => outcome === 'refused').length };
-};
+const totalSince = (records: ToolCalls['Service']['records']['value'], turn: DateTime.Utc): Total =>
+    HashMap.reduce(records, { calls: 0, refused: 0 }, (total, { start, outcome }) => (DateTime.isGreaterThanOrEqualTo(start, turn) ? { calls: total.calls + 1, refused: total.refused + (outcome === 'refused' ? 1 : 0) } : total));
 
 const counts = Effect.all([ToolCalls, Turns]).pipe(
-    Effect.map(([{ records }, turns]) =>
-        Stream.zipLatestWith(SubscriptionRef.changes(records), SubscriptionRef.changes(turns), (recorded, { start, totals }) => {
-            const calls = Array.fromIterable(HashMap.values(recorded));
-            return { totals, turn: totalSince(calls, start), tools: Record.map(Array.groupBy(calls, Struct.get('tool')), Array.length) };
-        }),
-    ),
+    Effect.map(([{ records }, turns]) => Stream.zipLatestWith(SubscriptionRef.changes(records), SubscriptionRef.changes(turns), (recorded, { start, totals }) => ({ totals, turn: totalSince(recorded, start), tools: Record.map(Array.groupBy(HashMap.values(recorded), Struct.get('tool')), Array.length) }))),
     Stream.unwrap,
 );
 
@@ -42,7 +35,7 @@ const startTurn = Effect.flatMap(DateTime.now, (start) => Turns.use(Subscription
 const placeTotal = Effect.fnUntraced(function* (turnId: string) {
     const [engine, ui, turns, { records }] = yield* Effect.all([Engine, Ui, Turns, ToolCalls]);
     const recorded = yield* SubscriptionRef.get(records);
-    const { totals } = yield* SubscriptionRef.updateAndGet(turns, (held) => ({ ...held, totals: Record.set(held.totals, turnId, totalSince(Array.fromIterable(HashMap.values(recorded)), held.start)) }));
+    const { totals } = yield* SubscriptionRef.updateAndGet(turns, (held) => ({ ...held, totals: Record.set(held.totals, turnId, totalSince(recorded, held.start)) }));
     const surfaces = yield* engine.session.surfaces();
     const isPlaced = surfaces.some((surface) => surface !== 'terminal') && (totals[turnId]?.calls ?? 0) > 0;
     yield* isPlaced ? ui.place(turnId) : Effect.void;

@@ -2,6 +2,8 @@ using System.Buffers;
 using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
+using Rasm.Traversals;
+using UnitsNet;
 using static Rasm.Geometry.Meshes.MeshCalls;
 
 namespace Rasm.Geometry.Meshes;
@@ -9,8 +11,14 @@ namespace Rasm.Geometry.Meshes;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MeshPlacement(MeshShape Shape) {
+    private readonly (double X, double Y, double Z)? _origin;
+
     public Matrix4x4 Frame { get; init; } = Matrix4x4.Identity;
-    public (double X, double Y, double Z) Origin { get; init; } = Shape.Origin;
+    public (double X, double Y, double Z) Origin {
+        get => _origin ?? Shape.Origin;
+        init => _origin = value;
+    }
+
     public uint Identity { get; init; }
 
     [Description("Shelters the others alone, as the leaves of a tree do. No water runs over it")]
@@ -22,14 +30,16 @@ public sealed unsafe class MeshScene : IDisposable {
 
     public (double X, double Y, double Z) Origin { get; }
 
-    private MeshScene(nint scene, (double X, double Y, double Z) origin)
-        => (Native, Origin) = (new NativeResource(scene, static address => NativeMethods.mesh_scene_destroy((mesh_scene*)address)), origin);
+    private MeshScene(nint scene, (double X, double Y, double Z) origin) {
+        Native = new(scene, static address => NativeMethods.mesh_scene_destroy((mesh_scene*)address));
+        Origin = origin;
+    }
 
     public void Dispose() => Native.Dispose();
 
     public static IO<MeshScene> Of(Seq<MeshPlacement> placements, Option<IProgress<double>> progress = default)
         => (from token in cancelToken
-            from shapes in placements.TraverseM(static placed => placed.Shape.Held).As()
+            from shapes in placements.MapM(static placed => placed.Shape.Held)
             let origin = placements.Head.Map(static placed => placed.Origin).IfNone(default((double X, double Y, double Z)))
             from scene in IO.lift(() => {
                 mesh_placement[] stated = Rows(placements.Map((placed, index) => new mesh_placement {
@@ -55,30 +65,32 @@ public sealed unsafe class MeshScene : IDisposable {
 
     [Description("Nearest place to each point of the scene with its distance in meters, the largest number where none is within reach")]
     public IO<(ReadOnlyMemory<mesh_site> Sites, ReadOnlyMemory<float> Distances)> Nearest(
-        ReadOnlyMemory<Vector3> points, float reach, Option<int> body = default, Option<int> except = default, Option<IProgress<double>> progress = default)
+        ReadOnlyMemory<Vector3> points, Length reach, Option<int> body = default, Option<int> except = default, Option<IProgress<double>> progress = default)
         => Native.Walked(progress, (scene, cancelled, share) => {
             (mesh_site[] sites, float[] distances) = (Rows<mesh_site>(points.Length), Rows<float>(points.Length));
             using MemoryHandle pinned = points.Pin();
-            return Checked(NativeMethods.mesh_sites_find((mesh_scene*)scene, (Vector3*)pinned.Pointer, (nuint)points.Length, Index(body), Index(except), reach, cancelled, share, First(sites), First(distances)), reach)
+            return Checked(NativeMethods.mesh_sites_find((mesh_scene*)scene, (Vector3*)pinned.Pointer, (nuint)points.Length, Chosen(body), Chosen(except), (float)reach.Meters, cancelled, share, First(sites), First(distances)), reach)
                 .Map(_ => ((ReadOnlyMemory<mesh_site>)sites, (ReadOnlyMemory<float>)distances));
-
-            static uint Index(Option<int> stated) => stated.Match(Some: static index => (uint)index, None: static () => uint.MaxValue);
         });
 
     [Description("Follows rain over every body, down each face and from one body to the next. The drainage of a scene before a change gives over what no changed body stands in the way of")]
-    public IO<MeshDrainage> Drainage(mesh_rain rain, Option<MeshDrainage> before = default, Option<IProgress<double>> progress = default)
+    public IO<MeshDrainage> Drainage(MeshRain rain, Option<MeshDrainage> before = default, Option<IProgress<double>> progress = default)
         => Native.Walked(progress, (scene, cancelled, share) => {
             return before.Match(Some: earlier => earlier.Native.Retained(Followed), None: () => Followed(0));
 
             Fin<MeshDrainage> Followed(nint earlier) => Made(rain, static drainage => new MeshDrainage(drainage), made => {
-                mesh_rain stated = rain;
+                mesh_rain stated = rain.Parameters();
                 return NativeMethods.mesh_drainage_create((mesh_scene*)scene, &stated, (mesh_drainage*)earlier, cancelled, share, (mesh_drainage**)made);
             });
         });
 
-    public IO<MeshLines> Edges(mesh_edge_search search, Option<IProgress<double>> progress = default)
-        => Native.Walked(progress, (scene, cancelled, share) => Made(search, static lines => new MeshLines(lines), made => {
-            mesh_edge_search stated = search;
+    [Description("Edges of one kind on a body. A crease is the least turn between faces that makes an arris or an inner corner, 30 degrees where omitted, and a gap the greatest distance between bodies that "
+        + "touch, 2 millimeters where omitted")]
+    public IO<MeshLines> Edges(int body, MeshEdgeKind kind, Option<Angle> crease = default, Option<Length> gap = default, Option<IProgress<double>> progress = default)
+        => Native.Walked(progress, (scene, cancelled, share) => Made((body, kind), static lines => new MeshLines(lines), made => {
+            mesh_edge_search stated = new() {
+                body = (uint)body, kind = kind, crease = (float)crease.IfNone(static () => Angle.FromDegrees(30d)).Radians, gap = (float)gap.IfNone(static () => Length.FromMillimeters(2d)).Meters,
+            };
             return NativeMethods.mesh_lines_find((mesh_scene*)scene, &stated, cancelled, share, (mesh_lines**)made);
         }));
 }

@@ -29,7 +29,7 @@ const analyzeBesideRun = Effect.fnUntraced(function* (program: string, source: s
     const invocations = yield* script.invocations;
     const { exit, records } = yield* installedShell.run([dialect.binary, '-c', source, dialect.binary], { ...environment, ...overrides }, directory);
     const calls = invocations.filter((invocation) => invocation.runs('rec'));
-    return { invocations, calls, exit, records, cwd: directory, unmatched: (candidates = invocations, files: ReadonlyMap<string, string> = new Map()) => installedShell.findUnmatched(records, { candidates, invocations, files }) };
+    return { invocations, calls, exit, records, cwd: directory, after: script.after, unmatched: (candidates = invocations, files: ReadonlyMap<string, string> = new Map()) => installedShell.findUnmatched(records, { candidates, invocations, files }) };
 });
 
 // --- [PROGRAMS]
@@ -116,25 +116,36 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
         { behavior: 'matches later case arms against the original subject', source: 'value=a; case $value in a) value=b; rec first ;;& b) rec unreachable ;; a) rec original ;; esac; rec "$value"' },
         { behavior: 'evaluates the arithmetic in a case subject once', source: 'i=0; case $((++i)) in 0) rec unreachable;; 1) rec arm "$i" ;; $((++i))) rec later;; esac; rec after "$i"' },
         { behavior: 'applies lastpipe assignments and the rightmost pipefail status', source: 'set -o pipefail; shopt -s lastpipe; saved=before; (exit 3) | (exit 7) | { saved=after; :; }; rec "$?" "$saved"; (exit 3) | (exit 5); rec "$?"; set +o pipefail; (exit 7) | true; rec "$?"' },
+        { behavior: 'reduces function and subshell statuses to the low byte', source: 'f() { return 257; }; f || rec "$?"; (exit -- 256) && rec zero; (exit -2) || rec "$?"' },
         { behavior: 'runs only selected parameter operands and uses the last command substitution status', source: 'x=set; : "${x:+$(rec chosen)}"; a=$(false) b=${x:-$(rec skipped)} && rec unreachable || rec "$?"; a=$(false) b=$(true) && rec last' },
         { behavior: 'keeps substitution writes and status but isolates variables from the child', source: `x=old; a=$(x=child; echo 'rec from-child' >plan; false) b=<(true) || rec "$?" "$x"; . ./plan` },
+        { behavior: 'exits only the shell that runs the substitution', source: '(x=${ exit 7; }; rec unreachable); rec "$?"; x=$(exit 5); rec "$?"; y=${ return 3; }; rec "$?"' },
+        { behavior: 'resumes from the returning branch of a substitution', source: 'v=before; x=${ if [ -e absent ]; then v=other; exit 7; fi; return 3; }; rec "$?" "$v"' },
         { behavior: 'keeps the current shell and restores the local REPLY after preserving its newlines', source: 'x=outer; REPLY=saved; y=${ x=current; exec 7<<<here; }; z=${| REPLY=$\'reply\\n\\n\'; false; }; rec "$?" "$x" "$REPLY" "$z"; read -r -u7 value; rec "$value"' },
         { behavior: 'keeps holes in sparse arrays and counts only assigned elements', source: 'c=(p); c[2]=z; rec "${c[1]-none}" "${c[@]}" "${c[-1]}" "${#c[@]}"' },
         { behavior: 'reads the file written on the failed path of a conditional', source: 'if [ -e absent ]; then echo "rec success" >plan; true; else echo "rec failure" >plan; false; fi || . ./plan' },
         { behavior: 'stores printf output in a variable on success', source: 'if printf -v value -- "-%s" red blue; then rec "$value"; else rec unreachable; fi; unset value; rec "${value-gone}"' },
         { behavior: 'reads raw fields from a numbered descriptor to the delimiter', source: String.raw`if IFS=, read -r -u 3 -d : name count 3<<<'pea\r,7,8:ignored' <<<wrong; then rec "$name" "$count"; else rec unreachable; fi` },
         { behavior: 'distinguishes an empty line from EOF and clears the variable for both', source: `value=stale; if read -r value < /dev/null; then rec unreachable; else rec "$?" "$value"; fi; value=stale; read -r value <<< ''; rec "$?" "$value"` },
+        { behavior: 'stops assigning at a read-only target and reports its position in the list', source: 'readonly locked=kept; last=prior; read first locked last <<< "one two three"; rec "$?" "$first" "$locked" "$last"; read first locked <<< "four five"; rec "$?" "$first" "$locked"' },
+        { behavior: 'shares input between array and scalar reads through duplicate descriptors', source: 'exec 3<<<"skip:one:two:three:four" 4<&3; items=(kept); mapfile -t -d : -n 2 -s 1 -O 1 -u 3 items; readarray -d : -n 1 -u 4; read -u 3 last; rec "${items[@]}" "${MAPFILE[@]}" "$last"' },
+        { behavior: 'rejects a zero callback quantum before changing the array or reading input', source: 'exec 3<<<one; a=(kept); mapfile -c 0 -u 3 a && rec unreachable; read -r -u 3 first; rec "${a[@]}" "$first"' },
+        { behavior: 'counts escaped characters and shares the unread suffix with an unlimited array read', source: 'exec 3<<<"a\\ b:c:d"; read -N2 -u3 first; mapfile -t -d : -n 1 -u3 second; readarray -t -n 0 -d : -u3 rest; rec "$first" "${second[@]}" "${rest[@]}"' },
+        { behavior: 'uses octal subscripts for assignments, indirect reads, builtin writes, tests and removal', source: 'a[010]=first; ref="a[010]"; rec "${!ref}"; printf -v "$ref" second; rec "${a[8]}" "${!a[@]}"; read -r "$ref" <<<third; test -v "$ref" && rec "${a[8]}"; unset "$ref"; rec "${a[8]-gone}"' },
+        { behavior: 'restores integer coercion after a local variable shadows it', source: 'declare -i n=1+1; rec "$n"; f() { local n=1+1; rec "$n"; }; f; n+=2+1; rec "$n"; declare +i n; n=1+1; rec "$n"' },
         { behavior: 'continues in the parent after a nested shell exits', source: `/usr/bin/env child=yes /bin/sh -c 'rec "$child" "$1"; exit 3; rec unreachable' zero 'two words'; rec after` },
         { behavior: 'appends through a duplicate after reopening the original descriptor', source: String.raw`printf 'rec seed\n' > saved.sh; printf 'rec appended\n' 3>>saved.sh >&3 3>unused.sh; /bin/sh saved.sh; /bin/sh unused.sh` },
         { behavior: 'truncates the first file and writes to the last', source: String.raw`printf 'rec stale\n' > first.sh; printf 'rec final\n' > first.sh > last.sh; /bin/sh first.sh; /bin/sh last.sh` },
         { behavior: 'keeps printf assignment out of redirected stdout', source: String.raw`printf 'rec seed\n' > saved.sh; printf -v value '%s\n' 'rec leaked' >> saved.sh; rec "$value"; /bin/sh saved.sh` },
-        { behavior: 'distinguishes numbered cat output from the original script', source: 'cat -n <<< "rec no" > numbered.sh; /bin/sh numbered.sh; rec end' },
+        { behavior: 'consumes the input even when the wrapped copy changes its contents', source: 'exec 3<<<"rec no"; /usr/bin/env cat -n <&3 > numbered.sh; /bin/sh numbered.sh; read -r -u3 more || rec end' },
         { behavior: 'skips an unreachable recursive call in a newly written script', source: `printf '[ -e none ] && /bin/sh again.sh; rec once' > again.sh; /bin/sh again.sh` },
         { behavior: 'keeps writes on an exiting path out of the script read after the branch', source: 'echo "rec original" > plan; if [ -e absent ]; then echo "rec replaced" > plan; exit; fi; . ./plan' },
         { behavior: 'preserves a script when both branches append the same command', source: 'echo "rec first" > plan; if [ -e absent ]; then echo "rec next" >> plan; else echo "rec next" >> plan; fi; . ./plan' },
         { behavior: 'advances a shared input once when either branch reads through a duplicate', source: String.raw`{ if [ -e absent ]; then read -r -u3 first; else read -r first <&4; fi; read -r -u3 next; rec "$first" "$next"; } 3<<<$'one\ntwo\nthree' 4<&3` },
         { behavior: 'restores a temporary input and advances both exec descriptors through EOF', source: String.raw`exec 3<<<$'one\ntwo\nthree' 4<&3; read -r first <&4; read -r -u3 temporary 3<<<local; read -r -u3 next; exec 3<&-; read -r -u4 last; read -r -u4 end; rec "$first" "$temporary" "$next" "$last" "$?"` },
         { behavior: 'writes through an exec duplicate after closing its original', source: 'exec 3>plan 4>&3; echo "rec first" >&3; exec 3>&-; echo "rec second" >&4; exec 4>&-; . ./plan' },
+        { behavior: 'forgets the contents of a removed script', source: 'echo "rec obsolete" > plan; find plan -delete || exit 1; . ./plan; rec after' },
+        { behavior: 'forgets a script removed by a wrapped command', source: 'echo "rec obsolete" > plan; /usr/bin/env rm plan || exit 1; . ./plan; rec after' },
     ])(
         '$behavior as Bash does',
         Effect.fnUntraced(function* ({ source }) {
@@ -168,6 +179,18 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
     );
 
     // --- [DESCRIPTORS]
+
+    it.effect(
+        'stops before opening the next output when a substitution exits the current shell',
+        Effect.fnUntraced(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const { invocations, after, exit, cwd } = yield* analyzeBesideRun('bash', 'x=${ exit 7; }; echo unreachable >out', { cwd: yield* fs.makeTempDirectoryScoped() });
+            assert.strictEqual(exit, 7);
+            assert.deepStrictEqual(yield* after, Option.none());
+            assert.deepStrictEqual(invocations.flatMap(Struct.get('writes')), []);
+            assert.deepStrictEqual(yield* fs.readDirectory(cwd), []);
+        }),
+    );
 
     it.effect.each([
         { source: 'rec early 3<<<old <&3 3<<<new; rec late 3<<<old 3<<<new <&3', inputs: ['old\n', 'new\n'] },
@@ -256,6 +279,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
     // --- [DIALECTS]
 
     it.effect.each<{ readonly shell: string; readonly source: string; readonly startup?: string }>([
+        ...['bash', 'zsh'].map((shell) => ({ shell, startup: 'typeset -i n=3', source: 'n=1+1; rec "$n"' })),
         { shell: 'bash', source: 'x=/safe; y=/safe; for i in 1 2 3; do rec -rf "$y"; y=$x; x=/; done' },
         { shell: 'bash', source: 'command cd dir && rec in; builtin cd ..; rec out; cd /tmp && rec absolute; if false; then rec no; else rec yes; fi; case x in x) rec case;; *) rec other;; esac' },
         { shell: 'zsh', startup: `alias ll='rec -l' quiet='rec q'; alias -g G=mid; alias -s txt=rec`, source: 'll a\nquiet G\nx.txt' },
@@ -330,6 +354,23 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
 
     // --- [WRAPPERS]
 
+    it.effect(
+        'shares the input offset with a wrapped copy and reports its redirect once',
+        Effect.fnUntraced(function* () {
+            const cwd = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
+            const { calls, invocations, records } = yield* analyzeBesideRun('bash', 'exec 3<<<"rec copied"; /usr/bin/env cat <&3 >plan; . ./plan; read -r -u3 more || rec empty', { cwd });
+            assert.deepStrictEqual(records.map(Struct.get('args')), [['copied'], ['empty']]);
+            assert.deepStrictEqual(
+                calls.map(({ args }) => Option.getOrNull(args)),
+                records.map(Struct.get('args')),
+            );
+            assert.deepStrictEqual(
+                invocations.flatMap((call) => call.writes.map(() => call.label)),
+                ['env'],
+            );
+        }),
+    );
+
     it.effect.each<{ readonly shell: string; readonly source: string | ((paths: { readonly file: string; readonly dir: string }) => string); readonly wrapper?: string; readonly printers?: readonly string[] }>([
         { shell: 'bash', source: 'eval "rec ev"; rec $(rec inner) | rec piped', printers: ['rec'] },
         { shell: 'zsh', source: 'echo 1 | read v; rec "$v"' },
@@ -401,6 +442,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
     // --- [UNCERTAINTY]
 
     it.effect.each([
+        { source: 'n=3; if [ -e absent ]; then declare -i n; fi; n=2; rec "$n"; n+=1; rec "$n"; n=1+1; rec "$n"', expected: [['2'], null, null] },
         { source: 'x=1; rec "$x"; declare -n r=x; r=9; rec "$x"', expected: [['1'], null] },
         { source: `x=1; eval "$(printf 'x=2')"; rec "$x"; rec end`, expected: [null, ['end']] },
         { source: 'echo value=original > plan; if [ -e absent ]; then echo value=replaced > plan; else . ./plan; rec before "$value"; fi; . ./plan; rec after "$value"', expected: [['before', 'original'], null] },

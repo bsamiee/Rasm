@@ -22,16 +22,16 @@ const command = ChildProcess.make('any');
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer, { excludeTestServices: true, concurrent: true })('SshConnection over a scripted control master', (master) => {
-    master.effect(
-        'reads the output, errors, and signal exit of a command from frames split across writes',
-        Effect.fnUntraced(function* () {
+    master.effect.each(['INT', 'INT@vendor'])(
+        'reads the output, errors, and %s exit of a command from frames split across writes',
+        Effect.fnUntraced(function* (signal) {
             const connection = yield* serveMaster({
                 step: 3,
                 request: (_, send) => {
                     send('success');
                     send('data', 'printed');
                     send('extendedData', 1, 'refused');
-                    send('request', 'exit-signal', false, 'INT', false, '', '');
+                    send('request', 'exit-signal', false, signal, false, '', '');
                     send('eof');
                 },
             });
@@ -41,6 +41,25 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshConnection 
                 stderr: 'refused',
                 exit: { _tag: 'Signaled', signal: 'SIGINT' },
             });
+        }),
+    );
+
+    master.effect(
+        'reports an unsupported exit signal in full and keeps reading output',
+        Effect.fnUntraced(function* () {
+            const signal = 'CUSTOM@vendor';
+            const connection = yield* serveMaster({
+                request: (_, send) => {
+                    send('success');
+                    send('request', 'exit-signal', false, signal, false, '', '');
+                    send('data', 'last');
+                    send('eof');
+                },
+            });
+            const { exitStatus, stdout } = yield* connection.session(command);
+            const { cause } = yield* Effect.flip(exitStatus);
+            assert.deepStrictEqual(Schema.is(SshError)(cause) && cause.reason, { _tag: 'Protocol', detail: `unsupported exit signal ${signal}` });
+            assert.strictEqual(yield* stdout.pipe(Stream.decodeText, Stream.mkString), 'last');
         }),
     );
 

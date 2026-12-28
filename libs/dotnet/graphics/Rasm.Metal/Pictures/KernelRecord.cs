@@ -145,7 +145,7 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
                 select encoded).Bracket();
 
         static Fin<Seq<(nuint Slot, A Held)>> Placed<A>(ComputeProgram program, MTLBindingType type, Seq<A> written, Seq<A> read)
-            => (program.Placed(type, written, Some(true)), program.Placed(type, read, Some(false))).Apply(static (targets, sources) => (targets + sources).Strict()).As();
+            => (program.Placed(type, written, Some(value: true)), program.Placed(type, read, Some(value: false))).Apply(static (targets, sources) => (targets + sources).Strict()).As();
 
         static Seq<Option<IMTLTexture>> Textures(Seq<KernelArgument> arguments) => arguments.Choose(static argument => argument is Option<IMTLTexture> texture ? Some(texture) : None).Strict();
 

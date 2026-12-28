@@ -159,7 +159,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         (Point3d away, Point3d held, Point3d landed, FilePath file, OutputProof.Read opened, OutputProof.Inspection shown, Option<OutputProof> closed) = await RhinoHost.RunAsync((
             from files in Written(doc, capture, LookLibrary.Empty, EffectCatalog.Standard.Initial, shot)
             let written = Assert.Single(files)
-            from changed in ViewList.Of(doc).Write(new Commit<ViewList>("Switch to JPEG", queue => queue with { Output = capture with { Targets = [new OutputTarget.Jpeg()] } }))
+            from changed in ViewList.Of(doc).Write(new Commit<ViewList>("Switch to JPEG", queue => queue with { Output = capture with { Targets = [new OutputTarget.Flat(ImageFormat.Jpeg)] } }))
             from viewport in Calls.Of(() => doc.Views.ActiveView).Map(static active => active.ActiveViewport)
             from orbit in Orbited(doc, new Point3d(-12, 20, 8))
             let origin = viewport.CameraLocation
@@ -221,7 +221,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         QueuedRender chosen = Studio.Shot("Pool");
         QueuedRender other = Studio.Shot("Roof");
         (RhinoDoc doc, CameraView camera, _) = await studio.PhotographAsync(chosen, other);
-        (FolderPath folder, OutputCapture capture) = await studio.PlacedAsync(new OutputTarget.Png());
+        (FolderPath folder, OutputCapture capture) = await studio.PlacedAsync(new OutputTarget.Flat(ImageFormat.Png));
         ViewList queue = new([chosen, other], capture with { ExportLut = true, ExportStMap = true });
         StateSource<DeliveryReading> delivery = DeliveryReading.Of(doc);
         Workspace room = Studio.Room(doc);
@@ -283,7 +283,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         QueuedRender unrendered = Studio.Shot("Attic");
         QueuedRender bare = Studio.Shot("Entry") with { Look = Some(Guid.NewGuid()) };
         (RhinoDoc doc, _, _) = await studio.PhotographAsync(ready, lost, bare);
-        (FolderPath folder, OutputCapture capture) = await studio.PlacedAsync(new OutputTarget.Png(), new OutputTarget.Jpeg(), new OutputTarget.Dng());
+        (FolderPath folder, OutputCapture capture) = await studio.PlacedAsync(new OutputTarget.Flat(ImageFormat.Png), new OutputTarget.Flat(ImageFormat.Jpeg), new OutputTarget.Dng());
         Option<Guid> raw = Some(capture.Targets[2].Recipe);
 
         (DeliveryPlan plan, Fin<DeliveryPlan> sent, DeliveryReading report) = await RhinoHost.RunAsync((

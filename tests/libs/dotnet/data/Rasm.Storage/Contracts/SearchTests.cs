@@ -76,7 +76,7 @@ public abstract class SearchTests(string tokenizer, VectorIndexKind index, Vecto
         await using Store store = await address.Open(Now).RunAsync(token);
         Seq<Point> points = toSeq(Enumerable.Range(1, 64).Select(static id => new Point(id, id >= 60, new float[] { id, 0, 0, 0, 0, 0, 0, 0 })));
         _ = await store.Run(Tables.Write(WriteMode.Insert, points)).RunAsync(token);
-        Filter<Point> visible = Filter.Compare(static (Point point) => point.Visible, value: true);
+        Filter<Point> visible = Filter.Of(static (Point point) => point.Visible);
         SearchRequest origin = new(Nearest: new ReadOnlyMemory<float>(new float[8]));
         Seq<Hit<Point>> nearest = await store.Run(SearchIndex.Query(origin, 2, Some(visible))).RunAsync(token);
         Assert.Equal(Seq(60, 61), nearest.Map(static hit => hit.Value.Id));
@@ -93,7 +93,7 @@ public abstract class SearchTests(string tokenizer, VectorIndexKind index, Vecto
         ])).RunAsync(token);
         SearchGrammar grammar = new(FieldAliases: HashMap(("section", nameof(Sheet.Title))));
         SearchRequest mode = new(SearchQuery.Parse("oak SECTION:notes", grammar).ThrowIfFail());
-        Filter<Sheet> eligible = Filter.Compare(static (Sheet row) => row.Id, 1, CompareOp.Gt);
+        Filter<Sheet> eligible = Filter.Of(static (Sheet row) => row.Id > 1);
         Assert.Equal(3, Assert.Single(await store.Run(SearchIndex.Query<Sheet>(mode, 1, eligible)).RunAsync(token)).Value.Id);
     }
 

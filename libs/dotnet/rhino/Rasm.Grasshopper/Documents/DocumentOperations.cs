@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
@@ -17,73 +18,8 @@ using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.FileIO;
-using static Rasm.Traversals.Effects;
 
 namespace Rasm.Grasshopper.Documents;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-internal sealed record SynchronizedValue<T>(DocumentData<T> Rhino, StoredValueKey<T> Grasshopper)
-    where T : notnull, IEquatable<T> {
-    private sealed class Updates(SynchronizedValue<T> held, RhinoDoc rhino, Document graph) {
-        private readonly Ref<(Seq<T> Pending, object? Writing, bool Open)> _state = Ref<(Seq<T> Pending, object? Writing, bool Open)>(([], null, true));
-
-        internal IO<Unit> Close => _state.Exchange(static state => state with { Open = false }).Map(unit);
-
-        internal IO<Unit> Writing(object source, IO<Unit> write)
-            => _state.Exchange(state => state with { Writing = source })
-                .Bind(state => state.Open ? write : unitIO)
-                .Ensuring(_state.Exchange(static state => state with { Writing = null }));
-
-        internal IO<Unit> Queue(object source, T value)
-            => _state.Exchange(state => !state.Open || state.Pending.Last.Exists(value.Equals)
-                    || (ReferenceEquals(source, state.Writing) && state.Pending.Head.Exists(value.Equals))
-                ? state : state with { Pending = state.Pending.Add(value) })
-                .Bind(prior => prior.Open && prior.Pending.IsEmpty ? Apply(value) : unitIO).Uninterrupted;
-
-        private IO<Unit> Apply(T value)
-            => _state.ValueIO.Bind(state => state.Open && graph.State is not (DocumentState.Closing or DocumentState.Closed)
-                    ? held.WriteRhino(rhino, value, this) >> held.WriteGrasshopper(graph, value, this) : unitIO)
-                .Ensuring(atomicIO(() => _state.Swap(static state => state with { Pending = state.Open ? state.Pending.Tail : [] }))
-                    .Bind(next => next.Pending.Head.Match(Some: Apply, None: static () => unitIO)));
-    }
-
-    public IO<Unit> ToGrasshopper(RhinoDoc rhino, Document grasshopper)
-        => ReadRhino(rhino).Bind(value => WriteGrasshopper(grasshopper, value));
-
-    public IO<Unit> ToRhino(RhinoDoc rhino, Document grasshopper)
-        => ReadGrasshopper(grasshopper, value => WriteRhino(rhino, value));
-
-    private IO<Unit> WriteGrasshopper(Document grasshopper, T value, Updates? changes = null)
-        => grasshopper.Read(Grasshopper).Bind(current =>
-            current.Present.Exists(held => held.Equals(value)) ? unitIO
-                : Writing(changes, grasshopper, grasshopper.Write(Grasshopper, value)));
-
-    private IO<Unit> WriteRhino(RhinoDoc rhino, T value, Updates? changes = null)
-        => ReadRhino(rhino).Bind(held => held.Equals(value) ? unitIO
-            : Rhino.Writable(rhino) >> Writing(changes, rhino, Rhino.Restore(rhino, value)));
-
-    private static IO<Unit> Writing(Updates? changes, object source, IO<Unit> write)
-        => changes is null ? write : changes.Writing(source, write);
-
-    public IO<Unit> Follow(RhinoDoc rhino, Document grasshopper, Option<HostEvent<Unit>> rhinoChanged = default)
-        => IO.lift(static () => Ref(Option<Owned<Unit>>.None)).Bind(slot => Scopes.Replace(slot,
-            from changes in Scopes.Acquired(IO.lift(() => new Updates(this, rhino, grasshopper)), static updates => updates.Close)
-            let closing = DocumentEvents.Closing.In(rhino).Signal() + HostEvent.Of<DocumentStateEventArgs>(
-                handler => grasshopper.StateChanged += handler, handler => grasshopper.StateChanged -= handler)
-                .Choose(static args => Conversions.Present(args.NewState is DocumentState.Closing or DocumentState.Closed, unit))
-            from detached in closing.Within(_ => changes.Close >> Scopes.Clear(slot))
-            from push in rhinoChanged.IfNone(() => DocumentEvents.Opened.In(rhino).Signal() + DocumentEvents.PropertiesChanged.In(rhino).Signal() + DocumentEvents.UndoRedone.In(rhino).Signal())
-                .Within(_ => ReadRhino(rhino).Bind(value => changes.Queue(rhino, value)))
-            from pull in grasshopper.Changed(Grasshopper).Within(_ => ReadGrasshopper(grasshopper, value => changes.Queue(grasshopper, value)))
-            select unit)).OnMainThread;
-
-    private IO<T> ReadRhino(RhinoDoc rhino)
-        => use(static () => new FileWriteOptions()).Bind(options => Rhino.Held(rhino, options)).Bracket().OnMainThread;
-
-    private IO<Unit> ReadGrasshopper(Document grasshopper, Func<T, IO<Unit>> react)
-        => grasshopper.Read(Grasshopper).Bind(stored => stored.Present.Match(Some: react, None: static () => unitIO));
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -150,13 +86,26 @@ public static class DocumentOperations {
         // --- [RHINO]
 
         public IO<Unit> CopyFrom<T>(RhinoDoc rhino, DocumentData<T> data, StoredValueKey<T> key) where T : notnull, IEquatable<T>
-            => new SynchronizedValue<T>(data, key).ToGrasshopper(rhino, document);
+            => from value in Held(rhino, data)
+               from stored in document.Read(key)
+               from written in unless(stored.Present.Exists(held => held.Equals(value)), document.Write(key, value)).As()
+               select unit;
 
         public IO<Unit> CopyTo<T>(RhinoDoc rhino, DocumentData<T> data, StoredValueKey<T> key) where T : notnull, IEquatable<T>
-            => new SynchronizedValue<T>(data, key).ToRhino(rhino, document);
+            => document.Read(key).Bind(stored => stored.Present.Traverse(value => Held(rhino, data).Bind(held =>
+                unless(held.Equals(value), data.Writable(rhino) >> data.Restore(rhino, value)).As())).As()).Map(unit);
 
+        [Description("Keeps a value the same in both documents. Where both changed in one turn of the main loop, the later change is copied")]
         public IO<Unit> Follow<T>(RhinoDoc rhino, DocumentData<T> data, StoredValueKey<T> key, Option<HostEvent<Unit>> rhinoChanged = default) where T : notnull, IEquatable<T>
-            => new SynchronizedValue<T>(data, key).Follow(rhino, document, rhinoChanged);
+            => IO.lift(static () => Ref(Option<Owned<Unit>>.None)).Bind(slot => Scopes.Replace(slot,
+                from post in MainLoop.Mailbox<Unit, IO<Unit>>(static copies => copies.Find(unit).IfNone(unitIO))
+                from closing in (DocumentEvents.Closing.In(rhino).Signal() + HostEvent.Of<DocumentStateEventArgs>(
+                        handler => document.StateChanged += handler, handler => document.StateChanged -= handler)
+                    .Choose(static args => Conversions.Present(args.NewState is DocumentState.Closing or DocumentState.Closed, unit))).Within(_ => Scopes.Clear(slot))
+                from pulled in rhinoChanged.IfNone(() => DocumentEvents.Opened.In(rhino).Signal() + DocumentEvents.PropertiesChanged.In(rhino).Signal() + DocumentEvents.UndoRedone.In(rhino).Signal())
+                    .Within(_ => post(unit, document.CopyFrom(rhino, data, key)))
+                from pushed in document.Changed(key).Within(_ => post(unit, document.CopyTo(rhino, data, key)))
+                select unit)).OnMainThread;
     }
 
     // --- [HISTORY]
@@ -235,6 +184,9 @@ public static class DocumentOperations {
     }
 
     // --- [VALUES]
+
+    private static IO<T> Held<T>(RhinoDoc rhino, DocumentData<T> data) where T : notnull, IEquatable<T>
+        => use(static () => new FileWriteOptions()).Bind(options => data.Held(rhino, options)).Bracket().OnMainThread;
 
     private static string Text<T>(KeyedValues values, StoredValueKey<T> key) where T : notnull
         => key.Names.Choose(name => Conversions.Present(values.Get(name, ""))).Head.IfNone("");

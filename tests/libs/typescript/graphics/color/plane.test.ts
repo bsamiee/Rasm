@@ -54,6 +54,11 @@ describe(ColorPlane, () => {
         },
     );
 
+    it('preserves the selected hue at Rec. 2020 white when the requested chroma is subnormal', () => {
+        const plane = ColorPlane.make({ color: Color.of(spaces.OKLCH, [0.6, 0.1, 244]), gamut: 'REC_2020' });
+        assert.deepStrictEqual(plane.colorAt({ x: 1e-323, y: 1 }).coords, [1, 0, 244]);
+    });
+
     it.each([Oklch.make({ x: 'hue' }), Okhsv.make({ x: 'hue' })])('leaves the thumb of a hue track of $_tag where it is, at both ends too, and turns a hue past one turn back', (axes) => {
         const track = ColorPlane.make({ color: Color.of(spaces.OKLCH, [0.7, 0.05, 210]), axes });
         const positions = [0, 0.25, 0.5, 1];

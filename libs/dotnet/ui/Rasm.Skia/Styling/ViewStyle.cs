@@ -76,15 +76,13 @@ public sealed record Phase(StyleState Tone, HashSet<StyleState> Marks) {
     private static readonly Seq<StyleState> s_ranked = [.. StyleState.Items];
     private static readonly Seq<StyleState> s_tones = s_ranked.Filter(static state => state.Tone).Rev().Strict();
 
-    public static Phase Of(HashSet<StyleState> states)
-        => new(s_tones.Find(states.Contains).IfNone(StyleState.Rest), states.Filter(static state => !state.Tone));
+    public static Phase Of(HashSet<StyleState> states) => new(s_tones.Find(states.Contains).IfNone(StyleState.Rest), states.Filter(static state => !state.Tone));
 
     internal Seq<StyleState> Matching => s_ranked.Filter(Has);
 
     public bool Has(StyleState state) => Tone == state || Marks.Contains(state);
 
-    internal Phase With(StyleState state)
-        => state.Tone ? this with { Tone = state } : this with { Marks = Marks.TryAdd(state) };
+    internal Phase With(StyleState state) => state.Tone ? this with { Tone = state } : this with { Marks = Marks.TryAdd(state) };
 }
 
 public sealed record ViewStyle : Monoid<ViewStyle> {
@@ -104,7 +102,7 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
     public TextStyle TextStyle { get; init; } = TextStyle.Empty;
     public TextPaint TextPaint { get; init; } = TextPaint.Empty;
     public Option<Seq<Shadow>> Shadows { get; init; }
-    public Option<Seq<Filter>> Filters { get; init; }
+    public Option<Seq<FilterEffect>> Filters { get; init; }
     public Option<Seq<ColorValue>> Palette { get; init; }
     public Option<ColorRamp> Scale { get; init; }
     public Option<Shape> Shape { get; init; }

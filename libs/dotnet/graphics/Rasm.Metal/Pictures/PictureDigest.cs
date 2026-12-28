@@ -16,7 +16,7 @@ namespace Rasm.Metal.Pictures;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record PictureDigest(
-    object Self, Func<(XxHash128 Digest, Seq<UInt128> Edges), KernelResource, Fin<(XxHash128 Digest, Seq<UInt128> Edges)>> Resource, Func<ImageSource, Fin<UInt128>> Content) {
+    object Self, Func<(XxHash128 Digest, Seq<UInt128> Edges), KernelResource, Fin<(XxHash128 Digest, Seq<UInt128> Edges)>> Resource, Func<PixelSource, Fin<UInt128>> Content) {
     private sealed class Shape(Type type) {
         internal UInt128 Key { get; } = new XxHash128().Text(type.AssemblyQualifiedName ?? type.Name).GetCurrentHashAsUInt128();
         internal Seq<FieldInfo> Fields { get; } = Hierarchy(type).Bind(static level =>
@@ -57,7 +57,7 @@ internal sealed record PictureDigest(
         => value switch {
             null => [],
             KernelResource resource when !ReferenceEquals(resource, self) => [resource],
-            ImageSource or Assembly or string or Delegate or Enum or ReadOnlyMemory<byte> or ReadOnlyMemory2D<float> or IConvertible<string> or IConvertible<int> => [],
+            PixelSource or Assembly or string or Delegate or Enum or ReadOnlyMemory<byte> or ReadOnlyMemory2D<float> or IConvertible<string> or IConvertible<int> => [],
             _ when s_settled.TryGetValue(value, out _) => [],
             _ => s_shapes(value.GetType()) switch { { Referenceless: true } or { Plain: true } => [], { Unordered: true } or { Enumerated: true } =>
                 toSeq(((IEnumerable)value).Cast<object?>()).Bind(item => Read(self, item)),
@@ -77,7 +77,7 @@ internal sealed record PictureDigest(
         return value switch {
             KernelResource resource when !ReferenceEquals(resource, Self) => Resource((digest, edges), resource),
             KernelResource => Fields((digest, edges), value, shape),
-            ImageSource source => Content(source).Map(identified => (digest.Integer(identified), edges)),
+            PixelSource source => Content(source).Map(identified => (digest.Integer(identified), edges)),
             Assembly library => (digest.Integer(s_library(library)), edges),
             string text => (digest.Text(text), edges),
             nint number => (digest.Integer((long)number), edges),

@@ -500,11 +500,20 @@ const quotingAt = ({ tree, dialect, source }: Script, path: readonly Link[], [fr
 const review = Effect.fnUntraced(function* (script: Script, sites: readonly Site[], findUsage: Host['findUsage']) {
     const { tree, dialect, source } = script;
     const positions = tree.nodes('Word').map((word) => ({ word, start: tree.start(word), end: tree.end(word) }));
+    const nodes = (words: readonly CommandWord[]) => Array.getSomes(words.map(Struct.get('node')));
+    const executable = ({ code, flags }: Arguments, words: readonly CommandWord[]) => {
+        const direct = nodes(code);
+        const attached = () => {
+            const values = new Set(code).difference(new Set(words));
+            return flags.flatMap(({ word, values: [value] }) => (value !== undefined && values.has(value) ? Option.toArray(word.node) : []));
+        };
+        return flags.length === 0 || direct.length === code.length ? direct : [...direct, ...attached()];
+    };
+    const reached = yield* Effect.cached(Effect.map(script.invocations, (calls) => ({ words: new Set(calls.flatMap(({ words }) => nodes(words))), code: new Set(calls.flatMap((call) => executable(call.arguments, call.words))) })));
     const lookup = Effect.fnUntraced(function* (words: readonly CommandWord[]) {
         const program = Option.getOrElse(Option.flatMap(Array.head(words), Struct.get('program')), () => '');
-        const { code, commands, flags } = Arguments.parse(yield* findUsage(program), words, Field.known('/'));
-        const attached = flags.flatMap(({ word, values }) => (values.some((value) => code.includes(value)) ? [word] : []));
-        return { code: new Set(Array.getSomes([...code, ...attached].map(Struct.get('node')))), commands };
+        const args = Arguments.parse(yield* findUsage(program), words, Field.known('/'));
+        return { code: new Set(executable(args, words)), commands: args.commands };
     });
     const usage = yield* Cache.make({ capacity: Infinity, lookup });
     const wordsOf = Function.memoize((command: Extract<Node, { readonly type: 'CallExpr' | 'DeclClause' }>) => {
@@ -520,7 +529,8 @@ const review = Effect.fnUntraced(function* (script: Script, sites: readonly Site
             const contains = ({ node }: CommandWord) => Option.exists(node, (word) => word === target);
             return code.has(target) || Option.isSome(yield* Effect.findFirst(commands.filter(Array.some(contains)), (nested) => evaluates(nested)));
         });
-        return command?.type === 'CallExpr' || command?.type === 'DeclClause' ? evaluates(wordsOf(command)) : Effect.succeed(false);
+        const structural = () => (command?.type === 'CallExpr' || command?.type === 'DeclClause' ? evaluates(wordsOf(command)) : Effect.succeed(false));
+        return command?.type === 'CallExpr' && tree.reads(command).length > 0 ? Effect.flatMap(reached, ({ words, code }) => (words.has(target) ? Effect.succeed(code.has(target)) : structural())) : structural();
     };
     const inspect = Effect.fnUntraced(function* ({ range: [from, to], isNested, inHeredoc, refuse }: Site) {
         const touched = positions.flatMap(({ word, start, end }) => (start <= to && from <= end ? [word] : []));

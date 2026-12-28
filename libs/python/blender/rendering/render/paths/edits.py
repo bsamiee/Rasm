@@ -169,4 +169,4 @@ def output_version(call: Call[Bump]) -> Outcome[OperatorResult]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["replace_in_paths", "step_versions"]
+__all__ = ["output_replace", "output_version", "replace_in_paths", "step_versions"]

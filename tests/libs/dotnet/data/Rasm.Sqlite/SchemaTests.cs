@@ -46,7 +46,7 @@ public sealed class SchemaTests(Fixtures fixtures) {
             Assert.InRange(checkpointed, 0, log);
             Assert.Equal(length, new FileInfo(wal).Length);
             _ = await store.Run(SqliteAddress.Backup(snapshot, TimeProvider.System)).RunAsync(token);
-            _ = await store.Run(Tables.Delete(Filter.Compare(static (Invoice row) => row.Id, 1))).RunAsync(token);
+            _ = await store.Run(Tables.Delete(Filter.Of(static (Invoice row) => row.Id == 1))).RunAsync(token);
             _ = await store.Run(SqliteAddress.Checkpoint(SqliteCheckpoint.Truncate)).RunAsync(token);
             Assert.Equal(0, new FileInfo(wal).Length);
         }
@@ -94,7 +94,7 @@ public sealed class SchemaTests(Fixtures fixtures) {
             .HasAttribute(new TableAttribute("invoices") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id).HasIdentity(static row => row.Id));
         await using (Store seed = await new SqliteAddress(path, original).Open(s_now).RunAsync(token)) {
             _ = await seed.Run(Tables.Write<Legacy>(WriteMode.Insert, [new(0, 5), new(0, 7)])).RunAsync(token);
-            _ = await seed.Run(Tables.Delete(Filter.Compare(static (Legacy row) => row.Id, 2))).RunAsync(token);
+            _ = await seed.Run(Tables.Delete(Filter.Of(static (Legacy row) => row.Id == 2))).RunAsync(token);
         }
 
         StoreSchema revised = StoreSchema.Empty.Entity(static map => map
@@ -178,7 +178,7 @@ public sealed class SchemaTests(Fixtures fixtures) {
 
         _ = await repaired.Run(Tables.Write<Invoice>(WriteMode.Insert, [new(7, "restored", 1m)])).RunAsync(token);
         Assert.Contains(await repaired.Run(rebuild).RunAsync(token), static step => step is SchemaStep.Rebuild);
-        _ = await Expect.FailReasonAsync(repaired.Run(Tables.Delete(Filter.Compare(static (Invoice row) => row.Id, 7))), StorageReason.Invalid);
+        _ = await Expect.FailReasonAsync(repaired.Run(Tables.Delete(Filter.Of(static (Invoice row) => row.Id == 7))), StorageReason.Invalid);
     }
 
     [Fact]
@@ -227,7 +227,7 @@ public sealed class SchemaTests(Fixtures fixtures) {
     [Fact]
     public async Task TextBackedMoneyCannotBeComparedLexicographicallyInEitherRowsOrConstraints() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        Filter<Invoice> expensive = Filter.Compare(static (Invoice row) => row.Amount, 9m, CompareOp.Gt);
+        Filter<Invoice> expensive = Filter.Of(static (Invoice row) => row.Amount > 9m);
         await using Store store = await new SqliteAddress(Schema: s_invoices).Open(s_now).RunAsync(token);
         _ = Expect.FailedReason(store.Check(Tables.Select(new RowQuery<Invoice>(Where: expensive))), StorageReason.Unsupported);
         StoreSchema constrained = StoreSchema.Empty.Entity(static map => map
@@ -237,27 +237,28 @@ public sealed class SchemaTests(Fixtures fixtures) {
     }
 
     [Theory]
-    [InlineData(CompareOp.Lt)]
-    [InlineData(CompareOp.Le)]
-    [InlineData(CompareOp.Ge)]
-    [InlineData(CompareOp.Gt)]
-    public async Task OptionalExactNumbersCannotBypassTheTextOrderingRefusal(CompareOp relation) {
+    [InlineData(ExpressionType.LessThan)]
+    [InlineData(ExpressionType.LessThanOrEqual)]
+    [InlineData(ExpressionType.GreaterThanOrEqual)]
+    [InlineData(ExpressionType.GreaterThan)]
+    public async Task OptionalExactNumbersCannotBypassTheTextOrderingRefusal(ExpressionType relation) {
         StoreSchema schema = StoreSchema.Empty.Entity<Balance>(static map => map
             .HasAttribute(new TableAttribute("balances") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id));
         await using Store store = await new SqliteAddress(Schema: schema).Open(s_now).RunAsync(TestContext.Current.CancellationToken);
-        Filter<Balance> price = Filter.Compare(static (Balance row) => row.Price, Some(9m), relation);
-        Filter<Balance> serial = new Filter<Balance>.Compare(ColumnRef.Of(static (Balance row) => row.Serial), relation, new FilterValue.Exact(ulong.MaxValue));
-        _ = Expect.FailedReason(store.Check(Tables.Select(new RowQuery<Balance>(Where: price))), StorageReason.Unsupported);
-        _ = Expect.FailedReason(store.Check(Tables.Delete(serial)), StorageReason.Unsupported);
+        _ = Expect.FailedReason(store.Check(Tables.Select(new RowQuery<Balance>(Where: Against(static row => row.Price, Some(9m))))), StorageReason.Unsupported);
+        _ = Expect.FailedReason(store.Check(Tables.Delete(Against<ulong?>(static row => row.Serial, ulong.MaxValue))), StorageReason.Unsupported);
+
+        Filter<Balance> Against<TValue>(Expression<Func<Balance, TValue>> member, TValue value)
+            => Filter.Of(Expression.Lambda<Func<Balance, bool>>(Expression.MakeBinary(relation, member.Body, Expression.Constant(value, typeof(TValue))), member.Parameters));
     }
 
     [Fact]
     public async Task UnsignedEnumOrdinalsRemainExactInConstraintsFiltersAndOptionalColumns() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        Filter<Grant> high = Filter.Compare(static (Grant row) => row.Mask, Permission.High);
+        Filter<Grant> high = Filter.Of(static (Grant row) => row.Mask == Permission.High);
         StoreSchema schema = StoreSchema.Empty.Entity(static map => map
                 .HasAttribute(new TableAttribute("grants") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id),
-            [new SchemaSpec<Grant>.Check("allowed", high | Filter.Compare(static (Grant row) => row.Mask, Permission.All))]);
+            [new SchemaSpec<Grant>.Check("allowed", high | Filter.Of(static (Grant row) => row.Mask == Permission.All))]);
         FilePath path = FilePath.From(await fixtures.PathAsync("permissions.db")).ThrowIfFail();
         await using Store store = await new SqliteAddress(path, schema).Open(s_now).RunAsync(token);
         Grant first = new(1, Permission.High, Some(Permission.All));
@@ -265,8 +266,8 @@ public sealed class SchemaTests(Fixtures fixtures) {
         _ = await store.Run(Tables.Write(WriteMode.Insert, [first, second])).RunAsync(token);
         Assert.Equal(first, Assert.Single(await store.Run(Tables.Select(new RowQuery<Grant>(Where: high))).RunAsync(token)));
         Assert.Equal(first, Assert.Single(await store.Run(Tables.Select(new RowQuery<Grant>(
-            Where: Filter.Compare(static (Grant row) => row.Inherited, Some(Permission.All))))).RunAsync(token)));
-        Assert.Equal(second, Assert.Single(await store.Run(Tables.Select(new RowQuery<Grant>(Where: Filter.IsNull(static (Grant row) => row.Inherited)))).RunAsync(token)));
+            Where: Filter.Of(static (Grant row) => row.Inherited == Some(Permission.All))))).RunAsync(token)));
+        Assert.Equal(second, Assert.Single(await store.Run(Tables.Select(new RowQuery<Grant>(Where: Filter.Of(static (Grant row) => row.Inherited.IsNone)))).RunAsync(token)));
 
         await using SqliteConnection db = new(new SqliteConnectionStringBuilder { DataSource = path.To(), Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ConnectionString);
         await db.OpenAsync(token);
@@ -283,17 +284,17 @@ public sealed class SchemaTests(Fixtures fixtures) {
         LocalDate julian = new(1969, 12, 19, CalendarSystem.Julian);
         StoreSchema schema = StoreSchema.Empty.Entity(static map => map
                 .HasAttribute(new TableAttribute("dues") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id),
-            [new SchemaSpec<Due>.Check("epoch", Filter.Compare(static (Due row) => row.Day, julian))]);
+            [new SchemaSpec<Due>.Check("epoch", Filter.Of((Due row) => row.Day == julian))]);
         await using Store store = await new SqliteAddress(Schema: schema).Open(s_now).RunAsync(token);
         _ = await store.Run(Tables.Write<Due>(WriteMode.Insert, [new(1, julian)])).RunAsync(token);
-        Due found = Assert.Single(await store.Run(Tables.Select(new RowQuery<Due>(Where: Filter.Compare(static (Due row) => row.Day, julian)))).RunAsync(token));
+        Due found = Assert.Single(await store.Run(Tables.Select(new RowQuery<Due>(Where: Filter.Of((Due row) => row.Day == julian)))).RunAsync(token));
         Assert.Equal(new LocalDate(1970, 1, 1), found.Day);
     }
 
     [Fact]
     public async Task NegatingAnEmptySuffixRejectsEvenNonemptyText() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        Filter<Invoice> suffix = Filter.Compare(static (Invoice row) => row.Reference, "", CompareOp.EndsWith);
+        Filter<Invoice> suffix = Filter.Of(static (Invoice row) => row.Reference.EndsWith("", StringComparison.Ordinal));
         StoreSchema schema = StoreSchema.Empty.Entity(static map => map
             .HasAttribute(new TableAttribute("invoices") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id),
             [new SchemaSpec<Invoice>.Check("suffix", !suffix)]);
@@ -305,7 +306,7 @@ public sealed class SchemaTests(Fixtures fixtures) {
     [Fact]
     public async Task APartialUniqueIndexTreatsQuotesAndWildcardsAsLiteralSuffixCharacters() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        Filter<Invoice> selected = Filter.Compare(static (Invoice row) => row.Reference, "'%_", CompareOp.EndsWith);
+        Filter<Invoice> selected = Filter.Of(static (Invoice row) => row.Reference.EndsWith("'%_", StringComparison.Ordinal));
         StoreSchema schema = StoreSchema.Empty.Entity(static map => map
             .HasAttribute(new TableAttribute("invoices") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id),
             [new SchemaSpec<Invoice>.Index("by_amount", IndexKind.Unique, [ColumnRef.Of(static (Invoice row) => row.Amount)], selected)]);

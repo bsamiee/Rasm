@@ -18,13 +18,17 @@ internal sealed record Overflow(float Content, float Viewport) {
 internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Axis, float Value, Overflow Overflow, float ThumbRatio, float Step) {
     internal Seq<float> Stops { get; init; }
     internal bool KeepsEnd { get; init; }
+    internal bool Reversed { get; init; }
     internal (float Start, float End) Fades { get; init; }
 
     internal float Thumb => ThumbRatio > 0f ? Value / ThumbRatio : 0f;
 
     // --- [NAVIGATION]
 
-    internal float Held(float value) => KeepsEnd && value >= Overflow.Max ? float.PositiveInfinity : value;
+    internal float Held(float value) => (Reversed ? Overflow.Max - value : value) switch {
+        var read when KeepsEnd && read >= Overflow.Max => float.PositiveInfinity,
+        var read => read,
+    };
 
     internal Option<float> Navigated(Bearing toward)
         => toward.Along == Axis
@@ -33,10 +37,7 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
                     (var target, { IsEmpty: true }) => target,
                     var (target, ahead) => ahead.MinBy(stop => MathF.Abs(stop - target)),
                 })
-                .IfNone(() => toward.Sign switch {
-                    < 0 => 0f,
-                    _ => Overflow.Max,
-                }))
+                .IfNone(() => (toward.Sign < 0) != Reversed ? 0f : Overflow.Max))
             : None;
 
     internal float Revealing(SKRect viewport, SKRect target)
@@ -61,7 +62,9 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
            where !panes.IsEmpty
            let overflow = new Overflow(panes.Map(content => ScrollExtent(content, node.Axis)).Max(0f), node.Axis.Of(owner.ContentBox.Size))
            let stored = KeyOf(owner, node)
-           let value = overflow.Clamped(offsets.Find(stored).IfNone(node.KeepsEnd ? float.PositiveInfinity : 0f))
+           let read = overflow.Clamped(offsets.Find(stored).IfNone(node.KeepsEnd ? float.PositiveInfinity : 0f))
+           let reversed = owner.Mirrors && node.Axis == PhysicalAxis.Horizontal
+           let value = reversed ? overflow.Max - read : read
            let fade = owner.Style[LengthProperty.EdgeFade]
            select new Scroller(owner.Path, stored, node.Axis, value, overflow,
                ThumbRatio: thumb.Map(held => (overflow.Viewport - node.Axis.Of(held.Frame.Size)) switch {
@@ -75,6 +78,7 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
                                                         + node.Axis.Of(snap) * (node.Axis.Of(child.Frame.Size) - overflow.Viewport)))
                                                               .Distinct().Order()).Strict()).IfNone([]),
                KeepsEnd = node.KeepsEnd,
+               Reversed = reversed,
                Fades = (float.Min(fade, value), float.Min(fade, overflow.Max - value)),
            };
 
@@ -84,18 +88,16 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
 
     internal static HashMap<Seq<Key>, float> Anchored(HashMap<Seq<Key>, LayoutNode> prior, LayoutNode root, HashMap<Seq<Key>, float> offsets)
         => offsets.IsEmpty || !root.HasTrait(NodeTrait.Listing) || !root.HasTrait(NodeTrait.Scrolling) ? offsets
-            : toSeq(SuperEnumerable.TraverseDepthFirst((Node: root, Scroll: Option<(PhysicalAxis Axis, Seq<Key> Stored)>.None),
-                static item => item.Node.Children.Filter(static child => child.HasTrait(NodeTrait.Listing)).Map(child => (child,
-                    item.Node.View.Case<View.Scroll>().Map(scroll => (scroll.Axis, Stored: KeyOf(item.Node, scroll))) || item.Scroll))))
-                .Fold(offsets, (held, item) => (from view in item.Node.View.Case<View.List>().Filter(static list => list.UsesVariableExtent)
+            : toSeq(SuperEnumerable.TraverseDepthFirst((Node: root, Scroll: Option<(PhysicalAxis Axis, Seq<Key> Stored, float Viewport)>.None),
+                static item => item.Node.Children.Filter(static child => child.HasTrait(NodeTrait.Listing)).Map(child => (child, item.Node.View.Case<View.Scroll>()
+                    .Map(scroll => (scroll.Axis, Stored: KeyOf(item.Node, scroll), Viewport: scroll.Axis.Of(item.Node.ContentBox.Size))) || item.Scroll))))
+                .Fold(offsets, (held, item) => (from view in item.Node.View.Case<View.List>()
                                                 from scroll in item.Scroll.Filter(scroll => scroll.Axis == view.Axis)
-                                                from before in prior.Find(item.Node.Path).Bind(static node => node.Virtual).Map(static held => held.Index)
-                                                from after in item.Node.Virtual.Map(static held => held.Index)
+                                                from before in prior.Find(item.Node.Path).Bind(static node => node.Virtual)
+                                                from after in item.Node.Virtual
                                                 where !ReferenceEquals(before, after)
                                                 from current in held.Find(scroll.Stored).Filter(static value => float.IsFinite(value) && value > 0f)
-                                                let delta = after.AnchorDelta(before, current, view.Anchor)
-                                                where delta.CompareTo(0f) is not 0
-                                                select held.SetItem(scroll.Stored, float.Max(0f, current + delta))).IfNone(held));
+                                                select held.SetItem(scroll.Stored, float.Max(0f, current + after.Shifted(before, current, scroll.Viewport, view.Anchor)))).IfNone(held));
 
     // --- [ARRANGEMENT]
 
@@ -116,7 +118,7 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
     private static float ScrollExtent(LayoutNode pane, PhysicalAxis axis) {
         float frame = axis.Of(pane.Frame.Size);
         return pane.View is View.List list && list.Axis == axis
-            ? pane.Virtual.Map(held => float.Max(frame, held.Index.Total + 2f * pane.Inset)).IfNone(frame) : frame;
+            ? pane.Virtual.Map(held => float.Max(frame, held.Total + 2f * pane.Inset)).IfNone(frame) : frame;
     }
 
     private static LayoutNode Seated(AvailableSpace available, View.Scroll scroll, LayoutNode thumb, Overflow overflow) {

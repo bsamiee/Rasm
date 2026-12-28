@@ -19,8 +19,6 @@ internal static class Contours {
     [Description("Most a line swells, in widths of its own")]
     private const float MostSwell = 8f;
 
-    private static readonly FieldAnswer s_whole = FieldAnswer.Straight((0f, 0f), (MostSwell, MostSwell));
-
     internal static unsafe IO<Unit> Drawn(Target target, ImageFilter.Outlines outlines) {
         Seq<ContourLine> lines = outlines.Lines.Filter(static line => !line.Sources.IsEmpty).Strict();
         return from deep in IO.lift(Fault.Unless(outlines.Depth.IsSome || lines.ForAll(static line => line.Taper.IsEmpty && line.World.IsNone), ImagingReason.Missing, nameof(outlines.Depth)))
@@ -94,24 +92,22 @@ internal static class Contours {
 
     [Description("Fields both widths of a line follow: its picture, further shares, the depth of the mark and noise along the line, multiplied where there are several")]
     private static FieldGraph Widened(ContourLine line, imaging_contour_line stated) {
-        Seq<(Field Field, FieldAnswer Answer)> shares = [
+        Seq<Field> shares = [
             .. (line.Width with { Value = 1f }).Cons(line.Shares).Choose(static share => share.Followed),
-            .. Some(line.Taper).Filter(static taper => !taper.IsEmpty).Map(static taper => (
-                Field.Of(new field_ramp { past = field_repeat.continued, end = Vector3.UnitZ }).Combined(field_operation.least, (float)taper[^1].Depth.Meters),
-                FieldAnswer.Straight([.. taper.Map(static place => ((float)place.Depth.Meters, place.Share))]))).ToSeq(),
-            .. line.Unevenness.Filter(static held => held.Share > 0f).Map(static held => (Field.Of(held.Noise.Field(1f, held.Seed)) * held.Share + 1f, s_whole)).ToSeq(),
+            .. Some(line.Taper).Filter(static taper => !taper.IsEmpty).Map(static taper => Field.Min(Field.Of(new field_ramp { past = field_repeat.continued, end = Vector3.UnitZ }), (float)taper[^1].Depth.Meters)
+                .Through([.. taper.Map(static place => ((float)place.Depth.Meters, place.Share))])).ToSeq(),
+            .. line.Unevenness.Filter(static held => held.Share > 0f).Map(static held => (Field.Of(held.Noise.Field(1f, held.Seed)) * held.Share + 1f).Through((0f, 0f), (MostSwell, MostSwell))).ToSeq(),
         ];
         return shares switch {
             [] => new(),
-            [var only] => Following(only.Field, only.Answer),
-            _ => Following(shares.Tail.Fold(shares[0].Field.Through(shares[0].Answer), static (held, share) => held * share.Field.Through(share.Answer)), s_whole),
+            [var only] => Following(only),
+            _ => Following(shares.Tail.Fold(shares[0], static (held, share) => held * share).Through((0f, 0f), (MostSwell, MostSwell))),
         };
 
-        FieldGraph Following(Field share, FieldAnswer answer)
+        FieldGraph Following(Field share)
             => new() {
-                Controls = Seq((Whole: stated.width, Control: FieldControl.Of(static (ref imaging_contour_line held) => ref held.width, share)),
-                        (Whole: stated.meters, Control: FieldControl.Of(static (ref imaging_contour_line held) => ref held.meters, share))).Filter(static row => row.Whole > 0f)
-                    .Map(row => row.Control with { Answer = answer with { Knots = answer.Knots.Map(knot => knot with { value = row.Whole * knot.value }).Strict() } }).Strict(),
+                Controls = Seq((Whole: stated.width, Control: FieldControl.Of(static (ref imaging_contour_line held) => ref held.width, share * stated.width)),
+                    (Whole: stated.meters, Control: FieldControl.Of(static (ref imaging_contour_line held) => ref held.meters, share * stated.meters))).Filter(static row => row.Whole > 0f).Map(static row => row.Control).Strict(),
             };
     }
 }

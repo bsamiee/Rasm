@@ -57,7 +57,7 @@ public class CurveBenchmarks {
         PlotFrame frame = new PlotPlane.Cartesian(horizontal, vertical).In(SKRect.Create(FrameWidth, FrameHeight));
         Pen pen = new(1f, 12f);
         _trace = path => curve.Edges(path, frame, pen);
-        using Outline.Traced traced = Outline.Of(_trace);
+        using Outline traced = Outline.Of(_trace);
         SKRect bounds = traced.Path.Bounds;
         int contours = Contours(traced.Path);
         bool framed = !bounds.IsEmpty && bounds.Left >= -2f && bounds.Right <= FrameWidth + 2f && bounds.Top >= -0.5f && bounds.Bottom <= FrameHeight + 0.5f;
@@ -79,13 +79,13 @@ public class CurveBenchmarks {
 
     [Benchmark]
     public int Trace() {
-        using Outline.Traced traced = Outline.Of(DigestValidator.Required(_trace));
+        using Outline traced = Outline.Of(DigestValidator.Required(_trace));
         return traced.Path.PointCount;
     }
 
     [GlobalCleanup]
     public void Verify() {
-        using Outline.Traced traced = Outline.Of(DigestValidator.Required(_trace));
+        using Outline traced = Outline.Of(DigestValidator.Required(_trace));
         DigestValidator.RequireEqual(nameof(Trace), _expected, DigestValidator.HashSpan(traced.Path.Points));
     }
 

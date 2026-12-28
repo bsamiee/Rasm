@@ -7,7 +7,6 @@ import { CurrentToolCall } from '@rasm/claude-mods/session/current-tool-call';
 import { DetachedProcesses } from '@rasm/claude-mods/session/detached-processes';
 import { Engine } from '@rasm/claude-mods/session/engine';
 import { Format } from '@rasm/intl/format';
-import { ProcessTable } from '@rasm/process/table';
 import type { AgentStatus, On, PluginOptions } from 'claude-code';
 import { Array, Cause, DateTime, Duration, Effect, FileSystem, flow, Layer, Option, Path, Predicate, Result, Schema, Stream } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
@@ -50,32 +49,46 @@ const follow = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: str
     const child = yield* Effect.flatMap(detached.find(agentId), Option.match({ onSome: Effect.succeed, onNone: () => detached.start({ key: agentId, name: command.label, command: command.process }) }));
     const report = (state: string, end: DateTime.Utc, lines: readonly string[]) => [`${[command.label, ...Option.toArray(command.model)].join(' on ')} ${state} after ${Duration.format(DateTime.distance(child.start, end))}`, ...lines].join('\n');
     const stop = detached.stop(child);
+    const cleanup = Effect.ignore(stop, { log: 'Warn', message: 'cleanup after run failed' });
     const stopAndReport = (state: string, lines: readonly string[] = []) =>
         Effect.andThen(
             stop,
             Effect.map(DateTime.now, (end) => report(state, end, lines)),
         );
-    const reportExit = (exit: Effect.Success<ReturnType<typeof detached.wait>>) =>
+    const reportOutcome = (exit: Effect.Success<ReturnType<typeof detached.wait>>) =>
         Option.match(exit, {
-            onNone: () => Effect.map(DateTime.now, (end) => report('failed', end, ['failure: the run ended with no exit status'])),
-            onSome: Effect.fnUntraced(function* ({ code, end }) {
-                const writes = yield* command.describeWrites(child.start);
-                const lastLine = fs.stream(child.stderr).pipe(
-                    Stream.decodeText,
-                    Stream.splitLines,
-                    Stream.map((line) => line.trim()),
-                    Stream.filter((line) => line !== ''),
-                    Stream.runLast,
-                );
-                const last = yield* code === 0 ? Effect.succeedNone : lastLine;
-                return report(`exited ${code}`, end, [...writes, ...Option.toArray(last).map((line) => `last stderr line: ${line}`)]);
-            }),
-        }).pipe(Effect.ensuring(Effect.ignore(stop, { log: 'Warn', message: 'cleanup after run failed' })));
+            onNone: () =>
+                Effect.ensuring(
+                    Effect.map(DateTime.now, (end) => report('failed', end, ['failure: the run ended with no exit status'])),
+                    cleanup,
+                ),
+            onSome: (outcome) =>
+                'code' in outcome
+                    ? Effect.gen(function* () {
+                          const { code, end } = outcome;
+                          const writes = yield* command.describeWrites(child.start);
+                          const last = yield* code === 0
+                              ? Effect.succeedNone
+                              : fs.stream(child.stderr).pipe(
+                                    Stream.decodeText,
+                                    Stream.splitLines,
+                                    Stream.map((line) => line.trim()),
+                                    Stream.filter((line) => line !== ''),
+                                    Stream.runLast,
+                                );
+                          return report(`exited ${code}`, end, [...writes, ...Option.toArray(last).map((line) => `last stderr line: ${line}`)]);
+                      }).pipe(Effect.ensuring(cleanup))
+                    : stopAndReport('ended idle', [
+                          `${FORMAT.count(outcome.count, { one: 'process', other: 'processes' })} held unchanged at ${Duration.format(outcome.cpu)} of cpu time over ${Duration.format(input.quiet)}`,
+                          ...Array.fromNullishOr(outcome.write).map(({ path, modified }) => `last write to ${path} at ${DateTime.formatIso(modified)}`),
+                      ]),
+        });
     const elapsed = Effect.map(DateTime.now, (now) => DateTime.distance(child.start, now));
     const outcome = yield* Effect.raceAll([
-        detached.wait(child).pipe(Effect.retry({ while: (error) => error._tag === 'ProcessError' && error.reason._tag === 'Signaled' }), Effect.match({ onSuccess: reportExit, onFailure: ({ message }) => Effect.fail(`${command.label} as pid ${child.pid} is no longer watched: ${message}`) })),
+        detached
+            .wait(child, input.quiet)
+            .pipe(Effect.retry({ while: (error) => error._tag === 'ProcessError' && error.reason._tag === 'Signaled' }), Effect.match({ onSuccess: reportOutcome, onFailure: ({ message }) => Effect.andThen(cleanup, Effect.fail(`${command.label} as pid ${child.pid} is no longer watched: ${message}`)) })),
         Effect.flatMap(elapsed, (elapsedTime) => input.timeout.pipe(Duration.subtract(elapsedTime), Duration.max(Duration.zero), Effect.sleep)).pipe(Effect.as(stopAndReport('ended at its timeout'))),
-        Effect.map(ExternalCommand.awaitIdle(child.pid, input.quiet), (lines) => stopAndReport('ended idle', lines)),
     ]);
     return yield* outcome;
 });
@@ -104,11 +117,11 @@ const answerStep = Effect.fnUntraced(function* (agentId: string, index: number) 
 const toolkit = Toolkit.make(
     Tool.make('run', {
         description:
-            "Runs one external agent command (codex exec, agy -p, any CLI agent) as a background agent and returns its agent id at once. The agent reports exit, time, model, each file the run wrote with its fields, and a failed run's last stderr line. A run ends at its timeout, after its quiet time with no process started or ended in its tree, no CPU use, and no write to its open files, or at TaskStop with the agent id",
+            'Runs one external command in the background and returns its agent id. The agent reports exit status, time, model, detected output files and the last stderr line on failure. It stops at the timeout, on TaskStop with the agent id, or when samples of the process tree, CPU time and open files for writing stay unchanged throughout the quiet interval.',
         parameters: Run,
         success: Schema.String,
         failure: Schema.String,
-        dependencies: [Bash, DetachedProcesses, Engine, FileSystem.FileSystem, Path.Path, ProcessTable, CurrentToolCall],
+        dependencies: [Bash, DetachedProcesses, Engine, FileSystem.FileSystem, Path.Path, CurrentToolCall],
     }).annotate(Tool.DeferLoading, true),
 );
 
@@ -126,9 +139,8 @@ const mod = new Mod({
         .pipe(
             Layer.provideMerge(
                 Layer.mergeAll(
-                    Layer.provide(
-                        Bash.layer,
-                        Layer.succeed(Bash.Programs, [
+                    Bash.layer({
+                        programs: [
                             {
                                 name: 'codex',
                                 inherited: [
@@ -137,10 +149,9 @@ const mod = new Mod({
                                 ].join(' '),
                                 commands: [{ name: 'exec', aliases: ['e'], commands: [{ name: 'resume' }, { name: 'fork' }, { name: 'review' }] }, { name: 'review' }],
                             },
-                        ]),
-                    ),
+                        ],
+                    }),
                     DetachedProcesses.layer,
-                    ProcessTable.layer,
                 ),
             ),
         ),
@@ -167,8 +178,8 @@ const register = (on: On, options: PluginOptions) => {
         runHook($, mod, next, (proceed) =>
             Effect.gen(function* () {
                 const [engine, detached] = yield* Effect.all([Engine, DetachedProcesses]);
-                const child = yield* e.subagentType === engine.plugin.agents['run'] ? detached.stop(e.agentId).pipe(Effect.catch((error) => Effect.andThen(Effect.logWarning('ending reported run failed', Cause.fail(error)), Effect.succeedNone))) : Effect.succeedNone;
-                const stopped = Option.filter(child, () => e.status === 'stopped' && e.text === '');
+                const child = yield* e.status === 'stopped' && e.subagentType === engine.plugin.agents['run'] ? detached.stop(e.agentId).pipe(Effect.catch((error) => Effect.andThen(Effect.logWarning('ending reported run failed', Cause.fail(error)), Effect.succeedNone))) : Effect.succeedNone;
+                const stopped = e.text === '' ? child : Option.none();
                 return yield* Option.match(stopped, { onNone: () => proceed(e), onSome: ({ name, pid, start }) => Effect.map(DateTime.now, (now) => ({ text: `${name} stopped after ${Duration.format(DateTime.distance(start, now))}, pid ${pid}` })) });
             }),
         ),

@@ -435,11 +435,12 @@ class Datamosh(DrawnEffect, frozen=True, kw_only=True):
                 "frame": since // step,
             }
             inputs = {"picture": entering, **{role: vectors for role, (vectors, _) in motions.items()}}
-            return Drawing(operation=Operation(name="imaging_codec", record={"stream": stream}, size=(columns, rows), inputs=inputs, outputs=("shown",)))
+            return Drawing(operation=Operation(name="imaging_codec", record={"stream": stream}, size=(columns, rows), inputs=inputs, outputs=("shown",)), finished=_display)
 
-        own = Ok(None) if before is None else combined(queue.upload(_light(before)), queue.upload(_light(picture))).map(partial(_motion, (columns, rows), step / fps))
+        entering = queue.upload(_light(picture))
+        own = Ok(None) if before is None else combined(queue.upload(_light(before)), entering).map(partial(_motion, (columns, rows), step / fps))
         dragged = Ok(None) if self.clip is None else _clip(self.clip).bind(followed)
-        return combined(queue.upload(picture), own, dragged).map(coded)
+        return combined(entering, own, dragged).map(coded)
 
 
 # --- [PRINT]

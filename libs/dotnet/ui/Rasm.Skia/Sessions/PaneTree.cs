@@ -9,6 +9,7 @@ using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Motion;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using SkiaSharp;
@@ -144,17 +145,30 @@ internal sealed record PaneTree {
     internal PaneTree Sampled(Seq<Seq<Key>> animated, Func<LayoutNode, (SKRect Frame, View View)> sample) {
         HashSet<Seq<Key>> affected = toHashSet(animated.Bind(static path => path.Inits));
         LayoutNode root = affected.IsEmpty ? Layout : Sampled(Layout).Cornered();
-        return ReferenceEquals(root, Layout) ? this : new PaneTree(Pane, Tier, Pass, root,
-            toHashMap(root.Preorder.Map(static node => (node.Path, node))), Offsets, Fragments, Some(Outlines));
+        return ReferenceEquals(root, Layout) ? this : new PaneTree(Pane, Tier, Pass, root, Reindexed(Index, root), Offsets, Fragments, Some(Outlines));
+
+        static HashMap<Seq<Key>, LayoutNode> Reindexed(HashMap<Seq<Key>, LayoutNode> index, LayoutNode node) {
+            return index.Find(node.Path).Match(
+                Some: held => ReferenceEquals(held, node) ? index : Replaced(index.RemoveRange(Gone(held).Bind(static gone => gone.Preorder).Map(static gone => gone.Path))),
+                None: () => Replaced(index));
+
+            HashMap<Seq<Key>, LayoutNode> Replaced(HashMap<Seq<Key>, LayoutNode> kept) => node.Children.Fold(kept.AddOrUpdate(node.Path, node), Reindexed);
+
+            Seq<LayoutNode> Gone(LayoutNode held) {
+                HashSet<Seq<Key>> shown = toHashSet(node.Children.Map(static child => child.Path));
+                return held.Children.Filter(child => !shown.Contains(child.Path)).Strict();
+            }
+        }
 
         LayoutNode Sampled(LayoutNode node) => affected.Contains(node.Path) ? Reframed(node) : node;
 
         LayoutNode Reframed(LayoutNode node) {
             (SKRect frame, View view) = sample(node);
             bool replotted = (node.View, view) is (View.Plotted before, View.Plotted after) && before.Plane != after.Plane;
-            LayoutNode shown = frame.Size != node.Frame.Size || replotted
+            bool resized = float.Abs(frame.Width - node.Frame.Width) >= Tween.Rounding || float.Abs(frame.Height - node.Frame.Height) >= Tween.Rounding;
+            LayoutNode shown = resized || replotted
                 ? Layouts.Framed(Pass with { Adapts = false }, node with { View = view }, frame)
-                : frame != node.Frame || view != node.View ? node with { Frame = frame, View = view } : node;
+                : frame != node.Frame || view != node.View ? node with { Frame = SKRect.Create(frame.Location, node.Frame.Size), View = view } : node;
             return shown.WithChildren(shown.Children.Map(Sampled).Strict());
         }
     }

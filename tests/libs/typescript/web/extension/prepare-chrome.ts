@@ -4,13 +4,14 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { runProcess } from '@rasm/process/run';
 import devtools from 'chrome-devtools-mcp/package.json' with { type: 'json' };
-import { Effect, FileSystem, Record, Result, Schema, Stream } from 'effect';
+import { Cause, Effect, FileSystem, Option, Record, Schema, Sink, Stream } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { vi } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeAddress = Schema.decodeUnknownResult(Schema.TemplateLiteralParser(['DevTools listening on ', Schema.String]));
+const decodeAddress = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['DevTools listening on ', Schema.URLFromString]));
+const listening = Sink.reduceWhile(Option.none<string>, Option.isNone, (_, line: string) => Option.map(decodeAddress(line), ([, url]) => url.href));
 
 const prepareChrome = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -28,14 +29,10 @@ const prepareChrome = Effect.gen(function* () {
     yield* fs.writeFileString(join(profile, 'Default', 'Preferences'), '{ "extensions": { "ui": { "developer_mode": true } } }');
     yield* Effect.addFinalizer(() => Effect.orDie(runProcess(['chrome-devtools', 'stop'])));
     return Effect.fnUntraced(function* (...flags: readonly string[]) {
-        const chrome = yield* ChildProcess.make(chromium.executablePath(), ['--headless=new', '--no-sandbox', '--no-first-run', '--enable-unsafe-extension-debugging', '--remote-debugging-port=0', `--user-data-dir=${profile}`, ...flags, 'about:blank'], { stdout: 'ignore' });
-        const address = yield* chrome.stderr.pipe(
-            Stream.decodeText,
-            Stream.splitLines,
-            Stream.filterMap((line) => Result.map(decodeAddress(line), ([, url]) => url)),
-            Stream.runHead,
-        );
-        return yield* Effect.fromOption(address);
+        const chrome = yield* ChildProcess.make(chromium.executablePath(), ['--headless=new', '--no-sandbox', '--no-first-run', '--enable-unsafe-extension-debugging', '--remote-debugging-port=0', `--user-data-dir=${profile}`, ...flags, 'about:blank'], { stdin: 'ignore', stdout: 'ignore', forceKillAfter: '5 seconds' });
+        const [address, logs] = yield* chrome.stderr.pipe(Stream.decodeText, Stream.splitLines, Stream.peel(listening));
+        yield* logs.pipe(Stream.runDrain, Effect.tapError(Effect.logError), Effect.forkScoped);
+        return yield* Effect.fromOption(address, () => new Cause.NoSuchElementError('Chrome closed stderr before reporting its DevTools address'));
     });
 });
 

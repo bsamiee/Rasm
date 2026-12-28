@@ -29,6 +29,7 @@ const MAX_AUTO_WORKERS = 8;
 const MEMBER_RULE = 'missing-direct-dependency';
 const MYPY_WORKERS = 'MYPY_NUM_WORKERS';
 const RESOLUTION = ['UV_CONFIG_FILE', 'UV_DEFAULT_INDEX', 'UV_EXCLUDE_NEWER', 'UV_INDEX', 'UV_NO_CONFIG', 'UV_PRERELEASE', 'UV_PREVIEW_FEATURES', 'UV_RESOLUTION'];
+const SHARED = 'any';
 const PURE_BACKENDS = /^(?:flit_core|hatchling|uv_build)(?:\.|$)/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -139,19 +140,15 @@ const plugin = Plugin({
                 const { doc, builds = [], hooked = false } = tables.get(posix.join(folder, MANIFEST)) ?? {};
                 const hatch = doc?.tool?.hatch?.build;
                 const pureBackend = PURE_BACKENDS.test(doc?.['build-system']?.['build-backend'] ?? '');
-                const cacheKeys = (doc?.tool?.uv?.['cache-keys'] ?? []).map((key) => (Predicate.isString(key) ? { file: key, env: undefined } : key));
                 const stubsOnly = (doc?.project?.classifiers ?? []).includes('Typing :: Stubs Only');
                 return {
                     project: doc?.project,
                     builds,
-                    cacheKeys: [
-                        ...cacheKeys
-                            .flatMap(({ file }) => Array.fromNullishOr(file))
-                            .map((glob) => posix.join(folder, glob))
-                            .filter(NxWorkspace.isContained)
-                            .map((glob) => NxWorkspace.fileset('.', glob)),
-                        ...cacheKeys.flatMap(({ env }) => Array.fromNullishOr(env)).map((env) => ({ env })),
-                    ],
+                    cacheKeys: (doc?.tool?.uv?.['cache-keys'] ?? []).flatMap((key) => {
+                        const { file, env } = Predicate.isString(key) ? { file: key, env: undefined } : key;
+                        const globs = file === undefined ? [] : [posix.join(folder, file)].filter(NxWorkspace.isContained);
+                        return [...globs.map((glob) => NxWorkspace.fileset('.', glob)), ...Array.fromNullishOr(env).map((name) => ({ env: name }))];
+                    }),
                     pure: !hooked && pureBackend,
                     compiles: uvWorkspace.resolution[id]?.source?.virtual === undefined && (!pureBackend || (hooked && !stubsOnly)),
                     editables: (hatch?.['dev-mode-dirs'] ?? []).map((d) => context.relativize(resolve(context.workspaceRoot, folder, d))).filter(NxWorkspace.isWorkspacePath),
@@ -385,22 +382,19 @@ const plugin = Plugin({
                 const placeLinks = (paths: readonly string[]) => {
                     const links = Record.fromEntries(projects.flatMap((project) => Option.toArray(Option.map(linkOf(project), ({ link }) => [NxWorkspace.relativize(root, link), NxWorkspace.relativize(root, project.root)] as const))));
                     const folders = Record.values(links);
-                    const inside = folders.filter((path) => NxWorkspace.isContained(path));
-                    const memberLevel = settings('ty').pipe(
+                    const level = settings('ty').pipe(
                         Option.filter(({ directory }) => directory === root),
                         Option.flatMap(({ table }) => decodeTyRules(table)),
                         Option.flatMapNullishOr((rules) => rules[MEMBER_RULE] ?? rules.all),
-                        Option.match({ onNone: () => '', onSome: (level) => `,${MEMBER_RULE}=${Formatter.formatJson(level)}` }),
                     );
-                    const within = (roots: readonly string[], rules: string) => (roots.length > 0 ? [`{include=${Formatter.formatJson(roots.map((path) => posix.join(Glob.escape(path), '**')))},rules={${rules}}}`] : []);
                     const overrides = [
-                        ...within(inside, `all="ignore"${memberLevel}`),
-                        ...within(
-                            Record.keys(links).filter((path) => NxWorkspace.isContained(path)),
-                            `${MEMBER_RULE}="ignore"`,
-                        ),
-                    ];
-                    return Record.isEmptyRecord(links) ? { args: paths } : { args: [...paths.filter((path) => inside.includes(path) || !folders.includes(path)), ...Record.keys(links), ...(overrides.length > 0 ? ['--config', `overrides=[${overrides.join(',')}]`] : [])], links };
+                        { roots: folders, rules: ['all="ignore"', ...Option.toArray(level).map((stated) => `${MEMBER_RULE}=${Formatter.formatJson(stated)}`)] },
+                        { roots: Record.keys(links), rules: [`${MEMBER_RULE}="ignore"`] },
+                    ]
+                        .map(({ roots, rules }) => ({ include: roots.filter(NxWorkspace.isContained).map((path) => posix.join(Glob.escape(path), '**')), rules }))
+                        .filter(({ include }) => include.length > 0)
+                        .map(({ include, rules }) => `{include=${Formatter.formatJson(include)},rules={${rules.join(',')}}}`);
+                    return { args: [...paths.filter((path) => NxWorkspace.isContained(path) || !folders.includes(path)), ...Record.keys(links), ...(overrides.length > 0 ? ['--config', `overrides=[${overrides.join(',')}]`] : [])], links };
                 };
                 const startOf = (tool: keyof typeof SETTINGS) => Option.match(settings(tool), { onNone: () => (NxWorkspace.isContained(posix.relative(root, member.root)) ? root : member.root), onSome: Struct.get('directory') });
                 const mypyRoot = startOf('mypy');
@@ -507,26 +501,27 @@ const plugin = Plugin({
                       ]
                     : [];
                 const { builds = [], cacheKeys = [], pure = false, compiles = false } = manifests[member.id] ?? {};
-                const isRunning = (target: string) => Option.contains(NxWorkspace.platform(target), process.platform) && Option.contains(NxWorkspace.architecture(target), process.arch);
-                const buildable = builds.filter(({ platforms: named }) => named.length === 0 || named.some(isRunning));
-                const systems = Array.dedupe(builds.flatMap(Struct.get('platforms')));
+                const wheels = builds.flatMap(Struct.get('platforms'));
+                const { systems, here } = UvWorkspace.delivery(wheels, [...wheels, SHARED]);
+                const isNative = wheels.some((wheel) => here.includes(wheel));
                 const wheelBuild = Array.make('uv', 'build', '--project', '.', '--package', member.name, '--no-sources', '--no-create-gitignore', ...flag('--python', range), '--out-dir', posix.relative(root, folder));
                 const platformWheel = [...wheelBuild, '--wheel'];
-                const released = Array.dedupe(Array.getSomes(systems.map(NxWorkspace.platform)));
-                const packed = buildable.map((build) => {
-                    const configuration = Predicate.isString(build.configuration) ? build.configuration : build.configuration?.[process.platform];
-                    return { ...(configuration !== undefined && { configuration }), projects: [...build.projects], target: context.targetName('build') };
-                });
+                const packed = builds
+                    .filter(({ platforms: named }) => named.length === 0 || named.some((wheel) => here.includes(wheel)))
+                    .map(({ configuration: stated, projects: built }) => {
+                        const configuration = Predicate.isString(stated) ? stated : stated?.[process.platform];
+                        return { ...(configuration !== undefined && { configuration }), projects: [...built], target: context.targetName('build') };
+                    });
                 const build = packaged
                     ? [
                           {
                               verb: 'build',
                               release: versioned,
-                              ...(released.length > 0 && { configurations: { release: released } }),
+                              systems,
                               target: {
-                                  ...(systems.some(isRunning)
-                                      ? { executor: context.nxExecutor('run'), options: { commands: [wheelBuild, platformWheel], cwd: root }, configurations: { release: systems.slice(0, 1).some(isRunning) ? {} : { commands: [platformWheel] } } }
-                                      : { executor: 'nx:run-commands', options: { command: wheelBuild, cwd: root }, ...(released.length > 0 && { configurations: { release: {} } }) }),
+                                  executor: context.nxExecutor('run'),
+                                  options: { commands: [wheelBuild, ...(isNative ? [platformWheel] : [])], cwd: root },
+                                  ...(isNative && !here.includes(SHARED) && { configurations: { release: { commands: [platformWheel] } } }),
                                   cache: true,
                                   ...(packed.length > 0 && { dependsOn: packed }),
                                   inputs: [

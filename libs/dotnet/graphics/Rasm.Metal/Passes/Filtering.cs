@@ -11,6 +11,7 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Skies;
 using Rasm.Imaging.Video;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
@@ -100,17 +101,13 @@ internal static class Filtering {
             ImageFilter.Deblurred blurred => Pass(target => Restoration.Deblurred(target, blurred)),
             ImageFilter.FringeRemoval fringes => Pass(target => Restoration.Defringed(target, fringes)),
             ImageFilter.FlickerRemoval flicker => Pass(target => Restoration.Steadied(target, flicker)),
-            ImageFilter.Foreground foreground => Pass(target => target.Scope.Record(nameof(Planners.imaging_foreground_plan), _ => new imaging_foreground {
-                smoothness = foreground.Smoothness, edge_weight = foreground.EdgeWeight, sweeps = (uint)foreground.Sweeps,
-            }, (foreground.Part.Map(cutout: imaging_foreground_role.cutout, subject: imaging_foreground_role.subject, backdrop: imaging_foreground_role.backdrop), target.Destination), [
-                (imaging_foreground_role.picture, target.Source), (imaging_foreground_role.matte, foreground.Matte),
-            ])),
+            ImageFilter.Foreground parts => Pass(target => Selections.Parted(target.Scope, parts, target.Source, target.Destination)),
             ImageFilter.Flattened flattened => Pass(target => Painting.Flatten(target, flattened)),
             ImageFilter.EdgeResponse { Operator: var edge } => Pass(target =>
                 Correlate(target, edge.Kernels, edge.Strongest ? imaging_correlation_joining.strongest : imaging_correlation_joining.norm, edge.Gain)),
             ImageFilter.Canny canny => Pass(target => target.Scope.Record(nameof(Planners.imaging_edge_trace_plan), _ => new imaging_edge_trace {
                 source = new imaging_edge_source {
-                    measure = canny.Perceptual ? imaging_measure.perceived_lightness : imaging_measure.light, light = new Light_weights { rgb = new Vector3(1f / 3f) },
+                    measure = canny.Perceptual ? PixelMeasure.PerceivedLightness : PixelMeasure.Light, light = new Light_weights { rgb = new Vector3(1f / 3f) },
                 },
                 deviation = float.Max(0.5f, canny.Sigma.IfNone(1.6f)), low = canny.Low, high = canny.High, rounds = (uint)canny.HysteresisPasses.IfNone(1),
             }, (imaging_edge_trace_role.edges, target.Destination), [(imaging_edge_trace_role.scene, target.Source)])),
@@ -170,7 +167,7 @@ internal static class Filtering {
         => field switch {
             Reprojection.Blur blur => Reprojections.Planned(blur, whole),
             ProceduralField.Weather weather => Storms.Planned(weather, whole),
-            ProceduralField.WetPane pane => Storms.Planned(pane, whole),
+            PaneFrame pane => Storms.Planned(pane, whole),
             ProceduralField.Sea sea => Waters.Planned(sea, whole),
             _ => Fault.Of(ImagingReason.Unsupported, field.GetType()),
         };
@@ -267,7 +264,7 @@ internal static class Filtering {
             rows = pins.Of<Imaging_measured>(new[] {
                 Statistics.Colors(Statistics.Whole(target.Extent), None, stored: true) with {
                     alpha = metal_pixel_alpha.opaque, light = new Light_weights { rgb = new Vector3(1f / 3f) },
-                    measures = new imaging_measures { x = imaging_measure.red, y = imaging_measure.green, z = imaging_measure.blue, w = imaging_measure.light },
+                    measures = new imaging_measures { x = PixelMeasure.Red, y = PixelMeasure.Green, z = PixelMeasure.Blue, w = PixelMeasure.Light },
                 },
             }),
             row_count = 1,

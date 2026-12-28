@@ -100,7 +100,7 @@ internal static class FileRows {
             PanelLayout.Line(Wording.Write(LocalText.Culture, "Files.Look"), PanelLayout.Button(LookName(workspace), FinishingPanel.Page(workspace, PanelInterface.Picture))),
             .. files.Targets.Map((target, index) => Format(workspace, target, index, busy, form.State.Format)),
             .. PanelLayout.Settings(files, [Property.Of(static (OutputCapture held) => held.Stem).Mapped(static stem => stem is Stem.DocumentName ? "" : stem.ToValue(), Stem.Validated,
-                    Some<Func<OutputCapture, Domain<string>>>(_ => new Domain<string>.Text(new TextRules { Placeholder = start })))],
+                    Some<Func<OutputCapture, Domain<string>>>(_ => new Domain<string>.Text(new TextRules { Placeholder = start }))), OutputCapture.Numbers],
                 new Key.Named(nameof(OutputCapture)), Wording.Catalog.Scoped("Files.Setting"), form.State.Format,
                 Conversions.Present<Func<string, Func<OutputCapture, Fin<OutputCapture>>, IO<Unit>>>(!busy, (label, change) => Change(workspace, label, change))),
             Clause("Files.Name", files.Naming, s_naming.Map(static preset => preset.Fields),
@@ -110,6 +110,9 @@ internal static class FileRows {
             Clause("Files.Existing", files.Overwrite, [false, true],
                 static replace => Wording.Write(LocalText.Culture, replace ? "Files.Overwrite.Replace" : "Files.Overwrite.Keep"),
                 static (capture, replace) => capture with { Overwrite = replace }),
+            Clause("Files.Write", files.Delivers, [false, true],
+                static rendered => Wording.Write(LocalText.Culture, rendered ? "Files.Write.Rendered" : "Files.Write.Asked"),
+                static (capture, rendered) => capture with { Delivers = rendered }),
             PanelLayout.Setting(Wording.Write(LocalText.Culture, "Files.Folder"), Some(files.Folder), busy ? [] : delivery.Recent.Map(static held => Some<OutputFolder>(new OutputFolder.Absolute(held)))
                     .Add(Some<OutputFolder>(new OutputFolder.BesideDocument([]))).Add(None),
                 option => option.Match(Some: path => path switch {
@@ -160,11 +163,10 @@ internal static class FileRows {
             PanelLayout.Line(Word("Files.Color"), new View.Text(Word(target switch {
                 OutputTarget.Dng => "Files.Color.Raw",
                 OutputTarget.GainMap => "Files.Color.GainMap",
-                OutputTarget.Heic or OutputTarget.Avif when target.HighRange => "Files.Color.Hdr",
+                OutputTarget.Flat when target.HighRange => "Files.Color.Hdr",
                 OutputTarget.Layered layered when layered.Depth.Levels.IsNone => "Files.Color.LinearLayers",
                 OutputTarget.Layered => "Files.Color.IntegerLayers",
-                OutputTarget.Png or OutputTarget.Tiff or OutputTarget.Exr or OutputTarget.Jpeg or OutputTarget.Heic or OutputTarget.Avif or OutputTarget.Bmp or OutputTarget.Targa
-                    => target.BitDepth.Levels.IsNone ? "Files.Color.Linear" : "Files.Color.Display",
+                OutputTarget.Flat or OutputTarget.Exr => target.BitDepth.Levels.IsNone ? "Files.Color.Linear" : "Files.Color.Display",
             })) { Role = TypeRole.Note }),
             .. PanelLayout.Settings(target, target.Settings, PanelInterface.KeyOf(target.Recipe), Wording.Catalog.Scoped("Files.Setting"), format,
                 Conversions.Present<Func<string, Func<OutputTarget, Fin<OutputTarget>>, IO<Unit>>>(!busy, Update)),

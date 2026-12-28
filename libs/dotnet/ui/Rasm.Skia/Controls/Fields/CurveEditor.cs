@@ -21,7 +21,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
     public Scale Up { get; init; } = Scale.Percent;
     public Option<string> AlongName { get; init; }
     public Option<string> UpName { get; init; }
-    public Option<IDistribution> Distribution { get; init; }
+    public Option<EmpiricalDistribution> Distribution { get; init; }
     public int Bins { get; init; } = 64;
     public Seq<ResponseBlend> Blends { get; init; } = ResponseBlend.Of<double>();
     public PlotPlane.Cartesian Plane { get; init; } = PlotPlane.Cartesian.Unit;
@@ -31,8 +31,6 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
     public Seq<View> Behind { get; init; }
     public Seq<View> Tools { get; init; }
     public Option<Bound<Selection>> Chosen { get; init; }
-    public Option<Factor> Fine { get; init; }
-    public bool Snaps { get; init; }
 
     public CurveEditor(Bound<ResponseCurve> curve) : this(curve.Focused(static held => Some(held.Response), static (_, next) => ResponseCurve.Of(next))) { }
 
@@ -54,8 +52,6 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
         View Edited(Response<double> held, Mark mark) {
             View canvas = new Interaction.Drag<Response<double>>(Value, Grips.Curve(along, up).OnLattice().Through(Projected, Unprojected)) {
                 Chosen = Chosen,
-                Fine = Fine,
-                Snaps = Snaps,
             }.Speaking(key => held.Knots.At(key).Map(knot => format.Listed([format.Write(along.Notation, knot.At), format.Write(up.Notation, knot.Value)]))).Drawn(Plane, Behind
                 + Underlay.Map<View>(underlay => new Mark(new Figure.Curve(Plane.X.Domain, underlay) { Fill = Some<Floor>(Plane.Y.Domain.From) }) { Style = StyleRole.Trace }).ToSeq()
                 + Distribution.Bind(spread => Spread(spread, along)).ToSeq()
@@ -90,7 +86,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
 
     // --- [DISTRIBUTION]
 
-    private Option<View> Spread(IDistribution spread, Scale along) {
+    private Option<View> Spread(EmpiricalDistribution spread, Scale along) {
         Seq<double> below = toSeq(Range(0, Bins + 1)).Map(edge => spread.ShareBelow(along.AtShare((double)edge / Bins))).Strict();
         Seq<double> shares = below.Zip(below.Tail, static (low, high) => double.Abs(high - low)).Strict();
         double most = shares.Max(0d);
@@ -100,7 +96,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
                };
     }
 
-    private Positioned Affecting(Knot<double> knot, IDistribution spread, QuantityFormat format, Scale along, Scale up) {
+    private Positioned Affecting(Knot<double> knot, EmpiricalDistribution spread, QuantityFormat format, Scale along, Scale up) {
         Vector2 at = new(along.Share(knot.At), up.Share(knot.Value));
         return new(Projected(at), new Text(format.Write(Scale.Percent.Notation, 1d - spread.ShareBelow(knot.At))) { Role = TypeRole.Note, MaxLines = 1, Style = StyleRole.OverlayCaption }) {
             Align = UnitPoint.Clamped(at with { Y = at.Y < 0.5f ? 1f : 0f }),
@@ -125,7 +121,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
                Some<Interaction>(new Interaction.Press(_ => Value.Edited(new Edit<Response<double>>(EditPhase.Commit, response => response.Fitted(spread.Least, spread.Most))))),
                new AccessibilityProperties { Label = label }) with { Key = new Key.Named(nameof(Response<double>.Fitted)).Under(Value.Key) });
 
-    private double Acting(Response<double> held, IDistribution spread, Scale up) {
+    private double Acting(Response<double> held, EmpiricalDistribution spread, Scale up) {
         Func<double, double> level = Fit(held);
         int probes = Bins * 4;
         return (double)toSeq(Range(0, probes)).Filter(probe => up.Share(level(spread.ValueAt((probe + 0.5d) / probes))) > 1e-3f).Count / probes;
@@ -134,7 +130,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
     private Grid Listed(Response<double> held, QuantityFormat format, Scale along, Scale up) {
         string placed = AlongName.IfNone(() => Readout.Words.Write(format.Culture, "Curve.Input"));
         string level = UpName.IfNone(() => Readout.Words.Write(format.Culture, "Curve.Output"));
-        Option<IDistribution> shared = Distribution.Filter(_ => held.Measure == ResponseMeasure.Value);
+        Option<EmpiricalDistribution> shared = Distribution.Filter(_ => held.Measure == ResponseMeasure.Value);
         return new Grid(new Tracks(toSeq(Enumerable.Repeat<Sizing>(Sizing.Fill, shared.IsSome ? 3 : 2))), held.Knots.Map((_, index) => {
             Scale between = along.Within(index > 0 ? held.Knots[index - 1].At : along.Low.At, index + 1 < held.Knots.Count ? held.Knots[index + 1].At : along.High.At);
             return Seq(Typed(index, placed, between, static knot => knot.At, static (knot, at) => knot with { At = at }))

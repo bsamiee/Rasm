@@ -67,16 +67,16 @@ internal static class JointEditor {
     private static Seq<Row<MaterialDesign>> Edited(MaterialDesign design, MaterialControl<material_pointing> pointing) {
         MaterialControl<material_joint> joint = pointing.Control(static (ref material_pointing held) => ref held.joint);
         return [
-            Row.Of<MaterialDesign, MaterialPreset>("Shape", held => joint.Base(held).Bind(static preset => Shapes.Find(shape => string.Equals(shape.Name, preset, StringComparison.Ordinal))),
-                (held, shape) => held.Edit(joint.Set(new MaterialPreset<material_joint>(shape.Name))), static _ => new Domain<MaterialPreset>.Offered(Shapes),
+            Row.Of<MaterialDesign, MaterialPreset<material_joint>>("Shape", joint.Base,
+                (held, shape) => held.Edit(joint.Set(shape)), static _ => new Domain<MaterialPreset<material_joint>>.Offered(Shapes),
                 Some(new Key.Named(nameof(Shapes)).Under(joint.Property.Key))) with {
-                Face = static (_, shape) => new Item<MaterialPreset>(shape.Title) { Terms = shape.Synonyms, Note = shape.Source },
+                Face = static (_, shape) => new Item<MaterialPreset<material_joint>>(shape.Title) { Terms = shape.Synonyms, Note = shape.Source },
             },
             Section(Width(design)).Under(StateScope.Of(joint.Property)),
         ];
     }
 
-    private static Seq<MaterialPreset> Shapes => MaterialListing.Current.Presets<material_joint>();
+    private static Seq<MaterialPreset<material_joint>> Shapes => MaterialListing.Current.Presets<material_joint>();
 
     private static float Width(MaterialDesign design)
         => (float)UnitLayout.Of(design).Last.Map(static layout => layout.Numbers.Beside).Filter(static width => width > 0d).IfNone(Usual);

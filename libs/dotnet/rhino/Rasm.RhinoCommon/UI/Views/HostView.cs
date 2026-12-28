@@ -297,6 +297,8 @@ internal sealed class HostedView(Panel frame, Func<IO<Mounted>> mount) : IDispos
 public class HostFrame : Panel {
     public HostFrame(Func<IO<Mounted>> mount) => Hosted = new HostedView(this, mount);
 
+    public HostFrame(Func<HostFrame, IO<Mounted>> mount) => Hosted = new HostedView(this, () => mount(this));
+
     internal HostedView Hosted { get; }
 
     protected IO<Unit> Showing(bool visible) => Hosted.Showing(visible);

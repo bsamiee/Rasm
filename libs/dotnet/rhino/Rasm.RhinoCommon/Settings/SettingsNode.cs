@@ -98,20 +98,16 @@ public sealed record SettingsNode : StoreAddress, IConfigurationSource {
 
     public SettingsNode Child(string key) => this with { Path = Path.Add(key) };
 
-    public IO<Option<PersistentSettings>> Existing => IO.lift(() => Root.Settings.Map(root => Find(root, Path))).OnMainThread;
+    public IO<Option<PersistentSettings>> Existing
+        => IO.lift(() => Root.Settings.Map(root => Path.Fold(Some(root), static (held, key) => held.Bind(parent => parent.TryGetChild(key, out PersistentSettings child) ? Some(child) : None)))).OnMainThread;
 
-    public IO<PersistentSettings> Created => IO.lift(() => Root.Settings.Map(root => Create(root, Path))).OnMainThread;
+    public IO<PersistentSettings> Created => IO.lift(() => Root.Settings.Map(root => Path.Fold(root, static (parent, key) => parent.AddChild(key)))).OnMainThread;
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
-        => IO.lift(() => Root.Settings.Map<StoreInterpreter>(settings => new SettingsInterpreter(now, this, settings,
+        => IO.lift(() => Root.Settings.Map<StoreInterpreter>(_ => new SettingsInterpreter(now, this,
             Conversions.Present(Root is SettingsRoot.ApplicationNode or SettingsRoot.SkinNode || Root.Owner.IsSome, Saved)))).OnMainThread;
 
     public IConfigurationProvider Build(IConfigurationBuilder builder) => new SettingsConfigurationProvider(this);
-
-    internal static Option<PersistentSettings> Find(PersistentSettings root, Seq<string> path)
-        => path.Fold(Some(root), static (held, key) => held.Bind(parent => parent.TryGetChild(key, out PersistentSettings child) ? Some(child) : None));
-
-    internal static PersistentSettings Create(PersistentSettings root, Seq<string> path) => path.Fold(root, static (parent, key) => parent.AddChild(key));
 
     // --- [READS]
 
@@ -171,7 +167,7 @@ public sealed record SettingsNode : StoreAddress, IConfigurationSource {
                           select unit,
             None: () => IO.lift(() => settings.DeleteItem(name)) >>
                 IO.lift(() => Fault.Unless(!settings.TryGetSettingType(name, out _), RhinoReason.Unwritable, name)));
-        return from writable in IO.lift(() => Fault.Unless(!ReadOnly(settings, name), RhinoReason.Unwritable, name))
+        return from writable in IO.lift(() => Fault.Unless(!(settings.TryGetSettingIsReadOnly(name, out bool locked) && locked), RhinoReason.Unwritable, name))
                from written in stored
                from saved in Notify
                select unit;
@@ -184,9 +180,7 @@ public sealed record SettingsNode : StoreAddress, IConfigurationSource {
                 from saved in Notify
                 select unit).As()).Map(unit).OnMainThread;
 
-    internal static bool ReadOnly(PersistentSettings settings, string key) => settings.TryGetSettingIsReadOnly(key, out bool locked) && locked;
-
-    internal IO<Unit> Notify
+    private IO<Unit> Notify
         => Root switch {
             SettingsRoot.SkinNode skin => Changes(skin.Skin).SwapIO(static count => unchecked(count + 1)).Map(unit),
             SettingsRoot.ApplicationNode or SettingsRoot.PlugInNode or SettingsRoot.CommandNode or SettingsRoot.WindowPositionNode =>
@@ -241,54 +235,36 @@ internal sealed class SettingsConfigurationProvider : ConfigurationProvider, IDi
                 .Bind(row => Rows(row.Child, path.Add(row.Key)));
 }
 
-internal sealed class SettingsInterpreter(IO<Instant> now, SettingsNode address, PersistentSettings settings, Option<HostEvent<Unit>> changed) : StoreInterpreter(now) {
+internal sealed class SettingsInterpreter(IO<Instant> now, SettingsNode address, Option<HostEvent<Unit>> changed) : StoreInterpreter(now) {
     private static readonly UTF8Encoding s_utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     protected override StoreCapabilities Capabilities
         => StoreCapabilities.Values | (changed.IsSome ? StoreCapabilities.Watch : StoreCapabilities.None);
 
+    private SettingsNode Node(string keyspace) => toSeq(keyspace.Split(SettingsNode.ScopeSeparator, StringSplitOptions.RemoveEmptyEntries)).Fold(address, static (node, segment) => node.Child(segment));
+
+    private IO<Unit> Store(string keyspace, string key, Option<string> text)
+        => Node(keyspace).Stored<string>(key, None, None).Store(text)
+            .MapFail(error => error.HasReason(RhinoReason.Unwritable) ? Fault.Of(StorageReason.AccessDenied, (address, keyspace, key), inner: error) : error);
+
     protected override Fin<Execution<Option<(EncodedBytes Value, Revision Revision)>>> GetValue(string keyspace, string key)
-        => Execution.Direct(IO.lift(() => SettingsNode.Find(settings, Segments(keyspace))
-                .Bind(node => node.TryGetString(key, out string text) && text is not null ? Some(Encoding.UTF8.GetBytes(text)) : None)
-                .Map(static bytes => (Value: new EncodedBytes(CodecKind.Json, bytes), Revision: Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, bytes)))))
-            .OnMainThread);
+        => Execution.Direct(Node(keyspace).Stored<string>(key, None, None).Read.Map(static found => found.Map(static text => Encoding.UTF8.GetBytes(text))
+            .Map(static bytes => (Value: new EncodedBytes(CodecKind.Json, bytes), Revision: Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, bytes))))));
 
     protected override Fin<Execution<Revision>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
         => from supported in Fault.Unless(when.IsNone && expiry.IsNone && value.Kind == CodecKind.Json,
                StorageReason.Unsupported, (address, Keyspace: keyspace, Key: key, When: when, Expiry: expiry, Content: value.Kind))
            from text in Try.lift(() => s_utf8.GetString(value.Bytes.Span)).Run()
                .MapFail(error => Fault.Of(StorageReason.Unreadable, (keyspace, key), inner: error))
-           select Execution.Direct(Written(keyspace, key, text).OnMainThread
-               .Map(_ => Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, value.Bytes.Span))));
+           select Execution.Direct(Store(keyspace, key, text).Map(_ => Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, value.Bytes.Span))));
 
     protected override Fin<Execution<bool>> RemoveValue(string keyspace, string key, Option<Precondition> when)
         => Fault.Unless(when.IsNone, StorageReason.Unsupported, (address, Keyspace: keyspace, Key: key, Precondition: when))
-            .Map(_ => Execution.Direct(IO.lift(() => SettingsNode.Find(settings, Segments(keyspace)).Filter(node => node.TryGetSettingType(key, out Type _)))
-                .Bind(found => found.Traverse(node =>
-                    from writable in Writable(node, keyspace, key)
-                    from deleted in IO.lift(() => node.DeleteItem(key))
-                    from absent in IO.lift(() => Fault.Unless(!node.TryGetSettingType(key, out Type _), StorageReason.AccessDenied, (address, keyspace, key)))
-                    from saved in address.Notify
-                    select unit).As())
-                .Map(static removed => removed.IsSome).OnMainThread));
+            .Map(_ => Execution.Direct(Node(keyspace).Keys.Map(rows => rows.Exists(row => string.Equals(row.Key, key, StringComparison.Ordinal)))
+                .Bind(held => when(held, Store(keyspace, key, None)).As().Map(_ => held))));
 
     protected override Fin<Execution<Seq<string>>> ScanValues(string keyspace, Page page)
-        => Execution.Direct(IO.lift(() => SettingsNode.Find(settings, Segments(keyspace))
-            .Map(node => page.Over(node.Keys, identity)).IfNone(Seq<string>())).OnMainThread);
-
-    private IO<Unit> Writable(PersistentSettings node, string keyspace, string key)
-        => IO.lift(() => Fault.Unless(!SettingsNode.ReadOnly(node, key), StorageReason.AccessDenied, (address, keyspace, key)));
-
-    private IO<Unit> Written(string keyspace, string key, string text)
-        => from node in IO.lift(() => SettingsNode.Create(settings, Segments(keyspace)))
-           from writable in Writable(node, keyspace, key)
-           from written in IO.lift(() => node.SetString(key, text))
-           from landed in IO.lift(() => Fault.Unless(
-               node.TryGetString(key, out string held) && string.Equals(held, text, StringComparison.Ordinal), StorageReason.Invalid, (address, keyspace, key)))
-           from saved in address.Notify
-           select landed;
-
-    private Seq<string> Segments(string keyspace) => address.Path + toSeq(keyspace.Split(SettingsNode.ScopeSeparator, StringSplitOptions.RemoveEmptyEntries));
+        => Execution.Direct(Node(keyspace).Existing.Map(found => found.Map(node => page.Over(node.Keys, identity)).IfNone(Seq<string>())));
 
     protected override Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix)
         => changed.Match<Fin<Execution<WatchSubscription>>>(
@@ -341,13 +317,14 @@ internal static class SettingAccess {
     }.ToFrozenDictionary();
 
     public static SettingAccess<T> Of<T>(string name, Option<T> fallback, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull
-        => s_types.GetValueOrDefault(typeof(T)) is SettingAccess<T> typed ? typed : Encoded(name, fallback, migrations);
+        => migrations.IsEmpty && s_types.GetValueOrDefault(typeof(T)) is SettingAccess<T> typed ? typed : Encoded(name, fallback, migrations);
 
     private static SettingAccess<T> Encoded<T>(string name, Option<T> fallback, Seq<Func<JsonNode, Fin<JsonNode>>> migrations) where T : notnull {
+        bool plain = migrations.IsEmpty && typeof(T).IsEnum;
         return new(
             typeof(string),
             (entry, rest) => Found(entry, rest).Map(static found => found.Map(static read => read.State)),
-            (entry, rest, value) => s_text.Write(entry, rest, typeof(T).IsEnum
+            (entry, rest, value) => s_text.Write(entry, rest, plain
                 ? Enum.Format(typeof(T), value, rest ? "D" : "G")
                 : Preference.Encoded(name, value, rest ? None : s_text.Read(entry, false).IfFail(static _ => None), migrations)),
             (node, key, check) => s_text.Guard(node, key, text => Read(text).Exists(read => check(read.State)))) {
@@ -358,7 +335,7 @@ internal static class SettingAccess {
             => s_text.Read(entry, rest).Bind(found => found.Bind(Conversions.Present).Traverse(text => Read(text)).As());
 
         Fin<(T State, Seq<(Key Setting, Error Reason)> Refused)> Read(string text)
-            => typeof(T).IsEnum
+            => plain
                 ? Enum.TryParse(typeof(T), text, out object? value)
                     ? Conversions.Cast<T>(value, name).Map(static held => (State: held, Refused: Seq<(Key Setting, Error Reason)>()))
                     : Fault.Of(RhinoReason.Unreadable, (name, text))

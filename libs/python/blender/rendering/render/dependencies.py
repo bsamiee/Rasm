@@ -9,6 +9,7 @@ from typing import Final, overload
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
+from idprop.types import IDPropertyArray
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -22,7 +23,7 @@ from rasm.datablocks.rna.values import DTYPES, Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.pixels import read_pixels
 from rasm.nodes.trees.keys import runtime_properties
-from rasm.nodes.trees.links import endpoints
+from rasm.nodes.trees.links import endpoints, interface_of
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import grouped, reachable
@@ -57,7 +58,8 @@ UNSEEN: Final = frozenset(
         (bpy.types.Node, {"show_preview", "show_texture", "use_custom_color", "width"}),
         (bpy.types.CompositorNodeOutputFile, {"directory", "file_name", "file_output_items"}),
         (bpy.types.ViewLayer, {"active_aov", "active_aov_index", "active_layer_collection", "active_lightgroup", "active_lightgroup_index", "depsgraph", "use"}),
-        (bpy.types.Scene, {"active_clip", "compositor_effects", "cursor", "frame_current", "frame_end", "frame_float", "frame_preview_end", "frame_preview_start"}),
+        (bpy.types.Object, {"dimensions", "modifiers"}),
+        (bpy.types.Scene, {"active_clip", "compositor_effects", "cursor", "frame_end", "frame_float", "frame_preview_end", "frame_preview_start"}),
         (bpy.types.Scene, {"frame_start", "frame_step", "frame_subframe", "keying_sets", "lock_frame_selection_to_range", "playback_loop_mode", "safe_areas"}),
         (bpy.types.Scene, {"show_keys_from_selected_only", "show_subframe", "sync_mode", "time_jump_delta", "time_jump_unit", "timeline_markers", "tool_settings"}),
         (bpy.types.Scene, {"transform_orientation_slots", "use_preview_range", "view_layers", "world", "wrap_timeline_navigation"}),
@@ -67,9 +69,11 @@ UNSEEN: Final = frozenset(
 """Members no picture shows, or that its frames, its path or another subject tells."""
 
 UNSEEN_LEAVES: Final = frozenset({
-    *("active_index", "active_material", "active_material_index", "active_shape_key_index", "hide_select", "hide_viewport", "select", "show_expanded"),
+    *("active", "active_index", "active_material", "active_material_index", "active_shape_key_index", "hide_select", "hide_viewport", "paint_active_slot", "select", "show_expanded"),
+    *("frame_current", "matrix", "matrix_basis", "matrix_local", "matrix_world"),
     *("stamp_note_text", "use_lock_interface", "use_overwrite", "use_placeholder", "use_single_layer", "use_stamp_note"),
 })
+"""Last steps of the paths an editor alone reads, that Blender computes from others or that a render sets for itself."""
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -175,7 +179,8 @@ def _reader(roots: frozenset[Subject] = frozenset(), before_modifier: str | None
                 return _sealed(node, ((node, _seen(node)), *((item, None) for item in items)), rows, refers=(source for source, *_ in ends))
             case bpy.types.NodeTree() as tree:
                 nodes = (node for node in sorted(tree.nodes, key=lambda node: node.name) if not isinstance(node, bpy.types.NodeFrame))
-                return _sealed(tree, ((tree, Descriptor.saved(tree, lambda prop: not isinstance(prop, bpy.types.CollectionProperty))),), refers=nodes)
+                own = Descriptor.saved(tree, lambda prop: not isinstance(prop, bpy.types.CollectionProperty) and prop.identifier != "interface")
+                return _sealed(tree, ((tree, own), *((item, None) for item in interface_of(tree).items_tree)), refers=nodes)
             case bpy.types.SceneCompositorEffect() as effect:
                 inputs = ((held, None) for held in runtime_properties(effect, "inputs").to_option().to_list())
                 return _sealed(effect, inputs, (effect.enable_for_render, effect.enable_for_preview), refers=option.of_optional(effect.node_group).to_list())
@@ -192,9 +197,10 @@ def _reader(roots: frozenset[Subject] = frozenset(), before_modifier: str | None
                 )
             case bpy.types.Object() as item:
                 earlier = tuple(takewhile(lambda modifier: item not in roots or modifier.name != before_modifier, item.modifiers))
-                own = Descriptor.saved(item, lambda prop: prop != bpy.types.Object.bl_rna.properties["modifiers"])
+                bones = () if item.pose is None else ((bone, ()) for bone in item.pose.bones)
                 arrays = (weights(item.data),) if item.vertex_groups and isinstance(item.data, bpy.types.Mesh) else ()
-                return _sealed(item, ((item, own), *((modifier, None) for modifier in item.modifiers[: len(earlier) + 1])), tuple(group.name for group in item.vertex_groups), arrays=arrays)
+                modifiers = ((modifier, None) for modifier in item.modifiers[: len(earlier) + 1])
+                return _sealed(item, ((item, _seen(item)), *modifiers, *bones), tuple(group.name for group in item.vertex_groups), arrays=arrays)
             case bpy.types.Image():
                 return _image(subject)
             case bpy.types.Mesh() | bpy.types.Curve() | bpy.types.Curves() | bpy.types.PointCloud() | bpy.types.GreasePencil() | bpy.types.Key() | bpy.types.Action():
@@ -229,17 +235,28 @@ def _seen(struct: BpyStruct, /) -> tuple[Descriptor, ...]:
     return Descriptor.saved(struct, lambda prop: prop not in UNSEEN)
 
 
-def _captured(struct: BpyStruct, selection: tuple[Descriptor, ...] | None, /) -> Outcome[tuple[tuple[str, Mapping[str, Value]], tuple[bpy.types.ID, ...]]]:
-    """Reads what a struct holds with the data-blocks among it, without what only an editor shows, what keyframes give it at one frame or another, and the paths of files."""
+def _captured(struct: BpyStruct, selection: tuple[Descriptor, ...] | None, /) -> Outcome[tuple[tuple[object, ...], tuple[bpy.types.ID, ...]]]:
+    """Reads what a struct holds, the numbers of its custom properties among it, as shaders and drivers read them.
+
+    Left out are what only an editor shows, what animation gives it at one frame or another, and the paths of files and libraries, which are others in a copy of the file.
+
+    Returns:
+        The type of the struct with its values and numbers, and the data-blocks among the values.
+    """
     moving = frozenset(animated_paths(struct).default_value(()))
 
-    def names_file(path: str, value: Value) -> bool:
+    def unseen(path: str, value: Value) -> bool:
+        leaf = path.rpartition(".")[2]
         found = Descriptor.resolve(struct, path, bpy.types.StringProperty) if isinstance(value, str) and not {"/", "\\"}.isdisjoint(value) else None
-        return found is not None and found.map(lambda held: held.prop.subtype.endswith("_PATH")).default_value(value=False)
+        names_file = found is not None and found.map(lambda held: held.prop.subtype.endswith("_PATH")).default_value(value=False)
+        return names_file or path in moving or leaf in UNSEEN_LEAVES or leaf.startswith(("preview_", "use_preview_"))
 
-    def told(held: Snapshot) -> tuple[tuple[str, Mapping[str, Value]], tuple[bpy.types.ID, ...]]:
-        values = {path: value for path, value in held.values.items() if path not in moving and path.rpartition(".")[2] not in UNSEEN_LEAVES and not names_file(path, value)}
-        return (held.struct, values), tuple(block for path, value in values.items() if isinstance(value, IdName) for block in struct_at(struct, path, bpy.types.ID).to_list())
+    def told(held: Snapshot) -> tuple[tuple[object, ...], tuple[bpy.types.ID, ...]]:
+        values = {path: value for path, value in held.values.items() if not unseen(path, value)}
+        blocks = tuple(block for path, value in values.items() if isinstance(value, IdName) for block in struct_at(struct, path, bpy.types.ID).to_list())
+        custom = catch(lambda: {key: value for key, value in struct.items() if f'["{key}"]' not in moving}, exception=TypeError)().default_value({})
+        numbers = {key: tuple(value) if isinstance(value, IDPropertyArray) else value for key, value in custom.items() if isinstance(value, bool | int | float | IDPropertyArray)}
+        return (held.struct, {path: value.name if isinstance(value, IdName) else value for path, value in values.items()}, numbers), blocks
 
     return Snapshot.capture(struct, selection).map(told)
 
@@ -264,11 +281,13 @@ def _block(block: bpy.types.ID, *records: object, structs: Iterable[Selected] = 
             case _:
                 return False
 
-    held = tuple(getattr(block, found.prop.identifier) for found in Descriptor.saved(block, linked))
-    blocks = tuple(item for value in held for item in ((value,) if isinstance(value, bpy.types.ID) else value or ()) if item is not None)
-    bones = tuple((bone.path_from_id(), None if bone.parent is None else bone.parent.path_from_id()) for bone in (block.bones if isinstance(block, bpy.types.Armature) else ()))
+    values = (getattr(block, found.prop.identifier) for found in Descriptor.saved(block, linked))
+    blocks = tuple(item for value in values for item in ((value,) if isinstance(value, bpy.types.ID) else value or ()) if item is not None)
+    bones = tuple(
+        (bone.name, None if bone.parent is None else bone.parent.name, *map(tuple, bone.matrix_local), bone.length) for bone in (block.bones if isinstance(block, bpy.types.Armature) else ())
+    )
     own = Descriptor.saved(block, lambda prop: arrays is None or not isinstance(prop, bpy.types.CollectionProperty))
-    return _sealed(block, ((block, own), *structs), tuple(map(IdName.of, blocks)), bones, *records, arrays=arrays or (), refers=blocks)
+    return _sealed(block, ((block, own), *structs), tuple(held.name for held in blocks), bones, *records, arrays=arrays or (), refers=blocks)
 
 
 def _image(image: bpy.types.Image, /) -> Outcome[_Content]:

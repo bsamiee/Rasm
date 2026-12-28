@@ -27,45 +27,39 @@ internal closed record ArtKey {
     internal sealed record Vector(Icon.Art Source, bool Shaded, Option<SKColor> Current, HashMap<string, SKColor> Classes, HashMap<string, SKColor> Keywords) : ArtKey;
 }
 
-internal sealed class LoadedArtwork(
-    IDisposable source,
-    Option<Func<NodaTime.Duration, double>> clock,
-    Func<double, Option<SKPicture>> frame) : IDisposable {
+internal sealed class LoadedArtwork(IDisposable source, Option<Func<NodaTime.Duration, double>> clock, Func<double, Option<SKPicture>> frame) : IDisposable {
+    private readonly Lock _gate = new();
+
     internal static LoadedArtwork Played(Animation animation) {
         NodaTime.Duration period = animation.Duration.ToDuration();
         SKRect bounds = SKRect.Create(animation.Size);
         double fps = animation.Fps;
-        Lock gate = new();
-        return new(animation,
-            Some<Func<NodaTime.Duration, double>>(now => Math.Floor(Decoded.Elapsed(now, period).TotalSeconds * fps)),
-            sample => bounds is { Width: > 0f, Height: > 0f }
-                ? Some(Locked(gate, () => PaintCache.Recorded(bounds, canvas => {
-                    animation.SeekFrame(sample);
-                    animation.Render(canvas, bounds);
-                })))
-                : None);
+        return new(animation, Some<Func<NodaTime.Duration, double>>(now => Math.Floor(Decoded.Elapsed(now, period).TotalSeconds * fps)), sample => bounds is { Width: > 0f, Height: > 0f }
+            ? Some(PaintCache.Recorded(bounds, canvas => {
+                animation.SeekFrame(sample);
+                animation.Render(canvas, bounds);
+            }))
+            : None);
     }
 
     internal static LoadedArtwork Vector(SKSvg svg) {
-        Lock gate = new();
         return svg.HasAnimations
-            ? new(svg, Some<Func<NodaTime.Duration, double>>(static now => now.TotalSeconds), sample => Locked(gate, () => {
+            ? new(svg, Some<Func<NodaTime.Duration, double>>(static now => now.TotalSeconds), sample => {
                 svg.SetAnimationTime(TimeSpan.FromSeconds(sample));
-                return Optional(svg.Picture).Filter(static picture => picture.CullRect is { Width: > 0f, Height: > 0f })
-                    .Map(picture => PaintCache.Recorded(picture.CullRect, svg.Draw));
-            }))
-            : new(svg, None, _ => Optional(svg.Picture).Filter(static picture => picture.CullRect is { Width: > 0f, Height: > 0f }));
+                return Drawn().Map(picture => PaintCache.Recorded(picture.CullRect, svg.Draw));
+            })
+            : new(svg, None, _ => Drawn());
+
+        Option<SKPicture> Drawn() => Optional(svg.Picture).Filter(static picture => picture.CullRect is { Width: > 0f, Height: > 0f });
     }
 
     internal bool Animated => clock.IsSome;
 
     internal Option<double> Sample(NodaTime.Duration now) => clock.Map(sample => sample(now));
 
-    internal Option<SKPicture> Frame(double sample) => frame(sample);
-
-    private static T Locked<T>(Lock gate, Func<T> action) {
-        lock (gate)
-            return action();
+    internal Option<SKPicture> Frame(double sample) {
+        lock (_gate)
+            return frame(sample);
     }
 
     public void Dispose() => source.Dispose();

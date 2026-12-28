@@ -85,13 +85,13 @@ public sealed record TitleField {
 }
 
 public sealed record TitleBlock {
-    private TitleBlock(Seq<TitleField> fields, RevisionScheme scheme, HashMap<TitleField, string> values, Seq<Revision> history = default)
+    private TitleBlock(Seq<TitleField> fields, RevisionScheme scheme, HashMap<TitleField, string> values, Seq<RevisionEntry> history = default)
         => (Fields, Scheme, Values, History) = (fields, scheme, values, history);
 
     public Seq<TitleField> Fields { get; }
     public RevisionScheme Scheme { get; }
     public HashMap<TitleField, string> Values { get; }
-    public Seq<Revision> History { get; }
+    public Seq<RevisionEntry> History { get; }
 
     [MethodShape]
     public static Fin<TitleBlock> Validated(Seq<TitleField> fields, RevisionScheme scheme, HashMap<TitleField, string> entries) {
@@ -114,7 +114,7 @@ public sealed record TitleBlock {
             .Bind(_ => field.Read(Scheme, Some(text)))
             .Map(value => new TitleBlock(Fields, Scheme, value.Match(Some: held => Values.AddOrUpdate(field, held), None: () => Values.Remove(field)), History));
 
-    public Fin<TitleBlock> Issue(Revision revision)
+    public Fin<TitleBlock> Issue(RevisionEntry revision)
         => (Seq(TitleField.RevisionIndex, TitleField.DateOfIssue)
                 .Traverse(field => Fault.Unless(Fields.Exists(declared => declared.Equals(field)), DraftingReason.Undeclared, field.Name)).As(),
             Fault.Unless(revision.Index.Scheme == Scheme && Revision.ForAll(held => revision.Index > held), DraftingReason.Order, revision.Index))
@@ -124,7 +124,7 @@ public sealed record TitleBlock {
 
     public Fin<TitleBlock> NextIssue(LocalDate date, string description = "")
         => Revision.Match(Some: static current => current.Next(), None: () => RevisionIndex.Validated(Scheme, 1))
-            .Bind(next => Issue(new Revision(next, date, description)));
+            .Bind(next => Issue(new RevisionEntry(next, date, description)));
 }
 
 public sealed record TitleBlockForm {

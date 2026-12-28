@@ -4,7 +4,6 @@ import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { toIncomingMessage } from '@effect/platform-node/NodeHttpServerRequest';
 import { layer } from '@effect/platform-node/NodeServices';
-import { runProcess } from '@rasm/process/run';
 import { serveRemoteCache } from '@rasm/testing-nx/remote-cache';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Effect, Formatter, Function, Latch, Ref } from 'effect';
@@ -20,10 +19,7 @@ const it = Workspace.it.extend('repository', ({ workspace }) => workspace.write(
 const project = (name: string, command = 'true', dependsOn: readonly object[] = []) => ({
     [`${name}/project.json`]: Formatter.formatJson({ name, targets: { build: { executor: 'nx:run-commands', cache: true, dependsOn, inputs: [{ env: 'ROUND' }], outputs: [`{workspaceRoot}/out/${name}`], options: { command: `mkdir -p out && ${command} && date +%s%N > out/${name}` } } } }),
 });
-const build = (workspace: Workspace, env: NodeJS.ProcessEnv) => {
-    const [file, args, { cwd, env: variables }] = workspace.spawned(execPath, [NX, 'run-many', '-t', 'build'], { env });
-    return Effect.map(runProcess([file, ...args], { cwd, env: variables, extendEnv: false }), ({ stdout, stderr }) => `${stdout}${stderr}`);
-};
+const build = (workspace: Workspace, env: NodeJS.ProcessEnv) => Effect.map(workspace.runEffect(execPath, [NX, 'run-many', '-t', 'build'], { env }), ({ stdout, stderr }) => `${stdout}${stderr}`);
 const serveRefusal = Effect.fnUntraced(function* (status: number) {
     const left = yield* Latch.make();
     const uploads = yield* Ref.make(Array.empty<string>());
