@@ -109,13 +109,12 @@ constexpr std::array volume_members{
     field_member{field_member_kind_picture, __builtin_offsetof(field_volume, volume), 0U}, field_member{field_member_kind_basis, __builtin_offsetof(field_volume, place.basis), 0U}
 };
 constexpr std::array touches_members{
-    field_member{field_member_kind_field, __builtin_offsetof(field_touches, clock), 0U}, field_member{field_member_kind_rows, __builtin_offsetof(field_touches, touches), sizeof(field_touch)}
+    field_member{field_member_kind_field, __builtin_offsetof(field_touches, clock), 0U},
+    field_member{field_member_kind_rows, __builtin_offsetof(field_touches, touches), sizeof(field_touch)},
+    field_member{field_member_kind_basis, __builtin_offsetof(field_touches, basis), 0U}
 };
-
 constexpr std::array shape_members{
-    field_member{field_member_kind_rows, __builtin_offsetof(field_shape, figures), sizeof(field_figure)},
-    field_member{field_member_kind_basis, __builtin_offsetof(field_touches, basis), 0U},
-    field_member{field_member_kind_basis, __builtin_offsetof(field_shape, place.basis), 0U}
+    field_member{field_member_kind_rows, __builtin_offsetof(field_shape, figures), sizeof(field_figure)}, field_member{field_member_kind_basis, __builtin_offsetof(field_shape, place.basis), 0U}
 };
 constexpr std::array stroke_members{field_member{field_member_kind_made, __builtin_offsetof(field_stroke, waypoints), sizeof(field_waypoint)}};
 
