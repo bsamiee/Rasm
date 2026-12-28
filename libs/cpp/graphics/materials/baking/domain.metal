@@ -96,7 +96,7 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
         const auto texels = [&]() -> Drawn_edge {
             const float4 edge = distances.read(raster);
             const float2 slope = edge.yz * (regions != nullptr ? steps() : step);
-            const float distance = metal::abs(edge.x) < HALF_MAX ? edge.x : metal::copysign(FLT_MAX, edge.x);
+            const float distance = metal::abs(edge.x) < float(HALF_MAX) ? edge.x : metal::copysign(FLT_MAX, edge.x);
             return {
                 seat.seen(Dual<2>(distance + metal::dot(slope, seat.beside()), slope)),
                 entry.x != 0U ? entry.x : uint(field_none),
