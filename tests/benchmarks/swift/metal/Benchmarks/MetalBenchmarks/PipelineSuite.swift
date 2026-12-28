@@ -33,9 +33,8 @@ private struct PassTimingScene: Sendable {
             let pointBuffer = try makeBuffer(points, device: device)
             let terrain = try scalarR16Texture(device: device, width: resolution.width, height: resolution.height, frame: frame)
             let passes =
-                try ChartVisualization.density(pointBuffer, count: points.count, into: density, grid: grid, viewport: region, ramp: ramp, referenceCount: 8) + [
-                    RasterVisualization.hillshade(terrain, into: hillshade, cellSize: SIMD2(1, 1), exaggeration: 2, lights: lights, ramp: ramp)
-                ]
+                try ChartVisualization.density(pointBuffer, count: points.count, into: density, grid: grid, viewport: region, ramp: ramp, referenceCount: 8)
+                + RasterVisualization.hillshade(terrain, into: hillshade, cellSize: SIMD2(1, 1), exaggeration: 2, lights: lights, ramp: ramp)
             return (passes, terrain, density.allocatedSize + hillshade.allocatedSize + terrain.allocatedSize + pointBuffer.allocatedSize)
         }
         frames = built.map(\.passes)
@@ -106,7 +105,7 @@ internal enum PipelineSuite {
 
         let passMetrics = [
             "Buffer fill": MetalMetrics.passNs("clear"), "density_accumulate": MetalMetrics.passNs("accumulate"), "density_resolve": MetalMetrics.passNs("resolve"),
-            "hillshade": MetalMetrics.passNs("hillshade")
+            "viewport_terrain_mapped": MetalMetrics.passNs("terrain"), "viewport_lit": MetalMetrics.passNs("light"), "viewport_toned": MetalMetrics.passNs("tone")
         ]
         let expectedPasses = Set(passMetrics.keys)
         let metrics = [MetalMetrics.gpuNs, MetalMetrics.gpuBytes, MetalMetrics.gpuPasses] + passMetrics.sorted { left, right in left.key < right.key }.map(\.value)
@@ -130,7 +129,7 @@ internal enum PipelineSuite {
             try await PassTimingScene(resolution: resolution)
         }?.releaseFixture(PassTimingScene.self) { benchmark, scene in try await scene.verify(benchmark) }
 
-        ["image_layer_styles", "viewport_ground_reflection"].forEach { function in
+        ["image_layer_styles", "viewport_reflected"].forEach { function in
             Benchmark("Pipeline.compileCold", configuration: measurement.configuration(tags: ["function": function], timing: [MetalMetrics.archiveBytes, MetalMetrics.libraryBytes])) {
                 (benchmark: Benchmark, cold: ColdCompiler) in
                 let descriptor = cold.descriptor(specializing: function, iteration: benchmark.currentIteration)

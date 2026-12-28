@@ -28,6 +28,10 @@ extension Resolution {
         let positions = try worldPositionTexture(device: device, width: width, height: height, frame: 0)
         return try await (cameras, positions, cameras[0].depth(of: positions))
     }
+
+    fileprivate func measure(on device: any MTLDevice) throws(RenderingError) -> any MTLTexture {
+        try makeTexture(device: device, width: width, height: height, pixelFormat: .rg32Float, usage: [.shaderRead, .shaderWrite])
+    }
 }
 
 private struct VisibilityFrame {
@@ -50,11 +54,11 @@ private struct NamedPass<Frame>: Sendable {
 }
 
 private let visibilityPasses: [NamedPass<VisibilityFrame>] = {
-    let occlusion = shader_occlusion.standard.with { record in
+    let occlusion = viewport_occlusion.standard.with { record in
         record.occlusion.slices = 3
         record.occlusion.steps = 4
     }
-    let shadow = shader_contact_shadow.standard.with { $0.contact.steps = 8 }
+    let shadow = viewport_shadow.contact.with { $0.contact.steps = 8 }
     return [
         NamedPass(name: "ambientOcclusion", tags: ["steps": "\(occlusion.occlusion.steps)"]) { view, target throws(RenderingError) in
             try occlusion.with { $0.occlusion.frame = view.sequence }.passes(view.surface, camera: view.camera, through: view.intermediate, into: target)
@@ -81,10 +85,10 @@ private let visibilityPasses: [NamedPass<VisibilityFrame>] = {
     ]
         + [8, 32].map { steps in
             NamedPass(name: "groundReflection", tags: ["steps": "\(steps)"]) { view, target throws(RenderingError) in
-                let reflection = shader_ground_reflection.standard.with { record in
+                let reflection = viewport_reflection.ground.with { record in
                     record.steps = Float(steps)
                     record.reflectance = 0.75
-                    record.plane_tolerance = 0.35
+                    record.tolerance = 0.35
                 }
                 return [try reflection.pass(view.surface, on: view.ground, depth: view.depthPyramid, color: view.colorPyramid, camera: view.camera, into: target)]
             }
@@ -144,7 +148,7 @@ private func daylightScene(_ resolution: Resolution) async throws(RenderingError
     let surface = try ViewportSurfaces(
         worldPosition: worldPositionTexture(device: renderer.device, width: resolution.width, height: resolution.height, frame: 0),
         worldNormal: worldNormalTexture(device: renderer.device, width: resolution.width, height: resolution.height, frame: 0))
-    return ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: shader_ray_tracing(lift: 0.01, reach: 50, mask: 0xFF, sequence: 0))
+    return ViewportDaylight(surface: surface, scene: scene, up: SIMD3(0, 1, 0), rays: viewport_exposure.standard.with { $0.reach = 50 })
 }
 
 extension ViewportDaylight {
@@ -167,25 +171,24 @@ internal enum ViewportSuite {
         let resolution = Resolution.fullHD
         registerMetalWorkload("ViewportDaylight.sunShadow", tags: ["resolution": resolution.label]) { () async throws(RenderingError) in
             let daylight = try await daylightScene(resolution)
-            let output = try makeTexture(device: daylight.surface.worldPosition.device, width: resolution.width, height: resolution.height, pixelFormat: .r32Float, usage: [.shaderRead, .shaderWrite])
-            return WorkloadDescriptor(label: "Viewport.sunShadow", outputTexture: output, inputs: daylight.tracking()) { frame, graph throws(RenderingError) in
+            let (output, total) = try (resolution.measure(on: daylight.surface.worldPosition.device), resolution.measure(on: daylight.surface.worldPosition.device))
+            return WorkloadDescriptor(label: "Viewport.sunShadow", outputTexture: output, inputs: daylight.tracking(total)) { frame, graph throws(RenderingError) in
                 var sampled = daylight
                 sampled.rays.sequence = UInt32(frame)
-                try graph.encode(sampled.sunShadow(from: frame == 0 ? SIMD3(0.4, 0.6, 0.7) : SIMD3(-0.4, 0.7, 0.6), angularRadius: 0.02, into: output))
+                try graph.encode(sampled.sunShadow(from: frame == 0 ? SIMD3(0.4, 0.6, 0.7) : SIMD3(-0.4, 0.7, 0.6), angularRadius: 0.02, into: output, total: total))
             }
         }
 
         [4, 16].forEach { samples in
             registerMetalWorkload("ViewportDaylight.sunlightAndMap", tags: ["samples": "\(samples)", "resolution": resolution.label]) { () async throws(RenderingError) in
                 let daylight = try await daylightScene(resolution)
-                let positions = daylight.surface.worldPosition
-                let device = positions.device
-                let accumulation = try makeTexture(device: device, width: resolution.width, height: resolution.height, pixelFormat: .r32Float, usage: [.shaderRead, .shaderWrite])
+                let device = daylight.surface.worldPosition.device
+                let (light, total) = try (resolution.measure(on: device), resolution.measure(on: device))
                 let ramp = try defaultVisualizationRamp()
                 let output = try makeTexture(device: device, width: resolution.width, height: resolution.height, usage: [.shaderRead, .shaderWrite])
                 let paths = [sunPath(from: SIMD3(0.5, 0.4, 0.7), samples: samples), sunPath(from: SIMD3(-0.5, 0.4, 0.7), samples: samples)]
-                return WorkloadDescriptor(label: "Viewport.sunlight", outputTexture: output, inputs: daylight.tracking(accumulation)) { frame, graph throws(RenderingError) in
-                    try graph.encode([daylight.sunlight(along: paths[frame], measure: .energy, into: accumulation), ViewportDaylight.map(accumulation, range: 0...sunHours, ramp: ramp, into: output)])
+                return WorkloadDescriptor(label: "Viewport.sunlight", outputTexture: output, inputs: daylight.tracking(light, total)) { frame, graph throws(RenderingError) in
+                    try graph.encode([daylight.sunlight(along: paths[frame], measure: .energy, into: light, total: total), ViewportDaylight.map(light, range: 0...sunHours, ramp: ramp, into: output)])
                 }
             }
         }
@@ -193,11 +196,11 @@ internal enum ViewportSuite {
         let rays = 8
         registerMetalWorkload("ViewportDaylight.skyExposure", tags: ["rays": "\(rays)", "resolution": resolution.label]) { () async throws(RenderingError) in
             let daylight = try await daylightScene(resolution)
-            let output = try makeTexture(device: daylight.surface.worldPosition.device, width: resolution.width, height: resolution.height, pixelFormat: .rg32Float, usage: [.shaderRead, .shaderWrite])
-            return WorkloadDescriptor(label: "Viewport.skyExposure", outputTexture: output, inputs: daylight.tracking()) { frame, graph throws(RenderingError) in
+            let (output, total) = try (resolution.measure(on: daylight.surface.worldPosition.device), resolution.measure(on: daylight.surface.worldPosition.device))
+            return WorkloadDescriptor(label: "Viewport.skyExposure", outputTexture: output, inputs: daylight.tracking(total)) { frame, graph throws(RenderingError) in
                 var sampled = daylight
                 sampled.rays.sequence = UInt32(frame * rays)
-                try graph.encode(sampled.skyExposure(rays: rays, measure: .luminanceGradient(contrast: 0.6), into: output))
+                try graph.encode(sampled.skyExposure(rays: rays, measure: .luminanceGradient(contrast: 0.6), into: output, total: total))
             }
         }
 
