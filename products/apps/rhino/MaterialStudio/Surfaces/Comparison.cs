@@ -36,7 +36,7 @@ namespace MaterialStudio.Surfaces;
 internal sealed record DesignChange(string Section, string Name, Differences<MaterialDesign> Change) {
     private static readonly Func<(MaterialDesign Mine, MaterialDesign Theirs), Fin<Seq<DesignChange>>> s_between
         = memo<(MaterialDesign Mine, MaterialDesign Theirs), Fin<Seq<DesignChange>>>(static pair => pair.Mine.Differences(pair.Theirs).Map(all =>
-            toSeq(all.Rows.GroupBy(Sectioned)).Bind(part => Listed(pair.Mine, pair.Theirs, part.Key, all with { Rows = toSeq(part).Strict() })).Strict()));
+            toSeq(all.Rows.GroupBy(Sectioned, StringComparer.Ordinal)).Bind(part => Listed(pair.Mine, pair.Theirs, part.Key, all with { Rows = toSeq(part).Strict() })).Strict()));
 
     public Option<Unicolour> Color { get; init; }
 
@@ -149,7 +149,7 @@ internal sealed record Comparison(Subject Other) {
     private static MaterialTarget Together(MaterialTarget reach, Option<MaterialTarget> beside)
         => (reach, beside.Map(static wall => wall is MaterialTarget.Surfaces { Rows: var rows } ? rows : []).IfNone([])) switch {
             (MaterialTarget.Surfaces { Rows: var own } surfaces, { IsEmpty: false } more) => surfaces with { Rows = (own + more).Distinct().Strict() },
-            _ => reach,
+            (MaterialTarget.Surfaces or MaterialTarget.Pieces or MaterialTarget.ByLayer or MaterialTarget.Ground or MaterialTarget.Uses, _) => reach,
         };
 
     private static Fin<StudioState> Exchanged(StudioState state)

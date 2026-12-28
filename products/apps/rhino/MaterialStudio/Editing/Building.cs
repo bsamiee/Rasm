@@ -214,7 +214,7 @@ internal sealed class Building {
         Point3d foot = bounds.Center with { Z = double.Abs(level - bounds.Min.Z) <= slack ? bounds.Min.Z + slack : level };
         Ray3d rise = new(bounds.Corner(minX: true, minY: true, minZ: true) with { Z = 0d }, Vector3d.ZAxis);
         WidgetRole role = state.Value.Site.Ground.IsSome || measured.Ground.IsSome ? WidgetRole.Line : WidgetRole.Guide;
-        Bound<double> height = state.Of(s_slant.Member.Mapped(static slant => double.Pi / 2d - slant, static up => Fin.Succ(double.Pi / 2d - up),
+        Bound<double> height = state.Of(s_slant.Member.Mapped(static slant => double.Pi / 2d - slant, static up => double.Pi / 2d - up,
             Some<Func<StudioState, Domain<double>>>(static _ => new Domain<double>.Measured(Scale.Angle.Within(0d, double.Pi / 2d)))));
         return Manipulators.Sky(state.Of(s_from.Member), height, measured.Compass with { Origin = foot }, Around * double.Hypot(bounds.Diagonal.X, bounds.Diagonal.Y), falls: true)
             + Handles.Along(ground, rise).Arrowed(new Plane(rise.Position, rise.Direction), 6d, 18d)
@@ -290,7 +290,7 @@ internal sealed class Building {
 
     private static Option<string> Named(StudioState state, Guid layer) => Optional(state.Document.Layers.FindId(layer)).Map(static found => found.FullPath);
 
-    private static MaterialTarget Walls(StudioState state) => new MaterialTarget.Surfaces(state.Targets);
+    private static MaterialTarget.Surfaces Walls(StudioState state) => new MaterialTarget.Surfaces(state.Targets);
 
     internal static Group<StudioState> Guide { get; } = new(
         Row.Of(static (StudioState state) => state.Bench.Guided) with {
