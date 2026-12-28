@@ -20,10 +20,21 @@ public sealed record RegionRule(LevelRange Levels) {
     [Description("Most regions. Later ones, as rows are read, are left out. Omit for all of them")] public Option<int> Capacity { get; init; }
 }
 
+[Description("Raw block that stones, boards or tiles are cut from, and how each was laid, as standard deviations among them")]
+public sealed record RegionStock {
+    [Description("Of the place in the block each was cut from")] public Vector3 SpreadMeters { get; init; }
+    [Description("Of the turn it was cut with")] public Angle Turn { get; init; }
+    [Description("Of the slope it was laid with")][Range(0f, 1f)] public float Tilt { get; init; }
+    [Description("Of how far it stands proud")] public UnitsNet.Length Rise { get; init; }
+    [Description("Another one cuts and lays all of them elsewhere")] public uint Seed { get; init; }
+
+    public Region_stock Parameters() => new() { spread = SpreadMeters, turn = (float)Turn.Radians, tilt = Tilt, rise = (float)Rise.Meters, seed = Seed };
+}
+
 public sealed record RegionSearch(ReliefGrid Grid, RegionRule Rule) {
     [Description("Texture of whole numbers whose borders no region crosses, as the stones a mason drew")] public Option<Picture> Elements { get; init; }
     [Description("Mesh the picture lies on. A region is then measured there, and goes on where the surface does, so one that chart borders cut is one region")] public Option<ReliefMesh> Mesh { get; init; }
-    [Description("Where in the raw block each region is cut from, and how it is laid, as GivenOutline.Stock states them for a material")] public Region_stock Stock { get; init; }
+    [Description("Where in the raw block each region is cut from, and how it is laid, as GivenOutline.Stock states them for a material")] public RegionStock Stock { get; init; } = new();
 }
 
 [SmartEnum<string>]

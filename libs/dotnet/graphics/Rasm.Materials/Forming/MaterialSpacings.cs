@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
@@ -23,6 +24,12 @@ public sealed record SpacingValue(string Place, double Value, [property: Descrip
     public MaterialEdit Edit => MaterialEdit.Set(Place, Value);
 }
 
+[Description("Steps after which a pattern comes round again, to the right and down in its own upright frame")]
+public sealed record SpacingSteps(
+    [property: Description("0 where nothing repeats")] Vector2 AlongMeters,
+    [property: Description("A step in another direction, 0 for lines that stand one step apart and never end")] Vector2 UpMeters,
+    [property: Description("Turn of that frame from right and down")] Angle Turn);
+
 [Description("What a tile does to a pattern")]
 public sealed record SpacingFit(
     [property: Description("Share the distances between its lines change by to close the tile, across and along them, below 0 for closer")] (double Across, double Along) Spacing,
@@ -33,6 +40,7 @@ public sealed record SpacingFit(
 [Description("Regular pattern a stage lays, as the courses of a wall or the threads of a cloth")]
 public sealed unsafe class MaterialSpacing {
     private readonly MaterialSpacings _all;
+    private readonly Pattern_steps _steps;
 
     public MaterialStep Step { get; }
 
@@ -42,19 +50,19 @@ public sealed unsafe class MaterialSpacing {
     [Description("Which of the patterns of that record, from 0. With the place it names the same pattern after an edit")]
     public int Pattern { get; }
 
-    [Description("Steps in meters after which it comes round again, as the design states them")]
-    public Pattern_steps Steps { get; }
+    [Description("As the design states them")]
+    public SpacingSteps Steps => new(_steps.along, _steps.up, Angle.FromRadians(_steps.angle));
 
     public Seq<SpacingControl> Controls { get; }
 
     internal MaterialSpacing(MaterialSpacings all, Seq<MaterialStep> steps, material_spacing row) {
-        (_all, Step, Place, Pattern, Steps) = (all, steps[(int)row.node], MaterialLibrary.Text(row.place), (int)row.pattern, row.steps);
+        (_all, Step, Place, Pattern, _steps) = (all, steps[(int)row.node], MaterialLibrary.Text(row.place), (int)row.pattern, row.steps);
         Controls = toSeq(new ReadOnlySpan<material_spacing_control>(row.controls, checked((int)row.control_count)).ToArray()).Map(static control =>
             new SpacingControl(MaterialLibrary.Text(control.place)) { IsAngle = control.unit is parameter_unit.radian, Number = control.number }).Strict();
     }
 
     public SpacingFit Fit(MaterialDomain.Tile tile) {
-        material_spacing_fit fit = _all.Library.Table->spacing_fit_read(Steps, _all.Sides(tile));
+        material_spacing_fit fit = _all.Library.Table->spacing_fit_read(_steps, _all.Sides(tile));
         return new((fit.spacing.X, fit.spacing.Y), (Angle.FromRadians(fit.lean.X), Angle.FromRadians(fit.lean.Y)), fit.change,
             (fit.cuts.HasFlag(pattern_side_flags.across), fit.cuts.HasFlag(pattern_side_flags.down)));
     }
@@ -62,7 +70,7 @@ public sealed unsafe class MaterialSpacing {
     [Description("For each control, the value nearest its own that leaves this pattern the least to change")]
     public Seq<SpacingValue> Closing(MaterialDomain.Tile tile)
         => Controls.Map(control => {
-            material_spacing_value found = _all.Library.Table->spacing_value_read(Steps, control.Number, _all.Sides(tile));
+            material_spacing_value found = _all.Library.Table->spacing_value_read(_steps, control.Number, _all.Sides(tile));
             return new SpacingValue(control.Place, found.value, found.change);
         }).Strict();
 }
