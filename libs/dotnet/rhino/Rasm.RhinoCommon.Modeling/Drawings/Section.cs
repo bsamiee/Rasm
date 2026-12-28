@@ -70,22 +70,20 @@ public sealed record SectionShapes : Shapes {
                 from fresh in held.Map(static (old, index) => (Old: old, Index: index)).Filter(static row => row.Old.IsNone).MapM(row =>
                     _drawing.Profiled(conditions.Tolerances, Cuts.Map(static cut => cut.Station).Strict(), placed[row.Index], row.Index, cache).Map(made => (row.Index, Made: made))).Scoped(Some(parent))
                 from background in Cuts.MapM(cut => cut.Background.MapM(row => row.Lines.Revised(conditions, placed).Map(finish => (row.View, Finish: finish))))
-                from updated in IO.lift(() => Joined(placed, held, fresh.ToFrozenDictionary(static row => row.Index, static row => row.Made), background))
+                let made = fresh.ToFrozenDictionary(static row => row.Index, static row => row.Made)
+                from updated in IO.lift(() =>
+                    from owned in Claim().ToFin(Fault.Of(RhinoReason.Unavailable, nameof(Updated)))
+                    from drawn in Calls.Each(background, static (rows, _) => Calls.Each(rows, static (row, _) => row.Finish().Map(lines => (row.View, Lines: lines))))
+                    let cuts = Cuts.Map((cut, at) => {
+                        FrozenDictionary<int, SectionProfile> standing = cut.Profiles.ToFrozenDictionary(static profile => profile.Subject);
+                        return new SectionCut(cut.Station, held.Map((old, index) => old.Match(
+                            Some: was => Optional(standing.GetValueOrDefault(was)).Map(profile => profile with { Subject = index }),
+                            None: () => made[index][at])).Somes().Strict(), drawn[at]);
+                    }).Strict()
+                    select Calls.Disposed(toSeq(owned.AsEnumerable().Except<IDisposable>(
+                            cuts.Bind(static cut => cut.Profiles).Bind(static profile => profile.Geometry).AsEnumerable(), ReferenceEqualityComparer.Instance)))
+                        .Return(new SectionShapes(_drawing, placed, cuts)))
                 select updated).Bracket()).BracketFail();
-
-    private Fin<SectionShapes> Joined(Seq<PlacedSubject> placed, Seq<Option<int>> held, FrozenDictionary<int, Seq<Option<SectionProfile>>> fresh,
-        Seq<Seq<(SectionView View, Func<Fin<HiddenLineShapes>> Finish)>> background)
-        => from owned in Claim().ToFin(Fault.Of(RhinoReason.Unavailable, nameof(Updated)))
-           from drawn in Calls.Each(background, static (rows, _) => Calls.Each(rows, static (row, _) => row.Finish().Map(lines => (row.View, Lines: lines))))
-           let cuts = Cuts.Map((cut, at) => {
-               FrozenDictionary<int, SectionProfile> standing = cut.Profiles.ToFrozenDictionary(static profile => profile.Subject);
-               return new SectionCut(cut.Station, held.Map((old, index) => old.Match(
-                   Some: was => Optional(standing.GetValueOrDefault(was)).Map(profile => profile with { Subject = index }),
-                   None: () => fresh[index][at])).Somes().Strict(), drawn[at]);
-           }).Strict()
-           let kept = cuts.Bind(static cut => cut.Profiles).Bind(static profile => profile.Geometry).Strict()
-           select Calls.Disposed(toSeq(owned.AsEnumerable().Except<IDisposable>(kept.AsEnumerable(), ReferenceEqualityComparer.Instance)))
-               .Return(new SectionShapes(_drawing, placed, cuts));
 }
 
 public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>, SectionShapes> {
