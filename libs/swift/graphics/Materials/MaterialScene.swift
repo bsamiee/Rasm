@@ -56,22 +56,10 @@ public enum MaterialSurface: Sendable {
         public var turn: metal_packed_quaternion = .zero
         public var gain: SIMD3<Float> = SIMD3(repeating: 1)
         public var sun: Float = 0
-        public var masks: [Mask] = []
+        public var masks: [LightMask] = []
         public var size: Float = 0
         public var side: UInt32 = 0
         public var filteredSide: UInt32 = 0
-    }
-
-    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Mask: Sendable {
-        @Init(label: "_") public var record: light_mask
-        public var picture: (any MTLTexture)?
-    }
-
-    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Lamp: Sendable {
-        @Init(label: "_") public var record: metal_light
-        public var picture: (any MTLTexture)?
-        public var profile: (any MTLTexture)?
-        public var emitter: lamp_emitter?
     }
 
     public struct Environment: Sendable {
@@ -90,7 +78,7 @@ public enum MaterialSurface: Sendable {
         unsafe handle = try library.runtime.made { lighting, error in unsafe library.runtime.lighting_create(library.handle, rig, lighting, error) }
     }
 
-    @unsafe private static func rig(_ lamps: [Lamp], in surroundings: Surroundings, library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> UnsafePointer<material_light_rig>? {
+    @unsafe private static func rig(_ lamps: [SceneLamp], in surroundings: Surroundings, library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> UnsafePointer<material_light_rig>? {
         let emitters = lamps.compactMap(\.emitter)
         let places = lamps.reductions(0) { place, lamp in place + (lamp.emitter == nil ? 0 : 1) }
         func handle(_ image: (any MTLTexture)?) throws(RenderingError) -> metal_filtered_texture {
@@ -118,14 +106,14 @@ public enum MaterialSurface: Sendable {
         return unsafe arena.stored(rig)
     }
 
-    public convenience init(_ lamps: [Lamp], in surroundings: Surroundings = Surroundings(), library: MaterialLibrary) throws(RenderingError) {
+    public convenience init(_ lamps: [SceneLamp], in surroundings: Surroundings = Surroundings(), library: MaterialLibrary) throws(RenderingError) {
         let arena = RecordArena()
         defer { withExtendedLifetime((arena, lamps, surroundings)) {} }
         try unsafe self.init(Self.rig(lamps, in: surroundings, library: library, arena: arena), in: library)
     }
 
     public convenience init(_ lamps: [metal_light], in surroundings: Surroundings = Surroundings(), library: MaterialLibrary) throws(RenderingError) {
-        try self.init(lamps.map { lamp in Lamp(lamp) }, in: surroundings, library: library)
+        try self.init(lamps.map { lamp in SceneLamp(lamp) }, in: surroundings, library: library)
     }
 
     public convenience init(in library: MaterialLibrary) throws(RenderingError) { try unsafe self.init(nil, in: library) }
@@ -139,7 +127,7 @@ public enum MaterialSurface: Sendable {
 
     deinit { withExtendedLifetime(library) { unsafe library.runtime.lighting_destroy(handle) } }
 
-    public func edit(_ lamps: [Lamp], in surroundings: Surroundings = Surroundings()) throws(RenderingError) {
+    public func edit(_ lamps: [SceneLamp], in surroundings: Surroundings = Surroundings()) throws(RenderingError) {
         let arena = RecordArena()
         defer { withExtendedLifetime((self, arena, lamps, surroundings)) {} }
         let rig = try unsafe Self.rig(lamps, in: surroundings, library: library, arena: arena)
@@ -198,7 +186,7 @@ public enum MaterialSurface: Sendable {
             unsafe lent = body
         }
 
-        @unsafe fileprivate func record(in arena: RecordArena) -> mesh_body {
+        @unsafe func record(in arena: RecordArena) -> mesh_body {
             switch unsafe lent {
             case let lent?:
                 var body = unsafe lent()
