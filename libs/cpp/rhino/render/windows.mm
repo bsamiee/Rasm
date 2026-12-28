@@ -46,17 +46,6 @@ auto use_channel(IRhRdkRenderWindow& window, const ON_UUID& id, auto operate) ->
     return values::present(dynamic_cast<IRhRdkRenderWindow::IChannelEx*>(held.get()), values::Rhino_error::missing).and_then(std::move(operate));
 }
 
-// --- [WINDOWS]
-
-template <auto Write>
-auto write_file(rhino_uuid session, const rhino_text& filename, const auto&... settings) -> std::expected<rhino_render_file_result, values::Rhino_error> {
-    return values::terminated_text(filename).and_then([&](const ON_wString& path) {
-        return values::require(!path.IsEmpty(), values::Rhino_error::invalid).and_then([session] { return window_of(session); }).and_then([&](const IRhRdkRenderWindow& window) {
-            return encoded<rhino_render_file_result>(std::invoke(Write, window, path.Array(), settings...));
-        });
-    });
-}
-
 }
 
 auto open_session(const CRhinoDoc& document, const ON_UUID& engine, const ON_3dmView& camera, ON_2iSize size)
@@ -166,12 +155,18 @@ extern "C" rhino_status rhino_render_window_finish(rhino_uuid session, rhino_ren
     });
 }
 
-extern "C" rhino_status rhino_render_window_save(rhino_uuid session, rhino_text filename, rhino_uuid renderer, bool saves_alpha, rhino_render_file_result* result) noexcept {
-    return values::boundary(values::borrowed(result), [&] { return write_file<&IRhRdkRenderWindow::SaveRenderImageAs>(session, filename, std::bit_cast<ON_UUID>(renderer), saves_alpha); });
-}
-
-extern "C" rhino_status rhino_render_frame_write(rhino_uuid session, rhino_text filename, rhino_render_file_result* result) noexcept {
-    return values::boundary(values::borrowed(result), [&] { return write_file<&IRhRdkRenderWindow::WriteFrameBufferFile>(session, filename); });
+extern "C" rhino_status rhino_render_window_save(rhino_uuid session, const rhino_render_file* file, rhino_render_file_result* result) noexcept {
+    return values::boundary(
+        values::borrowed(result),
+        [session](const rhino_render_file& target) {
+            return values::terminated_text(target.filename).and_then([&](const ON_wString& path) {
+                return values::require(!path.IsEmpty(), values::Rhino_error::invalid).and_then([session] { return window_of(session); }).and_then([&](const IRhRdkRenderWindow& window) {
+                    return target.frame_buffer ? encoded<rhino_render_file_result>(window.WriteFrameBufferFile(path.Array()))
+                                               : encoded<rhino_render_file_result>(window.SaveRenderImageAs(path.Array(), std::bit_cast<ON_UUID>(target.renderer), target.saves_alpha));
+                });
+            });
+        },
+        values::borrowed(file));
 }
 
 // --- [CHANNELS]
