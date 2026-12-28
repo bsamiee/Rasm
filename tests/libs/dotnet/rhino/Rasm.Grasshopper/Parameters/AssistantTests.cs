@@ -111,12 +111,12 @@ public sealed class AssistantTests {
             from file in use(static () => new File3dm())
             let bend = new Point3d(3, 0, 0)
             from elbow in use(() => new Elbow(new LineCurve(Point3d.Origin, bend), new LineCurve(bend, new Point3d(3, 4, 0))))
-            from ids in new Bake("rail", Guid.NewGuid(), Garden.TreeFromList([elbow])).Into(file)
+            from baked in new Bake("rail", Guid.NewGuid(), Garden.TreeFromList([elbow])).Into(file)
             from read in use(() => Assert.IsType<File3dm>(File3dm.FromByteArray(file.ToByteArray())))
             from observed in IO.lift(() => {
                 Assert.True(elbow.First.IsValid && elbow.Second.IsValid);
                 Assert.Equal(2, read.Objects.Count);
-                Seq<(int Part, int Group, double Length)> parts = ids.Map(id => {
+                Seq<(int Part, int Group, double Length)> parts = baked.Objects.Map(id => {
                     File3dmObject row = Assert.IsType<File3dmObject>(read.Objects.FindId(id));
                     Assert.Equal(BakeDataState.Valid, BakeKey.HarvestFromObject(row, out BakeKey key));
                     return (key.PartIndex, Assert.Single(Assert.IsType<int[]>(row.Attributes.GetGroupList())), Assert.IsType<Curve>(row.Geometry, exactMatch: false).GetLength());
