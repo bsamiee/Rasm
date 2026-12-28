@@ -94,8 +94,8 @@ auto welded(std::span<const packed_float3> positions) -> std::vector<std::uint32
     std::ranges::for_each(std::views::indices(static_cast<std::uint32_t>(positions.size())), [&](std::uint32_t at) {
         const auto mine = place(at);
         const auto start = scattered(mine);
-        const auto slot = *std::ranges::find_if(std::views::iota(0UZ) | std::views::transform([=](std::size_t step) { return (start + step) & last; }),
-            [&](std::size_t held) { return table[held] == viewport_none || place(table[held]) == mine; });
+        const auto slots = std::views::iota(0UZ) | std::views::transform([=](std::size_t step) { return (start + step) & last; });
+        const auto slot = *std::ranges::find_if(slots, [&](std::size_t held) { return table[held] == viewport_none || place(table[held]) == mine; });
         table[slot] = std::min(table[slot], at);
         first[at] = table[slot];
     });
