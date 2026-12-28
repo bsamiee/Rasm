@@ -22,12 +22,15 @@ typedef struct SUBJECT(color) material_heat {
 typedef struct SUBJECT(age) material_film_growth {
     material_heat heat MEANING("Hottest each place stood");
     float hold PARAMETER(parameter_unit_second, 0.0F, 10000000.0F, "Time the metal stood at that heat, 0 for a film grown in air to the thickness stated") USUAL(10.0F, 7200.0F);
-    float period PARAMETER(parameter_unit_second, 0.0F, 10000000.0F, "Time in which it reaches that thickness");
-    float reference PARAMETER(parameter_unit_kelvin, 0.0F, 2000.0F, "Temperature at which it does");
+    float period PARAMETER(parameter_unit_second, 0.0F, 10000000.0F, "Time in which it reaches that thickness, 0 for the stated hold");
+    float reference PARAMETER(parameter_unit_kelvin, 0.0F, 2000.0F, "Temperature at which it does, 0 for the local temperature");
     float order PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Power of the time the thickness follows, a half where a film slows its own growth and less where it seals the metal") USUAL(0.1F, 0.5F);
     float activation PARAMETER(parameter_unit_kelvin, 0.0F, 40000.0F, "Fall of the logarithm of the thickness per rise of the inverse temperature") USUAL(2000.0F, 12000.0F);
 #ifdef __METAL_VERSION__
-    auto grown() const -> float { return hold > 0.0F ? metal::exp(order * metal::log(hold / period) + activation * (1.0F / reference - 1.0F / metal::max(heat.kelvin(), 1.0F))) : 1.0F; }
+    auto grown() const -> float {
+        const float heating = reference > 0.0F ? activation / reference - activation / metal::max(heat.kelvin(), 1.0F) : 0.0F;
+        return hold > 0.0F ? metal::exp(order * metal::log(safe_div(hold, period, 1.0F)) + heating) : 1.0F;
+    }
 #endif
 } material_film_growth;
 
@@ -43,7 +46,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_tarnish {
     float dulling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness that polish, oil and oxide add in the hollows hands and cloths do not reach") USUAL(0.0F, 0.3F);
     uint32_t seed SEED("Draw of the patches");
 #ifdef __METAL_VERSION__
-    auto over(const struct Surface_state held, const float relief) const -> struct Surface_state;
+    auto over(const struct Surface_state& held, const float relief) const -> struct Surface_state;
 #endif
     STAGE
 } material_tarnish;
@@ -70,7 +73,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
 
 // --- [FILM]
 
-[[gnu::always_inline]] inline auto material_tarnish::over(const Surface_state held, const float relief) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_tarnish::over(const Surface_state& held, const float relief) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const auto filmed = [&]() __attribute__((always_inline)) {
             constexpr float micrometer = 1.0e-6F;
@@ -86,7 +89,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
             };
             const Dual<2> first = strewn(1U);
             const Dual<2> second = strewn(2U);
-            const float seen = 1.0F - first.variance;
+            const float seen = metal::saturate(1.0F - first.variance);
             const float2 local = safe_div(float2(first.value, second.value), float2(metal::sqrt(seen)));
             const Deposit layer{film, age, {0.0F, local.x, local.y}, metal::max(-relief, 0.0F)};
             const Band_spectrum reflected = matter.scattering > 0.0F ? held.metal_bands() : Band_spectrum(1.0F);

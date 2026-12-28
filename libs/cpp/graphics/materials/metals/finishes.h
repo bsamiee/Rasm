@@ -73,14 +73,14 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
             const device material_marks& cause = dents.first[index];
             const float narrowing = metal::exp2(cause.stretch);
             const float deep = metal::abs(cause.depth) * cause.size / narrowing;
-            const float unseen = 1.0F - frequency_clamp(at.footprint() / cause.size);
-            return {
+            const float unseen = 1.0F - frequency_clamp(safe_div(at.footprint(), cause.size));
+            return cause.active() ? Striking{
                 metal::max(before.depth, deep),
                 deep > before.depth ? cause.size : before.size,
                 metal::max(before.raised, cause.depth < 0.0F ? deep : 0.0F),
                 before.light + cause.share,
                 before.flicker + cause.share * unseen * unseen * M_PI_4_F * cause.size * cause.size / narrowing
-            };
+            } : before;
         });
         const bool striking = blows.depth > 0.0F;
         const Impression struck = striking ? landed(dents, tool.lay.rolled(at), tool.lay.direction) : Impression{};
@@ -101,7 +101,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
         const float smooth = mottle > 0.0F && mottle_size > 0.0F ? mottled() : roughness;
         const float bared = surface.roughness * surface.roughness * metallic * etch;
         const float uncoated = 1.0F - surface.coat.a;
-        const float3 clean = held.conductor.total() > 0.0F ? held.conductor.color() : float3(surface.conductor.rgb);
+        const float3 clean = held.conductor.total() > 0.0F ? held.conductor.color() : surface.conductor.rgb;
         const float3 bare = metal::max(metal::mix(clean, surface.conductor.rgb, metal::saturate(metal::max(surface.film_weight, held.oxide)) * (1.0F - opened)), 0.0F);
         const auto tooled = with<&shading_surface_properties::conductor,
             &shading_surface_properties::conductor_weight,

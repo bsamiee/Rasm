@@ -107,7 +107,7 @@ struct Meniscus_shape {
 
 // --- [CRYSTALS]
 
-[[gnu::always_inline]] static inline auto toned(const shading_surface_properties surface, const float3 kept, const float roughness = 0.0F) -> shading_surface_properties {
+[[gnu::always_inline]] static inline auto toned(const shading_surface_properties& surface, const float3 kept, const float roughness = 0.0F) -> shading_surface_properties {
     const float3 color = surface.conductor.rgb;
     return with<&shading_surface_properties::conductor, &shading_surface_properties::roughness>(
         surface, float4(metal::min(color * kept, metal::max(color, 1.0F)), surface.conductor.a), metal::max(surface.roughness, roughness));
@@ -145,10 +145,10 @@ static inline auto low_flank(const Crystallite& crystal, const material_crystal_
     return own == (lowest.x - lowest.y > widest) ? float(own) : bordered();
 }
 
-[[gnu::always_inline]] static inline auto grooved(const Crystallite crystal, const float size, const float depth, const float width, const Surface_location at) -> Crystal_face {
+[[gnu::always_inline]] static inline auto grooved(const Crystallite& crystal, const float size, const float depth, const float width, const Surface_location& at) -> Crystal_face {
     return by_reference([&]() __attribute__((always_inline)) -> Crystal_face {
         const auto wall = crowned(1.0F);
-        const float scale = 2.0F / width;
+        const float scale = safe_div(2.0F, width);
         const auto single = [&]() __attribute__((always_inline)) -> Crystal_face {
             const Dual<2> edge = along(crystal.edge, at);
             return {.groove = wall(edge * scale) * -depth, .grooved = outline_coverage(edge, width).value};
@@ -165,7 +165,7 @@ static inline auto low_flank(const Crystallite& crystal, const material_crystal_
 
 [[gnu::always_inline]] inline auto material_grain_structure::operator()(const Surface_state held) const -> Surface_state {
     const Surface_location at = held.stock;
-    const auto faced = [&](const Crystallite crystal) __attribute__((always_inline)) -> Crystal_face {
+    const auto faced = [&](const Crystallite& crystal) __attribute__((always_inline)) -> Crystal_face {
         const Dendrite_ridge ridge = ridged(dendrite, habit, crystal, at);
         const Crystal_face bare = with<&Crystal_face::ridges, &Crystal_face::tone>(
             grooved(crystal, habit.size, groove, groove_width, at), ridge.grain, log_triangular(toning * metal::rsqrt(crystal.population), crystal.draw.z));
@@ -183,7 +183,7 @@ static inline auto low_flank(const Crystallite& crystal, const material_crystal_
         };
         return crystal.reach > 0.0F ? single() : many();
     };
-    const auto met = [&](const Crystal_face before, const Crystallite crystal, const Dual<2> share) __attribute__((always_inline)) -> Crystal_face {
+    const auto met = [&](const Crystal_face& before, const Crystallite& crystal, const Dual<2> share) __attribute__((always_inline)) -> Crystal_face {
         const Crystal_face next = faced(crystal);
         const auto shared = [&](const auto part) { return metal::mix(before.*part, next.*part, share.value); };
         return {
@@ -204,7 +204,7 @@ static inline auto low_flank(const Crystallite& crystal, const material_crystal_
         const auto bright = with<&shading_surface_properties::anisotropy>(toned(held.surface, face.tone), held.surface.anisotropy + ridging);
         const auto flat = phase_mixed(bright, toned(held.surface, float3(dull_tint), dull_roughness), face.dull);
         const Dual<2> sunk = with<&Dual<2>::slope_covariance>(face.groove, metal::float2x2(0.0F));
-        const auto cut = [&] {
+        const auto cut = [&]() __attribute__((always_inline)) {
             const auto walls = widened(flat, metric_relief(at, face.groove).slope_covariance * (1.0F / face.grooved));
             return Worked_relief::sunk(held, sunk, groove, groove_width).with<&Surface_state::surface>(phase_mixed(flat, walls, face.grooved));
         };

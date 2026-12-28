@@ -168,7 +168,7 @@ inline auto material_mesh::spacings() const -> metal::array<shading_pattern_step
         const bool met = seen.key != 0U;
         const auto wound = [&] {
             const auto edge = [&](const int side) { return float3(run.tile[side], 0.0F); };
-            return Surface_location::of(Dual_vector<3, 2>{{{run.along + cut, run.across, Dual<2>(held.stock.point.z)}}}, held.stock.outward, {{edge(0), edge(1)}});
+            return Surface_location::of(Dual_vector<3, 2>{{{run.along + cut, run.across, held.stock.along(float3(0.0F, 0.0F, 1.0F))}}}, held.stock.outward, {{edge(0), edge(1)}});
         };
         const auto surface = with<&shading_surface_properties::opacity>(held.surface, held.surface.opacity * seen.area.value);
         return held.raised(seen.height)

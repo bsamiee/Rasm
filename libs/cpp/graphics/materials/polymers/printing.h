@@ -46,10 +46,12 @@ typedef struct ROLE(finish, 0.02F) SUBJECT(pattern) material_printing {
 
 // --- [COURSES]
 
-static inline auto coursed(const Dual<2> across, const float pitch, const float tread, const float fall, const float swell) -> Dual<2> {
+static inline auto coursed(const Dual<2> across, const float pitch, const float2 lie, const float bulge) -> Dual<2> {
     constexpr float roundest = 0.9375F;
-    const float2 side(1.0F - tread, fall / pitch);
-    const float bulged = metal::min(2.0F * swell / (pitch * side.x), roundest);
+    constexpr float upright = 0x1p-5F;
+    const float2 side = lie.x > upright ? lie.y * lie.yx : float2(1.0F, 0.0F);
+    const float tread = 1.0F - side.x;
+    const float bulged = metal::min(bulge, roundest);
     const float beyond = metal::min(bulged / (1.0F - bulged * bulged), safe_div(0.5F * side.x, side.y, INFINITY));
     const field_section_corner crown{
         tread + 0.5F * side.x - side.y * beyond, side.x * beyond - 0.5F * side.y, safe_div(metal::length(side) * metal::sqrt(1.0F + 4.0F * beyond * beyond), 4.0F * beyond)
@@ -58,28 +60,21 @@ static inline auto coursed(const Dual<2> across, const float pitch, const float 
     return drawn_section(corners, 3U)(across, pitch);
 }
 
-static inline auto terraced(const Dual<2> across, const float layer, const float incline, const float bulge) -> Dual<2> {
-    constexpr float upright = 0x1p-5F;
-    const float2 lie = bearing(incline);
-    const bool stepped = lie.x > upright;
-    return coursed(across, layer / lie.y, stepped ? lie.x * lie.x : 0.0F, stepped ? layer * lie.x : 0.0F, 0.5F * bulge * layer * lie.y);
-}
-
 // --- [LAYERS]
 
 [[gnu::always_inline]] inline auto material_printing::operator()(const Surface_state held) const -> Surface_state {
     const Surface_location at = held.site;
     const float pixel = at.footprint();
-    const float rise = metal::sin(incline);
-    const float stated = rise > 0.0F ? layer / rise : width;
+    const float2 lie = bearing(incline);
+    const float stated = safe_div(layer, lie.y, width);
     const Repeating_guide courses = straight_guide(at, turn, float2(loop, stated), held.period);
     const Strand_guide path = courses.path;
     const float lap = courses.step.x;
     const float pitch = courses.step.y;
     const auto layered = [&]() -> Dual<2> {
         const float beads = metal::rint(safe_div(pitch, width));
-        return (incline > 0.0F ? terraced(path.across, layer * (pitch / stated), incline, bulge) : Dual<2>())
-               + (beads >= 1.0F && crown > 0.0F ? coursed(path.across, pitch / beads, 0.0F, 0.0F, 0.5F * crown * width) : Dual<2>());
+        return (incline > 0.0F ? coursed(path.across, pitch, lie, bulge) : Dual<2>())
+               + (beads >= 1.0F && crown > 0.0F ? coursed(path.across, pitch / beads, float2(0.0F, 1.0F), crown * width * beads / pitch) : Dual<2>());
     };
     const auto strayed = [&]() -> Dual<2> {
         const auto offset = [&](const float line) {
@@ -108,9 +103,9 @@ static inline auto terraced(const Dual<2> across, const float layer, const float
         return swing * cospi(since * (2.0F / ringing.wavelength) - 0.5F) * seen + unresolved_slopes(path.along, 0.5F * steep * steep, seen);
     };
     const auto pixelled = [&] {
-        const float run = cell / metal::sin(facing);
-        const Repeating_guide screen = straight_guide(at, turn, float2(run, 0.0F), held.period);
-        return terraced(screen.path.along, cell * (screen.step.x / run), facing, 0.0F);
+        const float2 axis = bearing(facing);
+        const Repeating_guide screen = straight_guide(at, turn, float2(cell / axis.y, 0.0F), held.period);
+        return coursed(screen.path.along, screen.step.x, axis, 0.0F);
     };
     return held.raised((pitch > 0.0F ? layered() + strayed() : Dual<2>()) + (cell > 0.0F && facing > 0.0F ? pixelled() : Dual<2>()) + (loop * ringing.height > 0.0F ? rung() : Dual<2>()));
 }

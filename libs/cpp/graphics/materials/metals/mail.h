@@ -117,10 +117,8 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(pattern) material_mail {
 
     auto spacings() const -> metal::array<shading_pattern_steps, 1>;
 
-    auto rows(const Dual<2> down, const float2 spread) const -> Dual<2>;
-
 private:
-    auto taken_in(const Dual<2> down, const float2 spread) const -> Dual<2>;
+    auto rows(const Dual<2> fallen, const float2 spread) const -> Dual<2>;
 
 public:
 #endif
@@ -162,7 +160,6 @@ struct Link_fragment {
     Dual<2> area;
     Dual<2> along;
     Dual<2> offset;
-    float3 point;
     float3 normal;
     float thickness;
     bool riveted;
@@ -263,44 +260,42 @@ inline auto material_mail::link(const uint index) const -> material_link {
                                     own, packed_float2(float2(own.place) + float2(answer)), -own.lean, with<&material_link_join::place>(own.join, 1.0F - own.join.place));
 }
 
-MEANING("Fall the rows above the hem would take with links as far apart as listed. Spread is their distance along a row over that, then its change in a meter of fall") inline auto
-material_mail::taken_in(const Dual<2> down, const float2 spread) const -> Dual<2> {
-    constexpr float outer = 0.7745967F;
-    const material_link own = links.first[0];
-    const float2 step = metal::any(float2(answer) != 0.0F) ? float2(answer) : links.count > 1U ? float2(links.first[1].place) - float2(own.place) : float2(0.0F);
-    const float2 way = step * float2(cell);
-    const float taut = 2.0F * own.radius - own.wire.width;
-    const float least = metal::max(closest, 1.0F / 64.0F);
-    const auto packed = [&](const float from) {
-        const float wide = way.x * (spread.x + spread.y * (from - down.value));
-        const float apart = metal::sqrt(metal::clamp(safe_div(taut * taut - wide * wide, way.y * way.y, 1.0F), least * least, 1.0F));
-        return 1.0F / metal::mix(1.0F, apart, closing);
-    };
-    const float half_way = 0.5F * (length - down.value);
-    const float middle = down.value + half_way;
-    const float counted = half_way * (5.0F * (packed(middle - outer * half_way) + packed(middle + outer * half_way)) + 8.0F * packed(middle)) / 9.0F;
-    return down.mapped(length - counted, packed(down.value));
-}
-
 inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const -> Dual<2> {
-    const Dual<2> down = closing * float(links.count) > 0.0F ? taken_in(fallen, spread) : fallen;
+    const auto taken_in = [&] {
+        constexpr float outer = 0.7745967F;
+        const material_link own = links.first[0];
+        const float2 step = kinds() > links.count ? float2(answer) : links.count > 1U ? float2(links.first[1].place) - float2(own.place) : float2(0.0F);
+        const float2 way = step * float2(cell);
+        const float taut = 2.0F * own.radius - own.wire.width;
+        const float least = metal::max(closest, 1.0F / 64.0F);
+        const auto packed = [&](const float from) {
+            const float wide = way.x * (spread.x + spread.y * (from - fallen.value));
+            const float apart = metal::sqrt(metal::clamp(safe_div(taut * taut - wide * wide, way.y * way.y, 1.0F), least * least, 1.0F));
+            return 1.0F / metal::mix(1.0F, apart, closing);
+        };
+        const float half_way = 0.5F * (length - fallen.value);
+        const float middle = fallen.value + half_way;
+        const float counted = half_way * (5.0F * (packed(middle - outer * half_way) + packed(middle + outer * half_way)) + 8.0F * packed(middle)) / 9.0F;
+        return fallen.mapped(length - counted, packed(fallen.value));
+    };
+    const Dual<2> down = closing > 0.0F && links.count > 0U ? taken_in() : fallen;
     const float2 ends = metal::select(float2(opening), float2(1.0F), float2(opening) <= 0.0F);
     const float above = length - down.value;
     const float height = metal::max(above, 0.0F);
-    const float near = hanging > 0.0F ? metal::exp(-height / hanging) : 0.0F;
+    const float near = hanging > 0.0F ? metal::exp(-height / hanging) : float(above <= 0.0F);
     const float apart = metal::mix(ends.y, ends.x, near);
     const float counted = metal::min(above, 0.0F) / ends.x + (height + hanging * metal::log(apart / ends.x)) / ends.y;
-    return length > 0.0F ? down.mapped(-counted, 1.0F / apart, safe_div((ends.y - ends.x) * near, hanging * apart * apart)) : down;
+    return length > 0.0F ? down.mapped(-counted, 1.0F / apart, height > 0.0F ? safe_div((ends.y - ends.x) * near, hanging * apart * apart) : 0.0F) : down;
 }
 
 [[gnu::always_inline]] inline auto material_mail::operator()(const Surface_state held) const -> Surface_state {
-    constexpr uint visits = 1024U;
-    constexpr int widest = 3;
+    constexpr uint visits = 2U * field_rows_limit;
     constexpr float farthest = 3.0F;
     constexpr float shaded = 0.8F;
 
     struct Extent {
-        float2 reach = 0.0F;
+        float reach = 0.0F;
+        float thickness = 0.0F;
         float2 levels = 0.0F;
         float area = 0.0F;
         float steep = 0.0F;
@@ -312,7 +307,7 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
         float shade;
     };
 
-    const bool draped = fall.stated() || length > 0.0F;
+    const bool draped = fall.stated() || length > 0.0F || closing > 0.0F;
     const Repeating_lattice lattice = repeating(spacings()[0], draped || around.stated() ? Pattern_period() : held.period.on(held.stock));
     const metal::float2x2 axes = metal::transpose(lattice.stated);
     const auto guided = [&](const material_guide& guide, const int axis)
@@ -328,7 +323,7 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
     const Strand_guide laid{course, rows(drop, closing > 0.0F ? spreading() : float2(1.0F, 0.0F)), false};
     const auto meters = [&](const Dual<2> way) { return safe_div(1.0F, metal::length(metric_relief(held.stock, way).slope), 1.0F); };
     const float2 scale(meters(laid.along), meters(laid.across));
-    const auto leaning = [&](const material_link own) { return metal::copysign(metal::acos(metal::min(metal::cos(own.lean) * (draped ? scale.y : 1.0F), 1.0F)), own.lean); };
+    const auto leaning = [&](const material_link& own) { return metal::copysign(metal::acos(metal::saturate(metal::cos(own.lean) * (draped ? scale.y : 1.0F))), own.lean); };
 
     const auto linked = [&](const Extent extent) __attribute__((always_inline)) -> Surface_state {
         const float2 size(cell);
@@ -345,17 +340,16 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
             return -0.5F * metal::dot(bends, float3(away.x * away.x, 2.0F * away.x * away.y, away.y * away.y));
         };
         const float pixel = held.stock.footprint();
-        const float seen = frequency_clamp(pixel / extent.finest);
-
-        const float line = metal::floor(site.y / size.y);
-        const int2 home(int(metal::floor(site.x / size.x - shift * line)), int(line));
-        const int2 half_window = int2(metal::clamp(metal::ceil(extent.reach / (size * scale)), 1.0F, float(widest)));
-        const int2 window = 2 * half_window + 1;
-        const uint count = uint(window.x * window.y) * kinds();
-
-        const auto posed = [&](const uint index, const material_link own) -> Link_pose {
+        const float2 radius = (extent.reach + farthest * tolerance + metal::max(pixel, 3.0F * extent.thickness)) / scale;
+        const float2 window = metal::ceil(2.0F * radius / size) + 1.0F;
+        const float count = window.x * window.y * float(kinds());
+        const float seen = count <= float(visits) ? frequency_clamp(pixel / extent.finest) : 0.0F;
+        const Steps<visits> candidates(count);
+        const auto posed = [&](const uint index, const material_link& own) -> Link_pose {
             const int number = int(index / kinds());
-            const int2 own_cell = home + int2(number % window.x, number / window.x) - half_window;
+            const float2 first = (site - radius) / size - float2(own.place);
+            const int row = int(metal::ceil(first.y)) + number / int(window.x);
+            const int2 own_cell(int(metal::ceil(first.x - shift * float(row))) + number % int(window.x), row);
             const uint4 words = pcg(uint4(as_type<uint2>(lattice.wrapped(own_cell)), seed, index % kinds()));
             const float4 stray = metal::clamp(normal_quantile(unit_draws(words)), -farthest, farthest);
             const float4 draw = unit_draws(pcg(words));
@@ -391,7 +385,7 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
             const Link_crossing hit = own.crossing(float2(u.value, v.value), pose, side);
             const float2 half_wire = own.wire.half_size();
             const float flattest = metal::min(metal::sqrt(0.5F * pixel / metal::min(half_wire.x, half_wire.y)), 0.5F);
-            const Dual<2> rise(hit.rise, -(hit.normal.x * u.slope + hit.normal.y * v.slope) / metal::max(hit.normal.z, flattest));
+            const Dual<2> rise(hit.rise, safe_div(-(hit.normal.x * u.slope + hit.normal.y * v.slope), float2(metal::max(hit.normal.z, flattest))));
             const Dual<2> outside(hit.outside, hit.beside.x * u.slope + hit.beside.y * v.slope);
             const Dual<2> down = v * pose.lean.x + rise * pose.lean.y;
 
@@ -428,7 +422,6 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
                 .area = shape_coverage(outside),
                 .along = beside + coil * pose.tone,
                 .offset = offset,
-                .point = float3(0.0F, 0.0F, height.value),
                 .normal = normal,
                 .thickness = own.wire.thickness,
                 .riveted = from.value < join.rivet,
@@ -438,7 +431,7 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
         };
 
         const auto resolved = [&]() __attribute__((always_inline)) -> Surface_state {
-            const auto ranked = fold(Steps<visits>(count), Ranking<4U>{}, [&](const uint index, const Ranking<4U> before) {
+            const auto ranked = fold(candidates, Ranking<4U>{}, [&](const uint index, const Ranking<4U> before) {
                 const material_link own = link(index);
                 const Link_pose pose = posed(index, own);
                 const float2 at = pose.across();
@@ -452,15 +445,16 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
             const auto covered = [&]() __attribute__((always_inline)) -> Surface_state {
                 const Link_fragment own = drawn(woven.front);
                 const float open = 1.5F * own.thickness;
-                const float3 above = own.point + open * own.normal;
-                const Beside near = fold(Steps<visits>(count), Beside{INFINITY, 0.0F}, [&](const uint index, const Beside before) {
+                const float3 point(0.0F, 0.0F, own.height.value);
+                const float3 above = point + open * own.normal;
+                const Beside near = fold(candidates, Beside{INFINITY, 0.0F}, [&](const uint index, const Beside before) {
                     const material_link other = link(index);
                     const Link_pose pose = posed(index, other);
                     const auto measured = [&]() -> Beside {
-                        const float gap = metal::max(other.separation(own.point, pose), 0.0F);
+                        const float gap = metal::max(other.separation(point, pose), 0.0F);
                         return {metal::min(before.contact, gap), before.shade + metal::saturate(1.0F - other.separation(above, pose) / open)};
                     };
-                    return index != woven.front >> 1U && within(other, pose, pose.across(), 2.0F * open) ? measured() : before;
+                    return index != (woven.front >> 1U) && within(other, pose, pose.across(), 2.0F * open) ? measured() : before;
                 });
                 const Surface_location wire = Surface_location::of(Dual_vector<3, 2>{{{own.along, own.offset, Dual<2>()}}});
                 return held.with<&Surface_state::stock, &Surface_state::element, &Surface_state::part, &Surface_state::constituent, &Surface_state::contact, &Surface_state::local_visibility>(wire,
@@ -490,16 +484,15 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
         const material_link own = link(index);
         const auto measured = [&]() -> Extent {
             const float2 lean = bearing(leaning(own));
-            const float2 heading = metal::abs(bearing(own.direction));
             const float2 half_extent = own.extent();
-            const float2 flat(half_extent.x, half_extent.y * lean.x + 0.5F * own.wire.thickness * metal::abs(lean.y));
             const float high = half_extent.y * metal::abs(lean.y) + 0.5F * own.wire.thickness * lean.x;
             const float edgewise = 2.0F * M_1_PI_F * own.wire.thickness * metal::abs(lean.y);
             const float shown = own.around() * (own.wire.width * lean.x + edgewise) / (cell[0] * cell[1] * scale.x * scale.y);
             const float tilted = metal::min(safe_div(lean.y * lean.y, lean.x * lean.x, 4.0F), 4.0F);
             const float round = own.wire.rounding * metal::min(own.wire.thickness / own.wire.width, 1.0F);
             return {
-                .reach = metal::max(before.reach, float2(metal::dot(heading, flat), metal::dot(heading.yx, flat)) + farthest * tolerance),
+                .reach = metal::max(before.reach, half_extent.x + own.radius * farthest * irregularity + 0.5F * (own.join.swell * own.wire.width + own.wire.thickness)),
+                .thickness = metal::max(before.thickness, own.wire.thickness),
                 .levels = float2(metal::min(before.levels.x, own.rise - high), metal::max(before.levels.y, own.rise + high)),
                 .area = before.area + shown,
                 .steep = before.steep + shown * (tilted + round),

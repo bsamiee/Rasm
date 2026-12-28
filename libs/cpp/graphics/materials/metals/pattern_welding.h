@@ -46,7 +46,6 @@ typedef struct ROLE(finish, 0.08F) SUBJECT(pattern) material_pattern_weld {
 
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -54,11 +53,6 @@ typedef struct ROLE(finish, 0.08F) SUBJECT(pattern) material_pattern_weld {
 struct Billet_place {
     Surface_location at;
     Dual<2> weld MEANING("Meters to the weld with the next piece") = FLT_MAX;
-};
-
-struct Etched_steel {
-    Dual<2> share;
-    uint key;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -96,6 +90,11 @@ struct Etched_steel {
 }
 
 [[gnu::always_inline]] inline auto material_pattern_weld::operator()(const Surface_state held) const -> Surface_state {
+    struct Etched_steel {
+        Dual<2> share;
+        uint key;
+    };
+
     const Surface_location face = held.stock.moved(held.stock.normal(), -held.taken.field());
     const bool laminated = billet.laminae.thickness > 0.0F && billet.laminae.thickness < billet.beds.thickness;
     const auto etched = [&](const Surface_location cut) -> Etched_steel {
@@ -112,16 +111,15 @@ struct Etched_steel {
         return {0.5F * (1.0F - (laminated ? beds * order(lamina, billet.laminae) : beds)), laminated ? branch(bed.key, lamina.key) : bed.key};
     };
     const Billet_place own = forging.undone(face, held.period, false);
-    const Etched_steel seen = fold(Steps<2U>(own.weld.value < face.footprint() ? 2U : 1U), Etched_steel{}, [&](const uint index, const Etched_steel here) -> Etched_steel {
-        const Etched_steel next = etched(index == 0U ? own.at : forging.undone(face, held.period, true).at);
-        return index == 0U ? next : Etched_steel{mix(next.share, here.share, shape_coverage(-own.weld)), here.key};
-    });
+    const Etched_steel here = etched(own.at);
+    const Dual<2> across = shape_coverage(own.weld);
+    const Dual<2> share = across.value > 0.0F ? mix(here.share, etched(forging.undone(face, held.period, true).at).share, across) : here.share;
     const auto dark = with<&shading_surface_properties::conductor, &shading_surface_properties::roughness>(
         held.surface, float4(held.metal_bands().color() * float3(darkened), held.surface.conductor.a), metal::max(roughness, held.surface.roughness));
-    const Dual<2> sunk = seen.share * -etch;
+    const Dual<2> sunk = share * -etch;
     return Worked_relief::sunk(held, sunk, etch, laminated ? billet.laminae.thickness : billet.beds.thickness)
-        .replaced(dark, seen.share, held.constituent + 1U)
-        .with<&Surface_state::element, &Surface_state::taken>(seen.key, held.taken.field() - sunk);
+        .replaced(dark, share, held.constituent + 1U)
+        .with<&Surface_state::element, &Surface_state::taken>(here.key, held.taken.field() - sunk);
 }
 
 #endif
