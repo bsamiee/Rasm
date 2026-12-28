@@ -19,7 +19,7 @@ from scipy import stats
 
 from rasm.mahak.comparisons.comparison import Compared, Comparison, Role
 from rasm.mahak.judging.judges import Judgment
-from rasm.mahak.judging.questions import Defect, Difference, fitted, rubric, stated
+from rasm.mahak.judging.questions import Defect, Difference, rubric, stated
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, HALVES
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Codes, displayed
@@ -438,8 +438,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def marked(views: tuple[Frame, ...], defect: Defect, target: Path, /) -> Outcome[Path]:
             """Writes the neighborhood of a defect with a ring around it, and the same place of the reference to its right."""
-            left, top, size = views[0].region(defect.x, defect.y, max(CROP // 2, 2 * defect.across + 32))
-            parts = tuple(fitted(frame.cut((left, top, size, size), (size, size))) for frame in views)
+            parts = tuple(frame.around(defect.x, defect.y, max(CROP // 2, 2 * defect.across + 32)) for frame in views)
             place = defect.moved(views[0], parts[0], target.name)
 
             def beside(shown: tuple[Codes, ...], /) -> Codes:

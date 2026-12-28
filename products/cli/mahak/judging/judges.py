@@ -8,11 +8,12 @@ import copy
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cached_property, partial
+from itertools import chain
 import os
 from pathlib import Path
 import re
 import statistics
-from typing import Annotated, Final, get_args, override
+from typing import Annotated, Final, get_args, override, Self
 
 import anyio
 from anyio import to_thread
@@ -49,6 +50,12 @@ class Usage(msgspec.Struct, frozen=True, omit_defaults=True):
     read: int = 0
     written: int = 0
 
+    @classmethod
+    def of(cls, sessions: Iterable[Session], /) -> Self:
+        """Counts some questions, one that several comparisons share once. A closer look and the diagnosis can add two for each comparison."""
+        asked = {session.identity(): len(session.pictures) for session in sessions}
+        return cls(len(asked), sum(asked.values()))
+
     @override
     def __str__(self) -> str:
         return f"{self.questions} questions with {self.pictures} pictures" if self.questions else "nothing left to ask"
@@ -81,9 +88,9 @@ class Judge(ABC):
         """The file the study keeps its answer to a question in, named by the question and by who is asked."""
         return RecordFile(path=self.study / "answers" / self.name / f"{session.identity(self.name, self.model, _EFFORT)}.json", decoder=msgspec.json.Decoder(Reply))
 
-    def answered(self, session: Session, /) -> bool:
-        """Whether the study holds its answer to a question."""
-        return self.record(session).path.is_file()
+    def unanswered(self, sessions: Iterable[Session], /) -> tuple[Session, ...]:
+        """The questions among some the study holds no answer of its to."""
+        return tuple(session for session in sessions if not self.record(session).path.is_file())
 
     @abstractmethod
     async def replied(self, session: Session, /) -> Outcome[Option[Reply]]:
@@ -421,12 +428,6 @@ def panel(names: Iterable[str], study: Path, /) -> Outcome[tuple[Judge, ...]]:
     ))
 
 
-def workload(asked: Iterable[Session], answered: Callable[[Session], bool] = lambda _: False, /) -> Usage:
-    """Counts the questions nobody has `answered`, one that several comparisons share once. A closer look and the diagnosis can add two for each comparison."""
-    waiting = {session.identity(): len(session.pictures) for session in asked if not answered(session)}
-    return Usage(len(waiting), sum(waiting.values()))
-
-
 async def consulted(comparison: Comparison, judges: tuple[Judge, ...], /) -> Mapping[str, Judgment]:
     """Asks every judge about one comparison, unless its own evidence voids it, and keeps its pictures and answers with the study. What stops one judge stops no other."""
     asked = () if comparison.faults else questions(comparison)
@@ -444,7 +445,7 @@ async def consulted(comparison: Comparison, judges: tuple[Judge, ...], /) -> Map
         judgment = Judgment.of(comparison, judge, every)
         return copy.replace(judgment, refusals=(*judgment.refusals, *(fault.message for fault in left.swap().default_value(()))))
 
-    await to_thread.run_sync(drawn, comparison, tuple(session for session in asked if not all(judge.answered(session) for judge in judges)))
+    await to_thread.run_sync(drawn, comparison, tuple(chain.from_iterable(judge.unanswered(asked) for judge in judges)))
     return dict(zip((judge.name for judge in judges), await gathered(*(judged(judge) for judge in judges if asked)), strict=False))
 
 

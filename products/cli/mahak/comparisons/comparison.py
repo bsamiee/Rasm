@@ -17,9 +17,9 @@ from rasm.mahak.rubric.attributes import CONTESTS, FEWEST, TRIALS
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import displayed, visited
 from rasm.mahak.subjects.sources import Anchor, Evidence, Provenance
-from rasm.mahak.views.frames import differences, Factor, Frame, Side
+from rasm.mahak.views.frames import Factor, Frame, Side
 from rasm.mahak.views.lights import Light
-from rasm.mahak.views.matching import Coverage, crops, cut_alike, matched, Matching, shared, tracks, watched, worded
+from rasm.mahak.views.matching import Coverage, cut_alike, Matching, shared, tracks, watched, worded
 from rasm.mahak.views.shots import Channel, CROP, WHOLE
 from rasm.rasters.analysis.texture import Measure, relative_differences, Texture
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf
@@ -211,7 +211,7 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
         doubled = len(frames) - len({frame.file for frame in frames})
         if doubled:
             return Error(Fault.of(Reason.INVALID, self.subject, f"{doubled} pictures share the view, light, place, setting and moment of another"))
-        beside = matched(frames, copy.replace(self, rasters=whole.rasters).called)
+        beside = Matching.of(frames, copy.replace(self, rasters=whole.rasters).called)
         singles = () if Side.REFERENCE in sides else tuple((frame,) for track in tracks(frames) for frame in watched(track))
         held = copy.replace(
             self,
@@ -239,9 +239,9 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
 
         photographs = tuple((view[-1],) for view in self.views if real and alone and view[-1].channel is None)
         small = islice((view for view in uncropped(photographs) if view[0].plain), 2)
-        halves = tuple(part for view in small for part in cut_alike(view, crops(view[0].columns, view[0].rows, 3, self.seed)))
+        halves = tuple(part for view in small for part in cut_alike(view, self.seed, (3, CROP)))
         real_ones = combinations((frame for (frame,) in mixed(draw, (*photographs, *halves))), 2)
-        alike = (pair for pair in real_ones if (pair[0].names, bool(pair[0].gray)) == (pair[1].names, bool(pair[1].gray)) and not differences(*pair) and shared(*pair) == pair)
+        alike = (pair for pair in real_ones if (pair[0].names, bool(pair[0].gray)) == (pair[1].names, bool(pair[1].gray)) and not pair[0].differences(pair[1]) and shared(*pair) == pair)
         controls = (Pair(role=Role.REFERENCE, left=left.file, right=right.file) for left, right in islice(alike, 2))
         spoiled = chain.from_iterable(Pair.both(Role.DEGRADED, other, other) for _, other in chosen[:1] if alone)
 
@@ -267,7 +267,7 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
     def measured(self) -> "Comparison":
         """Measures the textures of both sides over the flat crops they share, and over squares of pictures too small for crops. Black and white says nothing of a palette. What cannot be measured keeps nobody from judging, and is named among what is left out."""
         flat = tuple(pair for pair in self.matching.pairs if pair[0].channel is None and pair[0].pitch is not None and pair[0].light in {"", Light.OVERCAST, Light.SUN})
-        squares = (cut_alike(pair, crops(pair[0].columns, pair[0].rows, 4, self.seed)) for pair in uncropped(flat))
+        squares = (cut_alike(pair, self.seed, (4, CROP)) for pair in uncropped(flat))
         pairs = tuple(cut for cut in chain((pair for pair in flat if pair[0].crop), *squares) if min(frame.resolution for frame in cut) >= 64)
 
         def held(frame: Frame, /) -> Outcome[Texture]:
@@ -331,8 +331,8 @@ def _detailed[P: tuple[Frame, ...]](views: tuple[P, ...], seed: int, /) -> tuple
     def cuts(view: P, /) -> Iterator[P]:
         columns, rows = view[0].columns, view[0].rows
         least = min(columns, rows)
-        halfway = crops(columns, rows, 2, seed, size=math.isqrt(least * CROP)) if least > 10 * CROP else ()
-        return cut_alike(view, chain(halfway, crops(columns, rows, min(TRIALS, columns // CROP * (rows // CROP)), seed)))
+        halfway = ((2, math.isqrt(least * CROP)),) if least > 10 * CROP else ()
+        return cut_alike(view, seed, *halfway, (min(TRIALS, columns // CROP * (rows // CROP)), CROP))
 
     reduced = (view for view in uncropped(views) if view[0].plain and max(view[0].columns, view[0].rows) > WHOLE and min(view[0].columns, view[0].rows) >= CROP)
     return (*views, *chain.from_iterable(map(cuts, reduced)))

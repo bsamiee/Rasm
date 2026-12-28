@@ -18,7 +18,7 @@ from rasm.lighting_design.rigs.skies import PhotographedSky
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.views.lights import copied, Light, sky, Standpoint, SunAngles
-from rasm.mahak.views.shots import Channel, CROP, Form, Shot, SPAN, STILL, View
+from rasm.mahak.views.shots import Channel, CROP, Form, Shot, SPAN, STILL, View, WHOLE
 from rasm.records.faults import Outcome
 from rasm.records.fields import Finite, NonNegative, Positive
 from rasm.records.structs import FieldEnum, layered
@@ -307,6 +307,28 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
         )
         return ((said, holds) for applies, said, holds in rows if applies)
 
+    def differences(self, other: "Frame", /) -> tuple[str, ...]:
+        """Names what keeps it apart from another picture at any scale or crop, where both state it. A backdrop nobody states is none."""
+
+        def near(share: float, /, *numbers: tuple[float | None, float | None]) -> bool:
+            return all(math.isclose(one or 0.0, two or 0.0, rel_tol=share) for one, two in numbers)
+
+        slower, faster = sorted((self.rate, other.rate))
+        agreed = {
+            Factor.WIDTH: (self.pitch, other.pitch) != (None, None) or near(0.02, *zip(self.extent, other.extent, strict=True)),
+            Factor.FORM: self.form is other.form,
+            Factor.EXPOSURE: near(0.07, *zip(self.white, other.white, strict=True)),
+            Factor.LAMPS: self.rig.same_angles(other.rig) and math.isclose(self.slope, other.slope, abs_tol=5.0),
+            Factor.ELEVATION: math.isclose(self.elevation, other.elevation, abs_tol=2.0),
+            Factor.DISTANCE: near(0.25, (self.distance, other.distance)),
+            Factor.THICKNESS: near(0.05, (self.thickness, other.thickness)),
+            Factor.BACKDROP: near(0.05, (self.backdrop, other.backdrop)),
+            Factor.CADENCE: not slower or abs(math.remainder(faster, slower)) <= 0.02 * faster,
+            Factor.SPEED: near(0.05, (self.slowdown, other.slowdown)),
+        }
+        unstated = (self.unknown | other.unknown) - {Factor.BACKDROP}
+        return tuple(factor.name.lower() for factor, agrees in agreed.items() if not agrees and factor not in unstated)
+
     @property
     def extent(self) -> tuple[float, float]:
         """Meters its columns and its rows span."""
@@ -371,11 +393,11 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
         left, top, width, height = self.native
         return left + (x + 0.5) * width / self.columns - 0.5, top + (y + 0.5) * height / self.rows - 0.5
 
-    def region(self, x: int, y: int, size: int = CROP, /) -> tuple[int, int, int]:
-        """Left, top and side of the largest square that fits around a pixel."""
-        side = min(size, self.columns, self.rows)
-        left, top = (max(0, min(at - side // 2, count - side)) for at, count in ((x, self.columns), (y, self.rows)))
-        return left, top, side
+    def seen_in(self, other: "Frame", x: int, y: int, /) -> tuple[int, int]:
+        """The pixel of another cut of its source that shows one of its own, at the nearest edge where that shows another part."""
+        (left, top, width, height), (across, down) = other.native, self.source_pixel(x, y)
+        column, row = (across + 0.5 - left) * other.columns / width, (down + 0.5 - top) * other.rows / height
+        return min(max(int(column), 0), other.columns - 1), min(max(int(row), 0), other.rows - 1)
 
     def cut(self, region: tuple[float, float, float, float], size: tuple[int, int], /, *, crop: int = 0) -> "Frame":
         """Shows a region at a size of its own."""
@@ -383,6 +405,18 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
         dx, dy = width / self.columns, height / self.rows
         bounds, sampled = (left + dx * x, top + dy * y, wide * dx, high * dy), round(self.resolution * min(wide, high) / min(self.columns, self.rows))
         return copy.replace(self, crop=crop or self.crop, columns=columns, rows=rows, bounds=bounds, sampled=sampled, origin=self.position(x, y), width=self.width * wide / self.columns)
+
+    @property
+    def fitted(self) -> "Frame":
+        """The whole of it averaged down to the longest edge every judge takes whole, so no client reduces it out of sight."""
+        share = min(1.0, WHOLE / max(self.columns, self.rows))
+        return self.cut((0.0, 0.0, self.columns, self.rows), (max(1, round(self.columns * share)), max(1, round(self.rows * share))))
+
+    def around(self, x: int, y: int, size: int = CROP, /) -> "Frame":
+        """The largest square of a size that fits around a pixel, at full size as far as a judge takes it whole."""
+        side = min(size, self.columns, self.rows)
+        left, top = (max(0, min(at - side // 2, count - side)) for at, count in ((x, self.columns), (y, self.rows)))
+        return self.cut((left, top, side, side), (side, side)).fitted
 
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -399,29 +433,6 @@ def spanned(frames: Iterable[Frame], /) -> str:
             return f"{' to '.join(dict.fromkeys(f'{width:.3g}' for width in (least, widths[-1])))} m across"
         case _:
             return ""
-
-
-def differences(own: Frame, other: Frame, /) -> tuple[str, ...]:
-    """Names what keeps two pictures apart at any scale or crop, where both state it. A backdrop nobody states is none."""
-
-    def near(share: float, /, *numbers: tuple[float | None, float | None]) -> bool:
-        return all(math.isclose(one or 0.0, two or 0.0, rel_tol=share) for one, two in numbers)
-
-    slower, faster = sorted((own.rate, other.rate))
-    agreed = {
-        Factor.WIDTH: bool(own.pitch or other.pitch) or near(0.02, *zip(own.extent, other.extent, strict=True)),
-        Factor.FORM: own.form is other.form,
-        Factor.EXPOSURE: near(0.07, *zip(own.white, other.white, strict=True)),
-        Factor.LAMPS: own.rig.same_angles(other.rig) and math.isclose(own.slope, other.slope, abs_tol=5.0),
-        Factor.ELEVATION: math.isclose(own.elevation, other.elevation, abs_tol=2.0),
-        Factor.DISTANCE: near(0.25, (own.distance, other.distance)),
-        Factor.THICKNESS: near(0.05, (own.thickness, other.thickness)),
-        Factor.BACKDROP: near(0.05, (own.backdrop, other.backdrop)),
-        Factor.CADENCE: not slower or abs(math.remainder(faster, slower)) <= 0.02 * faster,
-        Factor.SPEED: near(0.05, (own.slowdown, other.slowdown)),
-    }
-    unstated = (own.unknown | other.unknown) - {Factor.BACKDROP}
-    return tuple(factor.name.lower() for factor, agrees in agreed.items() if not agrees and factor not in unstated)
 
 
 def taken_in(view: View, lights: tuple[Conditions, ...] = STANDARD, /, *, opaque: bool = False) -> tuple[Conditions, ...]:

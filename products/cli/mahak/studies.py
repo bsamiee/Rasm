@@ -23,7 +23,7 @@ from rasm.cli.folders import Folders
 from rasm.mahak.comparisons.comparison import Comparison, named
 from rasm.mahak.comparisons.preparation import Prepared, prepared
 from rasm.mahak.grades import Calibration, Decision, Grade, recorded, scales, standing
-from rasm.mahak.judging.judges import Client, consulted, Judge, Judgment, panel, Usage, workload
+from rasm.mahak.judging.judges import Client, consulted, Judge, Judgment, panel, Usage
 from rasm.mahak.judging.questions import questions, Session, stated
 from rasm.mahak.rendering.settings import Machines, Selection, Sources
 from rasm.mahak.rendering.workers import Renderer
@@ -125,11 +125,10 @@ class Plan(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 
 
 class Step(msgspec.Struct, frozen=True, kw_only=True):
-    """One comparison of a run: its plan, what it shows, every blind question about it and, until its pictures are there, what has them drawn."""
+    """One comparison of a run: its plan, what it shows and, until its pictures are there, what has them drawn."""
 
     plan: Plan
     shown: Comparison
-    asked: tuple[Session, ...]
     pending: Prepared | None = None
 
 
@@ -172,7 +171,8 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         """Goes on with the account the study holds of the same thing, unless a judge has questions left, a picture is gone and this version of the program draws the same one, or the study holds none to ask by. Another drawing is another picture."""
 
         def holds(own: Comparison, /) -> bool:
-            waiting = tuple(session for session in questions(own) if not all(judge.answered(session) for judge in self.judges))
+            asked = questions(own)
+            waiting = tuple(chain.from_iterable(judge.unanswered(asked) for judge in self.judges))
             gone = {source for source, file in own.rasters.items() if not Path(file).is_file()}
             kept = all(path.is_file() for session in waiting for path in session.files(self.home).values())
             return not (waiting and gone) or (kept and not gone <= row.comparison.rasters.keys())
@@ -195,22 +195,22 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
             drawn=sum(len(window.frames) for _, windows in drawings.values() for window in windows),
             pairs=shown.beside,
             judges=left,
-            each=workload(asked),
+            each=Usage.of(asked),
             settles=tuple(attribute.label.casefold() for attribute in Attribute if attribute in shown.coverage.settled),
             lacking=(*stated((few,)), *unable, *lacking),
         )
-        return Step(plan=plan, shown=shown, asked=asked, pending=pending)
+        return Step(plan=plan, shown=shown, pending=pending)
 
     def waiting(self, asked: Collection[Session], /) -> tuple[Mapping[str, Usage], tuple[str, ...]]:
         """Counts what each judge has left of some questions, and says why one with any cannot be asked."""
-        left = {judge.name: workload(asked, judge.answered) for judge in self.judges}
+        left = {judge.name: Usage.of(judge.unanswered(asked)) for judge in self.judges}
         return left, tuple(fault.message for judge in self.judges if left[judge.name].questions for faults in judge.closed for fault in faults)
 
     def opening(self, steps: tuple[Step, ...], /) -> tuple[str, ...]:
         """Says before anything is drawn or anybody is asked what a run will do and what its judges will get."""
-        drawn, asked = sum(step.plan.drawn for step in steps), tuple(chain.from_iterable(step.asked for step in steps))
+        drawn, asked = sum(step.plan.drawn for step in steps), tuple(chain.from_iterable(questions(step.shown) for step in steps))
         left, unable = self.waiting(asked)
-        nobody = f"nobody is asked without --judge: {' or '.join((*(client for client in Client if client.key), 'anyone you name'))} would get {workload(asked)}"
+        nobody = f"nobody is asked without --judge: {' or '.join((*(client for client in Client if client.key), 'anyone you name'))} would get {Usage.of(asked)}"
         return (
             f"{self.study.name} in {self.home}: {len(steps)} comparison{'' if len(steps) == 1 else 's'}, {drawn} picture{'' if drawn == 1 else 's'} to draw",
             *(tuple(f"{judge}: {usage}" for judge, usage in left.items()) or (nobody,)),

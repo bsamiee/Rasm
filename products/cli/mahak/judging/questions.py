@@ -55,7 +55,7 @@ class Defect(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
     def moved(self, own: Frame, other: Frame, name: str, /) -> "Defect":
         """The same loss in another cut of its source, under the name of that picture."""
-        x, y = spot(own, other, self.x, self.y)
+        x, y = own.seen_in(other, self.x, self.y)
         across = round(self.across * own.native[2] / own.columns * other.columns / other.native[2])
         return copy.replace(self, picture=name, x=x, y=y, across=min(max(1, across), max(other.columns, other.rows)))
 
@@ -205,7 +205,7 @@ def questions(comparison: Comparison, /) -> tuple[Session, ...]:
 
     def trial(pair: Pair, /) -> Session:
         """Asks about one pair, in words that follow from the reference alone, so that they are the same whether it shows two sides, two real pictures or a spoiled one."""
-        both = {f"{position}.webp": fitted(comparison.pictures[file]) for position, file in zip(Position, (pair.left, pair.right), strict=True)}
+        both = {f"{position}.webp": comparison.pictures[file].fitted for position, file in zip(Position, (pair.left, pair.right), strict=True)}
         caption = max(both.values(), key=lambda frame: frame.side).description
         return Session(
             form=Preference,
@@ -234,7 +234,7 @@ def questions(comparison: Comparison, /) -> tuple[Session, ...]:
             starts = dict.fromkeys(round(float(at)) for at in numpy.linspace(0, len(ordered) - RUN, RUNS) if len(ordered) > RUN)
             spots = comparison.draw(f"crops of {first.match}").integers((first.columns, first.rows), size=(RUNS, 2)).tolist()
             for start, (x, y) in zip(starts, spots, strict=False):
-                adjacent = tuple(tuple(around(frame, x, y) for frame in pair) for pair in ordered[start : start + RUN])
+                adjacent = tuple(tuple(frame.around(x, y) for frame in pair) for pair in ordered[start : start + RUN])
                 yield adjacent, frozenset((Attribute.VARIETY, Attribute.DETAIL, Attribute.MOTION))
 
     named = (
@@ -247,7 +247,7 @@ def questions(comparison: Comparison, /) -> tuple[Session, ...]:
     shown = tuple(_rated(comparison, *condition) for condition in held)
     twice = sorted(zip(shown, held, strict=True), key=lambda row: comparison.draw(f"again {row[0].about}").random())[:1]
     return (
-        *(Session(form=Recognition, question=named, pictures={"picture.webp": fitted(frame)}) for frame in mixed(comparison.draw("recognition"), neutral)),
+        *(Session(form=Recognition, question=named, pictures={"picture.webp": frame.fitted}) for frame in mixed(comparison.draw("recognition"), neutral)),
         *map(trial, comparison.pairs),
         *shown,
         *(_rated(comparison, *condition, again=True) for _, condition in twice),
@@ -257,13 +257,13 @@ def questions(comparison: Comparison, /) -> tuple[Session, ...]:
 def closer(comparison: Comparison, seen: Iterable[tuple[Session, Recognition]], /) -> tuple[Session, ...]:
     """Shows at full size, on both sides, the places a judge picked in wholes it saw reduced."""
     chosen = (
-        (pair, *spot(own, comparison.pictures[own.file], held.x, held.y))
+        (pair, *own.seen_in(comparison.pictures[own.file], held.x, held.y))
         for session, held in seen
         for own in session.pictures.values()
         for pair in comparison.views
         if own.file in {frame.file for frame in pair} and max(pair[0].columns, pair[0].rows) > WHOLE
     )
-    places = tuple(tuple(around(frame, x, y) for frame in pair) for pair, x, y in chosen)
+    places = tuple(tuple(frame.around(x, y) for frame in pair) for pair, x, y in chosen)
     return (_rated(comparison, places, lead="closer "),) if places else ()
 
 
@@ -274,12 +274,12 @@ def _rated(comparison: Comparison, pairs: tuple[tuple[Frame, ...], ...], among: 
     shown = among & lost.union(*(pair[0].attributes for pair in pairs))
     attributes = tuple(item for item in Attribute if item in shown)
     candidate = positions[(int(comparison.draw(about).integers(len(positions))) + again) % len(positions)]
-    captions = _numbered(comparison, (fitted(pair[0]) for pair in pairs))
+    captions = _numbered(comparison, (pair[0].fitted for pair in pairs))
     sides = "Left and right are two sources of one subject." if len(positions) > 1 else f"There is one source. Use {candidate} for every rating."
     return Session(
         form=Assessment,
         question="\n\n".join((f"{sides} {_ASSESS}", "\n".join(("The numbers show:", *captions)), comparison.medium.context(attributes), tables(attributes))),
-        pictures={f"{position}-{nth}.webp": fitted(pair[position is not candidate]) for nth, pair in enumerate(pairs, 1) for position in positions},
+        pictures={f"{position}-{nth}.webp": pair[position is not candidate].fitted for nth, pair in enumerate(pairs, 1) for position in positions},
         about=about,
         candidate=candidate,
         asked=tuple(product(positions, attributes)),
@@ -301,9 +301,7 @@ def diagnosis(comparison: Comparison, marked: tuple[Difference, ...], /) -> tupl
     """Shows a judge the most severe of its own marks at full size beside the reference, and nothing to one that marked nothing."""
     opposite = grouped((own.file, other) for own, other in comparison.matching.pairs)
     shown = tuple((nth, held, comparison.pictures[held.defect.picture], max(CROP, round(1.5 * held.defect.across))) for nth, held in enumerate(marked[:RUN], 1))
-    pictures = {
-        f"{side}-{nth}.webp": around(frame, held.defect.x, held.defect.y, size) for nth, held, own, size in shown for side, frame in zip(Side, (own, *opposite.get(own.file, ())), strict=False)
-    }
+    pictures = {f"{side}-{nth}.webp": frame.around(held.defect.x, held.defect.y, size) for nth, held, own, size in shown for side, frame in zip(Side, (own, *opposite.get(own.file, ())), strict=False)}
     names = tuple(f"{Side.CANDIDATE}-{nth}.webp" for nth, *_ in shown)
     marks = tuple(copy.replace(held, defect=held.defect.moved(own, pictures[name], name)) for name, (_, held, own, _) in zip(names, shown, strict=True))
     lines = (
@@ -369,25 +367,6 @@ def drawn(comparison: Comparison, sessions: Iterable[Session], /) -> Outcome[tup
         return write_codes(path, codes[down][:, across] // 32 * 32 + 16 if spoiled else codes)
 
     return visited(((frame, comparison.source(frame)) for _, (frame, _) in rows), kept)
-
-
-def fitted(frame: Frame, /) -> Frame:
-    """Averages a picture down to the longest edge every judge takes whole, so no client reduces it out of sight."""
-    share = min(1.0, WHOLE / max(frame.columns, frame.rows))
-    return frame.cut((0.0, 0.0, frame.columns, frame.rows), (max(1, round(frame.columns * share)), max(1, round(frame.rows * share))))
-
-
-def around(frame: Frame, x: int, y: int, size: int = CROP, /) -> Frame:
-    """The neighborhood of a pixel at full size, or the whole picture where it is smaller."""
-    left, top, side = frame.region(x, y, size)
-    return fitted(frame.cut((left, top, side, side), (side, side)))
-
-
-def spot(own: Frame, other: Frame, x: int, y: int, /) -> tuple[int, int]:
-    """Finds a pixel of one cut of a source in another, at the nearest edge where that shows another part."""
-    (left, top, width, height), (across, down) = other.native, own.source_pixel(x, y)
-    column, row = (across + 0.5 - left) * other.columns / width, (down + 0.5 - top) * other.rows / height
-    return min(max(int(column), 0), other.columns - 1), min(max(int(row), 0), other.rows - 1)
 
 
 def _numbered(comparison: Comparison, frames: Iterable[Frame], /) -> tuple[str, ...]:
