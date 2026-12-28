@@ -222,11 +222,13 @@ public abstract class UntestedResultAnalyzer(DiagnosticDescriptor rule) : Compil
 
     internal sealed override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         TestSymbols tests = host.Table(static start => new TestSymbols(start));
+        INamedTypeSymbol? expression = host.Type("T:System.Linq.Expressions.Expression`1");
         return from family in Families(host)
                where !family.Members.IsEmpty
                select new AnalyzerAction.MemberReference(family.Members, (operation, analysis)
                    => operation is (IInvocationOperation or IPropertyReferenceOperation) and { Type: { } } && TargetSymbol(operation) is { } member && !IsWrite(operation)
                        && !IsAnnotated(operation, member, family)
+                       && FirstAncestor<IAnonymousFunctionOperation>(operation, function => IsSame(function.Parent?.Type, expression)) is null
                        && (Converted(operation).Parent is IVariableInitializerOperation or ISimpleAssignmentOperation
                            || family.Values.Any(value => FindUse(operation, value, family, tests) is not null))
                        ? from use in UntestedUses(operation, family, tests, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken))
