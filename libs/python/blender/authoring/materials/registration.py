@@ -24,7 +24,7 @@ from rasm.materials.designs.rows import DesignRows
 from rasm.materials.forming.menus import ProcessMenu
 from rasm.materials.gallery import keep_active_material, material_finder, QUERY
 from rasm.materials.interchange.commands import DOCUMENT, export_materialx, import_materialx, render_materialx
-from rasm.materials.texture_maps.imports import import_texture_set, make_repeating_material
+from rasm.materials.texture_maps.imports import import_texture_set, make_repeating_material, PHOTOGRAPHS
 from rasm.materials.texture_maps.sampling import FIELDS
 from rasm.materials.texture_maps.sets import Textured
 from rasm.records.faults import Outcome
@@ -75,6 +75,7 @@ class MaterialRegistration(msgspec.Struct, frozen=True, kw_only=True):
             FIELDS,
             self.processes,
             design,
+            *PHOTOGRAPHS,
             Append(target=MATERIAL_MT_context_menu, items=menus),
             Append(target=TOPBAR_MT_file_import, items=(Button(import_materialx, text=f"MaterialX ({DOCUMENT})"),)),
             Append(target=TOPBAR_MT_file_export, items=(Button(export_materialx, text=f"MaterialX ({DOCUMENT})"),)),

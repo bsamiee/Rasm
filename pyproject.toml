@@ -769,6 +769,7 @@ task-tags                 = ["---", "FIXME", "TODO", "XXX"]                     
 "libs/python/blender/authoring/{compositing/{color,effects},materials/weathering}/**/*.py" = ["function-call-in-parameter-default"] # Node groups take their controls as frozen records, and ruff reads no `frozen=True`
 "libs/python/blender/imaging/rasters/files/buffers.py"                                     = ["banned-api"]                         # Pixel operations are plain calls with no event loop, so a thread pool of their own shares the rows
 "libs/python/blender/rendering/render_jobs/workers/supervision.py"                         = ["banned-api"]                         # A supervisor runs in no event loop, and one thread tells of its changes in order
+"libs/python/data/records/progress.py"                                                     = ["banned-api"]                         # Steps are taken in no event loop, and one thread of their own leaves an interface free
 "libs/python/observability/telemetry/logs.py"                                              = ["banned-api"]                         # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
 "libs/python/observability/telemetry/process.py"                                           = ["banned-api", "import-private-name"]  # Configures structlog and standard logging, reads the OpenTelemetry environment carrier and the system-metrics defaults
 

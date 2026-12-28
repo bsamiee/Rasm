@@ -50,7 +50,7 @@ class Guide(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     direction: Plane | None = None
     amount: Plane | None = None
     wanted: Mapping[str, Plane] = MappingProxyType({})
-    strength: NonNegative = 1.0
+    strength: NonNegative = 4.0
     kept: NDArray[numpy.bool] | None = None
     covered: NDArray[numpy.bool] | None = None
 
@@ -368,7 +368,9 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
         # --- [COVERING]
 
         plan = PatchPlan(placements=(), owners=numpy.full((1, 1), -1, numpy.int32), pitch=pitch, period=period) if earlier is None else earlier
-        still = [mask for mask in (guide.kept, None if changed is None else distance_transform_edt(~stretched(changed, inner)) > min(patch) / 2.0) if mask is not None and earlier is not None]
+        near = numpy.ones(inner, numpy.bool) if changed is None else stretched(changed, inner)
+        far = distance_transform_edt(~near) > min(patch) / 2.0 if near.any() else ~near
+        still = [mask for mask in (guide.kept, far) if mask is not None and earlier is not None]
         stays = _staying([(plan, mask) for mask in still], pitch, shape)
         begun = stays if anew else plan.at(pitch, shape=shape).owners
         laid = [plan.placements[number] for number in numpy.unique(begun[begun >= 0])]
@@ -558,7 +560,7 @@ def _guided(
 
 def stroke_directions(painted: NDArray[numpy.bool], /) -> Plane:
     """Way each line of a drawing runs, as `Guide.direction` takes it, for a mask of what a brush covered."""
-    moment, _ = _grain(painted[..., None].astype(numpy.float32), numpy.ones_like(painted), max(1.0, float(distance_transform_edt(painted).max())))
+    moment, _ = _grain(painted[..., None].astype(numpy.float32), numpy.ones_like(painted), max(1.0, 2.0 * float(distance_transform_edt(painted).max())))
     angle = numpy.arctan2(moment[..., 1], moment[..., 0]) / 2.0
     return numpy.where(painted[..., None], numpy.stack((numpy.cos(angle), -numpy.sin(angle)), axis=2), 0.0).astype(numpy.float32)
 
