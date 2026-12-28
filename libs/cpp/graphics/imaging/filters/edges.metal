@@ -183,10 +183,10 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     output.write(edge_matted([&](const float2 at) { return source.sample(linear_clamp, at); }, shading::sample_position(position), edge), position);
 }
 
-[[host_name("imaging_line_response")]] [[kernel]] void line_response(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void imaging_line_response(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> tensor [[texture(2)]],
-    constant Coherent_lines& lines [[buffer(0)]]) {
+    constant imaging_coherent_lines& lines [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float3 form = tensor.read(position).xyz;
     const float2 along = Orientation::of(form).along;
@@ -208,10 +208,10 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     output.write(float4(line_response_gain * (light.y - light.x), Orientation::doubled(form), light.y), position);
 }
 
-[[host_name("imaging_coherent_lines")]] [[kernel]] void coherent_lines(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void imaging_line_joined(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float> response [[texture(2)]],
-    constant Coherent_lines& lines [[buffer(0)]]) {
+    constant imaging_coherent_lines& lines [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float4 local = response.read(position);
     const Orientation form = Orientation::of(local.yz);

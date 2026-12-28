@@ -9,11 +9,11 @@
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
 #include "graphics/imaging/color/gain_maps.h"
-#include "graphics/imaging/filters/artifacts.h"
 #include "graphics/imaging/filters/blur.h"
 #include "graphics/imaging/filters/edges.h"
 #include "graphics/imaging/filters/guided.h"
 #include "graphics/imaging/filters/local_tone.h"
+#include "graphics/imaging/filters/restoration.h"
 #include "graphics/imaging/painting/hatching.h"
 #include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/imaging/video/glitch.h"

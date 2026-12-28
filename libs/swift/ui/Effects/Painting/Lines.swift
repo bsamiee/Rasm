@@ -38,20 +38,12 @@ internal import simd
         let source = try textures.content()
         let (scale, working) = (frame.context.pixelScale, frame.context.working(for: source))
         try RenderingError.require([sharpness, threshold, lineWidth, sharpnessScale].allSatisfy(\.isFinite) && sharpness > 0 && threshold >= 0 && lineWidth > 0 && sharpnessScale > 0, .parameters)
-        let record = Pass.Argument.value(
-            Coherent_lines(
-                ink: frame.context.light(ink, in: working), paper: frame.context.light(paper, in: working), light: .init(working.gamut.luminanceWeights),
-                width: simd_clamp(scale * lineWidth, 0.25, Float(max(source.width, source.height))), threshold: threshold, softness: sharpnessScale / sharpness, coherence: structure.share,
-                fill: max(0, fill)))
+        let lines = imaging_coherent_lines(
+            ink: frame.context.light(ink, in: working), paper: frame.context.light(paper, in: working), light: .init(working.gamut.luminanceWeights),
+            width: simd_clamp(scale * lineWidth, 0.25, Float(max(source.width, source.height))), threshold: threshold, softness: sharpnessScale / sharpness, coherence: structure.share,
+            fill: max(0, fill), structure: structure.record(scale: scale))
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, graph throws(RenderingError) in
-            let response = try graph.effectTexture(like: input, format: .rgba16Float, label: "Lines.Response")
-            let tensor = try graph.effectTexture(like: input, format: .rgba16Float, label: "Lines.StructureTensor")
-            return [
-                .plan(structure.record(scale: scale).plan(of: [.picture: input], into: tensor)),
-                Pass("imaging_line_response", bindings: Pass.bindings([response, input, tensor], buffers: [record]), library: .imaging),
-                Pass("imaging_coherent_lines", bindings: Pass.bindings([output, input, response], buffers: [record]), library: .imaging)
-            ]
+            input, output, _ throws(RenderingError) in [.plan(lines.plan(of: input, into: output))]
         }
     }
 }
