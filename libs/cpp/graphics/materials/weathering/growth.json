@@ -25,10 +25,10 @@
     "material_cover": {
         "moss": {
             "matter": { "fresh": { "color": [0.15, 0.155, 0.036], "roughness": 0.8 }, "aged": { "color": [0.066, 0.064, 0.02], "roughness": 0.9 }, "turning": 3.0, "scattering": 3000.0, "porosity": 0.9, "ior": 1.4, "fuzz": 0.6 },
-            "fronts": { "preference": { "facing": [0.0, -1.5, 0.5], "seam": 2.0, "pit": 1.5, "moisture": 2.0, "soil": 1.5, "reach": 0.01, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.04, "delay": 170.0, "speed": 0.00142, "speed_spread": 1.0, "raggedness": 0.6, "generations": 5 }, "seed": 1 },
+            "fronts": { "preference": { "facing": [0.0, -1.5, 0.5], "seam": 2.0, "pit": 1.5, "moisture": 2.0, "soil": 1.5, "reach": 0.01, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.04, "delay": 163.0, "speed": 0.00147, "speed_spread": 1.0, "raggedness": 0.6, "generations": 5 }, "seed": 1 },
             "crust": { "sites": { "spacing": 0.004, "delay": 0.5, "speed": 0.002, "generations": 3 }, "relief": 0.8, "gathering": 0.6, "crystal": 0.0008, "crumble": 0.35, "variation": 0.8, "patch": 0.08 },
             "needs": { "wet": 0.5, "store": 0.003, "light": 0.3, "upkeep": 0.55 },
-            "building": 1.69,
+            "building": 1.63,
             "thickness": 0.006
         },
         "lichen": {
@@ -243,7 +243,7 @@
                 { "name": "algae", "base": "algae", "regrowth": 0.3 },
                 { "name": "lichen", "base": "lichen", "overgrowth": 20.0, "fronts": { "sites": { "spacing": 0.15, "delay": 2450.0 } }, "lifetime": 45.0, "regrowth": 0.12 },
                 { "name": "orange_lichen", "base": "orange_lichen", "overgrowth": 20.0, "fronts": { "sites": { "spacing": 0.2, "delay": 2420.0 } }, "regrowth": 0.1 },
-                { "name": "moss", "base": "moss", "overgrowth": 40.0, "fronts": { "preference": { "least": 3.0 }, "sites": { "spacing": 0.4, "delay": 1690.0 } } }
+                { "name": "moss", "base": "moss", "overgrowth": 40.0, "fronts": { "preference": { "least": 3.0 }, "sites": { "spacing": 0.4, "delay": 1630.0 } } }
             ],
             "years": "of_its_place"
         },

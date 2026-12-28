@@ -499,7 +499,7 @@ inline auto material_cover::living(const Surface_state& held, const Dual<2> sinc
         const material_round_body::Around there = round ? column.around(held) : flat();
         const float scale = there.scale;
         const float turned = metal::dot(held.shape(reach).slope, held.surroundings.along_gravity(float2(1.0F, 0.0F)));
-        const Dual<2> place = there.place + (pull * turned - start) / scale;
+        const Dual<2> place = there.place + (pull * turned / scale - start);
         const float times = safe_div(climbed.value, forking);
         const int fork = int(metal::min(uint(times), metal::min(forks, uint(material_vine_forks))));
         const float along = metal::saturate(times - float(fork));
