@@ -183,7 +183,7 @@ class NodePreviews(bpy.types.PropertyGroup):
         return PreviewLighting(surface=PreviewMesh[self.surface], ambient=ambient, strength=self.strength, key=self.key)
 
 
-NODE_PREVIEWS: Final = Preference(key="node_previews", form=NodePreviews)
+NODE_PREVIEWS: Final = Preference("node_previews", NodePreviews)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -227,7 +227,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
     @cached_property
     def preference(self) -> Preference[QueuePreferences]:
         """Queue preferences with a notice test after the fields."""
-        return Preference(key=self.key, form=QueuePreferences, items=(Button(self.test_notice),))
+        return Preference(self.key, QueuePreferences, items=(Button(self.test_notice),))
 
     # --- [REGISTRATION]
 

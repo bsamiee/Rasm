@@ -289,7 +289,7 @@ def _queue(addon: Addon, /) -> Generator[PreviewQueue]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-PREVIEW_BUDGET: Final = Preference(key="preview_queue", form=PreviewBudget)
+PREVIEW_BUDGET: Final = Preference("preview_queue", PreviewBudget)
 PREVIEW_QUEUE: Final = Resource[PreviewQueue](made=_queue, renewed=PreviewQueue.renewed, prerequisites=(REVISIONS, PREVIEW_BUDGET))
 
 # --- [EXPORTS] --------------------------------------------------------------------------

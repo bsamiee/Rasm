@@ -24,6 +24,7 @@ from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
+from rasm.datablocks.rna.writes import write
 from rasm.image_data.color import display_view, working_space
 from rasm.rasters.color.calibration import Calibration
 from rasm.rasters.color.charts import PublishedChart
@@ -284,7 +285,7 @@ def test_frames_follow_render_slots_and_the_view_they_are_shown_through(
     use_cycles(camera_scene, resolution=resolution)
     camera_scene.render.filepath = str(render_output_directory)
     camera_scene.render.dither_intensity = 0.0
-    camera_scene.view_settings.view_transform = "Standard"
+    settled(write(camera_scene.view_settings, {"view_transform": "Standard"}))
     width, height = resolution
 
     manager = bpy.context.window_manager
