@@ -178,7 +178,7 @@ internal static partial class QueueRun {
            from plan in QueuePlan.Inspect(doc, set, settings)
            from findings in QueueChecks.Find(plan, set, views.Target, settings, busy ? Seq(RenderCheck.RhinoIdle) : [])
            let refused = QueueChecks.Refused(findings)
-           from accepted in IO.lift((plan.Without(refused).Entries.IsEmpty ? findings : QueueChecks.Global(findings)).Accepted)
+           from accepted in IO.lift(RenderFinding.Accepted(plan.Without(refused).Entries.IsEmpty ? findings : QueueChecks.Global(findings)))
            from cautioned in IO.lift(() => Session.Logger.Iter(logger => findings.Iter(found => Cautioned(logger, found.Reason.Message))))
            from works in plan.Works(run.IfNone(static () => Guid.CreateVersion7()), set, refused)
            from now in IO.lift(static () => DarkroomPlugIn.Now)

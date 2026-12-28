@@ -123,7 +123,7 @@ internal static partial class ViewRendering {
                select working)
                | @catch(RhinoResults.NotCancelled, static error => IO.lift(() => Session.Failed(error)))
            from watching in watch
-           from followed in PlugInSettings.Stored.Changed(_ => +watch >> Signal)
+           from followed in PlugInSettings.Stored.Changed(_ => watch >> Signal)
            select unit;
 
     // --- [SUBMISSION]
@@ -176,7 +176,7 @@ internal static partial class ViewRendering {
                frame => when(!turn.Job.Rendered.Exists(saved => saved.Number == frame.Moment), turn.Keep(held => held.IfNone(static () => new ViewFrames([])).With(frame))).As(),
                (frame, error) => turn.Keep(held => held.IfNone(static () => new ViewFrames([])).Without(frame, error.Message))))
            from found in QueueChecks.Find(draft, view, new QueueTarget.Here(), settings)
-           from accepted in IO.lift(found.Accepted)
+           from accepted in IO.lift(RenderFinding.Accepted(found))
            from planned in IO.lift(draft.Entries.Head.ToFin(Fault.Of(FinishingReason.Missing, turn.Work.Entry.Id)))
            from graded in when(turn.Work.Grade.IsNone, turn.Keep(held => held.IfNone(static () => new ViewFrames([])) with { Grade = Some(planned.FrozenGrade) })).As()
            select planned.Job;
@@ -199,7 +199,7 @@ internal static partial class ViewRendering {
     private static IO<Unit> Pictured(RhinoDoc doc, QueueSettings settings, Seq<ViewJob> views)
         => views.Filter(_ => settings.Notices.Phone && settings.Notices.Topic.IsSome)
             .Choose(static view => from print in toSeq(view.Committed.Values.OrderBy(static frame => frame.Moment.To())).Head from grade in view.Work.Grade select (Print: print, Grade: grade)).Head
-            .Traverse(row => (from grade in IO.lift(ViewWork.Decoded(row.Grade)) from picture in KeptFrames.PhonePicture(doc, row.Print, grade) select picture)
+            .Traverse(row => IO.lift(ViewWork.Decoded(row.Grade)).Bind(grade => KeptFrames.PhonePicture(doc, row.Print, grade))
                 | @catch(RhinoResults.NotCancelled, static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<PushAttachment>.None))).As()
             .Bind(static found => s_picture.SwapIO(_ => found.Flatten())).Map(unit);
 
@@ -226,8 +226,8 @@ internal static partial class ViewRendering {
     private static IO<Unit> Told(QueueSettings settings, QueuedJob job, Option<QueueNotice> notice, Option<(string Caption, IO<Unit> Run)> action = default)
         => notice.Traverse(told => NoticeSender.Notify(settings.Notices, told, action, job.Origin)).As().Map(unit);
 
-    private static IO<Unit> Ended(RenderQueue queue, QueueSettings settings, QueueEvent.Settled settled, ViewRun run)
-        => !run.Finished
+    private static IO<Unit> Ended(RenderQueue queue, QueueSettings settings, QueueEvent.Settled settled, ViewRun run) {
+        return !run.Finished
             ? Told(settings, settled.Job, Some<QueueNotice>(QueueNotice.Stopped.Of(run)), Some((Wording.Write(LocalText.Culture, "Run.Resume"), Resume(run.Jobs))))
             : from armed in settings.After.Filter(_ => settled.Queue.ForAll(static job => job.Ended)).Traverse(Armed).As()
               from picture in s_picture.SwapIO(identity)
@@ -240,10 +240,14 @@ internal static partial class ViewRendering {
                           [] => (Caption: Wording.Write(LocalText.Culture, "Results.Review"), Run: QueueSession.Review(doc)),
                           var failed => (Caption: Wording.Write(LocalText.Culture, "Results.Retry"), Run: QueueRun.Retry(doc, failed)),
                       }))
-                  .Bind(_ => armed.Traverse(enable => queue.Read(Program).Bind(jobs => IO.lift(() => ignore(enable.TrySetResult(jobs.ForAll(static job => job.Ended)))))).As())
+                  .Bind(_ => armed.Traverse(Confirm).As())
                   .Ensuring(IO.lift(() => armed.Iter(static enable => ignore(enable.TrySetResult(result: false)))))
               from cleared in s_picture.SwapIO(static _ => None)
               select unit;
+
+        IO<Unit> Confirm(TaskCompletionSource<bool> enable)
+            => queue.Read(Program).Bind(jobs => IO.lift(() => ignore(enable.TrySetResult(jobs.ForAll(static job => job.Ended)))));
+    }
 
     // --- [POWER]
 
