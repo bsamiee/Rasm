@@ -10,12 +10,10 @@
 
     <ItemGroup Label="Packages">
         <PackageReference Include="CsCheck" />
-        <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/construction/Rasm.Masonry/Rasm.Masonry.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
-        <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
 </Project>
