@@ -81,6 +81,7 @@ auto strayed_reach(const shading_camera_lens& lens, const Stray& strayed) -> sch
     constexpr auto places = 5U;
     constexpr auto ways = 8U;
     constexpr auto filter = 1.0F;
+    const auto between = 1.0F / std::cos(std::numbers::pi_v<float> / static_cast<float>(ways));
     const auto along = [](std::uint32_t place, std::uint32_t pixels) static { return static_cast<float>(place) / static_cast<float>(places - 1U) * static_cast<float>(pixels); };
     const auto farthest = std::ranges::fold_left(std::views::indices(places * places * ways), packed_float2{}, [&](packed_float2 held, std::uint32_t index) {
         const packed_float2 pixel{along(index / ways % places, lens.width), along(index / (ways * places), lens.height)};
@@ -88,16 +89,19 @@ auto strayed_reach(const shading_camera_lens& lens, const Stray& strayed) -> sch
         const packed_float2 found = std::invoke(strayed, pixel, packed_float2{std::cos(turn), std::sin(turn)});
         return packed_float2{std::fmax(held.x, std::abs(found.x - pixel.x)), std::fmax(held.y, std::abs(found.y - pixel.y))};
     });
-    return {.across = scheduling::texels(farthest.x + filter), .down = scheduling::texels(farthest.y + filter)};
+    return {.across = scheduling::texels((between * farthest.x) + filter), .down = scheduling::texels((between * farthest.y) + filter)};
 }
 
 inline auto turned_reach(const shading_camera_lens& lens, float angle) -> scheduling::Reach {
+    constexpr auto unbounded = std::numeric_limits<float>::infinity();
+    const auto turn = std::min(double{angle}, std::numbers::pi);
     return strayed_reach(lens, [&](packed_float2 pixel, packed_float2 way) {
         const auto heading = shading::Vector3::of(shading_camera_direction(lens, pixel));
         const auto beside = heading.cross(std::abs(heading.y) < std::numbers::inv_sqrt3 ? shading::Vector3{0.0, 1.0, 0.0} : shading::Vector3{1.0, 0.0, 0.0});
         const auto aside = beside / beside.length();
-        const auto turned = heading * std::cos(angle) + (aside * way.x + heading.cross(aside) * way.y) * std::sin(angle);
-        return shading_camera_image_point(lens, turned.packed());
+        const auto turned = heading * std::cos(turn) + (aside * double{way.x} + heading.cross(aside) * double{way.y}) * std::sin(turn);
+        const auto found = shading_camera_image_point(lens, turned.packed());
+        return std::isfinite(heading.x) && !std::isfinite(found.x) ? packed_float2{unbounded, unbounded} : found;
     });
 }
 
