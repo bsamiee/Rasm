@@ -125,14 +125,14 @@ internal static class StateEditor {
             Row.Change<StudioState>("Leave Them", static state => StudioState.Designed.Changed(state, static design => design.Edit(MaterialEdit.Keep()))) with {
                 Help = "The material stays as it is, until the library changes again.",
             }) {
-            Shown = static state => Moved(state).IsSome,
+            Name = "Values", Shown = static state => Moved(state).IsSome,
         },
         new Group<StudioState>(
             Row.Show<StudioState>("Kept", static _ => new View.Text("Another version of the library formed the maps of this material. They stay as they are.") { Role = TypeRole.Note }),
             Row.Run<StudioState>("Form Again", static state => Kept(state).Map(static material => material.Renew).ToFin(Fault.Of(RhinoReason.Missing, nameof(DesignMaterial)))) with {
                 Help = "Form the material with the version you have now, on every wall that wears it. The look can change a little, and undo does not bring the old maps back.",
             }) {
-            Shown = static state => Kept(state).IsSome,
+            Name = "Maps", Shown = static state => Kept(state).IsSome,
         }) {
         Name = nameof(Library),
         Shown = static state => Moved(state).IsSome || Kept(state).IsSome,
