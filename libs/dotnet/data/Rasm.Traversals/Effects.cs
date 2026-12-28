@@ -111,7 +111,7 @@ public static class IOResources {
         public IO<T> Uninterrupted => IO.liftVAsync(scope => RunUncancelledAsync(body, scope));
 
         [Description("Gives the body, and all it starts, a value of its own in an ambient cell")]
-        public IO<T> Holding<TValue>(AsyncLocal<TValue> cell, TValue value)
+        public IO<T> Holding<TValue>(AsyncLocal<TValue?> cell, TValue value)
             => IO.liftVAsync(async scope => {
                 TValue? prior = cell.Value;
                 cell.Value = value;
