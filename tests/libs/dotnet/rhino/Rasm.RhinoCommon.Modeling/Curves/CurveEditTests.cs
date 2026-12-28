@@ -13,7 +13,7 @@ public sealed class CurveEditTests {
         using NurbsCurveFitParameters parameters = new();
         using ArcCurve arc = new(new Arc(Plane.WorldXY, 8d, double.Pi));
         CurveEdit.Refit fit = new(parameters) { Domain = Some(new Interval(arc.Domain.Mid, arc.Domain.T1 + 1d)) };
-        _ = await Expect.FailReasonAsync(fit.Fitted(arc), RhinoReason.OutOfRange);
+        _ = await Expect.FailReasonAsync(fit.Run(ModelGrid.Model, arc), RhinoReason.OutOfRange);
     }
 
     [Theory]

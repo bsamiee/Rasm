@@ -1,46 +1,36 @@
+using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
-using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record CurvePick(Curve Curve, double Parameter) {
+public sealed record CurvePick(Curve Curve, CurveAddress At) {
     public bool Reversed { get; init; }
-
-    public CurveEnd Nearest => Curve.GetLength(new Interval(Curve.Domain.T0, Parameter)) <= Curve.GetLength(new Interval(Parameter, Curve.Domain.T1)) ? CurveEnd.Start : CurveEnd.End;
-
-    internal CurveEnd End => (Nearest is CurveEnd.Start) != Reversed ? CurveEnd.Start : CurveEnd.End;
-
-    internal Point3d Point => Curve.PointAt(Parameter);
-
-    internal (Point3d Point, Vector3d Tangent) Outward => End is CurveEnd.Start ? (Curve.PointAtStart, -Curve.TangentAtStart) : (Curve.PointAtEnd, Curve.TangentAtEnd);
 }
 
-[SmartEnum]
-public sealed partial class CornerTrim {
-    public static readonly CornerTrim Joined = new();
-    public static readonly CornerTrim Trimmed = new();
-    public static readonly CornerTrim Kept = new();
-
-    internal IO<Seq<Curve>> Chamfer(Conditions conditions, CurveCombination.Joined joining, Seq<(Curve Curve, CurveEnd Entry)> sides) {
-        IO<Seq<Curve>> corners = Calls.Many<Curve>(() => sides.Zip(sides.Tail, static (before, after) =>
-            new LineCurve(Tip(before.Curve, before.Entry is CurveEnd.Start ? CurveEnd.End : CurveEnd.Start), Tip(after.Curve, after.Entry))));
-        return Map(
-            joined: Scopes.Acquired(corners).Bind(lines => joining.Single(conditions, toSeq(sides.Map(static side => side.Curve).Interleave(lines))))
-                .Map(static only => Seq(only)).Bracket(),
-            trimmed: (from lines in Scopes.Acquired(corners)
-                      from copies in Scopes.Transfer(sides.Map(static side => Calls.Of(side.Curve.DuplicateCurve)))
-                      select toSeq(copies.Interleave(lines)).Strict()).BracketFail(),
-            kept: corners);
-    }
-
-    internal static Point3d Tip(Curve curve, CurveEnd end) => end is CurveEnd.Start ? curve.PointAtStart : curve.PointAtEnd;
-}
+public enum CornerTrim { Joined, Trimmed, Kept }
 
 public closed record CurveConnection : IOperation<(CurvePick First, CurvePick Second), Shapes<Curve>> {
+    private sealed record Side(Curve Curve, double Parameter, CurveEnd End) {
+        internal Point3d Point => Curve.PointAt(Parameter);
+
+        internal (Point3d Point, Vector3d Tangent) Outward => End is CurveEnd.Start ? (Curve.PointAtStart, -Curve.TangentAtStart) : (Curve.PointAtEnd, Curve.TangentAtEnd);
+
+        internal static Fin<Side> Of(CurvePick pick, int index)
+            => pick.Curve.Parameter(pick.At).MapFail(error => error.Indexed(index)).Map(t => {
+                bool early = pick.Curve.GetLength(new Interval(pick.Curve.Domain.T0, t)) <= pick.Curve.GetLength(new Interval(t, pick.Curve.Domain.T1));
+                return new Side(pick.Curve, t, early != pick.Reversed ? CurveEnd.Start : CurveEnd.End);
+            });
+
+        internal IO<Curve> Towards(CurveEnd at)
+            => from piece in Scopes.Acquired(Calls.Of(() => Curve.Trim(End is CurveEnd.Start ? new Interval(Parameter, Curve.Domain.T1) : new Interval(Curve.Domain.T0, Parameter))))
+               from directed in when(End != at, Calls.Accepted(piece.Reverse)).As()
+               select piece;
+    }
+
     public sealed record Blend(BlendContinuity First, BlendContinuity Second) : CurveConnection {
         public Option<(double First, double Second)> Bulges { get; init; }
     }
@@ -74,74 +64,78 @@ public closed record CurveConnection : IOperation<(CurvePick First, CurvePick Se
     }
 
     public IO<Shapes<Curve>> Run(Conditions conditions, (CurvePick First, CurvePick Second) subject) {
-        IO<Seq<Curve>> Between(double value, Func<Point3d, Vector3d, Point3d, Vector3d, double, Curve> create) {
-            (Point3d start, Vector3d incoming) = subject.First.Outward;
-            (Point3d end, Vector3d outgoing) = subject.Second.Outward;
-            return Calls.Many<Curve>(() => [create(start, incoming, end, -outgoing, value)]);
-        }
-
         Seq<CurvePick> picks = this is TangentCircle tangent ? Seq(subject.First, subject.Second) + tangent.Third.ToSeq() : [subject.First, subject.Second];
-        return Calls.OnGeometry(picks.Map(static GeometryBase (pick) => pick.Curve),
-            IO.lift(() => Calls.Each(picks, static (pick, index) =>
-                Fault.Unless(pick.Curve.Domain.IncludesParameter(pick.Parameter), RhinoReason.OutOfRange, pick.Parameter, index)))
-            .Bind(_ => this switch {
-                Blend { First: var first, Second: var second, Bulges.IsSome: true }
-                    when first != second || first is not (BlendContinuity.Position or BlendContinuity.Tangency or BlendContinuity.Curvature) =>
-                    IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.Unsupported, (first, second))),
-                Blend { First: BlendContinuity.Position, Bulges.IsSome: true } => Calls.Many<Curve>(() => [new LineCurve(subject.First.Point, subject.Second.Point)]),
-                Blend { First: var first, Second: var second, Bulges: var bulges } => bulges.Match(
-                    Some: bulge =>
-                        (from ending in Picked(subject.First, CurveEnd.End)
-                         from starting in Picked(subject.Second, CurveEnd.Start)
-                         from blend in Calls.Of(() => Curve.CreateBlendCurve(ending, starting, first, bulge.First, bulge.Second))
-                         select Seq(blend)).Bracket(),
-                    None: () => Calls.Many<Curve>(() => [Curve.CreateBlendCurve(
-                        subject.First.Curve, subject.First.Parameter, subject.First.End is CurveEnd.Start, first,
-                        subject.Second.Curve, subject.Second.Parameter, subject.Second.End is CurveEnd.End, second)])),
-                Match { Continuity: var continuity, OtherEnd: var preserve, Average: var average } => Calls.Many(() => Curve.CreateMatchCurve(
-                    subject.First.Curve, subject.First.End is CurveEnd.Start, continuity, subject.Second.Curve, subject.Second.End is CurveEnd.End, preserve, average)),
-                Fillet { Radius: var radius, Trim: var trim, ArcExtension: var extension } => Calls.Many(() => Curve.CreateFilletCurves(
-                    subject.First.Curve, subject.First.Point, subject.Second.Curve, subject.Second.Point,
-                    radius, trim == CornerTrim.Joined, trim != CornerTrim.Kept, extension, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
-                Chamfer chamfer when chamfer.First is not (> 0d and < double.PositiveInfinity) || chamfer.Second is not (> 0d and < double.PositiveInfinity) =>
-                    IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.OutOfRange, chamfer)),
-                Chamfer { First: var first, Second: var second, Trim: var trim } =>
-                    (from trimmed in Scopes.Acquired(new Fillet(0d).Run(conditions, subject))
-                     from pair in trimmed.Values switch {
-                         [var ending, var starting] => IO.pure((Ending: ending, Starting: starting)),
-                         _ => IO.fail<(Curve Ending, Curve Starting)>(Fault.Of(RhinoReason.Mismatched, trimmed.Values.Count)),
-                     }
-                     let ends = (from left in Seq(CurveEnd.Start, CurveEnd.End)
-                                 from right in Seq(CurveEnd.Start, CurveEnd.End)
-                                 select (Ending: left, Starting: right))
-                         .MinBy(row => CornerTrim.Tip(pair.Ending, row.Ending).DistanceTo(CornerTrim.Tip(pair.Starting, row.Starting)))
-                     from ending in Scopes.Acquired(Calls.Of(() => pair.Ending.Trim(ends.Ending, first)))
-                     from starting in Scopes.Acquired(Calls.Of(() => pair.Starting.Trim(ends.Starting, second)))
-                     from made in trim.Chamfer(conditions, new(),
-                         [(ending, ends.Ending is CurveEnd.Start ? CurveEnd.End : CurveEnd.Start), (starting, ends.Starting)])
-                     select made).Bracket(),
-                Arcs arcs => Between(arcs.LengthRatio, Curve.CreateArcBlend),
-                ArcLineArc blend => Between(blend.Radius, Curve.CreateArcLineArcBlend),
-                Meet =>
-                    (from first in Scopes.Acquired(Calls.Of(subject.First.Curve.DuplicateCurve))
-                     from second in Scopes.Acquired(Calls.Of(subject.Second.Curve.DuplicateCurve))
-                     from met in Calls.Accepted(() => Curve.MakeEndsMeet(first, subject.First.End is CurveEnd.Start, second, subject.Second.End is CurveEnd.Start))
-                     select Seq(first, second)).BracketFail(),
-                TangentCircle { Third: var third } =>
-                    from circle in IO.lift(() => third.Match(
-                        Some: pick
-                            => Circle.TryFitCircleTTT(subject.First.Curve, subject.Second.Curve, pick.Curve, subject.First.Parameter, subject.Second.Parameter, pick.Parameter),
-                        None: () => Circle.TryFitCircleTT(subject.First.Curve, subject.Second.Curve, subject.First.Parameter, subject.Second.Parameter)))
-                    from valid in IO.lift(Fault.Unless(circle.IsValid, RhinoReason.Declined, circle))
-                    from arc in Calls.Many<Curve>(() => [new ArcCurve(circle)])
-                    select arc,
-            }).Map(static curves => new Shapes<Curve>(curves)));
+        return Calls.OnGeometry(picks.Map(static GeometryBase (pick) => pick.Curve), IO.lift(() => Calls.Each(picks, Side.Of)).Bind(sides => Connected(conditions, sides)))
+            .Map(static curves => new Shapes<Curve>(curves));
     }
 
-    private static IO<Curve> Picked(CurvePick pick, CurveEnd at)
-        => from end in IO.lift(() => pick.End)
-           let span = end is CurveEnd.Start ? new Interval(pick.Parameter, pick.Curve.Domain.T1) : new Interval(pick.Curve.Domain.T0, pick.Parameter)
-           from piece in Scopes.Acquired(Calls.Of(() => pick.Curve.Trim(span)))
-           from directed in when(end != at, Calls.Accepted(piece.Reverse)).As()
-           select piece;
+    private IO<Seq<Curve>> Connected(Conditions conditions, Seq<Side> sides) {
+        (Tolerances tolerances, Side first, Side second) = (conditions.Tolerances, sides[0], sides[1]);
+        return this switch {
+            Blend { First: var leaving, Second: var arriving, Bulges.IsSome: true }
+                when leaving != arriving || leaving is not (BlendContinuity.Position or BlendContinuity.Tangency or BlendContinuity.Curvature) =>
+                IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.Unsupported, (leaving, arriving))),
+            Blend { First: BlendContinuity.Position, Bulges.IsSome: true } => Calls.Many<Curve>(() => [new LineCurve(first.Point, second.Point)]),
+            Blend { First: var leaving, Second: var arriving, Bulges: var bulges } => bulges.Match(
+                Some: bulge =>
+                    (from ending in first.Towards(CurveEnd.End)
+                     from starting in second.Towards(CurveEnd.Start)
+                     from blend in Calls.Of(() => Curve.CreateBlendCurve(ending, starting, leaving, bulge.First, bulge.Second))
+                     select Seq(blend)).Bracket(),
+                None: () => Calls.Many<Curve>(() => [Curve.CreateBlendCurve(
+                    first.Curve, first.Parameter, first.End is CurveEnd.Start, leaving, second.Curve, second.Parameter, second.End is CurveEnd.End, arriving)])),
+            Match { Continuity: var continuity, OtherEnd: var preserve, Average: var average } => Calls.Many(() => Curve.CreateMatchCurve(
+                first.Curve, first.End is CurveEnd.Start, continuity, second.Curve, second.End is CurveEnd.End, preserve, average)),
+            Fillet { Radius: var radius, Trim: var trim, ArcExtension: var extension } => Rounded(tolerances, first, second, radius, trim, extension),
+            Chamfer chamfer when chamfer.First is not (> 0d and < double.PositiveInfinity) || chamfer.Second is not (> 0d and < double.PositiveInfinity) =>
+                IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.OutOfRange, chamfer)),
+            Chamfer { First: var before, Second: var after, Trim: var trim } => Beveled(conditions, first, second, before, after, trim),
+            Arcs { LengthRatio: var ratio } => Bridged(first.Outward, second.Outward, ratio, Curve.CreateArcBlend),
+            ArcLineArc { Radius: var radius } => Bridged(first.Outward, second.Outward, radius, Curve.CreateArcLineArcBlend),
+            Meet =>
+                (from ending in Scopes.Acquired(Calls.Of(first.Curve.DuplicateCurve))
+                 from starting in Scopes.Acquired(Calls.Of(second.Curve.DuplicateCurve))
+                 from met in Calls.Accepted(() => Curve.MakeEndsMeet(ending, first.End is CurveEnd.Start, starting, second.End is CurveEnd.Start))
+                 select Seq(ending, starting)).BracketFail(),
+            TangentCircle =>
+                from circle in IO.lift(() => sides is [_, _, var third]
+                    ? Circle.TryFitCircleTTT(first.Curve, second.Curve, third.Curve, first.Parameter, second.Parameter, third.Parameter)
+                    : Circle.TryFitCircleTT(first.Curve, second.Curve, first.Parameter, second.Parameter))
+                from valid in IO.lift(Fault.Unless(circle.IsValid, RhinoReason.Declined, circle))
+                from arc in Calls.Many<Curve>(() => [new ArcCurve(circle)])
+                select arc,
+        };
+    }
+
+    private static IO<Seq<Curve>> Rounded(Tolerances tolerances, Side first, Side second, double radius, CornerTrim trim = CornerTrim.Trimmed, bool extension = true)
+        => Calls.Many(() => Curve.CreateFilletCurves(first.Curve, first.Point, second.Curve, second.Point,
+            radius, trim is CornerTrim.Joined, trim is not CornerTrim.Kept, extension, tolerances.Absolute, tolerances.Angle));
+
+    private static IO<Seq<Curve>> Beveled(Conditions conditions, Side first, Side second, double before, double after, CornerTrim trim) {
+        return (from sharp in Scopes.Acquired(Rounded(conditions.Tolerances, first, second, radius: 0d))
+                from pair in sharp switch {
+                    [var ending, var starting] => IO.pure((Ending: ending, Starting: starting)),
+                    _ => IO.fail<(Curve Ending, Curve Starting)>(Fault.Of(RhinoReason.Mismatched, sharp.Count)),
+                }
+                let corner = (from left in Seq(CurveEnd.Start, CurveEnd.End)
+                              from right in Seq(CurveEnd.Start, CurveEnd.End)
+                              select (Ending: left, Starting: right))
+                    .MinBy(row => Tip(pair.Ending, row.Ending).DistanceTo(Tip(pair.Starting, row.Starting)))
+                from ending in Scopes.Acquired(Calls.Of(() => pair.Ending.Trim(corner.Ending, before)))
+                from starting in Scopes.Acquired(Calls.Of(() => pair.Starting.Trim(corner.Starting, after)))
+                let bevel = Calls.Of<Curve>(() => new LineCurve(Tip(ending, corner.Ending), Tip(starting, corner.Starting)))
+                from made in trim switch {
+                    CornerTrim.Joined => new CurveChain { From = Tip(ending, corner.Ending is CurveEnd.Start ? CurveEnd.End : CurveEnd.Start) }
+                        .Run(conditions, [ending, starting]).Map(static only => Seq(only)),
+                    CornerTrim.Trimmed => Scopes.Transfer(Seq(Calls.Of(ending.DuplicateCurve), bevel, Calls.Of(starting.DuplicateCurve))),
+                    CornerTrim.Kept => bevel.Map(static only => Seq(only)),
+                }
+                select made).Bracket();
+
+        static Point3d Tip(Curve curve, CurveEnd end) => end is CurveEnd.Start ? curve.PointAtStart : curve.PointAtEnd;
+    }
+
+    private static IO<Seq<Curve>> Bridged((Point3d Point, Vector3d Tangent) leaving, (Point3d Point, Vector3d Tangent) arriving, double value,
+        Func<Point3d, Vector3d, Point3d, Vector3d, double, Curve> create, [CallerArgumentExpression(nameof(create))] string expression = "")
+        => Calls.Many<Curve>(() => [create(leaving.Point, leaving.Tangent, arriving.Point, -arriving.Tangent, value)], expression: expression);
 }
