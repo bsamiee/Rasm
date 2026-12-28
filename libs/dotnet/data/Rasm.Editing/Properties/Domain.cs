@@ -5,6 +5,7 @@ using PolyType.Abstractions;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using UnitsNet;
+using Wacton.Unicolour;
 
 namespace Rasm.Editing.Properties;
 
@@ -60,6 +61,14 @@ public closed record Domain<T> where T : notnull {
                     Option<Driven<TInner>> held = current.Bind(static value => value is Driven<TInner> driven ? Some(driven) : None);
                     return inner.Written(held.Map(static driven => driven.Value), given).Bind(made => Typed(held.Map(driven => driven.Hold(made)).IfNone(() => made)));
                 }));
+    }
+
+    private sealed record Present(Domain<T> Holder, T Value, QuantityFormat Format) : IShapeReader<Option<string>> {
+        public Option<string> Read<TInner>() where TInner : notnull
+            => Value is Option<TInner> held
+                ? held.Bind(inner => Holder.Measure.Map<Domain<TInner>>(static scale => new Domain<TInner>.Measured(scale))
+                    .IfNone(static () => new Domain<TInner>.Any()).Worded(Format, inner))
+                : None;
     }
 
     private static readonly Notation s_quantity = StateShape.Of<T>() switch {
@@ -133,10 +142,23 @@ public closed record Domain<T> where T : notnull {
                 && !Numbered(Some(value), number).Exists(result => result.Exists(parsed => EqDefault<T>.Equals(value, parsed))))
             .Bind(_ => WrittenLiteral(notation, format.Culture, value)).IfNone(() => format.Write(notation, numbers));
 
-    public string Written(QuantityFormat format, T value)
-        => (value is IDriven { Driver: var followed } ? followed.Bind(key => Drivers.Find(driver => driver.Key == key)).Map(static driver => driver.Name) : None)
-            .IfNone(() => Number(value).Map(number => Displayed(value, Measure.Map(static scale => scale.Notation).IfNone(s_quantity), format, [number]))
-                .IfNone(() => StateShape.Of<T>().Named(value).IfNone(() => string.Create(format.Culture, $"{value}"))));
+    public string Written(QuantityFormat format, T value) => Worded(format, value).IfNone(() => string.Create(format.Culture, $"{value}"));
+
+    public Option<string> Worded(QuantityFormat format, T value) {
+        StateShape shape = StateShape.Of<T>();
+        return (value is IDriven { Driver: var followed } ? followed.Bind(key => Drivers.Find(driver => driver.Key == key)).Map(static driver => driver.Name) : None)
+            || Number(value).Map(number => Displayed(value, Measure.Map(static scale => scale.Notation).IfNone(s_quantity), format, [number]))
+            || shape.Named(value)
+            || (shape, value) switch {
+                (_, bool stated) => Messages.Of(typeof(Messages).Assembly).Write(format.Culture, stated ? "Value.Yes" : "Value.No"),
+                (_, string text) => text,
+                (_, Unicolour color) => color.Hex,
+                (StateShape.Maybe { Inner: var inner }, _) => inner.Read(new Present(this, value, format)),
+                (StateShape.Value or StateShape.Choice, IFormattable text) => text.ToString(format: null, format.Culture),
+                (StateShape.Value { Key.IsSome: true }, _) => string.Create(format.Culture, $"{value}"),
+                _ => Option<string>.None,
+            };
+    }
 
     public Fin<T> Admitted(T value) {
         (T at, Option<Error> refusal) = Nearest(value);
