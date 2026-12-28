@@ -655,4 +655,4 @@ _DERIVED: Final[Mapping[str, Callable[[MaterialMaps], Plane]]] = MappingProxyTyp
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["COVERAGE", "PITCH", "UNIFORM", "MaterialFile", "MaterialMaps", "OpenPBR", "Window"]
+__all__ = ["COVERAGE", "MaterialFile", "MaterialMaps", "OpenPBR", "Window"]

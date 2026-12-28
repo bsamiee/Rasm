@@ -598,4 +598,4 @@ def _measured(planes: Mapping[str, Plane], span: tuple[float, float] | None, /, 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Area", "HeightRange", "Lane", "TextureFile", "TextureSet", "texture_files"]
+__all__ = ["Area", "HeightRange", "TextureFile", "TextureSet", "texture_files"]
