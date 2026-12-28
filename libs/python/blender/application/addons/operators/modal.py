@@ -1,7 +1,7 @@
 """Modal operators: gestures, live previews, rollback and timers."""
 
 from collections.abc import Callable, Generator, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING
@@ -16,6 +16,7 @@ from rasm.addons.operators.operator import Body
 from rasm.addons.operators.status_bar import MODAL_STATUS, redraw_status
 from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declarations
+from rasm.addons.registration.lifetimes import FILE_CHANGING
 from rasm.datablocks.errors import bpy_call
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
@@ -71,6 +72,8 @@ class _Run[S]:
 class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
     """Gesture that runs an operator when it is confirmed and restores the start when it is cancelled.
 
+    A gesture that grabs the pointer keeps every key to itself, as Blender's own do. The others leave keys they do not use to Blender.
+    Undo, redo and another file end it without the restore, as they replace the data it would restore.
     `begin` returns the state the gesture works on. `preview` shows each movement and returns the status text, `event` handles raw events in its place.
     `release` runs after either ending, and also when the add-on is disabled or the window closes.
     """
@@ -161,7 +164,7 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                 case "SNAP_OFF":
                     run.snapped = any(item.type in run.pressed for name, item in bindings(context) if name == "SNAP")
                 case None if event.type not in motion:
-                    return Ok("PASS_THROUGH")
+                    return Ok("RUNNING_MODAL" if self.gesture.flags else "PASS_THROUGH")
                 case _:
                     pass
             travel = run.press.travel(event, snapped=run.snapped, precise=precise(context, event, run.pressed))
@@ -225,12 +228,15 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
         def modal(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
             return body.reported(operator, guarded(operator, context, stepped, operator, context, event))
 
+        def stopped(rollback: Option[bpy.types.Context]) -> None:
+            seq.iter(lambda operator: body.addon.log.faults(ended(operator, rollback)))(reversed(tuple(runs)))
+
         @contextmanager
         def scoped() -> Generator[Outcome[None]]:
-            try:
+            with ExitStack() as stack:
+                stack.callback(lambda: stopped(Some(bpy.context)))
+                body.addon.listeners.attached(stack, lambda *_: stopped(NOTHING), *FILE_CHANGING)
                 yield Ok(None)
-            finally:
-                seq.iter(lambda operator: body.addon.log.faults(ended(operator, Some(bpy.context))))(reversed(tuple(runs)))
 
         namespace = {"bl_options": base.bl_options | self.gesture.flags, "modal": modal, "cancel": cancel, "invoke": body.invoking(began)}
         return body.derived(base, namespace), MODAL_STATUS, Interface(scoped)
