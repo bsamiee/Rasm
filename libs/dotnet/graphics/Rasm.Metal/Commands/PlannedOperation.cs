@@ -28,7 +28,7 @@ internal sealed record PlannedResource(uint Role, Option<IMTLResource> Object, b
 }
 
 internal sealed record PlannedWindow(Option<int> Across, Option<int> Down, int Step, [property: Description("Pictures of a stream that decide one, as scheduling_plan counts them")] uint Earlier,
-    [property: Description("Pairs a picture hands on as it got them")] ulong Carried);
+    [property: Description("Pairs a picture hands on as it got them")] ulong Carried, [property: Description("Size of the picture it was asked for")] Option<PixelExtent> Size);
 
 internal sealed record PlannedOperation(nint Planner, Func<PinnedMemory, nint> Record, PixelExtent Size, Seq<PlannedResource> Resources) {
     internal ulong Wanted { get; init; }
@@ -40,9 +40,10 @@ internal sealed record PlannedOperation(nint Planner, Func<PinnedMemory, nint> R
     internal Option<GraphicsStream> Stream { get; init; }
     internal Option<GraphicsShaders> Shaders { get; init; }
 
-    [Description("A plan with the roles its caller would fill, to ask how far it reads around a pixel")]
-    internal static unsafe PlannedOperation Asked<T, TRole>(string planner, T record, PixelExtent size, TRole wanted, params Seq<TRole> filled) where T : unmanaged where TRole : unmanaged
-        => new(BundledNativeLibrary.Export(planner), pins => (nint)pins.Of<T>(new[] { record }), size, filled.Map(static role => new PlannedResource(Unsafe.BitCast<TRole, uint>(role), None, Filled: true)).Strict()) {
+    [Description("A plan with the roles its caller would fill, to ask how far it reads around a pixel and how large it makes what is wanted")]
+    internal static unsafe PlannedOperation Asked<T, TRole>(string planner, Func<PinnedMemory, T> record, PixelExtent size, TRole wanted, params Seq<TRole> filled)
+        where T : unmanaged where TRole : unmanaged
+        => new(BundledNativeLibrary.Export(planner), pins => (nint)pins.Of<T>(new[] { record(pins) }), size, filled.Map(static role => new PlannedResource(Unsafe.BitCast<TRole, uint>(role), None, Filled: true)).Strict()) {
             Wanted = 1UL << (int)Unsafe.BitCast<TRole, uint>(wanted),
         };
 
@@ -73,13 +74,19 @@ internal sealed record PlannedOperation(nint Planner, Func<PinnedMemory, nint> R
         }
     }
 
+    [Description("Size of the picture in the role it is asked for")]
+    internal Fin<PixelExtent> Made => Window().Bind(window => window.Size.ToFin(Fault.Of(MetalReason.Missing, Wanted)));
+
     [Description("How far the operation reads around a pixel, refused where the whole picture decides")]
     internal Fin<EffectReach> Reach(Type subject)
         => Window().Bind(window => (window.Across, window.Down).Apply((across, down) => new EffectReach(int.Max(across, down), window.Step)).As()
             .ToFin(Fault.Of(ImagingReason.Unsupported, subject)));
 
-    private static unsafe PlannedWindow Stated(scheduling_plan* plan)
-        => new(SchedulingOutcome.Counted(plan->reach[0]), SchedulingOutcome.Counted(plan->reach[1]), (int)plan->step, plan->earlier, plan->carried);
+    private unsafe PlannedWindow Stated(scheduling_plan* plan)
+        => new(SchedulingOutcome.Counted(plan->reach[0]), SchedulingOutcome.Counted(plan->reach[1]), (int)plan->step, plan->earlier, plan->carried,
+            toSeq(new ReadOnlySpan<scheduling_resource>(plan->resources, (int)plan->resource_count).ToArray())
+                .Find(resource => resource.source is scheduling_source.caller && Wanted == 1UL << (int)resource.role)
+                .Bind(static resource => PixelExtent.Validated((int)resource.extent[0], (int)resource.extent[1]).ToOption()));
 
     internal static unsafe Fault<MetalReason> Refused(scheduling_refusal refusal)
         => Optional(Marshal.PtrToStringUTF8((nint)refusal.control)).Match(

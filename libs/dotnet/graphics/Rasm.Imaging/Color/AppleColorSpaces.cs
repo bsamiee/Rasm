@@ -8,7 +8,7 @@ namespace Rasm.Imaging.Color;
 
 [SupportedOSPlatform("macos26.0")]
 internal static class AppleColorSpaces {
-    internal static Fin<CGColorSpace> Named(NSString name) => Optional(CGColorSpace.CreateWithName(name)).ToFin(Fault.Of(ImagingReason.Unsupported, name));
+    private static Fin<CGColorSpace> Named(NSString name) => Optional(CGColorSpace.CreateWithName(name)).ToFin(Fault.Of(ImagingReason.Unsupported, name));
 
     internal static Fin<CGColorSpace> Of(ColorEncoding encoding)
         => (encoding.Gamut, encoding.Transfer) switch {

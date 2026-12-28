@@ -100,7 +100,7 @@ public sealed record MapDisplacement(
                        ? new WarpMap.Slopes(Relief(level, extent), gain * -float.Max(1f / extent.ShortSide, (float)(double.Sqrt(double.Tau) * softness)))
                        : Reading == MapReading.Luma ? Centered(Relief(level, extent), 1f) : Centered(level, -1f));
 
-            Picture Sized(Picture picture, PixelExtent extent) => new Picture.Filtered(picture, new ImageFilter.Scale(extent, step is 1 ? Sampling.Linear : Sampling.Lanczos));
+            Picture Sized(Picture picture, PixelExtent extent) => new Picture.Filtered(picture, new ImageFilter.Scale(extent, step is 1 ? Resampling.Linear : Resampling.Lanczos));
 
             Picture Fitted(PixelFrame frame, PixelExtent extent) {
                 Picture pixels = Reading == MapReading.Offsets ? Picture.Of(frame) : Picture.Of(frame, light);

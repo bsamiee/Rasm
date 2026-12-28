@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
@@ -14,14 +15,7 @@ namespace Rasm.RhinoCommon.Input;
 [Flags]
 public enum SelectionScope { None = 0, SubObjects = 1, Groups = 1 << 1, References = 1 << 2, Locked = 1 << 3, Grips = 1 << 4, InactiveDetails = 1 << 5, BottomObject = 1 << 6 }
 
-public closed record SelectionEnd {
-    public sealed record OnEnter : SelectionEnd;
-
-    public sealed record AtMinimum : SelectionEnd;
-
-    public sealed record AtCount(int Maximum) : SelectionEnd;
-}
-
+[Description("Asks for objects, one unless told otherwise. What is left out stays as Rhino has it")]
 public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
     private static readonly Seq<(SelectionScope Scope, Action<GetObject, bool> Set)> s_scopes = [
         (SelectionScope.SubObjects, static (getter, on) => getter.SubObjectSelect = on),
@@ -35,8 +29,14 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
 
     public GeometryAttributeFilter Attributes { get; init; }
     public Option<GetObjectGeometryFilter> Filter { get; init; }
-    public Option<int> Minimum { get; init; } = 1;
-    public SelectionEnd End { get; init; } = new SelectionEnd.AtCount(1);
+    public int Minimum { get; init; } = 1;
+
+    [Description("How many end the selection. Without it the person goes on until Enter")]
+    public Option<int> Maximum { get; init; } = 1;
+
+    [Description("Ends with the pick that reaches Minimum, however many objects that pick brings")]
+    public bool EndsAtMinimum { get; init; }
+
     public Option<SelectionScope> Scope { get; init; }
     public Option<bool> PreSelect { get; init; }
     public Option<bool> IgnoreUnacceptablePreselectedObjects { get; init; }
@@ -58,52 +58,43 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
 
     public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<Seq<ObjRef>, IO<T>> answered)
         => IO.env.Bind(scope => Selected(doc, prompt, getter =>
-            Scopes.Acquired(Calls.Many(getter.Objects, minimum: Minimum.IfNone(0))).Scoped(Some(scope)).Bind(answered)));
+            Scopes.Acquired(Calls.Many(getter.Objects, minimum: Minimum)).Scoped(Some(scope)).Bind(answered)));
+
+    [Description("The same objects as a list Rhino draws while they move, with their grips or whole")]
+    public Request<TransformObjectList> AsTransformList(bool grips = false, bool feedback = true) => new TransformListRequest(this, grips, feedback);
 
     internal IO<T> Selected<T>(RhinoDoc doc, Prompt<T> prompt, Func<GetObject, IO<T>> selected)
-        => IO.lift(Counts).Bind(range => prompt.Run(doc, static () => new GetObject(),
-            (getter, _) => Read(getter, range), getter => [(GetResult.Object, selected(getter))]));
+        => IO.lift(() => Fault.Unless(Minimum >= 0 && (EndsAtMinimum || Maximum.ForAll(most => most > 0 && most >= Minimum)), RhinoReason.OutOfRange, (Minimum, Maximum)))
+            .Bind(_ => prompt.Run(doc, static () => new GetObject(), (getter, _) => Read(getter, reopened: prompt.Reopened), getter => [(GetResult.Object, selected(getter))]));
 
-    private Fin<(int Minimum, int Maximum)> Counts {
-        get {
-            int minimum = Minimum.IfNone(0);
-            return End switch {
-                _ when minimum < 0 => Fault.Of(RhinoReason.OutOfRange, minimum),
-                SelectionEnd.OnEnter => (minimum, 0),
-                SelectionEnd.AtMinimum => (minimum, -1),
-                SelectionEnd.AtCount { Maximum: var maximum } when maximum > 0 && maximum >= minimum => (minimum, maximum),
-                SelectionEnd.AtCount { Maximum: var maximum } => Fault.Of(RhinoReason.OutOfRange, (minimum, maximum)),
-            };
-        }
-    }
-
-    private IO<GetResult> Read(GetObject getter, (int Minimum, int Maximum) range)
-        => from configured in IO.lift(() => Configure(getter))
+    private IO<GetResult> Read(GetObject getter, bool reopened)
+        => from configured in IO.lift(() => Configure(getter, reopened))
            let flags = (IgnoresHistoryDependents ? rhino_getter_flags.ignores_history_dependents : rhino_getter_flags.none)
                | (TimesOutAtOnce ? rhino_getter_flags.immediate_timeout : rhino_getter_flags.none)
+           let most = EndsAtMinimum ? -1 : Maximum.IfNone(0)
            from timed in when(flags is not rhino_getter_flags.none, IO.lift(() => Guide.Configured(getter, new rhino_getter_settings { flags = flags }))).As()
-           from result in IO.lift(() => getter.GetMultiple(range.Minimum, range.Maximum) switch {
-               GetResult.Object when HoldsPreselectedObjects && getter.ObjectsWerePreselected => Held(getter, range),
+           from result in IO.lift(() => getter.GetMultiple(Minimum, most) switch {
+               GetResult.Object when HoldsPreselectedObjects && getter.ObjectsWerePreselected => Held(getter, Minimum, most),
                var got => got,
            })
            select result;
 
-    private static GetResult Held(GetObject getter, (int Minimum, int Maximum) range) {
+    private static GetResult Held(GetObject getter, int minimum, int maximum) {
         getter.EnablePreSelect(enable: false, ignoreUnacceptablePreselectedObjects: true);
         getter.EnableClearObjectsOnEntry(enable: false);
         getter.EnableUnselectObjectsOnExit(enable: false);
         getter.DeselectAllBeforePostSelect = false;
-        return getter.GetMultiple(range.Minimum, range.Maximum);
+        return getter.GetMultiple(minimum, maximum);
     }
 
-    private void Configure(GetObject getter) {
+    private void Configure(GetObject getter, bool reopened) {
         getter.GeometryFilter = Geometry;
         getter.GeometryAttributeFilter = Attributes;
-        getter.AcceptEnterWhenDone(End is SelectionEnd.OnEnter);
+        getter.AcceptEnterWhenDone(!EndsAtMinimum && Maximum.IsNone);
         Filter.Iter(getter.SetCustomGeometryFilter);
-        Conversions.Present(PreSelect.IsSome || IgnoreUnacceptablePreselectedObjects.IsSome, unit)
-            .Iter(_ => getter.EnablePreSelect(
-                enable: PreSelect.IfNone(noneValue: true), ignoreUnacceptablePreselectedObjects: IgnoreUnacceptablePreselectedObjects.IfNone(noneValue: true)));
+        Conversions.Present(reopened || PreSelect.IsSome || IgnoreUnacceptablePreselectedObjects.IsSome, unit)
+            .Iter(_ => getter.EnablePreSelect(enable: !reopened && PreSelect.IfNone(noneValue: true),
+                ignoreUnacceptablePreselectedObjects: IgnoreUnacceptablePreselectedObjects.IfNone(noneValue: true)));
         PostSelect.Iter(getter.EnablePostSelect);
         OneByOnePostSelect.Iter(held => getter.OneByOnePostSelect = held);
         DeselectAllBeforePostSelect.Iter(held => getter.DeselectAllBeforePostSelect = held);
@@ -120,30 +111,10 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
     }
 }
 
-public closed record MovedObjects {
-    public sealed record Listed(TransformObjectList Of) : MovedObjects;
-
-    public sealed record Referenced(Seq<ObjRef> Of) : MovedObjects {
-        public bool Feedback { get; init; } = true;
-    }
-
-    internal IO<TransformObjectList> Filled
-        => this switch {
-            Listed { Of: var list } => IO.pure(list),
-            Referenced { Of: var references, Feedback: var feedback } => Scopes.Acquired(IO.lift(() => new TransformObjectList { DisplayFeedbackEnabled = feedback }))
-                .Bind(list => IO.lift(() => references.Iter(list.Add)).Map(_ => list)),
-        };
-}
-
-public sealed record MovedObjectsRequest(ObjectRequest Objects) : Request<TransformObjectList> {
-    public bool Grips { get; init; }
-    public bool Feedback { get; init; } = true;
-
+internal sealed record TransformListRequest(ObjectRequest Objects, bool Grips, bool Feedback) : Request<TransformObjectList> {
     public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<TransformObjectList, IO<T>> answered)
-        => IO.env.Bind(scope => Objects.Selected(doc, prompt, getter => Filled(getter, scope).Bind(answered)));
-
-    private IO<TransformObjectList> Filled(GetObject getter, EnvIO scope)
-        => from list in Scopes.Acquired(IO.lift(() => new TransformObjectList { DisplayFeedbackEnabled = Feedback })).Scoped(Some(scope))
-           from added in Calls.Accepted(() => list.AddObjects(getter, Grips) > 0)
-           select list;
+        => IO.env.Bind(scope => Objects.Selected(doc, prompt, getter =>
+            (from list in Scopes.Acquired(IO.lift(() => new TransformObjectList { DisplayFeedbackEnabled = Feedback })).Scoped(Some(scope))
+             from added in Calls.Accepted(() => list.AddObjects(getter, Grips) > 0)
+             select list).Bind(answered)));
 }

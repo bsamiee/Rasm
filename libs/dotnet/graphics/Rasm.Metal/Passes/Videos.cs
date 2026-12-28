@@ -32,7 +32,7 @@ internal static class Videos {
            select drawn;
 
     internal static PlannedOperation Asked(PlayedFrame played, PixelExtent extent)
-        => PlannedOperation.Asked(nameof(Planners.imaging_video_plan), Stated(played, extent, Interval(played)), extent, imaging_video_role.seen, [
+        => PlannedOperation.Asked(nameof(Planners.imaging_video_plan), _ => Stated(played, extent, Interval(played)), extent, imaging_video_role.seen, [
             Given(played), .. played.Drives.Map(static (_, index) => imaging_video_role.first_drive + (uint)index),
         ]);
 
@@ -51,7 +51,7 @@ internal static class Videos {
             path = video.Path.Map(static path => path.Parameters()).IfNone(default(Video_path)),
             display = video.Display.Map(static display => display.Parameters(Gamut.StandardRgb)).IfNone(default(imaging_display)),
             view = view with { opening = view.opening + (float)played.Since.TotalSeconds },
-            width = (uint)width, height = (uint)height,
+            width = (uint)width, height = (uint)height, origin = played.Window.Corner, whole = played.Window.Size,
         };
     }
 
@@ -68,7 +68,7 @@ internal static class Videos {
             select placed).Bracket();
 
     internal static PlannedOperation Asked(CodedFrame coded, PixelExtent extent)
-        => PlannedOperation.Asked(nameof(Planners.imaging_codec_plan), Stated(coded), extent, imaging_codec_role.shown, [imaging_codec_role.picture]);
+        => PlannedOperation.Asked(nameof(Planners.imaging_codec_plan), _ => Stated(coded), extent, imaging_codec_role.shown, [imaging_codec_role.picture]);
 
     private static imaging_codec Stated(CodedFrame coded)
         => new() {
@@ -94,7 +94,7 @@ internal static class Videos {
     internal static unsafe IO<Unit> Saved(CommandScope scope, QuantizationScheme.Jpeg history, MPSImage source, MPSImage destination)
         => scope.Record(nameof(Planners.imaging_jpeg_plan), pins => new imaging_jpeg_history {
             copies = pins.Of<imaging_jpeg_copy>(history.Saves.Map(static save => new imaging_jpeg_copy {
-                save = new imaging_jpeg_save { coding = save.Coding.Parameters(), left = (uint)save.Cut.X, top = (uint)save.Cut.Y },
+                coding = save.Coding.Parameters(), left = (uint)save.Cut.X, top = (uint)save.Cut.Y,
                 width = (uint)save.Size.Map(static size => size.Width).IfNone(0), height = (uint)save.Size.Map(static size => size.Height).IfNone(0),
             }).ToArray()),
             copy_count = (nuint)history.Saves.Count,

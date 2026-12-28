@@ -22,6 +22,7 @@ from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import length_scale, Value
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
 from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.groups.graphs import GroupDefinition
 from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
 from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.nodes.interfaces.sockets import Socket
@@ -172,7 +173,7 @@ class GraphInputs(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 
 def effect_group[R: CompositorRecord](effect: CompositorEffect[R], entry: Entry[R], context: GroupContext, /, *, scope: ExitStack | None = None) -> Outcome[NodeGroup]:
-    """Builds the group an entry needs, after enabling the render passes it reads.
+    """Builds the group an entry needs, after enabling the render passes it reads, and full precision where it computes places, which half floats round by whole pixels.
 
     Returns:
         The definition. Values of the entry stay out of it: every input defaults to what the effect's record declares, and the camera frame takes the last inputs.
@@ -187,7 +188,14 @@ def effect_group[R: CompositorRecord](effect: CompositorEffect[R], entry: Entry[
         asked = msgspec.structs.replace(request, layer=request.layer or name)
         return enable_passes(scene, (asked,), scope=scope).map(lambda _: (asked.layer or name, asked))
 
-    return layer.bind(enabled).bind(lambda found: _built(effect, effect.structure(entry), context, *found))
+    def exact(group: NodeGroup) -> Outcome[NodeGroup]:
+        return enable_passes(scene, (PassRequest(precise=True),), scope=scope).map(lambda _: group) if _placing(group) else Ok(group)
+
+    return layer.bind(enabled).bind(lambda found: _built(effect, effect.structure(entry), context, *found)).bind(exact)
+
+
+def _placing(group: GroupDefinition, /) -> bool:
+    return any(node.kind is bpy.types.CompositorNodeImageCoordinates or (isinstance(node.content, GroupDefinition) and _placing(node.content)) for node in group.graph.nodes.values())
 
 
 def _built[R: CompositorRecord](effect: CompositorEffect[R], entry: Entry[R], context: GroupContext, layer: str, request: PassRequest | None, /) -> Outcome[NodeGroup]:
@@ -236,7 +244,7 @@ def _built[R: CompositorRecord](effect: CompositorEffect[R], entry: Entry[R], co
                 return Ok(result)
             blend = held.blend
             return blend.coverage(original, FRAME_INPUTS.aspect, FRAME_INPUTS.scale, config).bind(
-                lambda cover: mixed_back(item_key(Entry.blend), background, result, blend.mode, blend.opacity if cover is None else math("MULTIPLY", blend.opacity, cover))
+                lambda cover: mixed_back(item_key(Entry.blend), background, result, blend.mode, blend.opacity if cover is None else math("MULTIPLY", blend.opacity, cover), over=effect.mix is Mix.OVER)
             )
 
         return combined(*sides).bind(finished)

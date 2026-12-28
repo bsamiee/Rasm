@@ -10,7 +10,7 @@ namespace Rasm.Imaging.Benchmarks.Files;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-public class DocumentBenchmarks : CodecBenchmarks<ImageFile.Document, ImageFile.Document> {
+public class DocumentBenchmarks : CodecBenchmarks<PictureFile.Document, PictureFile.Document> {
     [Params(PictureSize.Proxy480, PictureSize.FullHd)]
     public PictureSize Size { get; init; }
 
@@ -20,9 +20,9 @@ public class DocumentBenchmarks : CodecBenchmarks<ImageFile.Document, ImageFile.
     [ParamsSource(nameof(Depths))]
     public OutputDepth Depth { get; init; } = OutputDepth.UInt16;
 
-    public static Seq<OutputDepth> Depths => ImageFile.Document.Depths.Filter(static depth => depth.Bits > OutputDepth.UInt8.Bits);
+    public static Seq<OutputDepth> Depths => PictureFile.Document.Depths.Filter(static depth => depth.Bits > OutputDepth.UInt8.Bits);
 
-    private protected override ImageFile.Document Image {
+    private protected override PictureFile.Document Image {
         get {
             PixelExtent extent = Plates.Extent(Size);
             ColorEncoding encoding = Depth.Levels.IsSome ? ColorEncoding.Srgb : ColorEncoding.Linear(Gamut.Acescg);
@@ -32,14 +32,14 @@ public class DocumentBenchmarks : CodecBenchmarks<ImageFile.Document, ImageFile.
                 string.Create(CultureInfo.InvariantCulture, $"layer-{index:D2}"), plate, BlendingMode.Normal, Opacity: 1f, Visible: index is 0) {
                 Mask = index > 0 ? Some<PixelStream>(plates[index - 1]) : None,
             }).Strict();
-            return ImageFile.Document.From(Depth, layers, (_, _) => IO.pure(plates[0])).Run();
+            return PictureFile.Document.From(Depth, layers, (_, _) => IO.pure(plates[0])).Run();
         }
     }
 
     [Benchmark]
-    public override ImageFile.Document Read() => ImageFile.Document.Read(SavedPath).Run();
+    public override PictureFile.Document Read() => PictureFile.Document.Read(SavedPath).Run();
 
-    private protected override void Validate(ImageFile.Document image, ImageFile.Document decoded)
+    private protected override void Validate(PictureFile.Document image, PictureFile.Document decoded)
         => DigestValidator.Require(nameof(Read), decoded.Depth == image.Depth && Holds(Cut(image.Merged), Cut(decoded.Merged), image.Depth)
             && decoded.Layers.Count == image.Layers.Count && image.Layers.Zip(decoded.Layers).ForAll(pair =>
                 pair is (DocumentLayer.Raster source, DocumentLayer.Raster stored)
@@ -48,7 +48,7 @@ public class DocumentBenchmarks : CodecBenchmarks<ImageFile.Document, ImageFile.
                 && Holds(Cut(source.Pixels), Cut(stored.Pixels), image.Depth)
                 && source.Mask.Match(Some: mask => stored.Mask.Exists(plane => Holds(Cut(mask), Cut(plane), image.Depth, mask: true)), None: () => stored.Mask.IsNone)));
 
-    private protected override ulong Digest(ImageFile.Document document)
+    private protected override ulong Digest(PictureFile.Document document)
         => DigestValidator.HashSpan([
             DigestValidator.HashSpan(Cut(document.Merged).Block),
             .. toSeq(document.Layers.OfType<DocumentLayer.Raster>()).Bind(static raster =>

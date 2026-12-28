@@ -1,6 +1,6 @@
 """An object baked with everything it wears, each material by its design or by its shader nodes."""
 
-from collections.abc import Collection, Generator, Iterable, Mapping
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping
 from contextlib import ExitStack
 from functools import cache, partial
 from itertools import starmap
@@ -10,16 +10,19 @@ from typing import Final, Self
 
 import bpy
 from expression import Error, Ok, option
+from mathutils import Euler, Vector
 import msgspec
 
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.rna.values import length_scale
+from rasm.datablocks.rna.writes import write
 from rasm.materials.baking.nodes import node_losses, node_surface
-from rasm.materials.baking.positions import SurfaceDomain, UnwrappedObject
+from rasm.materials.baking.positions import rendered_materials, SurfaceDomain, UnwrappedObject
 from rasm.materials.baking.surfaces import BakeSettings, form_slots, Formed, install_maps, PACKED_TEXELS, PlacedDesign, plain, ShownMaps, Surface, texture_folder
 from rasm.materials.designs.materials import MaterialDesign
 from rasm.materials.designs.sources import read_plane, read_strokes, Receiver
 from rasm.materials.designs.trees import DesignTree, NAMESPACE
+from rasm.materials.surfaces.fields import FACINGS
 from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import predecessors
@@ -28,17 +31,13 @@ from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import reachable
 from rasm.records.progress import chained, continued, portion
 from rasm.textures.materials.library import MaterialLibrary
-from rasm.textures.materials.listing import Listing, packaged_listing
-from rasm.textures.materials.maps import MaterialFile, MaterialMaps, OpenPBR
+from rasm.textures.materials.listing import listed, Listing
+from rasm.textures.materials.maps import MaterialFile, MaterialMaps, OpenPBR, Window
 from rasm.textures.materials.programs import Raster
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _BAKED: Final = "baked"
-_KEPT_TEXELS: Final = 2**24
-_DESIGN_TEXELS: Final = 2**22
-_NODE_TEXELS: Final = 2**23
-_TILTED: Final = ("geometry_normal", "geometry_coat_normal")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -53,7 +52,6 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     - `surfaces`: Surface of each slot that has a design or was given one
     - `origins`: What gives each slot its look, the tree of its design or the material its shader nodes are in
     - `asked`: What the object was read with
-    - `domains`: Tiles measured before, by their number, shape and margin
     """
 
     context: bpy.types.Context
@@ -63,7 +61,6 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     surfaces: Mapping[int, Surface]
     origins: Mapping[int, bpy.types.ID]
     asked: tuple[object, ...]
-    domains: dict[tuple[int, tuple[int, int], int], SurfaceDomain]
 
     @classmethod
     def of(
@@ -74,7 +71,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         /,
         *,
         settings: BakeSettings | None = None,
-        slots: Collection[int] | None = None,
+        slots: Collection[int] | Callable[[bpy.types.Material], bool] | None = None,
         surfaces: Mapping[int, Surface] = MappingProxyType({}),
         earlier: Self | None = None,
     ) -> Outcome[Self]:
@@ -82,8 +79,8 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         A material that shows an earlier bake of shader nodes stands for the material those nodes are in.
 
-        - `settings`: By default those of the design in the active slot, or in the first slot that has one
-        - `slots`: Slots to bake, by default all of them
+        - `settings`: By default those of the design in the active slot, or in the first slot that has one, else of the material there
+        - `slots`: Slots to bake by number or by what they wear, by default all of them, those a modifier fills included
         - `earlier`: A bake of the object since which neither its mesh and paint nor what stands around it changed
 
         Returns:
@@ -91,18 +88,22 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """
         unit = length_scale(context.scene)
         own, active = tuple(slot.material for slot in item.material_slots), item.active_material_index or 0
-        ranked = sorted(range(len(own)), key=lambda slot: (slots is not None and slot not in slots, slot != active, slot))
-        first = next((design for slot in ranked if (design := _design(own[slot])) is not None), None)
-        sampled = settings or (BakeSettings() if first is None else first.settings(unit))
-        excluded = frozenset(() if first is None or first.excluded is None else first.excluded.all_objects)
+
+        def wanted(slot: int, material: bpy.types.Material, /) -> bool:
+            return slots is None or (slots(material) if callable(slots) else slot in slots)
+
+        filled = own if any(own) else rendered_materials(context, item).default_value(())
+        ranked = sorted(((slot, held) for slot, held in enumerate(filled) if held is not None), key=lambda row: (not wanted(*row), _design(row[1]) is None, row[0] != active, row[0]))
+        stated = next((design for _, held in ranked for design in MaterialDesign.of(held).to_option().to_list()), None)
+        sampled = settings or (BakeSettings() if stated is None else stated.settings(unit))
+        excluded = frozenset(() if stated is None or stated.excluded is None else stated.excluded.all_objects)
         named = frozenset(name for tree in bpy.data.node_groups if isinstance(tree, DesignTree) for name in tree.attributes)
         groups = None if surfaces else named & {group.name for group in item.vertex_groups}
         asked = (item, sampled.uv_map, sampled.space, sampled.surroundings, excluded, groups, len(own))
-        kept = earlier if earlier is not None and earlier.asked == asked else None
 
         def dressed(held: UnwrappedObject, /) -> Outcome[Self]:
             wearing = enumerate((*own, *held.materials[len(own) :]))
-            worn = {slot: material for slot, material in wearing if material is not None and slot not in surfaces and (slots is None or slot in slots)}
+            worn = {slot: material for slot, material in wearing if material is not None and slot not in surfaces and wanted(slot, material)}
             designs = {slot: design for slot, material in worn.items() if (design := _design(material)) is not None}
             charts = dict.fromkeys(design.uv_map for design in designs.values())
             if settings is None and len(charts) > 1:
@@ -110,24 +111,12 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             if designs and library is None:
                 return Error(Fault.of(Reason.ABSENT, item, member=f"shader library for the design in slot {next(iter(designs)) + 1}"))
             formed = {} if library is None else _designed(library, designs, Receiver(item=item, frame=held.frame, unit=unit, pixels=cache(read_plane)))
-            made = cls(
-                context=context,
-                library=library,
-                settings=sampled,
-                unwrapped=held,
-                surfaces={**formed, **surfaces},
-                origins={slot: _origin(material) for slot, material in worn.items()},
-                asked=asked,
-                domains={} if kept is None else kept.domains,
-            )
+            origins = {slot: _origin(material) for slot, material in worn.items()}
+            made = cls(context=context, library=library, settings=sampled, unwrapped=held, surfaces={**formed, **surfaces}, origins=origins, asked=asked)
             return Ok(made) if made.tiles else Error(Fault.of(Reason.ABSENT, item, member="material to bake"))
 
+        kept = earlier if earlier is not None and earlier.asked == asked else None
         return (sampled.unwrapped(context, item, excluded=excluded, groups=groups) if kept is None else Ok(kept.unwrapped)).bind(dressed)
-
-    @property
-    def item(self) -> bpy.types.Object:
-        """The object."""
-        return self.unwrapped.receiver
 
     @property
     def draft(self) -> Self:
@@ -137,9 +126,15 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @property
     def delivered(self) -> Self:
         """The same bake as another program is to get it. A design the artist laid nodes of their own over counts with them as the object shows both, where `show` forms the design anew below those nodes."""
-        worn = dict(enumerate(slot.material for slot in self.item.material_slots))
-        mixed = {slot: material for slot in self.surfaces if (material := worn.get(slot)) is not None and _is_laid_over(material)}
+        mixed = {slot: material for slot, material in self._worn.items() if slot in self.surfaces and _is_laid_over(material)}
         return msgspec.structs.replace(self, surfaces={slot: surface for slot, surface in self.surfaces.items() if slot not in mixed}, origins={**self.origins, **mixed})
+
+    @property
+    def _worn(self) -> Mapping[int, bpy.types.Material]:
+        """What each slot wears now, those a modifier fills as the object was read."""
+        item = self.unwrapped.receiver
+        wearing = (*(slot.material for slot in item.material_slots), *self.unwrapped.materials[len(item.material_slots) :])
+        return {slot: material for slot, material in enumerate(wearing) if material is not None}
 
     @property
     def tiles(self) -> tuple[int, ...]:
@@ -157,11 +152,15 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return {slot: origin for slot, origin in self.origins.items() if slot not in self.surfaces and isinstance(origin, bpy.types.Material)}
 
     @property
+    def filed(self) -> bool:
+        """Whether `show` goes through image files, which the next bake of the same name writes again."""
+        rows, columns = self.settings.shape
+        return self.tiles != (1001,) or rows * columns > PACKED_TEXELS
+
+    @property
     def losses(self) -> tuple[Fault, ...]:
-        """What a bake leaves out: shading no property describes, and materials a modifier puts on the object, which has no slot to show others in their place."""
-        added = (slot for slot in self.slots if slot >= max(len(self.item.material_slots), 1))
-        unshown = (fault for slot in added for fault in Fault.of(Reason.ABSENT, self.item, member=f"slot to show material {slot + 1} in, as a modifier puts it on"))
-        return (*node_losses(self.nodes.values()), *unshown)
+        """Shading of its nodes that no property describes, which the bake leaves out."""
+        return node_losses(self.nodes.values())
 
     def identity(self) -> Outcome[str]:
         """Tells what the object shows once it is baked from what another bake shows, blank where a surface states nothing to tell it by, as shader nodes do."""
@@ -180,10 +179,10 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """
         chosen = self.tiles if tile is None else (tile,)
         if len(chosen) != 1 or chosen[0] not in self.tiles:
-            return Error(Fault.of(Reason.OUTSIDE, self.item, chosen, member=f"one of the UDIM tiles {self.tiles}"))
+            return Error(Fault.of(Reason.OUTSIDE, self.unwrapped.receiver, chosen, member=f"one of the UDIM tiles {self.tiles}"))
         with ExitStack() as scope:
             laid = chained(self._measuring(chosen[0]), partial(self._raster, scope), share=0.8)
-            return (yield from chained(laid, lambda raster: self.settings.reading(raster, channels), share=0.3))
+            return (yield from chained(laid, lambda raster: self._reading(None if channels is None else tuple(channels), raster), share=0.3))
 
     def write(self, folder: Path, /, *, name: str, tiles: Collection[int] | None = None, channels: Iterable[str] | None = None) -> Generator[float, None, Outcome[dict[int, MaterialFile]]]:
         """Bakes every tile, or those chosen, to the file `<name>.<tile>.exr` in a folder.
@@ -200,7 +199,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """
         strays = tuple(tile for tile in tiles or () if tile not in self.tiles)
         if strays:
-            return Error(Fault.of(Reason.OUTSIDE, self.item, strays, member=f"the UDIM tiles {self.tiles}"))
+            return Error(Fault.of(Reason.OUTSIDE, self.unwrapped.receiver, strays, member=f"the UDIM tiles {self.tiles}"))
         wanted = tuple(tile for tile in self.tiles if tiles is None or tile in tiles)
         names, files = None if channels is None else tuple(channels), {tile: folder / f"{name}.{tile}.exr" for tile in self.tiles}
         for index, tile in enumerate(wanted):
@@ -214,14 +213,16 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         A slot with a design shows it in its own material, or in a copy where other objects wear that one
         too and nobody asks for them to be `shared`. Shader nodes stay in the material they are in, and a
-        new one that remembers it shows them, so the next bake follows the nodes again. A slot given
-        another material while the bake ran keeps that one.
+        new one that remembers it shows them, so the next bake follows the nodes again, with the settings of the last.
+        A slot given another material while the bake ran keeps that one. An object without a UV map gets one.
 
-        One tile of up to 4,096 texels a side goes into images the .blend file holds, or with `packed` off
-        into images of this session. Several tiles or larger ones go into files in `folder`, else in
-        `textures` beside the .blend file, which has to be saved unless `packed` is off. The step after 1 is the one that changes the object, so a
+        The tile 1001 alone, of up to 4,096 texels a side, goes into images the .blend file holds, or with
+        `packed` off into images of this session. Others go into files in `folder`, else in `textures` beside
+        the .blend file, which holds them itself until somebody saves it. The step after 1 is the one that changes the object, so a
         caller can give it an undo step of its own. Properties in `channels` become controls of the
         material beside those its shading takes.
+
+        - `name`: Name of the images, by default that of the object, and of its first material where others it wears are left out
 
         Returns:
             The materials that show the bake, or the fault of the first step that failed with the object as it was.
@@ -229,38 +230,39 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Yields:
             Share done.
         """
-        title, own, (rows, columns) = name or self.item.name, max(len(self.item.material_slots), 1), self.settings.shape
-        if self.slots[0] >= own:
-            return Error(Fault.of(Reason.ABSENT, self.item, member="slot of its own to show a bake in, as a modifier puts on what it wears"))
+        item, first = self.unwrapped.receiver, self.origins.get(self.slots[0])
+        title = name or (item.name if first is None or self._worn.keys() <= set(self.slots) else f"{item.name} {first.name}")
+        if item.library is not None:
+            return Error(Fault.of(Reason.UNMET, item, "What it wears stands in the file it is linked from", member="a library override to show a bake on"))
 
         def shown(maps: MaterialMaps | dict[int, MaterialFile], /) -> Generator[float, None, Outcome[ShownMaps]]:
-            wearing = dict(enumerate(slot.material for slot in self.item.material_slots))
-            same = {slot: material for slot, material in wearing.items() if material is not None and _origin(material) == self.origins.get(slot)}
+            same = {slot: material for slot, material in self._worn.items() if _origin(material) == self.origins.get(slot)}
             sources = {slot: source for slot, source in self.nodes.items() if slot in same}
             placed = yield from install_maps(
                 self.context,
                 maps,
-                self.item,
+                item,
                 name=title,
-                slots=tuple(slot for slot in self.slots if slot in same or (slot not in self.origins and slot < own)),
+                slots=tuple(slot for slot in self.slots if slot in same or slot not in self.origins),
                 into={slot: f"{source.name} Baked" if same[slot] == source else same[slot] for slot, source in sources.items()},
                 shared=shared,
                 packed=packed,
                 white_luminance=self.settings.white_luminance,
                 namespace=NAMESPACE,
             )
-            traced = placed.bind(lambda held: completed(OwnershipTag(key=_BAKED, source=source).write(NAMESPACE, held.materials[slot]) for slot, source in sources.items()))
+            traced = placed.bind(lambda held: completed(_follow(source, same[slot], held.materials[slot]) for slot, source in sources.items()))
             return traced.bind(lambda _: placed)
 
-        whole = folder is None and len(self.tiles) == 1 and rows * columns <= PACKED_TEXELS
-        listing: Outcome[Listing] = packaged_listing() if self.library is None else Ok(self.library.listing)
-
         def baked(held: tuple[Listing, Path | None], /) -> Generator[float, None, Outcome[ShownMaps]]:
-            asked = (*OpenPBR.properties(held[0]), *(_TILTED if self.nodes else ()), *channels)
+            asked = (*OpenPBR.properties(held[0]), *(FACINGS if self.nodes else ()), *channels)
             made = self.maps(channels=asked) if held[1] is None else self.write(held[1], name=bpy.path.clean_name(title), channels=asked)
             return (yield from chained(made, shown, share=0.75))
 
-        return (yield from continued(combined(listing, Ok(None) if whole else texture_folder(packed=packed) if folder is None else Ok(folder)).outcome, baked))
+        return (
+            yield from continued(
+                combined(listed(None if self.library is None else self.library.listing), Ok(folder) if folder is not None else texture_folder() if self.filed else Ok(None)).outcome, baked
+            )
+        )
 
     # --- [TILES]
 
@@ -273,26 +275,21 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         with ExitStack() as scope:
 
             def written(domain: SurfaceDomain, /) -> Generator[float, None, Outcome[Path]]:
-                texels = _NODE_TEXELS if self._lit(domain) else _DESIGN_TEXELS
 
                 def streamed(raster: Raster, /) -> Generator[float, None, Outcome[Path]]:
-                    read = partial(self.settings.reading, raster, channels)
-                    return (yield from continued(self._identity(tile, channels), lambda identity: MaterialMaps.stream(path, self.settings.shape, read, texels=texels, identity=identity)))
+                    read = partial(self._reading, channels, raster)
+                    return (
+                        yield from continued(
+                            self._identity(tile, channels), lambda identity: MaterialMaps.stream(path, self.settings.shape, read, texels=2**23 if self._lit(domain) else 2**22, identity=identity)
+                        )
+                    )
 
                 return (yield from chained(self._raster(scope, domain), streamed, share=0.05))
 
             return (yield from chained(self._measuring(tile), written, share=0.25))
 
     def _measuring(self, tile: int, /) -> Generator[float, None, Outcome[SurfaceDomain]]:
-        """Measures a tile, or takes it from before. Tiles are kept while all of them together are small."""
-        rows, columns = shape = self.settings.shape
-        key = (tile, shape, self.settings.padding)
-        if key in self.domains:
-            return Ok(self.domains[key])
-        measured = yield from self.unwrapped.domain(tile, shape, reach=self.settings.padding)
-        if isinstance(measured, Ok) and len(self.tiles) * rows * columns <= _KEPT_TEXELS:
-            self.domains[key] = measured.ok
-        return measured
+        return self.unwrapped.domain(tile, self.settings.shape, reach=self.settings.padding)
 
     def _lit(self, domain: SurfaceDomain, /) -> Mapping[int, bpy.types.Material]:
         """Materials baked from their shader nodes that lie on a tile, by slot."""
@@ -307,6 +304,11 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return node_surface(scope, self.context, over, self._lit(over), white_luminance=self.settings.white_luminance, listing=listing)
 
         return (yield from continued(form_slots(domain, {**dict.fromkeys(self.nodes, lit), **self.surfaces}), partial(self.settings.raster, domain)))
+
+    def _reading(self, channels: tuple[str, ...] | None, raster: Raster, window: Window | None = None, /) -> Generator[float, None, Outcome[MaterialMaps]]:
+        """Reads the properties asked for, by default all that are stored, with the normals of shader nodes, which say how a surface faces beside its height."""
+        asked = (*raster.listing.stored, *FACINGS) if channels is None and self.nodes else channels
+        return self.settings.reading(raster, asked, window)
 
     def _identity(self, tile: int, channels: tuple[str, ...] | None, /) -> Outcome[str]:
         """Tells a bake of one tile from any other before a texel is measured, blank where a slot holds more than a design, which alone states what it forms."""
@@ -340,6 +342,18 @@ def _origin(material: bpy.types.Material, /) -> bpy.types.ID:
     if design is not None and design.design_tree is not None:
         return design.design_tree
     return tag.source if tag is not None and tag.key == _BAKED and isinstance(tag.source, bpy.types.Material) else material
+
+
+def _follow(source: bpy.types.Material, worn: bpy.types.Material, shown: bpy.types.Material, /) -> Outcome[None]:
+    """Has a material that shows baked nodes remember the one they are in, with the bake settings of the one worn before."""
+    names = MaterialDesign.__annotations__.keys() - {"tree", "use_live", "formed", "in_place"}
+
+    def sampled(prior: MaterialDesign, other: MaterialDesign, /) -> Outcome[object]:
+        return write(other, {name: tuple(value) if isinstance(value := getattr(prior, name), Vector | Euler) else value for name in names})
+
+    offered = worn != shown and MaterialDesign.of(shown).is_ok()
+    copied = combined(MaterialDesign.of(worn), MaterialDesign.of(shown)).bind(sampled) if offered else Ok(None)
+    return copied.bind(lambda _: OwnershipTag(key=_BAKED, source=source).write(NAMESPACE, shown))
 
 
 def _is_laid_over(material: bpy.types.Material, /) -> bool:

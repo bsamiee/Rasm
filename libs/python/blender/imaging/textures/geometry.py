@@ -163,6 +163,21 @@ class MeshPlaces(msgspec.Struct, frozen=True, eq=False):
 
     # --- [FRAMES]
 
+    def sites(self, *, progress: Progress | None = None) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32]]]:
+        """Reads the `SITE` under each and its chart from 1, 0 where none lies and for the sites of a scene.
+
+        Returns:
+            Sites, and charts whose number holds the top bit where the picture lies mirrored over the shape, seen from outside, which a mirrored placement turns over.
+            A texel past a border has the site the surface goes on at and the number of the chart it lies past, with a coverage of -1 where no chart covers any of it.
+        """
+        sites, charts = _records(self.shape, SITE), numpy.empty(self.shape, numpy.uint32)
+        return self._read((sites, charts), progress, sites=sites, charts=charts)
+
+    def position_sites(self, *, space: Space = Space.SCENE, progress: Progress | None = None) -> Outcome[tuple[NDArray[numpy.float32], NDArray[numpy.void], NDArray[numpy.uint32]]]:
+        """Places them as `positions` does and reads what `sites` does, in one pass."""
+        places, sites, charts = numpy.empty((*self.shape, 4), numpy.float32), _records(self.shape, SITE), numpy.empty(self.shape, numpy.uint32)
+        return self._read((places, sites, charts), progress, space=space, sites=sites, charts=charts, positions=places)
+
     def positions(self, *, space: Space = Space.SCENE, progress: Progress | None = None) -> Outcome[NDArray[numpy.float32]]:
         """Places them in meters, coverage in the fourth lane, less than 0 past the border of a chart."""
         places = numpy.empty((*self.shape, 4), numpy.float32)
@@ -236,7 +251,7 @@ class MeshPlaces(msgspec.Struct, frozen=True, eq=False):
     # --- [RESULTS]
 
     def _read[T](self, made: T, progress: Progress | None, /, **stated: object) -> Outcome[T]:
-        nothing = dict.fromkeys(("positions", "normals", "tangents", "facings", "parts"))
+        nothing = dict.fromkeys(("sites", "charts", "positions", "normals", "tangents", "facings", "parts"))
         return self._measured("mesh_sites_read", made, progress, **{"space": Space.SCENE, "up": (0.0, 0.0, 1.0), **nothing, **stated})
 
     def _bent[T](self, made: T, radii: Sequence[float], progress: Progress | None, /, **stated: object) -> Outcome[T]:
@@ -271,17 +286,6 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False):
         """
         rectangle, shape = self._window(window)
         return MeshPlaces(self.library, shape, {"scene": None if scene is None else scene.native, "atlas": self.native, "window": rectangle, "body": body, "detail": detail})
-
-    def sites(self, window: tuple[int, int, int, int] | None = None, /, *, body: int = 0, progress: Progress | None = None) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32]]]:
-        """Reads the `SITE` on one body of the shape under each texel, and its chart from 1, 0 where none lies.
-
-        Returns:
-            Sites, and charts whose number holds the top bit where the picture lies mirrored over the shape, seen from outside.
-            A texel past a border has the site the surface goes on at, with a coverage of -1, and the number of the chart it lies past.
-        """
-        rectangle, shape = self._window(window)
-        sites, charts = _records(shape, SITE), numpy.empty(shape, numpy.uint32)
-        return self._measured("mesh_atlas_sites_read", (sites, charts), progress, window=rectangle, body=body, sites=sites, charts=charts)
 
     def continued(self, window: tuple[int, int, int, int] | None = None, /, *, progress: Progress | None = None) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32]]]:
         """Finds, as `CONTINUATION` rows, the texel where the surface goes on for each one within the reach of the atlas past a border.

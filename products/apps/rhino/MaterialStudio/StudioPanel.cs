@@ -125,7 +125,7 @@ internal static class StudioPanel {
 
     internal static CommandDefinition Command { get; } = new(nameof(MaterialStudio), static run => run.Mode switch {
         RunMode.Interactive => Toggle(run.Document),
-        RunMode.Scripted => Prompt.Choose("Tool to open", Toggle(run.Document), PromptOptions.Choose(Options)).Ask(run.Document),
+        RunMode.Scripted => Prompt.Choose("Tool to open", Toggle(run.Document)).Offering(Options).Ask(run.Document),
     }) { Presentation = Definition.Presentation };
 
     private static Seq<(string Name, Func<RhinoDoc, IO<Unit>> Chosen)> Options

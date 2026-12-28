@@ -20,12 +20,21 @@ internal static class Waters {
             from whole in held.Whole.Traverse(scope.Leveled).As()
             from drawn in scope.Record(nameof(Planners.effect_water_plan), pins => Stated(held, pins), (effect_water_role.picture, destination), [
                 (effect_water_role.scene, held.Scene), (effect_water_role.depth, held.Depth), (effect_water_role.whole, whole), (effect_water_role.whole_depth, held.WholeDepth),
-                .. Seq(
-                    (effect_water_role.waves, held.Relief.Map(static relief => relief.Waves)), (effect_water_role.foam, held.Relief.Bind(static relief => relief.Foam).Map(static foam => foam.Ages)),
-                    (effect_water_role.ripples, held.Relief.Bind(static relief => relief.Ripples).Map(static ripples => ripples.Heights.Cells)), (effect_water_role.surroundings, held.Surroundings.Map(static around => around.Radiance)))
-                    .Choose(static row => row.Item2.Map(volume => (row.Item1, new PlannedSource(volume)))),
+                .. Volumes(held).Map(static row => (row.Role, new PlannedSource(row.Volume))),
             ])
             select drawn);
+
+    internal static PlannedOperation Planned(ProceduralField.Sea sea, PixelExtent size)
+        => PlannedOperation.Asked(nameof(Planners.effect_water_plan), pins => Stated(sea, pins), size, effect_water_role.picture, [
+            effect_water_role.scene, .. sea.Depth.Map(static _ => effect_water_role.depth).ToSeq(), .. sea.Whole.Map(static _ => effect_water_role.whole).ToSeq(),
+            .. sea.WholeDepth.Map(static _ => effect_water_role.whole_depth).ToSeq(), .. Volumes(sea).Map(static row => row.Role),
+        ]);
+
+    private static Seq<(effect_water_role Role, KernelVolume Volume)> Volumes(ProceduralField.Sea sea)
+        => Seq(
+            (Role: effect_water_role.waves, Volume: sea.Relief.Map(static relief => relief.Waves)), (Role: effect_water_role.foam, Volume: sea.Relief.Bind(static relief => relief.Foam).Map(static foam => foam.Ages)),
+            (Role: effect_water_role.ripples, Volume: sea.Relief.Bind(static relief => relief.Ripples).Map(static ripples => ripples.Heights.Cells)),
+            (Role: effect_water_role.surroundings, Volume: sea.Surroundings.Map(static around => around.Radiance))).Choose(static row => row.Volume.Map(volume => (row.Role, volume)));
 
     private static unsafe effect_water_scene Stated(ProceduralField.Sea sea, PinnedMemory pins) {
         Sea stated = sea.Settings;

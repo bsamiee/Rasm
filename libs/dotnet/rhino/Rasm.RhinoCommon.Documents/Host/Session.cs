@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.Tracing;
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Eto.Forms;
@@ -222,6 +223,8 @@ public static class Session {
     public static Fin<Assembly> Assembly => Current.Map(static bound => bound.Assembly);
 
     public static Fin<Guid> Product => Current.Bind(static bound => bound.Product);
+
+    public static CultureInfo Language => Try.lift(static () => CultureInfo.GetCultureInfo(Rhino.UI.Localization.CurrentLanguageId)).Run().IfFail(static _ => CultureInfo.CurrentUICulture);
 
     public static Fin<ActivitySource> Activities => Current.Map(static bound => bound.Activities);
 

@@ -1,22 +1,16 @@
+using System.ComponentModel;
 using System.Text.RegularExpressions;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Blocks;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public closed record PieceVisibility {
-    public sealed record Shown : PieceVisibility;
-
-    public sealed record InViewport(Guid Viewport) : PieceVisibility;
-}
 
 [Flags]
 public enum BlockEntry {
@@ -207,18 +201,13 @@ public static partial class Instances {
 
     // --- [EXPLODING]
 
+    [Description("A piece the filter refuses is left out with all it holds. PlacedObject.Shows as the filter leaves out what is hidden, in the model or in one viewport")]
     public static IO<Seq<Guid>> Explode(
-        RhinoDoc doc, ObjectTarget instances, bool nested = false, Option<PieceVisibility> visibility = default, bool deleteInstances = true,
+        RhinoDoc doc, ObjectTarget instances, bool nested = false, Func<PlacedObject, bool>? filter = null, bool deleteInstances = true,
         Func<PlacedObject, Fin<Seq<Step<ObjectAttributes>>>>? attributes = null)
-        => (from viewport in IO.lift(() => visibility.Traverse(held => held switch {
-            PieceVisibility.Shown => Fin.Succ(Option<Guid>.None),
-            PieceVisibility.InViewport { Viewport: var id } => Optional(RhinoViewport.FromId(id))
-                .Filter(view => view.ParentView?.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber)
-                .Map(static view => Some(view.Id)).ToFin(Fault.Of(RhinoReason.Missing, id)),
-        }).As())
-            from found in instances.In(doc)
+        => (from found in instances.In(doc)
             from blocks in IO.lift(Calls.Each(found, static (item, index) => Fault.Unless(item is InstanceObject, RhinoReason.Mismatched, item.Id, index)))
-            from pieces in Placed(found, at => (at.Within.IsEmpty, nested, viewport.ForAll(id => PlacedObject.Shows(at.Object, id))) switch {
+            from pieces in Placed(found, at => (at.Within.IsEmpty, nested, filter?.Invoke(at) ?? true) switch {
                 (true, _, _) or (_, true, true) => BlockEntry.Open,
                 (_, false, true) => BlockEntry.Keep,
                 (_, _, false) => BlockEntry.Skip,

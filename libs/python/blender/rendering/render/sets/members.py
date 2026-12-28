@@ -7,7 +7,7 @@ from typing import Annotated, Final
 
 import bpy
 from cycles.presets import AddPresetIntegrator, AddPresetPerformance, AddPresetSampling, AddPresetViewportSampling
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -21,7 +21,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import RevertibleEdit
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.names import label
 from rasm.render.resolution.framing import Framing
@@ -101,11 +101,8 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
         """Returns marked source of active scene, else active scene."""
 
         def sourced(scene: bpy.types.Scene) -> bpy.types.Scene:
-            match OWNERSHIP.tag(self.addon.manifest.id, scene).bind(lambda mark: option.of_optional(mark.source)).to_optional():
-                case bpy.types.Scene() as source:
-                    return source
-                case _:
-                    return scene
+            mark = OWNERSHIP.tag(self.addon.manifest.id, scene).to_optional()
+            return mark.source if mark is not None and isinstance(mark.source, bpy.types.Scene) else scene
 
         return context_member(context, bpy.types.Scene).map(sourced)
 
@@ -113,21 +110,13 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
         """Returns source, then its member scenes in data order."""
         return self.source(context).map(lambda source: (source, *(copy for copy, _ in OWNERSHIP.blocks(self.addon.manifest.id, source=source))))
 
-    def member_scenes(self, context: bpy.types.Context, *, form: Form | None = None) -> Outcome[tuple[bpy.types.Scene, ...]]:
+    def member_scenes(self, context: bpy.types.Context) -> Outcome[tuple[bpy.types.Scene, ...]]:
         """Returns member scenes under copy form, else source scene."""
-        return (self.form(context) if form is None else Ok(form)).bind(lambda selected: self.copies(context) if selected is Form.COPIES else self.source(context).map(lambda scene: (scene,)))
+        return self.form(context).bind(lambda form: self.copies(context) if form is Form.COPIES else self.source(context).map(lambda scene: (scene,)))
 
     def members(self, context: bpy.types.Context) -> Outcome[tuple[Owner, ...]]:
         """Returns members of file form in list order."""
-
-        def selected(form: Form) -> Outcome[tuple[Owner, ...]]:
-            match form:
-                case Form.COPIES:
-                    return self.copies(context)
-                case Form.LAYERS:
-                    return self.source(context).map(lambda scene: tuple(scene.view_layers))
-
-        return self.form(context).bind(selected)
+        return combined(self.form(context), self.member_scenes(context)).map(lambda form, scenes: scenes if form is Form.COPIES else tuple(scenes[0].view_layers))
 
     def membership(self, owner: Owner) -> Membership:
         """Returns the membership group of a member scene or view layer."""
@@ -161,13 +150,7 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
         """Captures category from source scene or its layer named like active one."""
 
         def origin(scene: bpy.types.Scene) -> Outcome[Owner]:
-            match category.root, context.view_layer:
-                case root, _ if root is bpy.types.Scene:
-                    return Ok(scene)
-                case _, bpy.types.ViewLayer(name=name):
-                    return layer_of(scene, name)
-                case _, None:
-                    return Error(Fault.of(Reason.ABSENT, "bpy.context", member="view_layer"))
+            return Ok(scene) if category.root is bpy.types.Scene else context_member(context, bpy.types.ViewLayer).bind(lambda layer: layer_of(scene, layer.name))
 
         return self.source(context).bind(origin).bind(lambda source: Snapshot.capture(source, self.categories[category]))
 
@@ -182,31 +165,23 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
         return accumulated(self.recovery.apply(target, ((target, source),)) for target in targets).map(WriteReport.join)
 
 
-class MemberScope(msgspec.Struct, frozen=True, kw_only=True):
+class MemberScope(msgspec.Struct, frozen=True):
     """Owners selected by set form and sync locks."""
 
     members: Members
     owner_type: type[bpy.types.Scene] | type[bpy.types.ViewLayer]
-    unlocked: bool
+    unlocked: bool = True
 
     def owners(self, context: bpy.types.Context) -> Outcome[tuple[Owner, ...]]:
         """Returns owners of the member scenes, unlocked ones alone when `unlocked` is set."""
-        return (
-            self.members
-            .form(context)
-            .bind(
-                lambda form: self.members.member_scenes(context, form=form).map(
-                    lambda scenes: self.members.unlocked(scenes) if self.unlocked and (self.owner_type is bpy.types.Scene or form is Form.COPIES) else scenes
-                )
-            )
-            .map(
-                lambda scenes: (
-                    tuple(layer for scene in scenes for layer in scene.view_layers if not self.unlocked or not self.members.membership(layer).locked)
-                    if self.owner_type is bpy.types.ViewLayer
-                    else scenes
-                )
-            )
-        )
+        layered = self.owner_type is bpy.types.ViewLayer
+
+        def reached(form: Form, scenes: tuple[bpy.types.Scene, ...]) -> tuple[Owner, ...]:
+            held = self.members.unlocked(scenes) if self.unlocked and (form is Form.COPIES or not layered) else scenes
+            layers = tuple(layer for scene in held for layer in scene.view_layers) if layered else ()
+            return held if not layered else self.members.unlocked(layers) if self.unlocked else layers
+
+        return combined(self.members.form(context), self.members.member_scenes(context)).map(reached)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

@@ -128,7 +128,7 @@ public closed record NameLayout {
             Option<NameRefusal> Refusal(NameField field, bool last, string rest)
                 => (rest, last) switch {
                     ("", _) => Refused(field, ""),
-                    (_, true) when SuffixSeparator.Exists(separator => rest[0] != separator || rest.Length == 1) => new NameRefusal(None, rest, DraftingReason.Surplus),
+                    (_, true) when SuffixSeparator.Exists(separator => rest[0] != separator || rest.Length is 1) => new NameRefusal(None, rest, DraftingReason.Surplus),
                     (_, true) => Refused(field, rest[SuffixSeparator.Count()..]),
                     (_, false) when field.MaxWidth.Exists(width => width > rest.Length) => new NameRefusal(field, rest, DraftingReason.Width),
                     (_, false) => rest[..field.MaxWidth.IfNone(rest.Length)] switch {

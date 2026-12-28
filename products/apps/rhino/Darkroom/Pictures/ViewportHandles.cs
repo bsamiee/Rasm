@@ -99,9 +99,7 @@ internal static class ViewportHandles {
                 return view.ViewportComparison.Filter(_ => !bare).Match(
                     Some: styles => ComparisonStrip.Shown(workspace, styles).IfNone(Widget.Empty) + (lighting ? SceneLighting.Handles(workspace) : Widget.Empty),
                     None: () => {
-                        Widget picture = state.Picture.Frame.Filter(_ => view.CornerHeld || (view.CameraPlayback.IsNone && !lighting
-                                && (session.Tool != PanelInterface.Views || !view.ShowViewport)
-                                && (session.Tool != PanelInterface.Picture || !state.ShowingModel || view.Tool.IsSome || view.Proof.IsSome)))
+                        Widget picture = state.Picture.Frame.Filter(_ => view.CornerHeld || (view.CameraPlayback.IsNone && !lighting && !state.ShowsModel(session)))
                             .Map(frame => Picture(workspace, session, frame, bare)).IfNone(Widget.Empty);
                         return bare ? picture : picture + (lighting ? SceneLighting.Handles(workspace) : SunPath(workspace))
                             + (session.Tool == PanelInterface.Views ? Assets(state) + CameraPath(workspace) : Widget.Empty);
@@ -126,7 +124,7 @@ internal static class ViewportHandles {
                 PictureTool.Frame framing => (Frame(workspace, frame.Camera, framing), None),
                 PictureTool.Stops => (Levels(workspace, sheet) + Waveform(workspace, frame), None),
                 PictureTool.Changes => (Monoid.combine(toSeq(state.Picture.Changes.Objects.Keys).Map(id => Leader(state.Document, id, state.OwnerName(id), s_white, None))), None),
-                PictureTool.Layers or PictureTool.Strip => (Widget.Empty, None),
+                PictureTool.Layers or PictureTool.Strip or PictureTool.Styles or PictureTool.Sheet or PictureTool.Results => (Widget.Empty, None),
             },
             None: () => (state.LastOpen.Map(effect => effect.Read(new EffectHandles(workspace, frame))).IfNone(Widget.Empty) + Brackets(workspace, frame), None));
         PictureKind kind = (view.Proof.Bind(held => editing && held is PicturePreview.Layer { Id: var effect, Mode: LayerProof.Difference } && state.EffectiveStack.Find(effect).IsSome

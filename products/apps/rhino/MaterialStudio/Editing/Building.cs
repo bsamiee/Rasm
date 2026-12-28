@@ -76,7 +76,6 @@ internal sealed class Building {
     private readonly Atom<Seq<SurfaceTarget>> _asked = Atom(Seq<SurfaceTarget>());
     private readonly Ref<BuildingReading> _reading = Ref(BuildingReading.Empty);
     private readonly Atom<Option<WallMeasure>> _held = Atom(Option<WallMeasure>.None);
-    private readonly Ref<Option<Owned<ForkIO<Unit>>>> _work = Ref(Option<Owned<ForkIO<Unit>>>.None);
     private readonly Ref<Option<Owned<ForkIO<Unit>>>> _colors = Ref(Option<Owned<ForkIO<Unit>>>.None);
 
     private Building(RhinoDoc document) => _document = document;
@@ -98,23 +97,19 @@ internal sealed class Building {
     internal static IO<Unit> Follow(RhinoDoc doc)
         => from scope in IO.env
            let building = Of(doc)
-           let measured = building.Restarted.Scoped(Some(scope))
-           from asked in HostEvent.Of(building._asked).Within(_ => measured)
-           from moved in DocumentEvents.ModelChanged(doc).PerTurn().Within(_ => when(!building._asked.Value.IsEmpty, measured).As())
+           from released in Scopes.Released(building.Settled(BuildingReading.Empty))
+           from measured in (HostEvent.Of(building._asked).Signal() + DocumentEvents.ModelChanged(doc).Choose(_ => Conversions.Present(!building._asked.Value.IsEmpty, unit)))
+               .Within(_ => building.Renewed, Rasm.RhinoCommon.Documents.Events.Delivery.Latest)
            from colored in (HostEvent.Of(building._held).Signal()
                    + HostEvent.Of(building._reading).Distinct(static _ => unit, static reading => reading.Walls.Map(static wall => wall.Among).Strict()).Signal())
                .PerTurn().Within(_ => building.Colored.Scoped(Some(scope)))
-           from released in Scopes.Released(building.Ended)
            select unit;
 
     // --- [MEASURING]
 
-    private IO<Unit> Ended => Scopes.Clear(_work) >> Settled(BuildingReading.Empty);
-
-    private IO<Unit> Restarted
-        => _asked.ValueIO.Bind(walls => walls.IsEmpty ? Ended
-            : Scopes.Clear(_work) >> Scopes.Replace(_work, Scopes.Forked(+(Measured(walls).OnMainThread | @catch(static error => !error.Is(Errors.Cancelled),
-                error => Told(held => held with { IsMeasuring = false, Refusal = Some(error) }))))).Map(unit));
+    private IO<Unit> Renewed
+        => +(_asked.ValueIO.Bind(walls => walls.IsEmpty ? Settled(BuildingReading.Empty) : Measured(walls)).OnMainThread
+            | @catch(static error => !error.Is(Errors.Cancelled), error => Told(held => held with { IsMeasuring = false, Refusal = Some(error) })));
 
     private IO<Unit> Measured(Seq<SurfaceTarget> walls)
         => from reached in new MaterialTarget.Surfaces(walls).Reached(_document)

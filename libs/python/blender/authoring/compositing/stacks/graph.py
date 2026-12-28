@@ -157,7 +157,11 @@ def _composed(
                 cover = mask if track is None else track if mask is None else mask * track
                 weight = blend.opacity if cover is None else math("MULTIPLY", blend.opacity, cover)
                 parts = ((layer.key, content), *(() if cover is None else ((layer.mask_part, cover),)))
-                over = mixed_back(layer.key, base, content, blend.mode, weight).map(lambda mixed: switch(visible(), base, mixed)) if layer.key in taking_part else Ok(None)
+                over = (
+                    mixed_back(layer.key, base, content, blend.mode, weight, over=not isinstance(layer.source, Adjustment)).map(lambda mixed: switch(visible(), base, mixed))
+                    if layer.key in taking_part
+                    else Ok(None)
+                )
                 return over.map(lambda composite: LayerUnit(content=set_alpha(content, weight, mask=True), composite=composite, parts=parts))
 
             return combined(masks, shown).bind(finished)

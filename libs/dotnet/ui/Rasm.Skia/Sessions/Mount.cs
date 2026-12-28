@@ -50,6 +50,8 @@ internal sealed record Mount {
 
     public Option<Key> Focused => Keys.Focused.Map(static path => (Key)new Key.Path(path));
 
+    internal Option<(Key Pane, Key Node)> Returns => Keys.Focused.Bind(static path => path.Head.Map(pane => (Pane: pane, Node: (Key)new Key.Path(path))));
+
     internal Seq<IO<Unit>> Released => Keys.Entering.Map(static session => session.Cancelled).ToSeq()
         + Begun.Unheld(Laid.Map).Cancel().Dispatch.Effects
         + Keys.Recording.Map(static recording => recording.Track.Cancelled()).IfNone([])

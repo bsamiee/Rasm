@@ -4,13 +4,13 @@ from collections.abc import Callable, Collection, Generator, Iterable, Mapping
 from contextlib import ExitStack
 from fnmatch import fnmatchcase
 from functools import partial
-from itertools import starmap
+from itertools import chain, count, starmap
 import math
 from pathlib import Path
 from typing import Final, Literal, Self
 
 import bpy
-from expression import Error, Ok
+from expression import Error, identity, Ok
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -21,8 +21,8 @@ from rasm.datablocks.ids.blocks import build_id, copy_id
 from rasm.datablocks.rna.values import length_scale
 from rasm.image_data.pixels import write_pixels
 from rasm.image_data.settings import ImageSettings
-from rasm.materials.baking.positions import SurfaceDomain, UnwrappedObject, uv_density
-from rasm.materials.slots import assign_material
+from rasm.materials.baking.positions import rendered_materials, SurfaceDomain, unfold, UnwrappedObject, uv_density
+from rasm.materials.slots import assign_material, replace_material
 from rasm.materials.surfaces.fields import REFERENCE_WHITE, shared_summary, SurfaceFields
 from rasm.materials.surfaces.outputs import install_surface, subdivided
 from rasm.materials.texture_maps.sampling import ImagePlane
@@ -40,6 +40,7 @@ from rasm.textures.materials.programs import Program, Raster, RasterOptions, Til
 
 PACKED_TEXELS: Final = 2**24
 _SESSION: Final = "session_image"
+_TEXTURES: Final = "textures"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -196,12 +197,16 @@ def install_maps(
     want in the outline goes to the mesh, which divides when it renders, and the rest to shading. The
     step after 1 is the one that changes the file, so a caller can give it an undo step of its own.
 
-    - `slots`: Slots that show the maps, by default the active one
+    - `slots`: Slots that show the maps, by default the active one. One past the slots of the object is a material that a modifier puts on it, whose faces take another through a modifier behind it
     - `into`: Material they wear then or the name of a new one, for all of them or by slot. Without it a slot keeps its own, and an empty one gets a new material
     - `shared`: Whether a material changes for every object that wears it. By default this object gets a copy of its own where others wear it too
     - `packed`: Off, images of maps in memory live in this session alone, and the next maps of the same `name` go into them, as a preview
       that follows a control does several times a minute
     - `folder`: Where image files go, beside the bake where unstated. One is written anew only where its tile changed
+
+    Images are written again only where nothing but the materials that show these maps uses them. Another material
+    that shows them, as that of a copy of the object, keeps them, and the maps go into new ones under the next number.
+
     - `repeat`: Times a tile, in memory or in a file, lies along one unit of the UV map, right and up. By default it lies at its real size where the maps state one
 
     Returns:
@@ -211,8 +216,12 @@ def install_maps(
         Share done.
     """
 
+    def title(place: Path | None = None, /) -> str:
+        found = _worn(context, receiver, slots).map(lambda worn: _targets(worn, into, name)).default_value({})
+        return _title(name, place, frozenset(target for target in found if not isinstance(target, str) and not _is_left(target, receiver, shared=shared)))
+
     def bound(maps: MaterialMaps, coarse: Plane | float, times: tuple[float, float], /) -> Outcome[tuple[SurfaceFields, frozenset[Path]]]:
-        image = (lambda plane, _: plane) if packed else _session_image
+        image = (lambda plane, _: plane) if packed else partial(_session_image, title())
         made = bpy_call(name, SurfaceFields.from_maps, maps, uv_map=chart, name=name, white_luminance=white_luminance, padding=0, repeat=times, mesh_height=coarse, image=image)
         return made.map(lambda fields: (fields, frozenset()))
 
@@ -230,27 +239,29 @@ def install_maps(
             edge = min((file.summary.edge for file in maps.values() if file.summary.edge is not None), default=None)
             place = next(file.file.path.parent for file in maps.values()) if folder is None else folder
             coarse = 0.0 if edge is None else (lambda file: file.maps(("height", "coat_height")).map(_carried))
-            tiled = yield from continued(placed, lambda times: SurfaceFields.from_tiles(maps, place, name=name, uv_map=chart, white_luminance=white_luminance, mesh_height=coarse, repeat=times))
+            tiled = yield from continued(
+                placed, lambda times: SurfaceFields.from_tiles(maps, place, name=title(place), uv_map=chart, white_luminance=white_luminance, mesh_height=coarse, repeat=times)
+            )
             yield 1.0
 
     def shown(fields: SurfaceFields, written: frozenset[Path], /) -> Outcome[ShownMaps]:
-        placed = _targets(receiver, slots, into, name).bind(lambda targets: _shown(context, receiver, fields, edge, targets, shared=shared, namespace=namespace))
-        return placed.bind(lambda held: bpy_call(name, _reread, written).map(lambda _: held))
+        placed = _worn(context, receiver, slots).bind(lambda worn: _shown(context, receiver, fields, edge, worn, _targets(worn, into, name), shared=shared, namespace=namespace))
+        read = placed.bind(lambda _: bpy_call(name, _reread, written)).bind(lambda _: pack_session_images() if packed and written else Ok(None))
+        return read.bind(lambda _: placed)
 
     return tiled.bind(lambda held: shown(*held))
 
 
 def pack_session_images() -> Outcome[None]:
-    """Packs every image that `install_maps` left to this session, so that a file saved next opens with what it shows."""
-    images = (image for image in bpy.data.images if _SESSION in image and image.users and image.is_dirty)
+    """Packs every image that this session alone holds, in memory or in its folder, so that a file saved next opens with what it shows."""
+    folder = Path(bpy.app.tempdir, _TEXTURES)
+    images = (image for image in bpy.data.images if image.users and (image.is_dirty if _SESSION in image else not image.packed_files and folder in _file_of(image).parents))
     return accumulated(bpy_call(image, image.pack) for image in images).map(lambda _: None)
 
 
-def texture_folder(*, packed: bool) -> Outcome[Path]:
-    """Folder of baked images beside the open file. A file nobody saved has none, so a bake that is not to be kept goes to the folder of this session."""
-    if packed and not bpy.data.filepath:
-        return Error(Fault.of(Reason.UNMET, "This bake", "Its images are too large for the .blend file, or lie on several tiles", member="a saved file to stand beside"))
-    folder = Path(bpy.path.abspath("//") if bpy.data.filepath else bpy.app.tempdir, "textures")
+def texture_folder() -> Outcome[Path]:
+    """Folder of baked images beside the open file, for a file nobody saved the one of this session, whose images `install_maps` packs into it."""
+    folder = Path(bpy.path.abspath("//") if bpy.data.filepath else bpy.app.tempdir, _TEXTURES)
     return bpy_call(folder, folder.mkdir, parents=True, exist_ok=True).map(lambda _: folder)
 
 
@@ -259,6 +270,7 @@ def _shown(
     receiver: bpy.types.Object | None,
     fields: SurfaceFields,
     edge: float | None,
+    wearing: Mapping[int, bpy.types.Material | None],
     targets: Mapping[bpy.types.Material | str, tuple[int, ...]],
     /,
     *,
@@ -266,29 +278,33 @@ def _shown(
     namespace: str,
 ) -> Outcome[ShownMaps]:
     """Puts one surface in the material of each group of slots, all of them or none."""
-    if (scene := context.scene) is None:
-        return Error(Fault.of(Reason.ABSENT, context, member="scene"))
-    unit = length_scale(scene)
+    unit, own = length_scale(context.scene), 0 if receiver is None else len(receiver.material_slots)
     terms = fields.outputs(unit)
+    method: Literal["BUMP", "BOTH"] = "BUMP" if edge is None else "BOTH"
 
-    def surfaced(scope: ExitStack, material: bpy.types.Material, /) -> Outcome[bpy.types.Material]:
-        method: Literal["BUMP", "BOTH"] = "BUMP" if edge is None else "BOTH"
-        installed = install_surface(material, terms, namespace, method=method, scope=scope)
-        return installed if receiver is None else installed.bind(lambda held: subdivided(receiver, held, edge, namespace, meters_per_unit=unit, scope=scope).map(lambda _: held))
+    def dressed(scope: ExitStack, item: bpy.types.Object, slots: tuple[int, ...], material: bpy.types.Material, /) -> Outcome[bpy.types.Material]:
+        """Puts a material in slots of the object, and in place of those its modifiers put on it, each of which answers for a slot past them."""
+        added = {slot: held for slot in slots if slot >= own and (held := wearing[slot]) is not None}
+        chosen = tuple(slot for slot in slots if slot not in added)
+        placed = assign_material(scope, item, material, slots=chosen) if chosen else Ok(None)
+        replaced = placed.bind(lambda _: completed(replace_material(scope, item, held, material, namespace) for held in dict.fromkeys(added.values()) if held != material))
+        return replaced.map(lambda _: material)
 
     def worn(scope: ExitStack, target: bpy.types.Material | str, slots: tuple[int, ...], /) -> Outcome[bpy.types.Material]:
         match target:
             case str():
                 made = build_id(bpy_call(target, bpy.data.materials.new, target), emptied, scope)
-            case _ if target.library is not None or (receiver is not None and not shared and _others(target, receiver)):
+            case _ if _is_left(target, receiver, shared=shared):
                 made = build_id(copy_id(target), Ok, scope)
             case _:
                 made = Ok(target)
-        placed = made if receiver is None else made.bind(lambda held: assign_material(scope, receiver, held, slots=slots).map(lambda _: held))
-        return placed.bind(partial(surfaced, scope))
+        placed = made if receiver is None else made.bind(partial(dressed, scope, receiver, slots))
+        surfaced = placed.bind(lambda held: install_surface(held, terms, namespace, method=method, scope=scope))
+        return surfaced if receiver is None else surfaced.bind(lambda held: subdivided(receiver, held, edge, namespace, meters_per_unit=unit, scope=scope).map(lambda _: held))
 
     with ExitStack() as rollback:
-        made = keyed((target, worn(rollback, target, slots)) for target, slots in targets.items())
+        flat = Ok(None) if receiver is None else bpy_call(receiver, unfold, rollback, context, receiver, receiver)
+        made = flat.bind(lambda _: keyed((target, worn(rollback, target, slots)) for target, slots in targets.items()))
         shown = made.map(
             lambda held: ShownMaps(
                 materials={slot: held[target] for target, slots in targets.items() for slot in slots},
@@ -301,46 +317,74 @@ def _shown(
 # --- [SLOTS]
 
 
+def _worn(context: bpy.types.Context, receiver: bpy.types.Object | None, slots: Iterable[int] | None, /) -> Outcome[Mapping[int, bpy.types.Material | None]]:
+    """What the slots chosen wear, the active one where none are, those a modifier fills found on the object as it renders."""
+    if receiver is None:
+        return Ok({0: None})
+    own = tuple(slot.material for slot in receiver.material_slots)
+    chosen = (receiver.active_material_index or 0 if own else 0,) if slots is None else tuple(dict.fromkeys(slots))
+
+    def found(held: tuple[bpy.types.Material | None, ...], /) -> Outcome[Mapping[int, bpy.types.Material | None]]:
+        beyond = tuple(slot for slot in chosen if slot >= max(len(held), 1))
+        if beyond or not chosen:
+            return Error(Fault.of(Reason.OUTSIDE, receiver, beyond, member=f"maps in its {len(held)} material slots"))
+        return Ok({slot: held[slot] if held else None for slot in chosen})
+
+    return (Ok(own) if own and max(chosen, default=0) < len(own) else rendered_materials(context, receiver)).bind(found)
+
+
 def _targets(
-    receiver: bpy.types.Object | None, slots: Iterable[int] | None, into: bpy.types.Material | str | Mapping[int, bpy.types.Material | str] | None, name: str, /
-) -> Outcome[Mapping[bpy.types.Material | str, tuple[int, ...]]]:
+    wearing: Mapping[int, bpy.types.Material | None], into: bpy.types.Material | str | Mapping[int, bpy.types.Material | str] | None, name: str, /
+) -> Mapping[bpy.types.Material | str, tuple[int, ...]]:
     """Groups the slots that show some maps by the material each wears then, a new one under its name."""
-    own = () if receiver is None else tuple(slot.material for slot in receiver.material_slots)
-    active = receiver.active_material_index or 0 if receiver is not None and own else 0
-    chosen = (active,) if slots is None else tuple(dict.fromkeys(slots))
-    beyond = tuple(slot for slot in chosen if slot >= max(len(own), 1))
-    if beyond or not chosen:
-        return Error(Fault.of(Reason.OUTSIDE, receiver, beyond or "a material a modifier puts on it", member=f"maps in its own {len(own)} material slots"))
 
-    def shown(slot: int, /) -> bpy.types.Material | str:
-        match into, own[slot] if own else None:
-            case (bpy.types.Material() | str()) as stated, _:
+    def shown(slot: int, held: bpy.types.Material | None, /) -> bpy.types.Material | str:
+        match into:
+            case bpy.types.Material() | str() as stated:
                 return stated
-            case Mapping() as stated, _ if slot in stated:
+            case Mapping() as stated if slot in stated:
                 return stated[slot]
-            case _, None:
-                return name
-            case _, worn:
-                return worn
+            case _:
+                return name if held is None else held
 
-    targets = {slot: shown(slot) for slot in chosen}
-    return Ok({target: tuple(slot for slot in chosen if targets[slot] == target) for target in targets.values()})
+    targets = {slot: shown(slot, held) for slot, held in wearing.items()}
+    return {target: tuple(slot for slot, found in targets.items() if found == target) for target in dict.fromkeys(targets.values())}
 
 
 def _laid(context: bpy.types.Context, maps: MaterialMaps, receiver: bpy.types.Object | None, uv_map: str, repeat: tuple[float, float] | None, /) -> Outcome[tuple[float, float]]:
-    """Times maps lie along one unit of the UV map they follow: a chart once, and a tile as stated or at its real size."""
+    """Times maps lie along one unit of the UV map they follow: a chart once, and a tile as stated or at its real size, on an object without a UV map over the one it gets."""
     rows, columns = maps.extent
-    density = Ok(None) if receiver is None else uv_density(context, receiver, uv_map)
     pitch = 0.0 if maps.pitch is None or maps.uv_map is not None else maps.pitch
+
+    def measured(item: bpy.types.Object, /) -> Outcome[float | None]:
+        with ExitStack() as scope:
+            unfold(scope, context, item, item)
+            return uv_density(context, item, uv_map)
+
+    density = Ok(None) if receiver is None else bpy_call(receiver, measured, receiver).bind(identity)
     return density.map(lambda held: repeat or ((1.0, 1.0) if held is None or pitch <= 0.0 else (1.0 / (held * columns * pitch), 1.0 / (held * rows * pitch))))
 
 
-def _others(material: bpy.types.Material, receiver: bpy.types.Object, /) -> frozenset[bpy.types.ID]:
-    """Everything but one object that wears a material, the mesh of that object where others share it."""
+def _is_left(material: bpy.types.Material, receiver: bpy.types.Object | None, /, *, shared: bool) -> bool:
+    """Whether an object takes a copy of a material, as another file holds that one or something else wears it too, the mesh of the object where others share it."""
+    if material.library is not None or receiver is None or shared:
+        return material.library is not None
     data = receiver.data
     users = bpy.data.user_map(subset=(material,) if data is None else (material, data))
     alone = data is not None and users[data] <= {receiver}
-    return frozenset(users[material]) - {receiver, *((data,) if alone else ())}
+    return not users[material] <= {receiver, *((data,) if alone else ())}
+
+
+def _title(name: str, place: Path | None, shown: frozenset[bpy.types.Material], /) -> str:
+    """Name under which no image is used by anything but some materials, image files in a folder or images of this session."""
+
+    def is_free(title: str, /) -> bool:
+        ours = (image for image in bpy.data.images if (_session_title(image) == title if place is None else _file_of(image).parent == place / f"{title}.textures"))
+        images = tuple(ours)
+        users = bpy.data.user_map(subset=images, value_types={"MATERIAL", "NODETREE"}) if images else {}
+        return all(held <= shown for held in users.values())
+
+    return next(filter(is_free, chain((name,), (f"{name} {number}" for number in count(2)))))
 
 
 # --- [TEXELS]
@@ -419,32 +463,40 @@ def _carried(maps: MaterialMaps, /) -> Plane:
     return gaussian_filter(maps.outermost, (1.0, 1.0, 0.0), mode="wrap" if maps.uv_map is None else "nearest")
 
 
-def _session_image(plane: ImagePlane, settings: ImageSettings, /) -> bpy.types.Image:
-    """Writes a plane into the image made for its name before, or into a new one, so nodes that show the image stay as they are."""
-    pixels = plane.pixels()
+def _session_image(title: str, plane: ImagePlane, settings: ImageSettings, /) -> bpy.types.Image:
+    """Writes a plane into the image made for its name under a title before, or into a new one, so nodes that show the image stay as they are."""
+    pixels, mark = plane.pixels(), f"{title}\n{plane.name}"
     size = (pixels.shape[1], pixels.shape[0])
 
-    def named(image: bpy.types.Image, /) -> Outcome[bpy.types.Image]:
-        image[_SESSION] = plane.name
+    def marked(image: bpy.types.Image, /) -> Outcome[bpy.types.Image]:
+        image[_SESSION] = mark
         return settings.apply(image).map(lambda _: image)
 
-    held = next((image for image in bpy.data.images if image.get(_SESSION) == plane.name), None)
-    image = unwrap(build_id(Ok(bpy.data.images.new(plane.name, *size, alpha=True, float_buffer=True)), named)) if held is None else held
+    held = next((image for image in bpy.data.images if image.get(_SESSION) == mark), None)
+    image = unwrap(build_id(Ok(bpy.data.images.new(plane.name, *size, alpha=True, float_buffer=True)), marked)) if held is None else held
     if tuple(image.size) != size:
         image.scale(*size)
     unwrap(write_pixels(image, pixels))
     return image
 
 
+def _session_title(image: bpy.types.Image, /) -> str | None:
+    """Name of the bake an image of this session was made for, `None` for any other image."""
+    mark = image.get(_SESSION)
+    return mark.partition("\n")[0] if isinstance(mark, str) else None
+
+
 def _reread(paths: frozenset[Path], /) -> None:
     """Has every image that shows one of some files, or a tile of it, read it again."""
     for image in bpy.data.images:
-        if (
-            image.source in {"FILE", "TILED"}
-            and image.filepath
-            and any(fnmatchcase(str(path), str(Path(bpy.path.abspath(image.filepath)).absolute()).replace("<UDIM>", "[0-9]" * 4)) for path in paths)
-        ):
+        shown = str(_file_of(image)).replace("<UDIM>", "[0-9]" * 4)
+        if any(fnmatchcase(str(path), shown) for path in paths):
             image.reload()
+
+
+def _file_of(image: bpy.types.Image, /) -> Path:
+    """File an image reads, a `<UDIM>` path for its tiles, blank for one that reads none."""
+    return Path(bpy.path.abspath(image.filepath, library=image.library)).absolute() if image.source in {"FILE", "TILED"} and image.filepath else Path()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

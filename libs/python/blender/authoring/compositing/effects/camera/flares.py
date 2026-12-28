@@ -257,7 +257,7 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
 
         return accumulated(part.light.emitter(inputs.context.config) for part in (self.hotspot, burst, line, ring, self.ghosts)).map(summed)
 
-    requested = PassRequest(passes=frozenset({"use_pass_z"}), precise=True)
+    requested = PassRequest(passes=frozenset({"use_pass_z"}))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

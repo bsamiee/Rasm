@@ -43,11 +43,11 @@ public sealed unsafe class OpenImageDenoise : IDenoiser {
         }, filter.Kind, environment.Token), CancellationToken.None)).Bind(static outcome => IO.lift(outcome));
 
     private Fin<Unit> Executed(denoising_request request, DenoiseKind subject, CancellationToken cancellation)
-        => _filter.Retained(filter => NativeCall.Watched(cancellation, progress: null, (cancelled, share) => {
+        => _filter.Retained(filter => NativeCall.Watched(progress: null, (cancelled, share) => {
             denoising_request stated = request with { cancelled = cancelled, share = share };
             void* error = null;
             return Functions->filter_execute((denoising_filter*)filter, &stated, &error).Answered(error, subject);
-        }));
+        }, cancellation));
 
     public Fin<EffectReach> Reach(GuidePrefilter prefilter)
         => _filter.Retained(filter => {

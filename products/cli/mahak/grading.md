@@ -257,13 +257,13 @@ Pictures of one view, light, setting and place stand beside each other. Pictures
 - Pictures of an object, and those of a camera that looks along the plane, keep their frame and need equal widths
 - Pictures along the plane from a stated distance end where the surface lies four times as far as in their middle, on both sides, as a drawn surface ends there
 - Pairs in which a side states no width stand beside each other as wholes
-- Form, elevation, distance, thickness, lamps, exposure, cadence and speed that both sides state must agree
+- Form, elevation, distance, thickness, exposure, cadence and speed that both sides state must agree, and so must the angles of lamps and sky and how far the thing leans
 
 [EXPOSURE]: Cards of known reflectance settle exposure and color balance of a surface or a sheet. State its rectangle and reflectance in the capture's `card`, with a `file` of its own where it was photographed apart in the same light. Renderers state `white`, the linear value a white surface reads. Where a side leaves it open, the made picture is shown as bright on average as the photograph, a clip by all of its pictures together, and Color stays open. Films, screens, flames and scenes keep their own light.
 
 [THICKNESS]: Substances that pass light are also shown with the light behind them, through a thickness in meters both sides share. Coverage asks for `transmitted` light once the subject states a thickness.
 
-[CLIPS]: References decide the size, cadence and length of a clip. Pictures stand together by their time. Clips of 60 pictures a second give every second one beside a phone clip of 30, and those of 24 cannot stand beside 30. Judges see 17 pictures of a clip, runs of 5 at its start, middle and end with one between each, and only those are drawn. State `slowdown` for slowed film, or `null` where nobody knows it. A clip that comes nearer states `width` at its start and `closes` at its end, and its own pictures show how fast it came between them.
+[CLIPS]: References decide the size, cadence and length of a clip. Pictures stand together by their time. Clips of 60 pictures a second give every second one beside a phone clip of 30, and those of 24 cannot stand beside 30. Judges see 17 pictures of a clip, runs of 5 at its start, middle and end with one between each, and only those are drawn. State `slowdown` for slowed film, and name it in `estimated` where nobody knows it. A clip that comes nearer states `width` at its start and `closes` at its end, and its own pictures show how fast it came between them.
 
 ### [04.2]-[COVERAGE]
 
@@ -274,14 +274,14 @@ Attributes are settled once a matched pair shows them and nothing that decides t
 |  [01]   | Width estimated or unknown                            | Relief, Variety, Detail     |
 |  [02]   | Exposure                                              | Color                       |
 |  [03]   | Light                                                 | Relief, Shine, Light within |
-|  [04]   | Lamp angles in sun, studio or raking light            | Relief, Shine               |
+|  [04]   | Lamp angles in a light that has a side                | Relief, Shine               |
 |  [05]   | Lamp angles a turning light starts from               | Motion                      |
 |  [06]   | Elevation of the camera, or distance of a slanted one | Relief, Shine               |
 |  [07]   | Thickness in transmitted light                        | Light within                |
 |  [08]   | Fewer than 960 pixels a side, or than the reference   | Detail                      |
 |  [09]   | Cadence, slowdown, or a slower clip than the real one | Motion                      |
 
-- Conditions that are stated and only guessed stay open as well. Name them in the capture, `"estimated": ["lamps"]`, among `exposure`, `light`, `lamps`, `elevation`, `distance`, `thickness`, `cadence` and `speed`. A guessed width is `"scale": "estimated"`
+- Conditions that are stated and only guessed stay open as well. Name their fields in the capture, `"estimated": ["width", "rig"]`
 - Color maps show Color and Formation, roughness maps Shine and Formation, and height maps Relief and Formation
 - `--plan` names what the reference leaves open, then the fewest pictures that would settle the rest, before anything is drawn or judged
 - Width matters to materials, effects, prints and patterns. Films, scenes and interfaces bring their own scale
@@ -314,11 +314,44 @@ Test pairs show as many different samples as both sides hold before one comes ba
 
 ### [04.5]-[LIGHTS]
 
-`views/lights.py` lists the five lights with their lux, sky and lamps.
+`views/lights.py` states each light as a rig of `rasm.lighting_design`, the record a host writes into a manifest:
+
+| [INDEX] | [LIGHT]       | [HOLDS]                                                                                       |
+| :-----: | :------------ | :-------------------------------------------------------------------------------------------- |
+|  [01]   | `overcast`    | Middle of 276 measured overcast skies, gray, with half the light of its zenith at the horizon |
+|  [02]   | `sun`         | Sun 45° high in clear air, with its glow, blue overhead and pale horizon                      |
+|  [03]   | `dusk`        | Photographed sky after sunset, `rosendal_park_sunset` of Poly Haven                           |
+|  [04]   | `studio`      | Two soft lamps and a black flag                                                               |
+|  [05]   | `raking`      | One small lamp 10° over the surface                                                           |
+|  [06]   | `transmitted` | Wide lamp behind the thing                                                                    |
 
 - Color is judged through the plain sRGB curve. Filmic curves pale strong hues and serve Beauty alone
-- Measured skies come from the `Clear Sky` and `Overcast` environments of a library the maker supplies
-- State the angles of the lamps in the capture's `rig`. Named lights without them leave Relief and Shine open
+- Dusk parts metal, glass, lacquer and wet things best. At 20° of height its glow holds 7 times the light of the opposite side
+
+[PHOTOGRAPHED_SKIES]: Panoramas light a thing wherever a light is named: `--light kloofendal_43d_clear`, `#kloofendal_43d_clear`, `"light": "noon.exr"`.
+- Names are those of [Poly Haven](https://polyhaven.com/hdris), whose skies are CC0
+- Mahak fetches the list of all skies and each sky it needs once, and looks a typed name up on this machine
+- Records in that list state the white balance of a sky and whether its sun is clipped
+- Suns become lamps of their real width, and the picture keeps clouds and surroundings
+- Sun or glow stands behind the thing at the camera's right, 150° round, and `kloofendal_43d_clear:60` turns it to another side
+- Drawing machines receive the picture with their job
+
+[SUN]: Outdoor photographs settle Relief and Shine once somebody states where the sun stood.
+
+| [INDEX] | [STATED_BY]    | [FORM]                                                                                                      |
+| :-----: | :------------- | :---------------------------------------------------------------------------------------------------------- |
+|  [01]   | Word           | `#sun:35:60:0.1`                                                                                            |
+|  [02]   | Angles         | `"sun": {"elevation": 35, "azimuth": 60, "haze": 0.1}`                                                      |
+|  [03]   | Place and time | `"standpoint": {"latitude": 52.1, "longitude": 4.3, "moment": "2026-06-12T15:30:00+02:00", "heading": 210}` |
+|  [04]   | Phone's header | `#sun`                                                                                                      |
+
+- Heights count from the horizon, and sides from behind the camera toward its right: 90 beside it and 180 ahead of it
+- Haze is an optical depth, by default that of a clear day: 0.02 on a high mountain, 0.15 on a summer day, 0.45 over a city
+- Headings are degrees from true north toward east
+- Compasses of phones stray, so a header lets Mahak draw under the right sun and leaves Relief and Shine open
+- Things lie level unless `#upright` or `"slope": 90` tells that they stand as a wall does
+
+[RIG]: Captures with other lamps state them as `rig`, in lux, stops and radians. Named lights that have a side leave Relief and Shine open without one.
 
 ## [05]-[REFERENCES]
 
@@ -360,22 +393,25 @@ Without a judge, `mahak` draws what is left to draw and prints how far the textu
 
 [WORDS]: Each word names one thing. Several candidates are several words.
 - Still, clip or GIF, folder with the pictures or the maps of one thing, capture manifest, or title in a `--library`
-- Comparison list, a JSON array of `{"name": NAME, "candidate": WORD, "reference": WORD}` with paths that start at the list. A folder stands for the `comparisons.json` in it, and `stone#granite` for one row
+- Comparison list, a JSON array of `{"name": NAME, "candidate": WORD, "reference": WORD}` with paths that start at the list. A folder stands for the `comparisons.json` in it, and `stone#granite` for one row. A row holds a `candidate`, a design by its stages, or what a [manifest](#062-manifests) states
 - Presets (`material_weave/denim`) and design JSON of materials and prints, formed by the native library at `--source`. Blender draws them on this machine, or on those `--worker` reaches
 - Print designs with `variants` are drawn once for each, `{"variants": {"Dürer": {"edits": {"formed.0.file": "durer.tif"}}}}`. Each sheet is a specimen of its own, and photographs of several sheets are shared out among them. `prints.json#Dürer` takes one variant of any design
 
 [KNOWN]: What a person knows of a picture or of all in a folder stands behind its name after `#`, by commas. A manifest or a map set takes it for what it leaves out.
 
-| [INDEX] | [TYPE]                                               | [SAYS]                                                     |
-| :-----: | :--------------------------------------------------- | :--------------------------------------------------------- |
-|  [01]   | `photograph`, `scan`, `render`                       | What it is, where its header names no camera or scanner    |
-|  [02]   | `0.8`, `80cm`, `120mm`, `12in`                       | Length its columns span                                    |
-|  [03]   | `600dpi`                                             | Resolution of a scan                                       |
-|  [04]   | `812,1040,3120,1052=30cm`                            | Length between two pixels, a ruler or a coin in it         |
-|  [05]   | `overcast`, `sun`, `studio`, `raking`, `transmitted` | Its light                                                  |
-|  [06]   | `hand`, `loupe` and every other view of the medium   | Its view, with the height of the camera that belongs to it |
-|  [07]   | `color`, `roughness`, `height`                       | Map it shows                                               |
-|  [08]   | `pieces`                                             | Each picture of the folder shows a piece of its own        |
+| [INDEX] | [TYPE]                                             | [SAYS]                                                     |
+| :-----: | :------------------------------------------------- | :--------------------------------------------------------- |
+|  [01]   | `photograph`, `scan`, `render`                     | What it is, where its header names no camera or scanner    |
+|  [02]   | `0.8`, `80cm`, `120mm`, `12in`                     | Length its columns span                                    |
+|  [03]   | `600dpi`                                           | Resolution of a scan                                       |
+|  [04]   | `812,1040,3120,1052=30cm`                          | Length between two pixels, a ruler or a coin in it         |
+|  [05]   | `overcast`, `raking` and every other light         | Its light                                                  |
+|  [06]   | `kloofendal_43d_clear`, `skies/noon.exr`           | Photographed sky it stands under                           |
+|  [07]   | `sun:35:60:0.1`                                    | Sun over it, by height, side and haze                      |
+|  [08]   | `upright`                                          | Thing stands as a wall does                                |
+|  [09]   | `hand`, `loupe` and every other view of the medium | Its view, with the height of the camera that belongs to it |
+|  [10]   | `color`, `roughness`, `height`                     | Map it shows                                               |
+|  [11]   | `pieces`                                           | Each picture of the folder shows a piece of its own        |
 
 - File names tell the same: `raking-2.jpg` its light, and `hand-raking.jpg` its view and light
 - Cameras estimate a width by lens and focus, which is good for matching and settles nothing
@@ -455,7 +491,7 @@ Print designs hold the picture and the print it becomes. Lengths are in meters.
 - `"contact": 0` in `sheet.paper` hangs the sheet free, so light behind it passes through
 - Misspelled names and values outside their limits are refused before anything is drawn
 
-A capture manifest describes one subject. Paths are relative to the manifest. Name the `view` of each capture, and its `light`, `channel` or `setting` as the view asks. Lengths are in meters and angles in degrees. Origins give the top-left material coordinates where known, and a drawn print looks at the same spot. A capture that names a view and leaves out `form` or `elevation` has those of the view. Pictures of one view and light without a `place` count up in their order. A missing width stays missing.
+A capture manifest describes one subject. Paths are relative to the manifest. Name the `view` of each capture, and its `light`, `channel` or `setting` as the view asks. Lengths are in meters and angles in degrees, apart from those in a `rig`. A `width` is a number or a length between two pixels, `{"ends": [[812, 1040], [3120, 1052]], "meters": 0.3}`. Origins give the top-left material coordinates where known, and a drawn print looks at the same spot. A capture that names a view and leaves out `form` or `elevation` has those of the view. Pictures of one view and light without a `place` count up in their order. A missing width stays missing.
 
 Source files already use the intended display transform. Straight alpha is shown over neutral gray. Supply separately composited references to compare different backgrounds.
 

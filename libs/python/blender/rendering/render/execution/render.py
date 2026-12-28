@@ -6,7 +6,7 @@ from contextvars import ContextVar
 from functools import partial
 from itertools import chain, pairwise
 import os
-from typing import Final, Protocol, TypeGuard
+from typing import Final, override, Protocol, TypeGuard
 
 import bpy
 from expression import Error, Ok
@@ -20,10 +20,10 @@ from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import RnaOwner
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.nodes.trees.links import nested
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.iterables import reachable
+from rasm.render.compositor_effects import render_trees
 from rasm.render.execution.replay import hold_settings, LayerPasses, PassSource, replaying, ScenePasses
 from rasm.render.files.written import frame_files, movie_files, Written
 from rasm.render.resolution.framing import bordered, Framing
@@ -280,12 +280,7 @@ def reads_render(node: bpy.types.Node) -> TypeGuard[bpy.types.CompositorNodeRLay
 
 def rendered_scenes(scene: bpy.types.Scene) -> tuple[bpy.types.Scene, ...]:
     """Returns the scene and every scene its compositor renders to read."""
-
-    def read(owner: bpy.types.Scene) -> tuple[bpy.types.Scene, ...]:
-        groups = (entry.node_group for entry in owner.compositor_effects if entry.enable_for_render and entry.node_group is not None) if owner.render.use_compositing else ()
-        return tuple(source for tree in nested(groups, muted=False) for node in tree.nodes if not node.mute and reads_render(node) and (source := node.scene) is not None)
-
-    return tuple(reachable((scene,), read))
+    return tuple(reachable((scene,), lambda owner: (source for tree in render_trees(owner) for node in tree.nodes if not node.mute and reads_render(node) and (source := node.scene) is not None)))
 
 
 def _sized(scope: ExitStack, source: bpy.types.Scene, framing: Framing, /) -> Outcome[None]:
@@ -297,16 +292,17 @@ def _sized(scope: ExitStack, source: bpy.types.Scene, framing: Framing, /) -> Ou
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
-class NativeRenderer(msgspec.Struct, frozen=True):
+class NativeRenderer(Renderer):
     """Renders through Blender alone."""
 
-    render = staticmethod(render)
-
-    @staticmethod
-    def prepares(_scene: bpy.types.Scene, /, *, namespace: str) -> Outcome[bool]:
+    @override
+    def prepares(self, scene: bpy.types.Scene, /, *, namespace: str) -> Outcome[bool]:
         """Needs nothing beyond Blender."""
-        del namespace
         return Ok(False)
+
+    @override
+    def render(self, scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> Outcome[tuple[Written, ...]]:
+        return render(scene, call, namespace=namespace, finished=finished)
 
 
 NATIVE_RENDERER: Final = NativeRenderer()

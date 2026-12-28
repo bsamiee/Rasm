@@ -156,7 +156,7 @@ internal static class ExrHeader {
 
     // --- [WRITING]
 
-    internal static Header Describe(Seq<Channel> channels, ImageFile.Exr file, PixelStream shape, Option<string> partName, Option<ColorEncoding> encoding, bool colored,
+    internal static Header Describe(Seq<Channel> channels, PictureFile.Exr file, PixelStream shape, Option<string> partName, Option<ColorEncoding> encoding, bool colored,
         bool lossless, FileMetadata metadata, Seq<HeaderAttribute> attributes) {
         Header header = new(file.Tiles.IsSome ? PartType.Tiled : PartType.Scanline, Window(shape.Window, file.DisplayOrigin), channels,
             lossless && file.Compression == ExrCompression.Pxr24 ? TinyEXR.Compression.ZIP : file.Compression.Method,

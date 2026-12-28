@@ -105,7 +105,7 @@ public sealed record ArchShape {
         Seq<Complex> beds = section.Map(static held => held.Beds.Map(held.Inner).Strict()).IfNone([ArchProfile.Foot, -ArchProfile.Foot]);
         return Type.Aim(slope).Map(aim => beds.Map<Mark>((bed, joint) => new Mark.Trace(bed, aim) { Minor = joint > 0 && joint < beds.Count - 1, Whole = true }) + Seq<Mark>(
             new Mark.Point(aim) { Subject = MarkSubject.JointAim, Whole = true },
-            new Mark.Trace(ArchProfile.Foot, -ArchProfile.Foot) { Line = MarkLine.Guide, Whole = true },
+            SettingOut.Across(ArchProfile.Foot),
             new Mark.Angle(-ArchProfile.Foot, double.Pi, double.Pi + slope) { Whole = true })).IfNone(() => Type.Marking(Profile));
     }
 

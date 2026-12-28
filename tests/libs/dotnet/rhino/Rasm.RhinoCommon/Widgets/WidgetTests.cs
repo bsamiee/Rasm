@@ -138,18 +138,33 @@ public sealed class WidgetTests(Fixtures fixtures) {
 
     // --- [CLOCKS]
 
-    [Fact]
-    public async Task TransitionsFollowTheClockOfTheDefinitionUnlessPlaybackStatesTheirTime() {
+    [Theory]
+    [InlineData(1)]
+    [InlineData(90)]
+    public async Task TheDefinitionClockDrivesTransitionTimeInPlaceOfTheSystemClock(int seconds) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        NodaTime.Duration step = NodaTime.Duration.FromSeconds(90);
-        NodaTime.Duration played = NodaTime.Duration.FromMilliseconds(250);
-        (WidgetMotion live, WidgetMotion replayed) = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from running in States(Overlaid(doc, StateSource.Held(unit)), new SteppedClock(step.ToTimeSpan()))
-            from recorded in States(Overlaid(doc, StateSource.Held(unit)) with { Playback = IO.pure(Some(played)) }, new SteppedClock(step.ToTimeSpan()))
-            select (running.Initial.Transitions, recorded.Initial.Transitions)));
+        NodaTime.Duration step = NodaTime.Duration.FromSeconds(seconds);
+        Seq<NodaTime.Duration> times = await RhinoHost.RunAsync(RhinoHost.Bound(
+            from seen in atomIO(Seq<NodaTime.Duration>())
+            from shown in new WidgetDefinition<Unit>(state => ignore(seen.Swap(held => held.Add(state.Transitions.Now))).Return(Widget.Empty)) {
+                Clock = new SteppedClock(step.ToTimeSpan()),
+            }.Show(Overlaid(doc, StateSource.Held(unit)))
+            select seen.Value));
 
-        Assert.True(live.Now >= step && live.Now.ToInt128Nanoseconds() % step.ToInt128Nanoseconds() == 0, string.Create(CultureInfo.InvariantCulture, $"{live.Now} is no whole count of {step}"));
-        Assert.Equal((played, true), (replayed.Now, replayed.Keyframed));
+        Assert.NotEmpty(times);
+        Assert.All(times, now => Assert.True(now >= step && now.ToInt128Nanoseconds() % step.ToInt128Nanoseconds() == 0,
+            string.Create(CultureInfo.InvariantCulture, $"{now} is no whole count of {step}")));
+    }
+
+    [Fact]
+    public async Task PlaybackTimeOverridesTheDefinitionClockAndKeyframesTransitions() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        NodaTime.Duration played = NodaTime.Duration.FromMilliseconds(250);
+        WidgetMotion shown = await RhinoHost.RunAsync(RhinoHost.Bound(
+            States(Overlaid(doc, StateSource.Held(unit)) with { Playback = IO.pure(Some(played)) }, new SteppedClock(TimeSpan.FromHours(1)))
+                .Map(static states => states.Initial.Transitions)));
+
+        Assert.Equal((played, true), (shown.Now, shown.Keyframed));
     }
 
     // --- [HOST]

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Blocks;
@@ -55,9 +56,6 @@ public sealed class Layers : CurrentTable<Layer> {
 
     protected internal override Seq<Layer> Live(RhinoDoc doc) => toSeq(doc.Layers.GetSorted()).Map(index => doc.Layers[index]).Filter(static row => !row.IsDeleted).Strict();
 
-    public static IO<Seq<Layer>> UnsortedLive(RhinoDoc doc)
-        => IO.lift(() => Conversions.Rows(doc.Layers).Filter(static row => !row.IsDeleted).Strict()).OnMainThread;
-
     protected override string Key(Layer row) => row.FullPath;
 
     protected override (Option<string> Above, string Name) Place(string key) => (Conversions.Present(Layer.GetParentName(key)), Layer.GetLeafName(key));
@@ -73,13 +71,7 @@ public sealed class Layers : CurrentTable<Layer> {
             Guid or int => base.Located(doc, address, deleted),
         };
 
-    private static Seq<Layer> Lineage(Layer layer) => toSeq(LanguageExt.List.unfold(layer, static held => Optional(held.ParentLayer(rootLevelParent: false)))).Strict();
-
-    public static IO<Option<Seq<Guid>>> Selected(RhinoDoc doc)
-        => IO.lift(() => Conversions.Present(doc.Layers.GetSelected(out List<int> indices), indices).Map(held => toSeq(held).Map(index => doc.Layers[index].Id).Strict())).OnMainThread;
-
-    public static IO<Unit> ForceVisible(RhinoDoc doc, ComponentRef<Layer> address)
-        => Commits.Write(doc, Table.Find(doc, address).Bind(layer => Calls.Accepted(() => doc.Layers.ForceLayerVisible(layer.Id))));
+    internal static Seq<Layer> Lineage(Layer layer) => toSeq(LanguageExt.List.unfold(layer, static held => Optional(held.ParentLayer(rootLevelParent: false)))).Strict();
 
     public static IO<Seq<Guid>> Duplicate(RhinoDoc doc, Seq<ComponentRef<Layer>> addresses, bool duplicateObjects = false, bool duplicateSublayers = false)
         => addresses.IsEmpty
@@ -95,17 +87,12 @@ public sealed class Layers : CurrentTable<Layer> {
                         doc.Layers[index].IsDeleted || doc.Layers.Purge(index, quiet: true), RhinoReason.Declined, index, at))).Map(unit))
                 select created.Map(index => doc.Layers[index].Id).Strict());
 
-    public static IO<Unit> Select(RhinoDoc doc, Seq<ComponentRef<Layer>> addresses, bool deselect = true)
-        => addresses.MapM(address => Table.Find(doc, address))
-            .Bind(rows => Calls.Accepted(() => doc.Layers.Select(rows.Map(static row => row.Index), deselect)))
-            .OnMainThread;
-
     public static IO<Unit> SortByName(RhinoDoc doc, bool ascending = true)
         => Commits.Write(doc, Table.Resorted(doc, IO.lift(() => doc.Layers.SortByLayerName(ascending))));
 
     protected internal override Func<Layer, bool> InUse(RhinoDoc doc) {
-        Lazy<FrozenSet<Guid>> used = new(() => toSeq(UnusedRows.Used(doc, ModelComponentType.Layer).TryAdd(doc.Layers.CurrentLayerIndex))
-            .Choose(index => Optional(doc.Layers.FindIndex(index))).Bind(Lineage).Map(static layer => layer.Id).ToFrozenSet());
+        Func<Layer, bool> worn = base.InUse(doc);
+        Lazy<FrozenSet<Guid>> used = new(() => Live(doc).Filter(worn).Bind(Lineage).Map(static layer => layer.Id).ToFrozenSet());
         return row => used.Value.Contains(row.Id);
     }
 
@@ -186,41 +173,43 @@ public sealed class Layers : CurrentTable<Layer> {
 
     // --- [MIGRATION]
 
-    public static IO<Unit> Merge(RhinoDoc doc, ComponentRef<Layer> source, ComponentRef<Layer> target)
+    [Description("Moves what is on these layers and under them to the target, and removes them. A layer with a piece of a linked file on it stays, as that file states it, and the answer names it")]
+    public static IO<Seq<Guid>> Merge(RhinoDoc doc, Seq<ComponentRef<Layer>> sources, ComponentRef<Layer> target)
         => Commits.Write(doc,
-            from merged in Table.Find(doc, source)
             from kept in Table.Find(doc, target)
-            from acyclic in IO.lift(() => Fault.Unless(merged.Id != kept.Id && !merged.IsParentOf(kept), RhinoReason.Invalid, (merged.FullPath, kept.FullPath)))
-            from free in IO.lift(() => Fault.Unless(Table.CurrentIndex(doc) != merged.Index, RhinoReason.Declined, merged.FullPath))
-            let children = Conversions.Rows(merged.GetChildren(allChildren: false))
+            from merged in sources.MapM(source => Table.Find(doc, source))
+                .Map(static rows => toSeq(rows.DistinctBy(static layer => layer.Id).OrderByDescending(static layer => Lineage(layer).Count)).Strict())
+            from acyclic in IO.lift(() => Calls.Each(merged, (layer, index) => Fault.Unless(layer.Id != kept.Id && !layer.IsParentOf(kept), RhinoReason.Invalid, (layer.FullPath, kept.FullPath), index)))
+            from idle in IO.lift(() => Calls.Each(merged, (layer, index) => Fault.Unless(!Table.Stays(doc, layer), RhinoReason.Declined, layer.FullPath, index)))
+            let ids = merged.Map(static layer => layer.Id).ToFrozenSet()
+            let indices = merged.Map(static layer => layer.Index).ToFrozenSet()
+            let children = merged.Bind(static layer => Conversions.Rows(layer.GetChildren(allChildren: false))).Filter(child => !ids.Contains(child.Id)).Strict()
             let existing = Conversions.Rows(kept.GetChildren(allChildren: false)).Map(static child => child.Name).ToHashSet(Table.Names)
-            from available in IO.lift(Calls.Each(children, (child, index) => Fault.Unless(!existing.Contains(child.Name), RhinoReason.Taken, child.FullPath, index)))
+            from distinct in IO.lift(() => Conversions.Unique(children, static child => child.Name, Table.Names))
+            from available in IO.lift(() => Calls.Each(children, (child, index) => Fault.Unless(!existing.Contains(child.Name), RhinoReason.Taken, child.FullPath, index)))
+            let moves = Seq(Step.Set(static (ObjectAttributes attributes) => attributes.LayerIndex, kept.Index))
             from moved in ObjectEdits.Attributes(
                 doc,
-                new ObjectTarget.Where(new ObjectTarget.On([merged.Id]), static found => found is { IsReference: false, IsInstanceDefinitionGeometry: false }),
-                _ => [Step.Set(static (ObjectAttributes attributes) => attributes.LayerIndex, kept.Index)],
+                new ObjectTarget.Where(new ObjectTarget.On(sources), static found => found is { IsReference: false, IsInstanceDefinitionGeometry: false }),
+                _ => moves,
                 Some(ObjectModes.Ignored))
-            from idefs in MigrateDefinitions(doc, merged.Index, kept.Index)
-            from clippers in MigrateClippingPlanes(doc, merged.Index, kept.Index)
-            from currentDimensionLayer in iff(Native.Available, Annotations.DimensionLayer(doc), IO.pure(Option<Guid>.None)).As()
-            from migratedDimensionLayer in when(currentDimensionLayer == Some(merged.Id), Annotations.DimensionLayer(doc, Some(kept.Id))).As()
+            from definitions in Definitions.Live(doc).Map(rows => rows.Filter(row => row is { IsReference: false, IsLinkedType: false }
+                && Conversions.Rows(row.GetObjects()).Exists(part => indices.Contains(part.Attributes.LayerIndex))).Map(static row => row.Id).Strict()).Bracket()
+            from parts in definitions.IterM(id => Definitions.EditMembers(doc, id, part => indices.Contains(part.Attributes.LayerIndex) ? moves : []))
+            from clippers in ObjectEdits.Edit<ClippingPlaneSurface>(
+                doc,
+                new ObjectTarget.Where(ObjectTarget.All.InSpace(ActiveSpace.None, ObjectType.ClipPlane), static found => !found.IsReference),
+                found => Optional(found as ClippingPlaneObject).Bind(plane => ClipParticipation.Of(plane.ClippingPlaneGeometry).Moved(indices, kept.Index))
+                    .Map(ClippingPlanes.Participation).ToSeq(),
+                Some(ObjectModes.Ignored))
+            from dimensions in iff(Native.Available, Annotations.DimensionLayer(doc), IO.pure(Option<Guid>.None)).As()
+            from dimensioned in when(dimensions.Exists(ids.Contains), Annotations.DimensionLayer(doc, Some(kept.Id))).As()
             from adopted in children.MapM(child => Table.Put(doc, child.Id, [Step.Set(static (Layer row) => row.ParentLayerId, kept.Id)]))
-            from removed in Table.Remove(doc, merged.Id, Prune.Delete)
-            select unit);
-
-    private static IO<Unit> MigrateDefinitions(RhinoDoc doc, int fromLayer, int toLayer)
-        => Definitions.Live(doc).Map(static rows => rows.Filter(static row => !row.IsReference).Map(static row => row.Id).Strict()).Bracket()
-            .Bind(ids => ids.IterM(id => Definitions.EditMembers(doc, id, part => part.Attributes.LayerIndex == fromLayer
-                ? [Step.Set(static (ObjectAttributes attributes) => attributes.LayerIndex, toLayer)]
-                : [])));
-
-    private static IO<Unit> MigrateClippingPlanes(RhinoDoc doc, int fromLayer, int toLayer)
-        => ObjectEdits.Edit<ClippingPlaneSurface>(
-            doc,
-            new ObjectTarget.Where(ObjectTarget.All.InSpace(ActiveSpace.None, ObjectType.ClipPlane), static found => !found.IsReference),
-            found => Optional(found as ClippingPlaneObject).Bind(plane => ClipParticipation.Of(plane.ClippingPlaneGeometry).Moved(fromLayer, toLayer))
-                .Map(ClippingPlanes.Participation).ToSeq(),
-            Some(ObjectModes.Ignored)).Map(unit);
+            let used = Table.InUse(doc)
+            from emptied in merged.MapM(layer => Table.Find(doc, layer.Id))
+            from staying in IO.lift(() => emptied.Filter(used).Map(static layer => layer.Id).Strict())
+            from removed in emptied.Filter(layer => !staying.Exists(id => id == layer.Id)).IterM(layer => Table.Removed(doc, layer, Prune.Delete).Map(static _ => unit))
+            select staying);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -280,7 +269,4 @@ public static class LayerSteps {
             style.Apply(row, viewport);
             return unit;
         })));
-
-    public static Step<Layer> ClearViewport(Option<Guid> viewport = default)
-        => Step.Write<Layer>(row => IO.lift(() => row.DeletePerViewportSettings(Conversions.Unset(viewport))));
 }

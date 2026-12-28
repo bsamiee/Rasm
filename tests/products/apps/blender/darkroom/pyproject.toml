@@ -10,7 +10,6 @@ dependencies = [
     "msgspec",
     "numpy",
     "opencolorio",
-    "openimageio",
     "pytest",
     "rasm-blender-addons",
     "rasm-blender-compositing",
@@ -20,6 +19,7 @@ dependencies = [
     "rasm-blender-render",
     "rasm-blender-review",
     "rasm-rasters",
+    "rasm-records",
     "rasm-render-jobs[supervision]",
     "rasm-testing[ocio]",             # The session OCIO config and settled outcomes
 ]

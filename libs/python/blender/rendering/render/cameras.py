@@ -6,13 +6,13 @@ from functools import partial
 from itertools import groupby
 
 import bpy
-from expression import Error, Ok, Result
+from expression import Ok
 from expression.extra.result import catch
 from mathutils import Matrix, Vector
 import numpy
 from numpy.typing import NDArray
 
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
@@ -90,11 +90,7 @@ def framed(item: bpy.types.Object, coordinates: NDArray[numpy.float32], depsgrap
     item = original if isinstance(original := item.original, bpy.types.Object) else item
 
     def fitted(camera: bpy.types.Camera, points: NDArray[numpy.float32]) -> Outcome[None]:
-        return (
-            catch(item.camera_fit_coords, exception=RuntimeError)(depsgraph, points.ravel().tolist())
-            .map_error(partial(Fault.of, BlenderReason.REFUSED, item))
-            .bind(lambda fit: place_camera(item, camera, depsgraph, points, *fit))
-        )
+        return bpy_call(item, item.camera_fit_coords, depsgraph, points.ravel().tolist()).bind(lambda fit: place_camera(item, camera, depsgraph, points, *fit))
 
     points = (
         catch(coordinates.reshape, exception=ValueError)(-1, 3)
@@ -111,23 +107,18 @@ def axial_depths(view: Matrix, points: NDArray[numpy.float32], /) -> NDArray[num
 
 def place_camera(item: bpy.types.Object, camera: bpy.types.Camera, depsgraph: bpy.types.Depsgraph, points: NDArray[numpy.float32], location: Vector, scale: float, /) -> Outcome[None]:
     near, far, ortho = (Descriptor.of(bpy.types.Camera, name, bpy.types.FloatProperty).prop for name in ("clip_start", "clip_end", "ortho_scale"))
-    original = item.matrix_world.copy()
-    basis = item.matrix_basis.copy()
+    original, basis = item.matrix_world.copy(), item.matrix_basis.copy()
     scaled = camera.type == "ORTHO"
-    refused = partial(Fault.of, BlenderReason.REFUSED, item)
 
     def restored() -> None:
         item.matrix_basis = basis
         depsgraph.update()
 
-    def moved(pose: Matrix) -> Result[Matrix, RuntimeError | ValueError]:
+    def moved() -> Matrix:
         rollback.callback(restored)
-        try:
-            item.matrix_world = pose
-            depsgraph.update()
-            return Ok(item.evaluated_get(depsgraph).matrix_world.normalized().inverted())
-        except (RuntimeError, ValueError) as error:
-            return Error(error)
+        item.matrix_world = fit_pose(original, points, location, near.hard_min)
+        depsgraph.update()
+        return item.evaluated_get(depsgraph).matrix_world.normalized().inverted()
 
     def clipped(view: Matrix) -> Outcome[None]:
         depths = axial_depths(view, points)
@@ -147,8 +138,7 @@ def place_camera(item: bpy.types.Object, camera: bpy.types.Camera, depsgraph: bp
         ).bind(lambda *_: after.apply(camera, scope=rollback).outcome)
 
     with ExitStack() as rollback:
-        outcome = catch(fit_pose, exception=ValueError)(original, points, location, near.hard_min).bind(moved).map_error(refused).bind(clipped)
-        return commit(outcome, rollback)
+        return commit(bpy_call(item, moved).bind(clipped), rollback)
 
 
 def fit_pose(matrix: Matrix, points: NDArray[numpy.float32], location: Vector, nearest: float, /) -> Matrix:

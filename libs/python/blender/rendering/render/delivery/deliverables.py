@@ -1,8 +1,8 @@
 """Files a client receives of each finished render, one for every deliverable a file lists."""
 
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import nullcontext
-from functools import cached_property, partial
+from functools import cached_property, partial, reduce
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, ClassVar, Final
@@ -26,7 +26,6 @@ from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.operators import call_operator
-from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.structs import BpyStruct, context_member, PropertyCollection
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
@@ -39,7 +38,7 @@ from rasm.records.fields import Identifier
 from rasm.records.progress import continued
 from rasm.render.capture.frames import CompletedRender, RenderOrigin, source_file
 from rasm.render.capture.results import Queued, ResultRead
-from rasm.render.delivery.exports import Encoding, still
+from rasm.render.delivery.exports import Encoding, IDLE, still
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render_jobs.outputs import Fields, NumberKey, Output, OutputName, TextKey
 
@@ -47,11 +46,12 @@ from rasm.render_jobs.outputs import Fields, NumberKey, Output, OutputName, Text
 
 
 class Deliverable(msgspec.Struct, frozen=True, kw_only=True):
-    """One file of a finished render: the display it is encoded for, its size and how it is stored."""
+    """One file of a finished render: the display it is encoded for, its size, how it is stored, and the folder it goes below, counted from the output folder of its scene."""
 
     name: str
     suffix: str
     display: str
+    folder: str = ""
     longest_side: int = 0
     storage: Storage = Storage(depth=Depth.UINT8, coding=Coding.BLUE_NOISE)
 
@@ -65,12 +65,15 @@ class DeliverableSettings(Encoding):
 
     name: Annotated[str, bpy.props.StringProperty(name="Name", description="Name of the deliverable, {pass} in the names of its files", default="Picture")]
     use: Annotated[bool, bpy.props.BoolProperty(name="Use", description="Write this deliverable", default=True)]
+    folder: Annotated[
+        str,
+        bpy.props.StringProperty(name="Folder", description="Folder its files go below, from the output folder of the scene, so ../client is found on every machine of a queue", subtype="DIR_PATH"),
+    ]
 
     def deliverable(self, scene: bpy.types.Scene) -> Outcome[Deliverable]:
         """Returns the deliverable, encoded for the scene's own display while none is chosen."""
-        return self.storage.map(
-            lambda storage: Deliverable(name=self.name, suffix=self.writer.suffixes[0], display=self.display or scene.display_settings.display_device, longest_side=self.longest_side, storage=storage)
-        )
+        display = self.display or scene.display_settings.display_device
+        return self.storage.map(lambda storage: Deliverable(name=self.name, suffix=self.writer.suffixes[0], display=display, folder=self.folder, longest_side=self.longest_side, storage=storage))
 
 
 class DeliverySettings(bpy.types.PropertyGroup):
@@ -128,33 +131,46 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return self.settings(addon).bind(active)
 
-    def files(self, addon: Addon, pictures: Iterable[FinishedPicture], *, sequence: bool = False) -> Outcome[tuple[Callable[[], Outcome[Path]], ...]]:
+    def files(self, addon: Addon, pictures: tuple[FinishedPicture, ...], *, told: tuple[TextKey | NumberKey, ...] = ()) -> Outcome[tuple[Callable[[], Outcome[Path]], ...]]:
         """Returns one write per picture and used deliverable, every path and encoding settled before the first runs.
+
+        No file is written over another. Camera and scene are added to a template under which two pictures would share one, and a deliverable whose name an earlier one of its format and folder has takes the next free number.
 
         Args:
             addon: Add-on holding the list.
             pictures: Renders to deliver.
-            sequence: Whether the pictures are frames of one range, numbered where the template has no frame of its own.
+            told: Fields added to a template that leaves them out, as other cameras or frames are delivered beside these.
         """
 
         def named(settings: DeliverySettings) -> Outcome[OutputName]:
-            return OutputName.of(settings.template).bind(lambda name: OutputName.of(f"{settings.template}/{{frame:4}}") if sequence and NumberKey.FRAME not in name.keys else Ok(name))
+            def whole(name: OutputName) -> Outcome[OutputName]:
+                own = (TextKey.CAMERA, TextKey.SCENE)
+                apart = len({tuple(picture.fields.texts.get(key) for key in own if key in name.keys) for picture in pictures}) == len(pictures)
+                added = ("{frame:4}" if key is NumberKey.FRAME else f"{{{key}}}" for key in dict.fromkeys((*(() if apart else own), *told)) if key not in name.keys)
+                return OutputName.of("/".join((settings.template, *added)))
+
+            return OutputName.of(settings.template).bind(whole)
 
         def placed(rows: tuple[DeliverableSettings, ...], name: OutputName) -> Outcome[tuple[Callable[[], Outcome[Path]], ...]]:
+            def titled(titles: tuple[tuple[str, str, str], ...], row: DeliverableSettings) -> tuple[tuple[str, str, str], ...]:
+                taken = {title.casefold() for title, *place in titles if place == [row.format, row.folder]}
+                free = (row.name, *(f"{row.name} {number}" for number in range(2, len(rows) + 1)))
+                return (*titles, (next(title for title in free if title.casefold() not in taken), row.format, row.folder))
+
             return accumulated(
-                scene_named(picture.fields).bind(lambda scene: combined(row.deliverable(scene), ScenePaths.path(addon, scene)).bind(partial(located, name, picture, scene)))
+                scene_named(picture.fields).bind(lambda scene: combined(row.deliverable(scene), ScenePaths.path(addon, scene)).bind(partial(located, name, item, picture, scene)))
                 for picture in pictures
-                for row in rows
+                for row, (item, *_) in zip(rows, reduce(titled, rows, ()), strict=True)
             )
 
-        def located(name: OutputName, picture: FinishedPicture, scene: bpy.types.Scene, deliverable: Deliverable, path: OutputPath) -> Outcome[Callable[[], Outcome[Path]]]:
+        def located(name: OutputName, item: str, picture: FinishedPicture, scene: bpy.types.Scene, deliverable: Deliverable, path: OutputPath) -> Outcome[Callable[[], Outcome[Path]]]:
             fields = Fields(texts={**path.fields.texts, **picture.fields.texts}, numbers={**path.fields.numbers, **picture.fields.numbers})
             layer, frame = fields.texts.get(TextKey.LAYER, scene.view_layers[0].name), fields.numbers.get(NumberKey.FRAME, scene.frame_current)
             view = display_view(scene)
             return (
                 msgspec.structs
-                .replace(path, name=name, fields=fields)
-                .file(layer, Output.PREVIEW, frame, item=deliverable.name, suffix=deliverable.suffix)
+                .replace(path.under(path.base / deliverable.folder), name=name, fields=fields)
+                .file(layer, Output.PREVIEW, frame, item=item, suffix=deliverable.suffix)
                 .map(lambda target: lambda: picture.opened().bind(lambda source: deliverable.written(source, target, addon.manifest.stamp, formation=view)))
             )
 
@@ -162,10 +178,10 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def queued(self, addon: Addon, scene: bpy.types.Scene, _config: PyOpenColorIO.Config) -> Outcome[Callable[[CompletedRender], Outcome[None]]]:
         """Prepares the files of a frame a render queue finishes, none for a render someone started here or with queued delivery off."""
-        origin, sequence = RenderOrigin.of(scene), scene.frame_start != scene.frame_end
+        origin, told = RenderOrigin.of(scene), (TextKey.CAMERA, *((NumberKey.FRAME,) if scene.frame_start != scene.frame_end else ()))
 
         def delivered(source: CompletedRender) -> Outcome[None]:
-            return self.files(addon, (FinishedPicture(opened=lambda: Ok(source), origin=origin),), sequence=sequence).bind(lambda files: accumulated(file() for file in files)).map(lambda _: None)
+            return self.files(addon, (FinishedPicture(opened=lambda: Ok(source), origin=origin),), told=told).bind(lambda files: accumulated(file() for file in files)).map(lambda _: None)
 
         return combined(self.settings(addon), source_file(addon.manifest.id).read(scene)).map(
             lambda settings, copied: delivered if settings.deliver_queued and copied.is_some() else lambda _source: Ok(None)
@@ -198,7 +214,7 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 yield count / len(files)
             return Finished.of(answers, reports=(("INFO", f"{sum(answer.is_ok() for answer in answers)} files written"),))
 
-        command = Operator.of(icon="EXPORT", condition=~JobRunning(kind="RENDER"), options=frozenset())
+        command = Operator.of(icon="EXPORT", condition=IDLE, options=frozenset())
         return command(deliver_render), command(deliver_cameras)
 
     @cached_property
@@ -256,7 +272,7 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
         packing = Panel(key="deliverable_compression", title="Compression", switch=DataPath(row, "use_compression"), items=properties(row, "compression", "quality"), default_closed=True)
         encoding = Panel(
-            key="deliverable_format", title="Format", data=listed.selected, items=(*properties(row, "format", "depth", "display", "longest_side", "use_dither"), packing), default_closed=True
+            key="deliverable_format", title="Format", data=listed.selected, items=(*properties(row, "folder", "format", "depth", "display", "longest_side", "use_dither"), packing), default_closed=True
         )
         return Layout(listed, encoding)
 

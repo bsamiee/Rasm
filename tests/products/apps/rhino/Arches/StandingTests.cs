@@ -28,7 +28,7 @@ public sealed class StandingTests {
 
     private static async Task<string> SaidAsync(Arch arch)
         => (await SolvedAsync(arch)).Match(
-            Succ: standing => ThrustSolutions.Sentence(standing, new QuantityFormat(CultureInfo.InvariantCulture), arch),
+            Succ: standing => ThrustSolutions.Sentence(standing, arch).Written(new QuantityFormat(CultureInfo.InvariantCulture)),
             Fail: error => ThrustSolutions.Unavailable(arch, error));
 
     private static async Task<Detent> MarkedAsync(ArchState state, string name) {
@@ -47,10 +47,10 @@ public sealed class StandingTests {
         RingStability departed = (await SolvedAsync(thin)).ThrowIfFail();
         Assert.False(departed.Stands);
         Assert.NotEmpty(departed.Line.Departures(ThrustBand.Ring));
-        Assert.StartsWith("No compression line fits the ring", await SaidAsync(thin), StringComparison.Ordinal);
+        Assert.StartsWith("Falls", await SaidAsync(thin), StringComparison.Ordinal);
         RingStability edge = (await SolvedAsync(thick)).ThrowIfFail();
         Assert.True(edge.Stands);
-        Assert.StartsWith("Resultant near a bed edge", await SaidAsync(thick), StringComparison.Ordinal);
+        Assert.StartsWith("Stands, with the thrust close to the edge of a joint", await SaidAsync(thick), StringComparison.Ordinal);
         Assert.Equal(100, edge.Line.Joints.Count);
         JointThrust hinge = Optional(edge.Line.Joints.Take(50).MinBy(static joint => joint.Eccentricity)).ToFin().ThrowIfFail();
         Assert.Equal(54.5, double.RadiansToDegrees(hinge.At.Phase) - 90d, 2d);
@@ -64,7 +64,7 @@ public sealed class StandingTests {
         double middle = (await MarkedAsync(state, "Middle third")).At;
         Arch arch = ArchParameters.Ring.Written(state, middle).ThrowIfFail().Arch;
         RingStability standing = (await SolvedAsync(arch)).ThrowIfFail();
-        Assert.StartsWith("Compression in the middle third", await SaidAsync(arch), StringComparison.Ordinal);
+        Assert.StartsWith("Stands, with the thrust in the middle third", await SaidAsync(arch), StringComparison.Ordinal);
         Assert.Equal(14, standing.Line.Joints.Count);
         Assert.All(standing.Line.Joints, static joint => {
             double share = Complex.Abs(joint.At - joint.Joint.Intrados) / Complex.Abs(joint.Joint.Span);
@@ -86,8 +86,8 @@ public sealed class StandingTests {
         Arch less = ArchParameters.Ring.Written(loaded, walled.At * 0.99).ThrowIfFail().Arch;
         Arch more = ArchParameters.Ring.Written(loaded, walled.At * 1.01).ThrowIfFail().Arch;
         Assert.False((await SolvedAsync(less)).ToOption().Exists(static solution => solution.Stands));
-        Assert.StartsWith("No compression", await SaidAsync(less), StringComparison.Ordinal);
-        Assert.StartsWith("Resultant near a bed edge", await SaidAsync(more), StringComparison.Ordinal);
+        Assert.StartsWith("Falls", await SaidAsync(less), StringComparison.Ordinal);
+        Assert.StartsWith("Stands, with the thrust close to the edge of a joint", await SaidAsync(more), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -173,7 +173,7 @@ public sealed class StandingTests {
     public async Task ATurnedOverArchCannotStandUnderDownwardGravity() {
         Arch hanging = Semicircle with { Shape = ArchShape.First(ArchType.Semicircular).Risen(-0.5), Ring = new ArchRing(1.5, 2d) };
         Assert.True((await SolvedAsync(hanging)).IsFail);
-        Assert.Equal("No compression-only line at the beds", await SaidAsync(hanging));
+        Assert.Equal("Falls, as nothing holds its stones together", await SaidAsync(hanging));
         Assert.Empty(await ThrustSolutions.Places(InMetres(hanging)).RunAsync(TestContext.Current.CancellationToken));
 
         Arch shallow = new(ArchShape.First(ArchType.Segmental).Risen(-0.3), Span) { Ring = new ArchRing(0.8, 2d) };
@@ -181,7 +181,7 @@ public sealed class StandingTests {
         Assert.False(wedged.Stands);
         Assert.True(wedged.Weight > 0d);
         Assert.NotEmpty(wedged.Line.Departures(ThrustBand.Ring));
-        Assert.StartsWith("No compression line fits the ring", await SaidAsync(shallow), StringComparison.Ordinal);
+        Assert.StartsWith("Falls", await SaidAsync(shallow), StringComparison.Ordinal);
     }
 
     // --- [WALLS]

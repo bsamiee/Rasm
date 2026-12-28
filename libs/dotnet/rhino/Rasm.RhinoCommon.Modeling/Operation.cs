@@ -104,9 +104,10 @@ public static class Operations {
     // --- [THREADS]
 
     internal static IO<TOut> Detached<T, TOut>(Seq<T> sources, Func<Seq<T>, IO<TOut>> work) where T : GeometryBase
-        => IO.lift(() => !RhinoApp.IsOnMainThread && sources.Exists(static source => source.IsDocumentControlled)).Bind(apart => apart
-            ? sources.MapM(static source => source.IsDocumentControlled ? Scopes.Acquired(Calls.Copied(source)) : IO.pure(source)).Bind(work).Bracket()
-            : Calls.OnGeometry([.. sources], work(sources)));
+        => IO.lift(static () => RhinoApp.IsOnMainThread)
+            .Bind(main => sources.MapM(source => !main && source is { IsDocumentControlled: true } and not BrepFace ? Scopes.Acquired(Calls.Copied(source)) : IO.pure(source)))
+            .Bind(held => Calls.OnGeometry([.. held], work(held)))
+            .Bracket();
 
     internal static IO<TOut> Abandonable<T, TOut>(Seq<T> sources, Func<Seq<T>, IO<TOut>> work, Func<Seq<T>, IO<TOut>>? owned = null) where T : GeometryBase where TOut : IDisposable
         => IO.env.Bind(scope => RhinoApp.IsOnMainThread || !scope.Token.CanBeCanceled

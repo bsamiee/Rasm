@@ -131,7 +131,7 @@ public sealed record StyleMetrics {
         => (Fault.Unless(SheetBounds.Positive(paperLength) && division.ForAll(SheetBounds.Positive), DraftingReason.Range, (paperLength, division)),
             Fault.Unless(divisions >= 1, DraftingReason.Range, divisions))
             .Apply((_, _) => {
-                QuantityValue widest = Scale.ToModel(paperLength).ToUnit(unit).Value / divisions;
+                QuantityValue widest = Scale.ToModel(paperLength).As(unit) / divisions;
                 int power = (int)double.Floor(double.Log10(widest.ToDouble()));
                 UnitsNet.Length each = division.IfNone(() => UnitsNet.Length.From(Seq(5, 2, 1).Map(step => QuantityValue.FromPowerOfTen(step, power)).Find(step => step <= widest)
                     .IfNone(QuantityValue.FromPowerOfTen(1, power)), unit));

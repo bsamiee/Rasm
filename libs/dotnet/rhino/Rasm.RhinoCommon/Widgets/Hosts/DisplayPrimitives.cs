@@ -121,7 +121,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
             previews = _objects.Add(drag.Previews.AsSpan()),
             pressure = DisplayRows.Indexed(drag.Pressure, programs.First),
             flags = s_permits.Filter(row => drag.Guide.Permits.HasFlag(row.Permit)).Fold(rhino_drag_flags.none, static (flags, row) => flags | row.Flag)
-                | (drag.Guide.CurveMarks is CurveSnapMarks.None ? rhino_drag_flags.none : rhino_drag_flags.curve_marks)
+                | ((drag.Guide.Permits & GuidePermits.CurveSnapMarks) is GuidePermits.None ? rhino_drag_flags.none : rhino_drag_flags.curve_marks)
                 | (drag.Scrub.IsSome ? rhino_drag_flags.scrub : rhino_drag_flags.none)
                 | (drag.GridSnap ? rhino_drag_flags.grid_snap : rhino_drag_flags.none)
                 | (drag.AcrossViewports ? rhino_drag_flags.portable : rhino_drag_flags.none)

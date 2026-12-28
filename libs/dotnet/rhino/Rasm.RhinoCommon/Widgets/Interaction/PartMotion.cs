@@ -39,7 +39,7 @@ public closed record PartMotion {
 
         internal Option<Circle> Turning(ScalarScope scope, Point3d at)
             => Framed(scope).ToOption().Bind<Circle>(frame => Orbit(new Line(frame.Origin, Axes.Along(frame)[0]), at)
-                is GuideConstraint.OnCircle circle ? circle.Circle : None);
+                is Circle circle ? circle : None);
     }
 
     public sealed record Scale(Bound By, Plane Plane, Axes Axes) : PartMotion;
@@ -253,11 +253,11 @@ public closed record PartMotion {
             Translate { Axes: var axes } => Spanned(at, axes.Along(frame)),
             Rotate { Axes: { Single: true } axes } => Orbit(new Line(frame.Origin, axes.Along(frame)[0]), at),
             Rotate => at.DistanceTo(frame.Origin) is > Rhino.RhinoMath.ZeroTolerance and var radius
-                ? Some<GuideConstraint>(new GuideConstraint.OnSphere(new Sphere(frame.Origin, radius))) : None,
+                ? Some<GuideConstraint>(new Sphere(frame.Origin, radius)) : None,
             Scale { Axes.Single: false } when BoundComponents.For(By).ToOption().Exists(static codec => codec.Count is 1)
-                => Conversions.Present<GuideConstraint>(at.DistanceTo(frame.Origin) > Rhino.RhinoMath.ZeroTolerance, new GuideConstraint.OnLine(new Line(frame.Origin, at))),
+                => Conversions.Present<GuideConstraint>(at.DistanceTo(frame.Origin) > Rhino.RhinoMath.ZeroTolerance, new Line(frame.Origin, at)),
             Scale { Axes: var axes } => Spanned(frame.Origin, axes.Along(frame)),
-            Outward outward => outward.Station(scope, Some(at)).ToOption().Map<GuideConstraint>(station => new GuideConstraint.OnLine(new Line(at, station.ZAxis))),
+            Outward outward => outward.Station(scope, Some(at)).ToOption().Map<GuideConstraint>(station => new Line(at, station.ZAxis)),
             Along => None,
         };
 
@@ -265,15 +265,15 @@ public closed record PartMotion {
         Point3d center = axis.ClosestPoint(at, limitToFiniteSegment: false);
         Vector3d radius = at - center;
         return radius.Length > Rhino.RhinoMath.ZeroTolerance
-            ? new GuideConstraint.OnCircle(new Circle(new Plane(center, radius, Vector3d.CrossProduct(axis.Direction, radius)), radius.Length))
-            : new GuideConstraint.OnPlane(new Plane(axis.From, axis.Direction));
+            ? new Circle(new Plane(center, radius, Vector3d.CrossProduct(axis.Direction, radius)), radius.Length)
+            : new Plane(axis.From, axis.Direction);
     }
 
     internal static Option<GuideConstraint> Spanned(Point3d at, Seq<Vector3d> axes)
         => axes.Head.Bind(first => axes.Find(along => along.IsParallelTo(first) is 0).Match(
             Some: second => Conversions.Present(new Plane(at, first, second)).Filter(plane => axes.ForAll(axis => axis.IsPerpendicularTo(plane.ZAxis)))
-                .Map<GuideConstraint>(static plane => new GuideConstraint.OnPlane(plane)),
-            None: () => Some<GuideConstraint>(new GuideConstraint.OnLine(new Line(at, first)))));
+                .Map<GuideConstraint>(static plane => plane),
+            None: () => Some<GuideConstraint>(new Line(at, first))));
 
     // --- [TIMING]
 

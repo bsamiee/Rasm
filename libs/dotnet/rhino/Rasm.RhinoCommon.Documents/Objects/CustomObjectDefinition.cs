@@ -374,17 +374,11 @@ public sealed class CustomObjectDefinition<T>(
                 .Filter(held => GroupMembers(doc, held.Index).Exists(member => member.Id == owner)))
             from joined in existing.Match(
                 Some: held => Calls.Accepted(() => doc.Groups.AddToGroup(held.Index, ids)),
-                None: () => AddGroup(doc, Some(name), owner.Cons(ids)))
+                None: () => Tables.Groups.Created(doc, owner.Cons(ids), Some(name)).Map(unit))
             from members in IO.lift(() => (existing || Optional(doc.Groups.FindName(name)))
                 .Map(held => GroupMembers(doc, held.Index)).IfNone([]).Select(static member => member.Id).ToFrozenSet())
             from intact in IO.lift(() => Fault.Unless(members.Contains(owner) && ids.ForAll(members.Contains), RhinoReason.Mismatched, owner))
             select intact;
-
-    private static IO<Unit> AddGroup(RhinoDoc doc, Option<string> name, Seq<Guid> ids)
-        => EditTransaction.Keep(doc, ids)
-            >> EditTransaction.Created(
-                IO.lift(() => Conversions.Present(name.Match(Some: label => doc.Groups.Add(label, ids), None: () => doc.Groups.Add(ids))).ToFin(Fault.Of(RhinoReason.Declined, ids))),
-                index => Calls.Accepted(() => doc.Groups.IsDeleted(index) || doc.Groups.Delete(index))).Map(unit);
 
     public IO<Unit> Edit(RhinoDoc doc, RhinoObject owner, Func<T, Fin<T>> change)
         => Commits.Commit(doc, Description.Singular,
@@ -430,17 +424,12 @@ public sealed class CustomObjectDefinition<T>(
            from grouped in Grouped(doc, owner.Id, rest.Filter(static row => row.Standing.IsNone).Map(static row => (row.Part, row.Made)).Strict(), assembly)
            select grouped;
 
-    private static IO<Unit> Renewed(RhinoDoc doc, RhinoObject standing, ObjectPart part, RhinoObject made)
-        => ReplaceWithGrips(doc, standing.Id, made, GripSet.Of(standing)) >> part.Dress.Map(dress =>
-            (from held in Scopes.Acquired(Calls.Of(() => doc.Objects.FindId(standing.Id)?.Attributes.Duplicate()))
-             from dressed in IO.lift(() => dress(held))
-             from written in Calls.Accepted(() => doc.Objects.ModifyAttributes(standing.Id, held, quiet: true))
-             select written).Bracket()).IfNone(unitIO);
-
-    private static IO<Unit> ReplaceWithGrips(RhinoDoc doc, Guid id, RhinoObject made, GripSet priorGrips)
-        => use(() => new ObjRef(doc, id)).Bind(target => Calls.Accepted(() => doc.Objects.Replace(target, made))).Bracket()
-            >> when(priorGrips is not GripSet.Off && !doc.IsHeadless,
-                Grips.Show(doc, new ObjectTarget.Ids([id]), priorGrips).Map(unit) | @catch(static error => !error.Is(Errors.Cancelled), static _ => unitIO)).As();
+    private static IO<Unit> Renewed(RhinoDoc doc, RhinoObject standing, ObjectPart part, RhinoObject made) {
+        (Guid id, GripSet grips) = (standing.Id, GripSet.Of(standing));
+        return Calls.Accepted(() => ObjectEdits.Swapped(doc, id, made)) >> unless(doc.IsHeadless, ObjectGrips.Reshown(doc, id, grips)).As()
+            >> part.Dress.Map(dress => ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]),
+                _ => [Step.Write<ObjectAttributes>(row => IO.lift(() => dress(row)), nameof(ObjectPart.Dress))], Some(ObjectModes.Ignored)).Map(unit)).IfNone(unitIO);
+    }
 
     // --- [CONSTRUCTION]
 
@@ -450,12 +439,12 @@ public sealed class CustomObjectDefinition<T>(
     private IO<T> Accepted(Conditions conditions, T state)
         => IO.lift(() => Accept.Match(Some: accept => accept(conditions, state), None: () => state));
 
-    public IO<RhinoObject> Construct(RhinoDoc doc, T state, Option<Fidelity> fidelity = default)
-        => Constructed(doc, state, fidelity).Bind(built => IO.lift(() => Fault.Unless(built.Count is 1, RhinoReason.Mismatched, built.Count)
+    public IO<RhinoObject> Construct(RhinoDoc doc, T state, Option<Quality> quality = default)
+        => Constructed(doc, state, quality).Bind(built => IO.lift(() => Fault.Unless(built.Count is 1, RhinoReason.Mismatched, built.Count)
             .Map(_ => built[0].Made).MapFail(error => Calls.Disposed(built.Map(static row => row.Made)).Return(error))));
 
-    private IO<Seq<(ObjectPart Part, RhinoObject Made)>> Constructed(RhinoDoc doc, T state, Option<Fidelity> fidelity = default)
-        => from ready in Readied(doc, state, fidelity)
+    private IO<Seq<(ObjectPart Part, RhinoObject Made)>> Constructed(RhinoDoc doc, T state, Option<Quality> quality = default)
+        => from ready in Readied(doc, state, quality)
            from encoded in IO.lift(() => Codec.ToDictionary(ready.State))
            from listed in Listed(ready.Conditions, ready.State)
            let lineage = new Lineage(Guid.NewGuid(), Transform.Identity, None)
@@ -463,9 +452,9 @@ public sealed class CustomObjectDefinition<T>(
                Made(part, None, index is 0 ? encoded : new ArchivableDictionary(), index is 0 ? listed.Count : 0, lineage)))
            select listed.Zip(made, static (part, held) => (Part: part, Made: held)).Strict();
 
-    private IO<(Conditions Conditions, T State)> Readied(RhinoDoc doc, T state, Option<Fidelity> fidelity = default)
+    private IO<(Conditions Conditions, T State)> Readied(RhinoDoc doc, T state, Option<Quality> quality = default)
         => from tolerances in Tolerances.Read(doc, Space.Model)
-           let conditions = fidelity.Fold(new Conditions(tolerances), static (current, held) => current with { Fidelity = held })
+           let conditions = quality.Fold(new Conditions(tolerances), static (current, held) => current with { Quality = held })
            from accepted in Accepted(conditions, state)
            select (conditions, accepted);
 
@@ -629,7 +618,7 @@ public sealed class CustomObjectDefinition<T>(
                 from members in Complete(root, stored, ungrouped)
                 let ids = members.Map(static member => member.Id)
                 let name = GroupName(root.Id)
-                select AddGroup(doc, Conversions.Present(doc.Groups.FindName(name) is null, name), ids))
+                select Tables.Groups.Created(doc, ids, Conversions.Present(doc.Groups.FindName(name) is null, name)).Map(unit))
             .IfNone(unitIO);
     }
 

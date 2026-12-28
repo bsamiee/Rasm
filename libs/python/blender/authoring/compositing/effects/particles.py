@@ -35,7 +35,6 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import AtLeastOne, Finite, NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
 from rasm.records.structs import ArrayRecord
-from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -261,8 +260,6 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         )
 
     # --- [RENDERING]
-
-    requested = PassRequest(precise=True)
 
     @override
     def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:

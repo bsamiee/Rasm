@@ -422,7 +422,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(RhinoHost.Native(
             from metres in IO.lift(() => LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters))
-            from cut in Opened(doc, Springings.Semicircle with { Ring = new ArchRing(1d, 0.5) { Count = 5, Rings = 2, Step = 0.1 } })
+            from cut in Opened(doc, Springings.Semicircle with { Ring = new ArchRing(1d, 0.5) { Count = 5, Orders = ArchOrder.Recessed(2, 0.1, new ArchOrder()) } })
             from stated in IO.lift(() => {
                 Placed<MasonryOpening> opening = Assert.Single(CutWall.Openings.Read(ArchDocument.Live(doc, cut.Wall)).ThrowIfFail().IfNone([]));
                 Assert.Equal(18d * double.Pi, opening.Value.Outline.Area / (metres * metres), 1e-6);

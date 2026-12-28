@@ -1,7 +1,7 @@
 """Halftone printing: one ink or four process inks screened at a ruling in lines per inch, with dot shapes, dot gain and plate registration."""
 
 from enum import auto
-from functools import reduce
+from functools import partial, reduce
 from math import pi, radians, sqrt
 from typing import Annotated, Final, override
 
@@ -9,6 +9,7 @@ import bpy
 from expression import Ok
 import msgspec
 
+from rasm.compositing.color.transforms import associated_color, straight
 from rasm.compositing.color.working_space import DisplayColor
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix
 from rasm.compositing.effects.graphs import GraphInputs
@@ -18,12 +19,11 @@ from rasm.compositing.operations.motion import RandomPattern
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.textures import Voronoi
-from rasm.nodes.expressions.values import clamp, combine_color, Component, Expr, Input, math, mix, vector_math, vector_rotate
+from rasm.nodes.expressions.values import clamp, combine_color, Component, Expr, Input, math, mix, set_alpha, vector_math, vector_rotate
 from rasm.nodes.groups.definitions import node_group
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import Unit
-from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -60,19 +60,17 @@ class HalftonePlate(DescribedEnum):
     BLACK = auto(), "The black plate as black on white"
 
 
-class Mono(msgspec.Struct, frozen=True, kw_only=True):
-    """The one ink."""
+class Ink(msgspec.Struct, frozen=True, kw_only=True):
+    """Ink of a screen."""
 
     color: Annotated[Input[DisplayColor], msgspec.Meta(description="Ink display color")] = (0.0, 0.0, 0.0, 1.0)
     dot_gain: Annotated[Input[float], msgspec.Meta(ge=-0.25, le=0.25, description="Growth of the dots on the paper at half tone")] = 0.0
 
 
-class ProcessInk(msgspec.Struct, frozen=True, kw_only=True):
+class ProcessInk(Ink, frozen=True, kw_only=True):
     """One process ink and its plate."""
 
-    color: Annotated[Input[DisplayColor], msgspec.Meta(description="Ink display color")] = (0.0, 0.0, 0.0, 1.0)
     angle: Annotated[Input[float], msgspec.Meta(description="Turn of this screen from the screen angle", extra={"unit": "rad"})] = 0.0
-    dot_gain: Annotated[Input[float], msgspec.Meta(ge=-0.25, le=0.25, description="Growth of the dots on the paper at half tone")] = 0.0
     registration: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Shift of the plate on the print in millimeters")] = (0.0, 0.0)
     phase: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Shift of the dots within the plate, in dots")] = (0.0, 0.0)
     scale: Annotated[Input[float], msgspec.Meta(ge=1e-6, description="Dot spacing as a multiple of the ruling's")] = 1.0
@@ -101,13 +99,17 @@ class Halftone(CompositorRecord, frozen=True, kw_only=True):
     paper: Annotated[Input[DisplayColor], msgspec.Meta(description="Paper display color")] = (1.0, 1.0, 1.0, 1.0)
     ink_lift: Annotated[Input[Unit], msgspec.Meta(description="Share of the paper's color that shows through solid ink")] = 0.0
     irregularity: Annotated[Input[Unit], msgspec.Meta(description="Random shift of each dot from its place")] = 0.0
-    mono: Mono = Mono()
+    mono: Ink = Ink()
     process: Process = Process()
     pattern: RandomPattern = RandomPattern(hold=0)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Screens the lightness, or each separated plate, and lays the inks on the paper."""
+        """Screens the lightness, or each plate with the coverage the picture has where that plate prints, and lays the inks on the paper.
+
+        Returns:
+            The print, as far as any of its plates reaches. Plates out of register part at the edge of a figure as its colors do within it.
+        """
         source, frame, process = inputs.color, inputs.space, self.process
         pitch = math("DIVIDE", 25.4, math("MULTIPLY", self.ruling, self.print_width))
         centered, weights = frame.point - frame.extent * 0.5, menu_switch(self.dot, {dot: dot.weights for dot in Dot})
@@ -126,31 +128,35 @@ class Halftone(CompositorRecord, frozen=True, kw_only=True):
                 math("MULTIPLY_ADD", 4.0 * tone * (1.0 - tone), gain, tone, clamp=True),
             )
 
-        inked = printed(1.0 - clamp(grayscale(source)), 0, self.mono.dot_gain)
-        single = mix(inked, self.paper, mix(self.ink_lift, self.mono.color, self.paper))
+        inked = printed(1.0 - clamp(grayscale(straight(source))), 0, self.mono.dot_gain)
+        single = set_alpha(mix(inked, self.paper, mix(self.ink_lift, self.mono.color, self.paper)), source["Alpha"])
 
-        plates = separated(source, process.black_generation, process.total_ink)
         inks: tuple[tuple[Component, ProcessInk], ...] = (("Red", process.cyan), ("Green", process.magenta), ("Blue", process.yellow), ("Alpha", process.black))
 
-        def registered(channel: Component, ink: ProcessInk) -> Expr:
-            """Separation under a shifted plate, which prints nothing of the picture where it has no coverage."""
+        def registered(ink: ProcessInk) -> Expr:
+            """The picture under a plate shifted on the print."""
             shift = vector_math("SCALE", ink.registration, math("DIVIDE", 1.0, self.print_width))
-            shifted = uv_mapped(plates, frame.sampled((frame.point - shift) / frame.extent), extension=("Extend", "Extend"))
-            return mix(source["Alpha"] > 0.0, plates[channel], shifted[channel])
+            return uv_mapped(source, frame.sampled((frame.point - shift) / frame.extent), extension=("Extend", "Extend"))
 
-        coverage = tuple(printed(registered(channel, ink), instance, ink.dot_gain, phase=ink.phase, scale=ink.scale, turn=ink.angle) for instance, (channel, ink) in enumerate(inks))
+        beneath = tuple(registered(ink) for _, ink in inks)
+        covered = reduce(partial(math, "MAXIMUM"), (picture["Alpha"] for picture in beneath))
+        coverage = tuple(
+            printed(separated(straight(picture), process.black_generation, process.total_ink)[channel], instance, ink.dot_gain, phase=ink.phase, scale=ink.scale, turn=ink.angle)
+            * (picture["Alpha"] / covered)
+            for instance, (picture, (channel, ink)) in enumerate(zip(beneath, inks, strict=True))
+        )
         overprint = reduce(lambda stock, layer: mix(layer[0], stock, layer[1].color, blend="MULTIPLY"), zip(coverage, (ink for _, ink in inks), strict=True), self.paper)
         proof = mix(self.ink_lift, overprint, self.paper)
-        shown = menu_switch(process.plate, dict(zip(HalftonePlate, (proof, *(1.0 - plate for plate in coverage)), strict=True)))
-        return Ok(menu_switch(self.inks, {HalftoneInks.MONO: single, HalftoneInks.PROCESS: shown}))
-
-    requested = PassRequest(precise=True)
+        shown = set_alpha(menu_switch(process.plate, dict(zip(HalftonePlate, (proof, *(1.0 - plate for plate in coverage)), strict=True))), covered)
+        chosen = menu_switch(self.inks, {HalftoneInks.MONO: single, HalftoneInks.PROCESS: shown})
+        return Ok(associated_color("print", chosen, chosen["Alpha"], source))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def separated(image: Expr, black_generation: Input[float], total_ink: Input[float]) -> Expr:
+@node_group(bpy.types.CompositorNodeTree)
+def separated(image: Annotated[Expr, bpy.types.NodeSocketColor], black_generation: Input[float], total_ink: Input[float]) -> Annotated[Expr, bpy.types.NodeSocketColor]:
     """Separates display color into the coverage of four process inks.
 
     Args:
@@ -219,7 +225,7 @@ def screen(
 halftone: Final = CompositorEffect(
     Halftone,
     category="Creative",
-    mix=Mix.STRAIGHT,
+    mix=Mix.RESULT,
     scale=EffectScale.FINE,
     synonyms=("dots", "screen", "newsprint", "newspaper", "comic", "ben-day", "cmyk", "print", "riso", "offset", "lpi", "misregistration"),
 )

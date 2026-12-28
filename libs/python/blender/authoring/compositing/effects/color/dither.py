@@ -41,7 +41,6 @@ from rasm.render.capture.results import Finish
 from rasm.render.compositor_effects import Enabled
 from rasm.render.files.written import Written
 from rasm.render.formats import OutputFormat
-from rasm.render.view_layers.passes import PassRequest
 from rasm.render_jobs.outputs import Output
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -102,8 +101,6 @@ class Dither(CompositorRecord, frozen=True, kw_only=True):
             return menu_switch(self.method, {DitherMethod.BLUE_NOISE: dithered, DitherMethod.DIFFUSED: source})
 
         return space_item(inputs.context.config, PyOpenColorIO.ROLE_DATA).map(noised)
-
-    requested = PassRequest(precise=True)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

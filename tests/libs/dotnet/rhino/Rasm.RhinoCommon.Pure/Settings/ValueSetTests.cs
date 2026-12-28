@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using CsCheck;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
@@ -22,6 +24,9 @@ internal abstract record Exposure {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ValueSetTests {
+    private static readonly Gen<ValueSet> s_values =
+        Gen.Int[0, 4].Select(Gen.Int[0, 4]).Array[0, 6].Select(static pairs => new ValueSet(HashMap<EntryKey, string>().AddOrUpdateRange(
+            pairs.Select(static pair => (EntryKey.Named("owner", pair.Item1.ToString(CultureInfo.InvariantCulture)), pair.Item2.ToString(CultureInfo.InvariantCulture))))));
 
     // --- [OVERLAYS]
 
@@ -33,15 +38,18 @@ public sealed class ValueSetTests {
     }
 
     [Fact]
-    public void JoinedEditsKeepOnlyTheFieldsTheyLeaveDifferent() {
-        ValueSet start = ValueSet.Read("""{"gain":2,"iso":400,"look":"dusk"}""").ThrowIfFail();
-        ValueSet middle = ValueSet.Read("""{"gain":5,"iso":800}""").ThrowIfFail();
-        ValueSet end = ValueSet.Read("""{"gain":7,"iso":400,"camera":{"Bias":1}}""").ThrowIfFail();
-        ValueDiff joined = start.Diff(middle).Then(middle.Diff(end));
+    public void SerializedUndoContainsOnlyFieldsThatDifferFromTheStartingValues()
+        => s_values.Select(s_values, s_values).Sample(static (start, middle, end) => {
+            ValueDiff composed = start.Diff(middle).Then(middle.Diff(end));
+            using JsonDocument undo = JsonDocument.Parse(JsonSerializer.Serialize(composed.Inverse()));
+            EntryKey[] changed = [.. start.Entries.Keys.Concat(end.Entries.Keys).Distinct().Where(key => start.Entries.Find(key) != end.Entries.Find(key))];
 
-        Assert.Equal("""[{"gain":2,"look":"dusk"},{"camera":{"Bias":1},"gain":7}]""", JsonSerializer.Serialize(joined));
-        Assert.Equal("""[{"camera":{"Bias":1},"gain":7},{"gain":2,"look":"dusk"}]""", JsonSerializer.Serialize(joined.Inverse()));
-    }
+            Assert.Collection(undo.RootElement.EnumerateArray().Select(static fields => toHashMap(fields.EnumerateObject()
+                    .SelectMany(static owner => owner.Value.EnumerateObject()
+                        .Select(field => (EntryKey.Named(owner.Name, field.Name), field.Value.GetRawText()))))),
+                before => Assert.Equal(end.Entries.Intersect(changed), before),
+                after => Assert.Equal(start.Entries.Intersect(changed), after));
+        });
 
     // --- [MATCHES]
 

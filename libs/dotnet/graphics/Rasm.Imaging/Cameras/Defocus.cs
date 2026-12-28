@@ -51,6 +51,7 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
 
     public static Seq<DomainRule<Defocus>> Domains { get; } = [
         DomainRule.Of(static (Defocus state) => state.Radius.Value, static _ => Scale.Free.Within(0d, 0.25d) with { Usual = Some((0d, 0.05d)) }),
+        DomainRule.Of(static (Defocus state) => state.Opening, static _ => EffectFiles.Picture),
     ];
 
     public static Defocus Default { get; } = new Uniform { Radius = ShortSideLength.Create(0.006f) };
@@ -65,26 +66,41 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
     public LensGlass Glass { get; init; } = LensGlass.Default;
     [Description("Stops by which clipped white was brighter than the picture holds")]
     [Range(0d, 12d), Usual(0d, 4d)] public float Highlights { get; init; }
+    [Description("Picture hung in the opening, by which light passes, so that every blur takes its shape")]
+    public Option<string> Opening { get; init; }
+    [Description("Leaves the grain of a scan as it is and blurs the light without it, as grain lies on the film and not in the scene")]
+    public bool GrainKept { get; init; }
 
     public bool Idle => (float)Radius.Value is 0f || Pupil.Iris.Obstruction is 1f;
 
-    public EffectNeeds Needs => this is Depth ? new EffectNeeds { Guides = [PlaneRole.Depth] } + Radius.Needs : Radius.Needs;
+    public EffectNeeds Needs => new EffectNeeds { Guides = this is Depth ? [PlaneRole.Depth] : [], Images = Opening.ToSeq() } + Radius.Needs;
+
+    public Option<EffectReach> Reach(EffectContext context) => GrainKept ? None : Bokeh.Reach(context, Radius, Blurred);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        ImageFilter.Defocused lens = new(Pupil, 0d) { Glass = Glass, Highlights = Highlights };
-        return from radius in context.Varied(input, Radius)
-               from blurred in this switch {
-                   Uniform => Some(input.Through(lens, radius)),
-                   Depth depth => from guide in context.Required(PlaneRole.Depth)
-                                  from camera in context.View
-                                  from gathered in Bokeh.Depth(input, guide, lens, camera, radius, depth.FocusDistance, depth.Lens, depth.FocusNormal)
-                                  select gathered,
-                   Curvature curvature => Focal(radius, curvature.Placement, curvature.Extent, curvature.Feather, curvature.Aspect, 2),
-                   Tilt tilt => Focal(radius, tilt.Placement, tilt.Extent, tilt.Feather, 0f, 1),
-               }
-               select blurred.Map(static EffectResult (pass) => pass);
+        Picture quiet = new Picture.Filtered(input, new ImageFilter.NoiseReduction(1f, 1f, 5));
+        return !GrainKept ? Bokeh.Drawn(input, context, Blurred) : Bokeh.Drawn(quiet, context, Blurred).Map(drawn => drawn.Map(result => result switch {
+            EffectResult.Replacement { Pass: var blurred } => (EffectResult)new Picture.Filtered(input, new ImageFilter.Residual(quiet, blurred)),
+            _ => result,
+        }));
+    }
 
-        Fin<Option<Picture>> Focal(VaryingNumber radius, FieldPlacement placement, ShortSideLength extent, ShortSideLength feather, float aspect, int power)
+    private Fin<Option<ImageFilter.Defocused>> Blurred(Picture input, EffectContext context) {
+        return from opening in Opening.Traverse(context.Image).As()
+               let lens = new ImageFilter.Defocused(Pupil, 0d) { Glass = Glass, Highlights = Highlights, Opening = opening.Map(static frame => Picture.Of(frame)) }
+               from radius in context.Varied(input, Radius)
+               from blurred in this switch {
+                   Uniform => Fin.Succ(lens.Blurring(radius)),
+                   Depth depth => from guide in context.Required(PlaneRole.Depth)
+                                  from camera in context.WholeView
+                                  from gathered in Bokeh.Depth(guide, lens, camera, radius, depth.FocusDistance, depth.Lens, depth.FocusNormal)
+                                  select gathered,
+                   Curvature curvature => Focal(lens, radius, curvature.Placement, curvature.Extent, curvature.Feather, curvature.Aspect, 2),
+                   Tilt tilt => Focal(lens, radius, tilt.Placement, tilt.Extent, tilt.Feather, 0f, 1),
+               }
+               select blurred;
+
+        Fin<Option<ImageFilter.Defocused>> Focal(ImageFilter.Defocused lens, VaryingNumber radius, FieldPlacement placement, ShortSideLength extent, ShortSideLength feather, float aspect, int power)
             => from valid in Fault.Unless(aspect is >= 0f and < float.PositiveInfinity && (float)feather is > 0f and < float.PositiveInfinity, ImagingReason.Range, (aspect, feather))
                from region in aspect switch {
                    > 0f => ShapePrimitive.Default.Sized(new Vector2(extent * aspect, extent)),
@@ -92,33 +108,69 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
                }
                from distance in region.Drawn(placement, context.Canvas)
                let blurred = context.Drawn(distance.Through(FieldAnswer.Curved(share => float.Pow(share, power), feather)))
-               select Some(input.Through(lens, radius, share => share.Match(
-                   Some: held => blurred.Times(new Picture.Filtered(held, new ImageFilter.Scale(context.Extent, Sampling.Linear))), None: () => blurred)));
+               select lens.Blurring(radius, share => share.Match(
+                   Some: held => blurred.Times(new Picture.Filtered(held, new ImageFilter.Scale(context.Extent, Resampling.Linear))), None: () => blurred));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Bokeh {
-    [Description("A picture through a lens whose blur a share holds back, unchanged where nothing blurs")]
-    internal static Picture Through(this Picture input, ImageFilter.Defocused lens, VaryingNumber radius, Func<Option<Picture>, Option<Picture>>? shared = null, double headroom = 1d) {
-        float widest = radius.Magnitude;
-        return widest is 0f || lens.Pupil.Iris.Obstruction is 1f
-            ? input : new Picture.Filtered(input, lens with { Radius = headroom * widest, Share = shared is null ? radius.Shares : shared(radius.Shares) });
+    // --- [WINDOWS]
+
+    [Description("How far a window reads. Light that spreads wide comes from the whole picture, so it is what is near to the window alone")]
+    internal static Option<EffectReach> Reach(EffectContext context, Varying<ShortSideLength> radius, Func<Picture, EffectContext, Fin<Option<ImageFilter.Defocused>>> blurred)
+        => from places in radius.Follows.Traverse(place => place.Reach(context)).As()
+           from reads in context.Reads
+           from lens in blurred(new Picture.Frame(), context).ToOption()
+           from reach in lens.Match(Some: blur => Spread(blur, context).Map(static held => held.Near) || reads(blur).ToOption(), None: static () => Some(new EffectReach(0)))
+           select reach + places.IfNone(new EffectReach(0));
+
+    [Description("A picture through a lens. None where nothing blurs")]
+    internal static Fin<Option<EffectResult>> Drawn(Picture input, EffectContext context, Func<Picture, EffectContext, Fin<Option<ImageFilter.Defocused>>> blurred) {
+        return blurred(input, context).Map(lens => lens.Map(blur => {
+            ImageFilter.Defocused part = blur with { Window = context.Window };
+            return (EffectResult)new Picture.Filtered(input, context.Window.Bind(_ => Spread(part, context)).Bind(Gathered).IfNone(part));
+        }));
+
+        Option<ImageFilter.Defocused> Gathered((ImageFilter.Defocused Lens, EffectReach Near, EffectReach Far) held)
+            => context.Gathered(new EffectSweep(1 << held.Lens.Halvings, held.Lens.Spreading.Count, held.Far, (picture, found) =>
+                    from lens in blurred(picture, found)
+                    from whole in lens.ToFin(Fault.Of(ImagingReason.Missing, nameof(ImageFilter.Defocused)))
+                    select held.Lens.Spreading.Map(Picture (far) => new Picture.Filtered(picture, whole with { Window = found.Window, Halvings = held.Lens.Halvings, Gives = Some(far) })).Strict()))
+                .Map(far => held.Lens with { Far = toHashMap(held.Lens.Spreading.Zip(far)) });
     }
 
-    internal static Fin<Option<Picture>> Depth(
-        Picture input, Picture depth, ImageFilter.Defocused lens, Camera camera, VaryingNumber radius,
+    [Description("The lens of a window that has its far light, how far it reads then and how far that light reads. None where no light spreads that wide")]
+    private static Option<(ImageFilter.Defocused Lens, EffectReach Near, EffectReach Far)> Spread(ImageFilter.Defocused blur, EffectContext context)
+        => from reads in context.Reads
+           from size in EffectContext.OverviewOf(context.Canvas).ToOption()
+           let lens = blur with { Halvings = EffectContext.Halvings(context.Canvas, size) }
+           from near in reads(lens with { Window = None, Far = toHashMap(lens.Spreading.Map(static far => (far, (Picture)new Picture.Frame()))) }).ToOption()
+           where reads(blur with { Window = None }).Match(Succ: alone => alone.Pixels > near.Pixels, Fail: static _ => true)
+           from gathered in lens.Spreading.Traverse(far => reads(lens with { Window = None, Gives = Some(far) }).ToOption()).As()
+           select (lens, near, gathered.Reduce(static (held, reach) => held | reach));
+
+    // --- [LENSES]
+
+    [Description("A lens whose blur a share holds back. None where nothing blurs")]
+    internal static Option<ImageFilter.Defocused> Blurring(this ImageFilter.Defocused lens, VaryingNumber radius, Func<Option<Picture>, Option<Picture>>? shared = null, double headroom = 1d) {
+        float widest = radius.Magnitude;
+        return widest is 0f || lens.Pupil.Iris.Obstruction is 1f ? None : lens with { Radius = headroom * widest, Share = shared is null ? radius.Shares : shared(radius.Shares) };
+    }
+
+    internal static Fin<Option<ImageFilter.Defocused>> Depth(
+        Picture depth, ImageFilter.Defocused lens, Camera camera, VaryingNumber radius,
         Option<UnitsNet.Length> focusDistance = default, Option<LensFocus> optics = default, Option<Vector3> focusNormal = default) {
         double reach = radius.Magnitude;
         return from validFocus in Fault.Unless(focusDistance.ForAll(static d => d > UnitsNet.Length.Zero && double.IsFinite((double)d.Meters)), ImagingReason.Range, focusDistance)
                from optical in optics.Traverse(Optical).As()
                from stated in (focusDistance || camera.Focus.Map(static held => held.Distance)).Filter(_ => optical.IsNone && reach is not 0d)
                    .Traverse(focus => LensFocus.Blurring(camera.Lens, focus, reach / camera.Lens.Extent.Height)).As()
-               select (optical.Map(static focus => (Focus: focus, Headroom: 1d)) || stated.Map(static focus => (Focus: focus, Headroom: 1.5d))).Map(resolved => input.Through(lens with {
+               select (optical.Map(static focus => (Focus: focus, Headroom: 1d)) || stated.Map(static focus => (Focus: focus, Headroom: 1.5d))).Bind(resolved => (lens with {
                    Depth = Some(depth),
                    Lens = Some((focusNormal.Fold(resolved.Focus, static (focus, normal) => focus.Facing(normal)).On(camera.Lens), camera.Lens)),
-               }, radius, headroom: resolved.Headroom));
+               }).Blurring(radius, headroom: resolved.Headroom));
 
         Fin<LensFocus> Optical(LensFocus optical)
             => from projection in camera.Rectilinear.ToFin(Fault.Of(ImagingReason.Unsupported, camera.Lens))

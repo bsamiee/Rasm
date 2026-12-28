@@ -237,7 +237,7 @@ public closed record VectorDrawing {
                 _ => None,
             }).Strict();
 
-        bool Covered(int turns) => rule is vector_fill_rule.evenodd ? int.IsOddInteger(turns) : turns is not 0;
+        bool Covered(int turns) => rule is vector_fill_rule.even_odd ? int.IsOddInteger(turns) : turns is not 0;
 
         static int Turns(Seq<Complex> outline, Complex at)
             => outline.Zip(outline.Tail).Sum(side => (side.First.Imaginary <= at.Imaginary, side.Second.Imaginary <= at.Imaginary, (side.Second - side.First).Cross(at - side.First)) switch {

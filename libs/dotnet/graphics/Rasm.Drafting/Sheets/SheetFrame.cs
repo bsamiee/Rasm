@@ -54,13 +54,13 @@ public sealed record ZoneGrid {
         UnitsNet.Length.FromMillimeters(3.5m), new(Value: false, (UnitsNet.Length.FromMillimeters(210), true))) { Source = Publication.Iso5457.At("4.4") };
     public static readonly ZoneGrid JisZ8311 = new(
         ZoneDivision.Even, UnitsNet.Length.FromMillimeters(75), RevisionScheme.Iso7200.Letters, ListSortDirection.Descending, ListSortDirection.Ascending,
-        UnitsNet.Length.FromMillimeters(3.5m), true) { Source = Publication.JisZ8311.At("10") };
+        UnitsNet.Length.FromMillimeters(3.5m), allEdges: true) { Source = Publication.JisZ8311.At("10") };
     public static readonly ZoneGrid AsmeY14 = new(
         ZoneDivision.Even, UnitsNet.Length.FromInches(5.5m), RevisionScheme.Iso7200.Letters, ListSortDirection.Ascending, ListSortDirection.Descending,
-        UnitsNet.Length.FromInches(0.24m), true) { Source = Publication.AsmeY14Part1.At("5.5 and Table 4-1") };
+        UnitsNet.Length.FromInches(0.24m), allEdges: true) { Source = Publication.AsmeY14Part1.At("5.5 and Table 4-1") };
     public static readonly ZoneGrid Ncs = new(
         ZoneDivision.Modular, UnitsNet.Length.FromInches(1.5m), RevisionScheme.Iso7200.Letters, ListSortDirection.Ascending, ListSortDirection.Ascending,
-        UnitsNet.Length.FromInches(QuantityValue.FromTerms(7, 32)), true) { Source = Publication.Ncs.At("UDS 2.3, Drawing Area Coordinate System") };
+        UnitsNet.Length.FromInches(QuantityValue.FromTerms(7, 32)), allEdges: true) { Source = Publication.Ncs.At("UDS 2.3, Drawing Area Coordinate System") };
 
     [MethodShape]
     public static Fin<ZoneGrid> Validated(

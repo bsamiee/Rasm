@@ -43,7 +43,6 @@ public sealed class MetalFrameInfo {
     public double DpiScale => _pass.dpi_scale;
     public Option<Transform> WorldToClip => Conversions.Present(_pass.world_to_clip.IsValid, _pass.world_to_clip);
     public Seq<Point4d> ClippingPlanes { get; }
-    public Fin<ReadOnlyMemory<Vector4>> MetalClipping { get; }
     public Size Pixels => new(_pass.frame_width, _pass.frame_height);
     public uint Channel => _pass.channel;
     public int RenderPass => _pass.render_pass;
@@ -64,28 +63,21 @@ public sealed class MetalFrameInfo {
     public MTLPixelFormat StencilFormat => (MTLPixelFormat)_frame.stencil_pixel_format;
     public nuint SampleCount => _frame.raster_sample_count;
 
-    internal MetalFrameInfo(rhino_frame frame, rhino_frame_pass pass, Seq<Point4d> planes = default) {
-        (_frame, _pass, ClippingPlanes) = (frame, pass, planes);
-        MetalClipping = planes.IsEmpty ? ReadOnlyMemory<Vector4>.Empty
-            : WorldToClip.ToFin(Fault.Of(RhinoReason.Missing, Viewport)).Bind(world => ToMetalPlanes(FrameScreenPort.RhinoToMetalClip * world));
-    }
+    public Fin<ReadOnlyMemory<Vector4>> MetalClipping
+        => ClippingPlanes.IsEmpty ? ReadOnlyMemory<Vector4>.Empty
+            : from world in WorldToClip.ToFin(Fault.Of(RhinoReason.Missing, Viewport))
+              from inverse in (FrameScreenPort.RhinoToMetalClip * world).TryGetInverse(out Transform found) ? Fin.Succ(found) : Fault.Of(RhinoReason.Invalid, Viewport)
+              let clip = inverse.Transpose()
+              from planes in Calls.Each(ClippingPlanes, (plane, index) => {
+                  Point4d clipped = plane;
+                  clipped.Transform(clip);
+                  double scale = double.Abs(double.MaxMagnitude(double.MaxMagnitude(clipped.X, clipped.Y), double.MaxMagnitude(clipped.Z, clipped.W)));
+                  return Fault.Unless(scale is > 0d and < double.PositiveInfinity, RhinoReason.Invalid, plane, index)
+                      .Map(_ => new Vector4((float)(clipped.X / scale), (float)(clipped.Y / scale), (float)(clipped.Z / scale), (float)(clipped.W / scale)));
+              })
+              select (ReadOnlyMemory<Vector4>)planes.ToArray();
 
-    private Fin<ReadOnlyMemory<Vector4>> ToMetalPlanes(Transform worldToMetal) {
-        if (!worldToMetal.TryGetInverse(out Transform inverse))
-            return Fault.Of(RhinoReason.Invalid, Viewport);
-        Transform transpose = inverse.Transpose();
-        Vector4[] planes = new Vector4[ClippingPlanes.Count];
-        for (int index = 0; index < planes.Length; index++) {
-            Point4d plane = ClippingPlanes[index];
-            plane.Transform(transpose);
-            double scale = double.Max(double.Max(double.Abs(plane.X), double.Abs(plane.Y)), double.Max(double.Abs(plane.Z), double.Abs(plane.W)));
-            if (!(scale > 0d && double.IsFinite(scale)))
-                return Fault.Of(RhinoReason.Invalid, plane, index);
-            planes[index] = new Vector4((float)(plane.X / scale), (float)(plane.Y / scale), (float)(plane.Z / scale), (float)(plane.W / scale));
-        }
-
-        return Fin.Succ<ReadOnlyMemory<Vector4>>(planes);
-    }
+    internal MetalFrameInfo(rhino_frame frame, rhino_frame_pass pass, Seq<Point4d> planes) => (_frame, _pass, ClippingPlanes) = (frame, pass, planes);
 }
 
 [SupportedOSPlatform("macos")]

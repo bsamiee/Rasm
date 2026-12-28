@@ -44,9 +44,9 @@ public sealed class SqliteSearchTests(Fixtures fixtures) : SearchTests("unicode6
         }
 
         await using Store store = await database.Open(Now).RunAsync(token);
-        Seq<MaintenanceStep> findings = await store.Run(Maintenance.Run(MaintenanceMode.Inspect, new Retention())).RunAsync(token);
+        Seq<MaintenanceStep> findings = await store.Run(new Maintenance().Run(inspect: true)).RunAsync(token);
         Assert.Contains(findings, static step => step is MaintenanceStep.Finding { Subject: "words", Remedy.IsSome: true });
-        SearchMode.Lexical oak = new(SearchQuery.Parse("oak").ThrowIfFail());
+        SearchRequest oak = new(SearchQuery.Parse("oak").ThrowIfFail());
         Assert.Empty(await store.Run(SearchIndex.Query<Sheet>(oak, 2)).RunAsync(token));
         _ = await store.Run(SearchIndex.Rebuild<Sheet>()).RunAsync(token);
         Assert.Equal(1, Assert.Single(await store.Run(SearchIndex.Query<Sheet>(oak, 2)).RunAsync(token)).Value.Id);
@@ -100,8 +100,8 @@ public sealed class SqliteSearchTests(Fixtures fixtures) : SearchTests("unicode6
         await using Store store = await new SqliteAddress(Schema: memos).Open(Now).RunAsync(token);
         _ = await store.Run(Tables.Write<Memo>(WriteMode.Insert, [new(1, "Oak", "")])).RunAsync(token);
         _ = await store.Run(Tables.Write<Memo>(WriteMode.Upsert, [new(1, "Elm", "")])).RunAsync(token);
-        SearchMode.Lexical elm = new(SearchQuery.Parse("elm").ThrowIfFail());
-        SearchMode.Lexical oak = new(SearchQuery.Parse("oak").ThrowIfFail());
+        SearchRequest elm = new(SearchQuery.Parse("elm").ThrowIfFail());
+        SearchRequest oak = new(SearchQuery.Parse("oak").ThrowIfFail());
         Assert.Equal(1, Assert.Single(await store.Run(SearchIndex.Query<Memo>(elm, 2)).RunAsync(token)).Value.Id);
         Assert.Empty(await store.Run(SearchIndex.Query<Memo>(oak, 2)).RunAsync(token));
     }
@@ -122,7 +122,7 @@ public sealed class SqliteSearchTests(Fixtures fixtures) : SearchTests("unicode6
         _ = await store.Run(Tables.Write<Point>(WriteMode.Insert, [new(1, Visible: true, new float[] { 0, 0 }), new(2, Visible: true, new float[] { 1, 0 })])).RunAsync(token);
         _ = await store.Run(Tables.Write<Point>(WriteMode.Upsert, [new(1, Visible: true, new float[] { 3, 4 })])).RunAsync(token);
         _ = await store.Run(Tables.Delete(Filter.Compare(static (Point row) => row.Id, 2))).RunAsync(token);
-        SearchMode.Vector origin = new(new float[2]);
+        SearchRequest origin = new(Nearest: new ReadOnlyMemory<float>(new float[2]));
         Hit<Point> hit = Assert.Single(await store.Run(SearchIndex.Query<Point>(origin, 2)).RunAsync(token));
         Assert.Equal(1, hit.Value.Id);
         Assert.Equal(1d / 6d, hit.Score, 10);

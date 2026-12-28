@@ -73,7 +73,6 @@ public sealed partial class ArchType {
     private static readonly double s_ovoid = 3d / 4d;
     private static readonly double s_bisected = Circled(45d);
     private static readonly double s_sixth = Circled(60d);
-    private static readonly double s_squared = Crowned(haunch: 0.5, depth: 0.5);
     private static readonly (double At, Option<MasonryReason> Refusal) s_halfCircle = (0.5, MasonryReason.HalfCirclePassed);
     private static readonly (double At, Option<MasonryReason> Refusal) s_lowest = (0.05, MasonryReason.Sunk);
     private static readonly (double At, Option<MasonryReason> Refusal) s_endless = (double.PositiveInfinity, None);
@@ -103,11 +102,6 @@ public sealed partial class ArchType {
     }
 
     private static double Pointed(double radius) => double.Sqrt(radius - 0.25);
-
-    private static double Crowned(double haunch, double depth, double plumb = 0.5) {
-        double radius = double.Hypot(plumb + 0.5 - haunch, depth) + haunch;
-        return double.Sqrt((radius - plumb) * (radius + plumb)) - depth;
-    }
 
     private static double Standing(double apart) => double.Hypot(0.5, apart / 2d);
 
@@ -251,7 +245,7 @@ public sealed partial class ArchType {
         Usual = 1d / 3d,
         Pin = static (rise, _) => Some(new Complex(ArchProfile.Foot.Real / 2d, rise / 2d)),
         Marking = static profile => [
-            new Mark.Trace(ArchProfile.Foot, new(0d, profile.Rise)) { Line = MarkLine.Guide },
+            SettingOut.Chord(profile),
             new Mark.Point(new(ArchProfile.Foot.Real / 2d, profile.Rise / 2d)) { Subject = MarkSubject.ReturnMidway },
         ],
     };
@@ -263,7 +257,7 @@ public sealed partial class ArchType {
             },
             new ArchName("Hollow quarter circles", 0.5), s_whole),
         Marking = static profile => [
-            new Mark.Trace(ArchProfile.Foot, -ArchProfile.Foot) { Line = MarkLine.Guide, Whole = true },
+            SettingOut.Across(ArchProfile.Foot),
             .. profile.Arcs.Filter(static arc => arc.Radius <= CompassStroke.Reach).Map(static arc => new Mark.Trace(arc.Start, arc.Center, arc.End) { Line = MarkLine.Extension }),
         ],
     };
@@ -271,7 +265,7 @@ public sealed partial class ArchType {
         new ArcTurn.To(new(-0.75, s_equilateral / 2d), new(-0.25, s_equilateral / 2d)), new ArcTurn.To(new(-0.5, s_equilateral), new(0d, s_equilateral))])) {
         Called = [new("Tented") { Spellings = ["draped arch", "Vorhangbogen", "curtain arch"] }],
         Marking = static profile => [
-            new Mark.Trace(ArchProfile.Foot, new(0d, profile.Rise)) { Line = MarkLine.Guide },
+            SettingOut.Chord(profile),
             new Mark.Trace(new(-0.5, profile.Rise), new(0.5, profile.Rise)) { Line = MarkLine.Extension, Whole = true },
             new Mark.Trace(new(-0.5, profile.Rise), new(-0.75, profile.Rise / 2d)) { Line = MarkLine.Extension },
             new Mark.Point(new(-0.25, profile.Rise / 2d)) { Subject = MarkSubject.MiddleOfSide },
@@ -285,7 +279,7 @@ public sealed partial class ArchType {
         Title = "Basket Handle",
         Called = [new("Basket handle") { Persian = "دسته زنبیلی", Spellings = ["پانیز", "paniz", "dasteh zanbili", "arc en anse de panier", "three-centered arch"], Source = ArchSource.Bond }],
         Marking = static profile => [
-            new Mark.Trace(-0.25, 0.25) { Line = MarkLine.Guide, Whole = true },
+            SettingOut.Across(-0.25),
             SettingOut.Opening(profile.Arcs[1]),
             new Mark.Angle(-0.25, double.Pi * 2d / 3d, double.Pi),
         ],
@@ -321,10 +315,10 @@ public sealed partial class ArchType {
             new ArchName("Tudor, centers on a square", s_square) { Spellings = ["four-centered arch", "four-centred arch"], Source = ArchSource.Bond }),
         Pin = s_crowning,
         Marking = static profile => [
-            new Mark.Trace(ArchProfile.Foot, -ArchProfile.Foot) { Line = MarkLine.Guide, Whole = true },
+            SettingOut.Across(ArchProfile.Foot),
             .. profile.Arcs.At(1).Filter(static arc => !arc.IsLine).Map(static arc => arc.Center).Filter(static center => center.Imaginary > -1.7).Map(static center => Seq<Mark>(
                 new Mark.Trace(center.Real, center) { Line = MarkLine.Guide },
-                new Mark.Trace(-Complex.Conjugate(center), center) { Line = MarkLine.Guide, Whole = true })).IfNone([]),
+                SettingOut.Across(-Complex.Conjugate(center)))).IfNone([]),
         ],
     };
     public static readonly ArchType Keel = new(nameof(Keel), ArchFamily.FourCentered, "Flared springing and round arcs meeting in a point", static (_, _, _) => ArchProfile.Of([
@@ -338,18 +332,18 @@ public sealed partial class ArchType {
     // --- [PERSIAN]
 
     public static readonly ArchType PanjOHaft = Plumbed(nameof(PanjOHaft), "Panj-o-haft", 1d - double.Sqrt(0.5), "Small haunches turning into long arcs struck from plumb below the opposite foot", [
-        new("Panj-o-haft, steep", Crowned(1d - double.Sqrt(0.5), double.Sqrt(0.5))) {
+        (double.Sqrt(0.5), new("Panj-o-haft, steep") {
             Persian = "پنج او هفت تند", Spellings = ["پنج و هفت تند", "پنج ا هفت تند", "جناغی", "panj-o-haft-e tond", "panj o haft tond", "jenaghi", "five and seven", "Persian arch"], Source = ArchSource.Memarian,
-        },
-        new("Panj-o-haft, blunt", Crowned(1d - double.Sqrt(0.5), 1d)) {
+        }),
+        (1d, new("Panj-o-haft, blunt") {
             Persian = "پنج او هفت کند", Spellings = ["پنج و هفت کند", "پنج ا هفت کند", "panj-o-haft-e kond", "panj o haft kond"], Source = ArchSource.Memarian,
-        },
+        }),
     ], marking: SettingOut.HalfDiagonal);
     public static readonly ArchType PanjOHaftOnTenths = Plumbed(nameof(PanjOHaftOnTenths), "Panj-o-haft on Tenths", 0.3,
         "Haunches of three tenths of the span turning into arcs struck from plumb below the opposite foot", [
-        new("Panj-o-haft, steep, on tenths", Crowned(0.3, 0.7)) {
+        (0.7, new("Panj-o-haft, steep, on tenths") {
             Persian = "پنج و هفت تند", Spellings = ["پنج او هفت تند", "panj-o-haft-e tond", "panj o haft tond"], Source = ArchSource.Kheshtazin,
-        },
+        }),
     ]);
     public static readonly ArchType Kofteh = new(nameof(Kofteh), ArchFamily.Persian, "Six arcs, the lower four a panj-o-haft over half the span", static (_, _, _) => ArchProfile.Of(StruckArcs.SixCentered())) {
         Title = "Panj-o-haft, Flat",
@@ -360,30 +354,30 @@ public sealed partial class ArchType {
         Marking = SettingOut.Quartered,
     };
     public static readonly ArchType ShakhBozi = Plumbed(nameof(ShakhBozi), "Shakh-bozi", 1d / 3d, "Haunches of a third of the span turning into arcs struck from plumb below the opposite foot", [
-        new("Shakh-bozi, steep", Crowned(1d / 3d, 2d * s_equilateral * 2d / 3d)) { Persian = "شاخ بزی تند", Spellings = ["shakh-e bozi", "goat horn arch"], Source = ArchSource.PlanPajuhesh },
-        new("Se-bakhshi, steep", Crowned(1d / 3d, 0.5)) { Persian = "سه بخشی تند", Spellings = ["se-bakhshi-ye tond", "three-part arch"], Source = ArchSource.PlanPajuhesh },
+        (2d * s_equilateral * 2d / 3d, new("Shakh-bozi, steep") { Persian = "شاخ بزی تند", Spellings = ["shakh-e bozi", "goat horn arch"], Source = ArchSource.PlanPajuhesh }),
+        (0.5, new("Se-bakhshi, steep") { Persian = "سه بخشی تند", Spellings = ["se-bakhshi-ye tond", "three-part arch"], Source = ArchSource.PlanPajuhesh }),
     ]);
     public static readonly ArchType SeBakhshi = Plumbed(nameof(SeBakhshi), "Se-bakhshi", 0.25, "Haunches of a quarter of the span turning into arcs struck from plumb below the opposite foot", [
-        new("Se-bakhshi, blunt", Crowned(0.25, 1d)) { Persian = "سه بخشی کند", Spellings = ["se-bakhshi-ye kond", "three-part arch"], Source = ArchSource.PlanPajuhesh },
-        new("Shakh-bozi, blunt, on quarters", Crowned(0.25, 2d * s_equilateral * 0.75)) { Persian = "شاخ بزی کند", Spellings = ["shakh-e bozi-ye kond"], Source = ArchSource.PlanPajuhesh },
+        (1d, new("Se-bakhshi, blunt") { Persian = "سه بخشی کند", Spellings = ["se-bakhshi-ye kond", "three-part arch"], Source = ArchSource.PlanPajuhesh }),
+        (2d * s_equilateral * 0.75, new("Shakh-bozi, blunt, on quarters") { Persian = "شاخ بزی کند", Spellings = ["shakh-e bozi-ye kond"], Source = ArchSource.PlanPajuhesh }),
     ]);
     public static readonly ArchType HashtOPanj = Plumbed(nameof(HashtOPanj), "Hasht-o-panj", 0.2, "Haunches of a fifth of the span turning into arcs struck from plumb below the opposite foot", [
-        new("Hasht-o-panj", Crowned(0.2, 16d / 15d)) { Persian = "هشت او پنج", Spellings = ["هشت و پنج", "eight and five"], Source = ArchSource.Artair },
+        (16d / 15d, new("Hasht-o-panj") { Persian = "هشت او پنج", Spellings = ["هشت و پنج", "eight and five"], Source = ArchSource.Artair }),
     ]);
     public static readonly ArchType ShakhBoziOnSixths = Plumbed(nameof(ShakhBoziOnSixths), "Shakh-bozi on Sixths", 1d / 6d,
         "Haunches of a sixth of the span turning into arcs struck from plumb below the opposite foot", [
-        new("Shakh-bozi, blunt, on sixths", Crowned(1d / 6d, 2d * s_equilateral * 5d / 6d)) { Persian = "شاخ بزی کند", Spellings = ["shakh-e bozi-ye kond"], Source = ArchSource.Artair },
+        (2d * s_equilateral * 5d / 6d, new("Shakh-bozi, blunt, on sixths") { Persian = "شاخ بزی کند", Spellings = ["shakh-e bozi-ye kond"], Source = ArchSource.Artair }),
     ]);
     public static readonly ArchType PaToPa = Plumbed(nameof(PaToPa), "Pa-to-pa", 0.5, "Half circle turning into arcs struck from plumb below the opposite foot", [
-        new("Pa-to-pa", s_squared) { Persian = "پا تو پا", Spellings = ["پاتوپا", "پا تو پای ساده", "patopa", "foot to foot"], Source = ArchSource.Artair },
-        new("Kashani's second", s_squared) { Persian = "طاق دوم کاشانی", Spellings = ["الوجه الثانی", "al-Kashi second method"], Source = ArchSource.Kashani },
-        new("Pa-to-pa, blunt", Crowned(0.5, s_equilateral)) { Persian = "پا تو پای کند", Spellings = ["پاتوپای کند", "patopa-ye kond"], Source = ArchSource.Artair },
-        new("Pa-to-pa, steep", Crowned(0.5, s_equilateral / 3d)) { Persian = "پا تو پای تند", Spellings = ["پاتوپای تند", "patopa-ye tond"], Source = ArchSource.Artair },
-        new("Shabdari, blunt, from below the foot", s_squared) { Persian = "شبدری کند", Spellings = ["shabdari-ye kond"], Source = ArchSource.Kheshtazin },
-        new("Shabdari, steep, from below the foot", Crowned(0.5, s_equilateral - 0.5)) { Persian = "شبدری تند", Spellings = ["shabdari-ye tond"], Source = ArchSource.Kheshtazin },
+        (0.5, new("Pa-to-pa") { Persian = "پا تو پا", Spellings = ["پاتوپا", "پا تو پای ساده", "patopa", "foot to foot"], Source = ArchSource.Artair }),
+        (0.5, new("Kashani's second") { Persian = "طاق دوم کاشانی", Spellings = ["الوجه الثانی", "al-Kashi second method"], Source = ArchSource.Kashani }),
+        (s_equilateral, new("Pa-to-pa, blunt") { Persian = "پا تو پای کند", Spellings = ["پاتوپای کند", "patopa-ye kond"], Source = ArchSource.Artair }),
+        (s_equilateral / 3d, new("Pa-to-pa, steep") { Persian = "پا تو پای تند", Spellings = ["پاتوپای تند", "patopa-ye tond"], Source = ArchSource.Artair }),
+        (0.5, new("Shabdari, blunt, from below the foot") { Persian = "شبدری کند", Spellings = ["shabdari-ye kond"], Source = ArchSource.Kheshtazin }),
+        (s_equilateral - 0.5, new("Shabdari, steep, from below the foot") { Persian = "شبدری تند", Spellings = ["shabdari-ye tond"], Source = ArchSource.Kheshtazin }),
     ]);
     public static readonly ArchType KashaniThird = Plumbed(nameof(KashaniThird), "Kashani's Third", 9d / 16d, "Haunches struck from past the middle, for the widest arches", [
-        new("Kashani's third", Crowned(9d / 16d, 0.5, 9d / 16d)) { Persian = "طاق سوم کاشانی", Spellings = ["الوجه الثالث", "al-Kashi third method"], Source = ArchSource.Kashani },
+        (0.5, new("Kashani's third") { Persian = "طاق سوم کاشانی", Spellings = ["الوجه الثالث", "al-Kashi third method"], Source = ArchSource.Kashani }),
     ], plumb: 9d / 16d);
     public static readonly ArchType Shabdari = new(nameof(Shabdari), ArchFamily.Persian, "Half circle turning into arcs of the full span, struck from the far side of the circle",
         static (_, _, rise) => ArchProfile.Of(StruckArcs.OnCircle(rise))) {
@@ -406,14 +400,19 @@ public sealed partial class ArchType {
         Pin = static (rise, _) => Some(new Complex(SettingOut.OuterPeg(rise), 0d)), Marking = SettingOut.Pegs,
     };
 
-    private static ArchType Plumbed(string key, string title, double haunch, string description, Seq<ArchName> names, double plumb = 0.5,
+    private static ArchType Plumbed(string key, string title, double haunch, string description, Seq<(double Depth, ArchName Name)> names, double plumb = 0.5,
         Func<ArchProfile, Seq<Mark>>? marking = null) {
         double past = double.Max(0d, haunch - 0.5);
         return new(key, ArchFamily.Persian, description, (_, _, rise) => StruckArcs.FourCentered(rise, haunch, plumb)) {
             Title = title, Pin = s_crowning, Marking = marking ?? SettingOut.Plumbed,
             Rises = Range((double.Sqrt((haunch - past) * (haunch + past)), MasonryReason.CrownLevel),
-                (double.Sqrt(0.25 + plumb), MasonryReason.CentersLevel), names),
+                (double.Sqrt(0.25 + plumb), MasonryReason.CentersLevel), names.Map(row => row.Name with { Rise = Risen(row.Depth) }).Strict()),
         };
+
+        double Risen(double depth) {
+            double radius = double.Hypot(plumb + 0.5 - haunch, depth) + haunch;
+            return double.Sqrt((radius - plumb) * (radius + plumb)) - depth;
+        }
     }
 
     // --- [KALIL]
@@ -444,14 +443,14 @@ public sealed partial class ArchType {
         Called = [new("Trefoil") { Spellings = ["round-headed trefoil", "pointed trefoil", "trilobed arch", "arc trilobé"], Source = ArchSource.Bloxam }],
         Crowns = s_eitherCrown,
         Marking = static _ => [
-            new Mark.Trace(ArchProfile.Foot, -ArchProfile.Foot) { Line = MarkLine.Guide, Whole = true },
-            new Mark.Trace(new(-0.25, 0.25), new(0.25, 0.25)) { Line = MarkLine.Guide, Whole = true },
+            SettingOut.Across(ArchProfile.Foot),
+            SettingOut.Across(new(-0.25, 0.25)),
         ],
     };
     public static readonly ArchType Shouldered = new(nameof(Shouldered), ArchFamily.Multifoil, "Level lintel on two hollow corbels", static (_, _, rise) => StruckArcs.Shouldered(rise)) {
         Rises = Range((0.25, MasonryReason.LintelSunk), (s_equilateral / 2d, MasonryReason.LintelRaised),
             new ArchName("Shouldered, third of the span", 1d / 3d) { Spellings = ["square-headed trefoil", "Carnarvon arch", "Caernarfon arch"], Source = ArchSource.Parker }),
-        Marking = static _ => [new Mark.Trace(new(-0.25, 0.25), new(0.25, 0.25)) { Line = MarkLine.Guide, Whole = true }],
+        Marking = static _ => [SettingOut.Across(new(-0.25, 0.25))],
     };
     public static readonly ArchType Quatrefoil = Foiled(nameof(Quatrefoil), "Four lobes with a cusp at the crown", 4);
     public static readonly ArchType Cinquefoil = Foiled(nameof(Cinquefoil), "Five lobes", 5);

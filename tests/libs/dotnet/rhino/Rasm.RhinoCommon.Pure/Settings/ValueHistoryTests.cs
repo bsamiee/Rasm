@@ -48,18 +48,19 @@ public sealed class ValueHistoryTests {
         => new(Guid.NewGuid(), nameof(Exposure), Monoid.combine(bindings), IO.lift(_clock.GetCurrentInstant));
 
     [Fact]
-    public async Task APartialPresetKeepsEachCamerasBiasAndUndoRestoresEachOriginalGain() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        Seq<Exposure.Manual> cameras = [new(2, 3), new(7, 11), new(5, 13)];
-        Seq<StateSource<Exposure.Manual>> states = cameras.Map(static camera => StateSource.Held(camera)).Strict();
-        HistoryBinding history = History(states.Map((state, index) => ValueBinding.Of("camera", Guid.NewGuid(), cameras[index], state)).Strict());
-
-        ValueDiff changed = await history.Commit(ValueSet.Fields("camera", new { Gain = 5 }), []).RunAsync(token);
-        Assert.Equal(2, changed.Changes.Count);
-        Assert.Equal(cameras.Map(static camera => camera with { Gain = 5 }), await StateSource.Merged(states).Read.RunAsync(token));
-        await history.Undo.RunAsync(token);
-        Assert.Equal(cameras, await StateSource.Merged(states).Read.RunAsync(token));
-    }
+    public Task APartialPresetKeepsEachCamerasBiasAndUndoRestoresEachOriginalGain()
+        => Gen.Int.Select(Gen.Int, static (gain, bias) => new Exposure.Manual(gain, bias)).Array[2, 12]
+            .Select(Gen.Int).SampleAsync(async (cameras, gain) => {
+                CancellationToken token = TestContext.Current.CancellationToken;
+                Seq<StateSource<Exposure.Manual>> states = toSeq(cameras).Map(static camera => StateSource.Held(camera)).Strict();
+                IO<Seq<Exposure.Manual>> selection = StateSource.Merged(states).Read;
+                HistoryBinding history = History(states.Map((state, index) => ValueBinding.Of("camera", Guid.NewGuid(), cameras[index], state)).Strict());
+                ValueDiff changed = await history.Commit(ValueSet.Fields("camera", new { Gain = gain }), []).RunAsync(token);
+                Assert.Equal(cameras.Count(camera => camera.Gain != gain), changed.Changes.Count);
+                Assert.Equal(cameras.Select(camera => camera with { Gain = gain }), await selection.RunAsync(token));
+                await history.Undo.RunAsync(token);
+                Assert.Equal(cameras, await selection.RunAsync(token));
+            });
 
     [Fact]
     public async Task RevertingOneFieldIsItselfUndoableWithoutLosingALaterChangeToItsSibling() {
@@ -133,7 +134,7 @@ public sealed class ValueHistoryTests {
         Task<Fin<ValueDiff>> second = Expect.RunSafeAsync(history.Commit(ValueSet.Fields("gain", 9), []));
         resume.SetResult();
 
-        Assert.All(await Task.WhenAll(first, second).WaitAsync(token), static edit => edit.ThrowIfFail());
+        Assert.All(await Task.WhenAll(first, second).WaitAsync(token), static edit => Assert.NotEqual(ValueDiff.Unchanged, edit.ThrowIfFail()));
         Assert.Equal(9, current.Value);
         await history.Undo.RunAsync(token);
         Assert.Equal(5, current.Value);

@@ -121,9 +121,8 @@ public sealed class DocumentEdit {
     // --- [ARRANGEMENT]
 
     public static DocumentEdit Move(ObjectQuery objects, SizeF by)
-        => Over(objects, (_, found, actions) => Fault.Unless(float.IsFinite(by.Width) && float.IsFinite(by.Height), RhinoReason.Invalid, by)
-            .Bind(_ => (by == SizeF.Empty ? [] : found).FoldM(unit, (_, member) => Conversions.Required(member.Attributes, subject: member.InstanceId)
-                .Bind(attributes => Recorded(actions, () => attributes.Move(by.Width, by.Height), new PivotAction(member)))).As()));
+        => Over(objects, (document, found, actions) => Fault.Unless(float.IsFinite(by.Width) && float.IsFinite(by.Height), RhinoReason.Invalid, by)
+            .Map(_ => Landed(by == SizeF.Empty ? [] : ObjectPlacement.Movable(document, found).Map(member => (member, member.Attributes.Pivot + by)), actions)));
 
     public static DocumentEdit Resize(ObjectQuery objects, SizeF to)
         => Over(objects, (_, found, actions) => Fault.Unless(
@@ -132,10 +131,13 @@ public sealed class DocumentEdit {
                 .Bind(resizable => resizable.Size.Equals(to) ? unit : Recorded(actions, () => resizable.Size = to, new ResizeAction(member)))).As()));
 
     public static DocumentEdit Arrange(ObjectQuery objects, params Seq<ObjectPlacement> placements)
-        => Over(objects, (document, found, actions) => ObjectPlacement.Arranged(document, found, placements, SnappingSettings.Current).Iter(move => {
+        => Over(objects, (document, found, actions) => Landed(ObjectPlacement.Arranged(document, found, placements, SnappingSettings.Current), actions));
+
+    private static Unit Landed(Seq<(IDocumentObject Object, PointF Pivot)> moves, ActionList actions)
+        => moves.Strict().Iter(move => {
             actions.Add(new PivotAction(move.Object));
             move.Object.Attributes.Pivot = move.Pivot;
-        }));
+        });
 
     public static DocumentEdit Group(ObjectQuery objects, string name, Option<OpenColor.Family> colour = default)
         => Over(objects, (document, found, actions) => colour.Traverse(Conversions.Known).As()

@@ -48,7 +48,8 @@ public sealed record QueuedJob(string Program, int Version, string Title, int Fr
     public Option<WorkerId> Author { get; init; }
     [JsonInclude] internal uint Document { get; init; }
     [JsonInclude] internal int Together { get; init; }
-    [JsonIgnore] public Option<string> Key { get; init; }
+    [Description("What the job renders and from which state of the model. A job with the key of one that still waits is not queued again")]
+    public Option<string> Key { get; init; }
     [JsonIgnore] public int Priority { get; init; }
     [JsonIgnore] public NodaTime.Duration Delay { get; init; }
 

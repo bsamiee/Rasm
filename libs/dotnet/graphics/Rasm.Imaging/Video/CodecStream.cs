@@ -122,7 +122,7 @@ public sealed partial record CodecStream : IEffect<CodecStream> {
             ? new Picture.Quantized(signal, new QuantizationScheme.Jpeg(toSeq(Enumerable.Repeat(new JpegSave(Correction) { Size = size }, saves))))
             : Sized(Sized(signal, extent, size), size, extent);
 
-    private static Picture Sized(Picture picture, PixelExtent held, PixelExtent wanted) => held == wanted ? picture : new Picture.Filtered(picture, new ImageFilter.Scale(wanted, Sampling.Linear));
+    private static Picture Sized(Picture picture, PixelExtent held, PixelExtent wanted) => held == wanted ? picture : new Picture.Filtered(picture, new ImageFilter.Scale(wanted, Resampling.Linear));
 
     // --- [STREAM]
 

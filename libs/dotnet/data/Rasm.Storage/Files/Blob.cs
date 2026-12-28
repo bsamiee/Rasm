@@ -24,19 +24,15 @@ public sealed record BlobHeaders(Option<string> ContentType = default, Option<st
 
 public sealed record BlobMeta(string Key, long ByteCount, Option<ContentDigest> Digest, Revision Revision, Instant UpdatedAt, BlobHeaders Headers);
 
-[TypeShape(InferClosedTypePolymorphism = true)]
-public closed record BlobRead {
-    public sealed record Full : BlobRead;
-
-    public sealed record Verified : BlobRead;
-
-    public sealed record Range(long Offset, Option<long> Length = default) : BlobRead;
+[Description("What is read of a blob, all of it unless told otherwise. Verified checks the whole against its digest, also what the reader left")]
+public sealed record BlobRead(long Offset = 0L, Option<long> Length = default, bool Verified = false) {
+    public bool IsPart => Offset > 0L || Length.IsSome;
 
     public Fin<Unit> Validate(string key)
-        => Fault.Unless(this is not Range slice || (slice.Offset >= 0 && slice.Length.ForAll(static count => count > 0)), StorageReason.RangeNotSatisfiable, (Key: key, Read: this));
+        => Fault.Unless(Offset >= 0L && Length.ForAll(static count => count > 0L) && !(Verified && IsPart), StorageReason.RangeNotSatisfiable, (Key: key, Read: this));
 
     public IO<Option<T>> Use<T>(IO<Option<(BlobMeta Meta, Stream Content)>> open, Func<BlobMeta, Stream, IO<T>> consume)
-        => open.Using(found => found.Traverse(held => this is Verified
+        => open.Using(found => found.Traverse(held => Verified
                     ? IO.lift(held.Meta.Digest.ToFin(Fault.Of(StorageReason.Unreadable, held.Meta.Key)))
                         .Bind(expected => IO.lift(() => DigestStream.Verifying(held.Content, expected, held.Meta.ByteCount))
                             .Using(verified => consume(held.Meta, verified).Bind(value => verified.Drain().Map(_ => value))))
@@ -67,11 +63,12 @@ public closed record BlobSource {
 
     public sealed record Stored(string Key) : BlobSource;
 
-    public sealed record Input(Func<IO<Stream>> Open) : BlobSource;
-
     public sealed record PathWriter(Func<FilePath, IO<Unit>> Write, Option<FileExtension> Suffix = default) : BlobSource {
         public PathOutput Output { get; init; }
     }
+
+    [Description("Bytes of a stream that is opened when they are written, and closed after")]
+    public static BlobSource Reading(Func<IO<Stream>> open) => new Writer(Copy(open));
 
     internal Fin<Unit> SingleFile => Fault.Unless(this is not PathWriter { Output: PathOutput.WithSiblings }, StorageReason.Unsupported, this);
 
@@ -79,12 +76,8 @@ public closed record BlobSource {
         Bytes bytes => Writing(bytes.Data),
         Writer writer => writer.Encode,
         File file => Copy(() => IO.lift(file.Path.OpenRead)),
-        Input input => Copy(input.Open),
         Stored or PathWriter => Fault.Of(StorageReason.Unsupported, this),
     };
-
-    internal IO<Unit> WriteTo(FilePath path, FileWriteMode mode, Durability durability)
-        => FilePublication.Together([(path, this)], mode, durability);
 
     internal static Func<Stream, IO<Unit>> Writing(ReadOnlyMemory<byte> data) => stream => IO.liftAsync(env => stream.WriteAsync(data, env.Token).AsTask().ToUnit());
 
@@ -101,7 +94,7 @@ public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Diges
             FolderInterpreter folder => folder.ConfirmBlob(this),
             _ => from supported in Blob.Streaming(target, scope, None)
                  from head in target.HeadBlob(Key)
-                 let full = new BlobRead.Full()
+                 let full = new BlobRead()
                  from read in target.ReadBlob(Key, full)
                  select Execution.Direct(head.Run().Bind(found => found.Match(
                      Some: meta => meta.ByteCount != ByteCount
@@ -123,53 +116,6 @@ public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Diges
             | @catch(static error => StorageReason.Corrupt.IsCauseOf(error) || StorageReason.Invalid.IsCauseOf(error), static _ => IO.pure(value: false));
 }
 
-internal sealed class RangeStream(Stream content, long length) : Stream {
-    private long _remaining = length;
-    private int _disposed;
-
-    public override bool CanRead => content.CanRead;
-
-    public override bool CanSeek => false;
-
-    public override bool CanWrite => false;
-
-    public override long Length => throw new NotSupportedException();
-
-    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-
-    public override int Read(Span<byte> buffer) => _remaining is 0 ? 0 : Consumed(content.Read(buffer[..(int)long.Min(_remaining, buffer.Length)]));
-
-    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
-
-    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-        => _remaining is 0 ? 0 : Consumed(await content.ReadAsync(buffer[..(int)long.Min(_remaining, buffer.Length)], cancellationToken).ConfigureAwait(false));
-
-    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
-
-    private int Consumed(int read) {
-        _remaining -= read;
-        return read;
-    }
-
-    public override void Flush() => throw new NotSupportedException();
-
-    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-
-    public override void SetLength(long value) => throw new NotSupportedException();
-
-    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-    public override async ValueTask DisposeAsync() {
-        await (Interlocked.Exchange(ref _disposed, 1) is 0 ? content : Null).DisposeAsync().ConfigureAwait(false);
-        await base.DisposeAsync().ConfigureAwait(false);
-    }
-
-    protected override void Dispose(bool disposing) {
-        using Stream owned = disposing && Interlocked.Exchange(ref _disposed, 1) is 0 ? content : Null;
-        base.Dispose(disposing);
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Blob {
@@ -178,7 +124,7 @@ public static class Blob {
     public static Operation<Option<T>> Read<T>(string key, Func<BlobMeta, Stream, IO<T>> consume, Option<BlobRead> read = default, Option<Revision> revision = default)
         => new(Replay.Once, (target, scope, _) =>
             from supported in Streaming(target, scope, None)
-            let chosen = read.IfNone(static () => new BlobRead.Full())
+            let chosen = read.IfNone(static () => new BlobRead())
             from valid in chosen.Validate(key)
             from plan in target.ReadBlob(key, chosen, revision)
             select Execution.Direct(chosen.Use(plan.Run(), consume)));
@@ -201,11 +147,7 @@ public static class Blob {
     internal static Fin<Execution<WriteOutcome<FileReceipt>>> PlanWrite(StoreInterpreter store, Option<Scope> scope, BlobTarget target,
         BlobSource source, BlobHeaders headers, Option<Precondition> when)
         => Streaming(store, scope, Some(source)).Bind(_ => source.SingleFile).Bind(_ => store.WriteBlob(target,
-            source switch {
-                BlobSource.PathWriter native => new BlobSource.Writer(destination => CopyNative(target, native, destination)),
-                BlobSource.Input input => new BlobSource.Writer(BlobSource.Copy(input.Open)),
-                BlobSource.Bytes or BlobSource.Writer or BlobSource.File or BlobSource.Stored => source,
-            }, headers, when));
+            source is BlobSource.PathWriter native ? new BlobSource.Writer(destination => CopyNative(target, native, destination)) : source, headers, when));
 
     private static IO<Unit> CopyNative(BlobTarget target, BlobSource.PathWriter native, Stream destination)
         => IO.lift(() => FilePath.From(Path.Join(Path.GetTempPath(), target is BlobTarget.Named named ? Path.GetFileName(named.Key) : Path.GetRandomFileName())))

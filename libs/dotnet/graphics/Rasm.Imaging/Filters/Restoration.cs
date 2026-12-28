@@ -348,7 +348,7 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
         => from matte in Matte.Plane(input, context)
            from image in Backdrop.Traverse(context.Image).As()
            from color in Color.Traverse(held => context.Table([held])).As()
-           let grounds = color.Map(Picture (texel) => new Picture.Filtered(texel, new ImageFilter.Scale(context.Extent, Sampling.Nearest))).ToSeq()
+           let grounds = color.Map(Picture (texel) => new Picture.Filtered(texel, new ImageFilter.Scale(context.Extent, Resampling.Nearest))).ToSeq()
                + image.Map(frame => new PictureSequence(frame.Extent, 1d, _ => Picture.Of(frame, context.Encoding)).Covering(0, context.Extent)).ToSeq()
            select matte.Map(plane => {
                Picture subject = new Picture.Filtered(input, new ImageFilter.Foreground(plane, Smoothness, EdgeWeight, Sweeps));

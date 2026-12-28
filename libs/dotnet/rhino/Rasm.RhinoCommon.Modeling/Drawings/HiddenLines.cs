@@ -171,7 +171,7 @@ public sealed record HiddenLineShapes : Shapes<Curve> {
         return IO.lift(() => Changed(placed, held, tolerance)).Bind(changed => changed.Match(
             None: () => Scopes.Acquired(_drawing.Drawn(conditions, placed)).Map(whole => new Func<Fin<HiddenLineShapes>>(() => Joined(placed, [], whole.Points, Some(whole), basis: whole))),
             Some: local =>
-                from found in local.Region.Areas.IsEmpty ? IO.pure(Seq<Seq<int>>()) : Search.Within(local.Standing, local.Region.Areas.Map(static SearchRegion (area) => area))
+                from found in local.Region.Areas.IsEmpty ? IO.pure(Seq<Seq<int>>()) : SpatialSearch.Within(local.Standing, local.Region.Areas.Map(static Operand (area) => area))
                 let seen = toSeq(found.Flatten().Distinct().Order()).Strict()
                 let near = seen.ToFrozenSet()
                 let now = held.Map(static (old, index) => (Old: old, New: index)).Choose(static row => row.Old.Map(old => (Old: old, row.New)))
@@ -369,7 +369,7 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
         (Seq<HiddenLine> covered, Seq<HiddenLine> shown) = lines
             .Filter(static line => line.Visibility is HiddenLineDrawingSegment.Visibility.Duplicate or HiddenLineDrawingSegment.Visibility.Visible or HiddenLineDrawingSegment.Visibility.Hidden)
             .Partition(static line => line.Visibility is HiddenLineDrawingSegment.Visibility.Duplicate);
-        return Search.Overlaps(Boxes(covered), 2d * tolerance, Some(Boxes(shown))).Map(pairs => {
+        return SpatialSearch.Overlaps(Boxes(covered), 2d * tolerance, Some(Boxes(shown))).Map(pairs => {
             ILookup<Curve, (HiddenLine Line, Interval Span)> changed = pairs.GroupBy(static pair => pair.Second, static pair => pair.First)
                 .SelectMany(over => Yielded(shown[over.Key], toSeq(over).Map(index => covered[index]))).ToLookup(static row => row.Line.Curve);
             return (lines.Bind(line => {

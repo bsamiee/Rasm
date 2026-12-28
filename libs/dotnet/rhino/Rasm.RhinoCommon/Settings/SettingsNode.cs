@@ -245,7 +245,7 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsNode address,
     private static readonly UTF8Encoding s_utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     protected override StoreCapabilities Capabilities
-        => StoreCapabilities.Values | (changed.IsSome ? StoreCapabilities.Watch | StoreCapabilities.ReadyWatch : StoreCapabilities.None);
+        => StoreCapabilities.Values | (changed.IsSome ? StoreCapabilities.Watch : StoreCapabilities.None);
 
     protected override Fin<Execution<Option<(EncodedBytes Value, Revision Revision)>>> GetValue(string keyspace, string key)
         => Execution.Direct(IO.lift(() => SettingsNode.Find(settings, Segments(keyspace))

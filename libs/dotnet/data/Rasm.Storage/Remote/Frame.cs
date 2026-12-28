@@ -14,26 +14,13 @@ namespace Rasm.Storage.Remote;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Flags]
-internal enum WireFeatures {
-    None = 0,
-    UploadTerminator = 1 << 0,
-    ListDocumentValues = 1 << 1,
-    RecordQueries = 1 << 2,
-    CacheControl = 1 << 4,
-    DocumentBatchMatching = 1 << 5,
-    StagePublication = 1 << 6,
-    PinnedBlobReads = 1 << 7,
-    BlobScans = 1 << 8,
-}
-
 [GenerateShape(InferClosedTypePolymorphism = true)]
 internal closed partial record Frame {
-    internal sealed record Hello(int Version, WireFeatures Features = WireFeatures.None, RemoteLimits? Receiving = null) : Frame;
+    internal sealed record Hello(int Version, RemoteLimits Receiving) : Frame;
 
-    internal sealed record Welcome(StoreCapabilities Capabilities, Seq<string> Types, WireFeatures Features = WireFeatures.None, RemoteLimits? Receiving = null) : Frame;
+    internal sealed record Welcome(StoreCapabilities Capabilities, Seq<string> Types, RemoteLimits Receiving) : Frame;
 
-    internal sealed record Run(Option<Scope> Scope, Seq<Command> Commands, RemoteLimits? Receiving = null) : Frame {
+    internal sealed record Run(Option<Scope> Scope, Seq<Command> Commands, RemoteLimits Receiving) : Frame {
         internal Fin<Seq<Command>> Validated(RemoteLimits limits)
             => Fault.Unless(
                     Commands.Count is > 0 && Commands.Count <= limits.MaxBatchCommands && (Scope.IsSome || Commands.Count is 1),
@@ -44,7 +31,7 @@ internal closed partial record Frame {
 
     internal sealed record Ran(Seq<Reply> Values) : Frame;
 
-    internal sealed record Open(StreamRequest Stream, RemoteLimits? Receiving = null) : Frame;
+    internal sealed record Open(StreamRequest Stream, RemoteLimits Receiving) : Frame;
 
     internal sealed record Chunk(ReadOnlyMemory<byte> Bytes) : Frame;
 
@@ -55,9 +42,6 @@ internal closed partial record Frame {
     internal sealed record UploadCommitted(long ByteCount) : Frame;
 
     internal const int Protocol = 7;
-    internal const WireFeatures SupportedFeatures = WireFeatures.UploadTerminator | WireFeatures.ListDocumentValues
-        | WireFeatures.RecordQueries | WireFeatures.CacheControl | WireFeatures.DocumentBatchMatching
-        | WireFeatures.StagePublication | WireFeatures.PinnedBlobReads | WireFeatures.BlobScans;
 
     internal static MessagePackSerializer Serializer { get; } = new() {
         MaxAsyncBuffer = 0,

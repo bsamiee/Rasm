@@ -1,6 +1,6 @@
 """Compositor neighborhood statistics, sampling, point-spread functions, and glare."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from functools import reduce
 from itertools import starmap
 from math import pi
@@ -15,7 +15,7 @@ from numpy.typing import NDArray
 from rasm.compositing.operations.coordinates import dimensions, FrameSpace, PixelGrid, shorter, uv_mapped
 from rasm.image_data.generated import GeneratedImage
 from rasm.nodes.expressions.conditions import switch, where
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, positive, socket_type_of, vector_math
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, positive, set_alpha, socket_type_of, vector_math
 from rasm.nodes.expressions.zones import repeat_zone
 from rasm.nodes.interfaces.sockets import NodeInput
 from rasm.nodes.settings.images import image_texture
@@ -76,6 +76,16 @@ def glare(
 def add_light(picture: Expr, light: Expr, /, *, color: Input | None = None, strength: Input[float] = 1.0) -> Expr:
     """Adds light to a picture, multiplied by a color and a strength."""
     return mix(1.0, picture, vector_math("SCALE", light if color is None else vector_math("MULTIPLY", light, color), strength), blend="ADD")
+
+
+def scattered(image: Expr, spread: Callable[[Expr], Expr], /) -> Expr:
+    """Spreads the light of a picture and what it covers alike, so that a figure cut out is as bright over any background as it would be within the picture.
+
+    Returns:
+        The spread picture. One without a hole is spread once, as its coverage stays whole.
+    """
+    alpha = image["Alpha"]
+    return set_alpha(spread(image), switch(statistic(alpha, "Minimum") < 1.0, 1.0, vector_math("DOT_PRODUCT", spread(alpha), (1.0 / 3.0,) * 3)))
 
 
 def bloomed(image: Expr, width: Input[float]) -> Expr:
@@ -355,6 +365,7 @@ __all__ = [
     "iris_convolved",
     "percentile",
     "ranked",
+    "scattered",
     "slope",
     "statistic",
     "streaked",

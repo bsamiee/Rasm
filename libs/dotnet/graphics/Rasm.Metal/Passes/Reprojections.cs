@@ -1,5 +1,6 @@
 using System.Numerics;
 using MetalPerformanceShaders;
+using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
@@ -55,18 +56,30 @@ internal static class Reprojections {
 
     // --- [EXPOSURE]
 
-    private static unsafe IO<Unit> Exposed(CommandScope scope, Reprojection.Blur blur, MPSImage destination) {
+    private static IO<Unit> Exposed(CommandScope scope, Reprojection.Blur blur, MPSImage destination)
+        => scope.Record(nameof(Planners.imaging_motion_blur_plan), pins => Stated(blur, pins), (imaging_motion_blur_role.picture, destination), [
+            (imaging_motion_blur_role.scene, blur.Picture), .. Given(blur).Map(static row => (row.Role, new PlannedSource(row.Picture))),
+        ]);
+
+    internal static PlannedOperation Planned(Reprojection.Blur blur, PixelExtent size)
+        => PlannedOperation.Asked(nameof(Planners.imaging_motion_blur_plan), pins => Stated(blur, pins), size, imaging_motion_blur_role.picture, [
+            imaging_motion_blur_role.scene, .. Given(blur).Filter(static row => row.Picture.IsSome).Map(static row => row.Role),
+        ]);
+
+    private static Seq<(imaging_motion_blur_role Role, Option<Picture> Picture)> Given(Reprojection.Blur blur)
+        => [(imaging_motion_blur_role.motion, blur.Motion), (imaging_motion_blur_role.depth, blur.Depth), (imaging_motion_blur_role.behind, blur.Behind)];
+
+    private static unsafe imaging_motion_blur_scene Stated(Reprojection.Blur blur, PinnedMemory pins) {
         float interval = (float)blur.Interval.TotalSeconds;
         imaging_shutter shutter = blur.Shutter.Parameters();
         Matrix4x4[] poses = Posed(blur.Turned, CameraTypes.imaging_shutter_span(shutter, Vector2.UnitY) / interval);
-        imaging_motion_blur record = new() {
-            shutter = shutter, motion = ShadingTypes.motion_field_displacement(interval), depth = ShaderTypes.Metered, light = Vector2.UnitY,
-            discontinuity = blur.Discontinuity, reach = (float)blur.Radius, taps = (uint)blur.Taps, poses = (uint)poses.Length, seed = blur.Seed.Parameters(),
+        return new() {
+            blur = new imaging_motion_blur {
+                shutter = shutter, motion = ShadingTypes.motion_field_displacement(interval), depth = ShaderTypes.Metered, light = Vector2.UnitY,
+                discontinuity = blur.Discontinuity, reach = (float)blur.Radius, taps = (uint)blur.Taps, poses = (uint)poses.Length, seed = blur.Seed.Parameters(),
+            },
+            poses = pins.Of<Matrix4x4>(poses), origin = blur.Window.Corner, whole = blur.Window.Size,
         };
-        return scope.Record(nameof(Planners.imaging_motion_blur_plan), pins => new imaging_motion_blur_scene { blur = record, poses = pins.Of<Matrix4x4>(poses) },
-            (imaging_motion_blur_role.picture, destination), [
-                (imaging_motion_blur_role.scene, blur.Picture), (imaging_motion_blur_role.motion, blur.Motion), (imaging_motion_blur_role.depth, blur.Depth), (imaging_motion_blur_role.behind, blur.Behind),
-            ]);
     }
 
     private static Matrix4x4[] Posed(Option<(Projection.Rectilinear Lens, Quaternion Turn)> turned, Vector2 shares)

@@ -56,9 +56,7 @@ internal static class QuantizationKernels {
            from entries in scope.Scratch(strip)
            from found in scope.Record(nameof(Planners.imaging_measurement_plan), pins => new imaging_measurement {
                rows = pins.Of<Imaging_measured>(new[] { Statistics.Colors(Statistics.Whole(extent), None, stored: true) with { coverage = 1u } }), row_count = 1,
-               palette = pins.Of<imaging_palette>(new[] {
-                   new imaging_palette { count = (uint)count, turns = 20u, samples = uint.CreateSaturating(count * SamplesPerColor) },
-               }),
+               palette = pins.Of<imaging_palette>(new[] { new imaging_palette { count = (uint)count, turns = 20u } }), samples = uint.CreateSaturating(count * SamplesPerColor),
            }, (imaging_measurement_role.entries, entries), [(imaging_measurement_role.picture, input)], size: extent)
            select (MPSImage)entries;
 
@@ -87,9 +85,8 @@ internal static class QuantizationKernels {
             QuantizationScheme.Uniform or QuantizationScheme.Palettized or QuantizationScheme.Jpeg => Fault.Of(ImagingReason.Unsupported, scheme.GetType()),
         };
 
-    private static unsafe Fin<EffectReach> Planned(Quantized rounding, DitherPattern pattern, params Seq<imaging_dither_role> filled)
-        => new PlannedOperation(BundledNativeLibrary.Export(nameof(Planners.imaging_dither_plan)), pins => (nint)pins.Of<imaging_dither>(new[] { Stated(rounding, pattern) }), PixelExtent.Reference,
-            filled.Map(static role => new PlannedResource((uint)role, None, Filled: true)).Strict()) { Wanted = 1UL << (int)imaging_dither_role.picture }.Reach(pattern.GetType());
+    private static Fin<EffectReach> Planned(Quantized rounding, DitherPattern pattern, params Seq<imaging_dither_role> filled)
+        => PlannedOperation.Asked(nameof(Planners.imaging_dither_plan), _ => Stated(rounding, pattern), PixelExtent.Reference, imaging_dither_role.picture, filled).Reach(pattern.GetType());
 
     // --- [RECORDS]
 
@@ -111,7 +108,7 @@ internal static class QuantizationKernels {
             DitherPattern.Noise { Tile: var tile } => tile.Map(static held => new Dither_parameters { source = Threshold_code.masks, frames = (uint)held.Mask.Frames })
                 .IfNone(new Dither_parameters { source = Threshold_code.white }),
             DitherPattern.Diffusion => default,
-        }) with { period = period, cell = 1f, first_column = first.X, first_row = first.Y };
+        }) with { period = period, cell = 1f, origin = first.Parameters() };
 
     private static Fin<PixelFrame> Screen(DitherPattern.Ordered pattern)
         => s_screens.GetValue(pattern, static held => PixelFrame.Row([.. held.Thresholds.ToArray().Cast<float>().Select(Vector4.CreateScalar)], new PixelContent.Values(), held.Thresholds.Width));

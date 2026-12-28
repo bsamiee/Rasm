@@ -136,6 +136,7 @@ public sealed class BrepEditTests {
         BrepFace top = box.Faces.Single(static face => face.GetBoundingBox(accurate: true).Min.Z is 2d);
         BrepFace bottom = box.Faces.Single(static face => face.GetBoundingBox(accurate: true).Max.Z is 0d);
         BrepEdit.Extrude extrusion = new(path) { Faces = [top.FaceIndex], Loop = Some(bottom.OuterLoop.LoopIndex) };
-        _ = await Expect.FailReasonAsync(extrusion.Run(ModelGrid.Model, box), RhinoReason.Unsupported);
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(extrusion.Run(ModelGrid.Model, box), RhinoReason.Unsupported);
+        Assert.Equal((extrusion.Faces, extrusion.Loop), Assert.IsType<(Seq<int>, Option<int>)>(fault.Subject));
     }
 }

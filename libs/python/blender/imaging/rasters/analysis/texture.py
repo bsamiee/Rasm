@@ -130,7 +130,7 @@ class Texture(ArrayRecord, frozen=True, kw_only=True, eq=False):
     def value(self, measure: Measure, /) -> float:
         """Returns the one number that tells which way the patch lies from another in a measure, larger for more of it, NaN where it has no such map."""
 
-        def told(channel: Channel | None, statistic: Callable[[Channel], float], /) -> float:
+        def told(channel: Channel | None, statistic: Callable[[Channel], numpy.float64], /) -> float:
             return math.nan if channel is None else float(statistic(channel))
 
         match measure:
@@ -184,14 +184,21 @@ class Texture(ArrayRecord, frozen=True, kw_only=True, eq=False):
 
 
 def relative_differences(made: Sequence[Texture], reference: Sequence[Texture], /) -> Mapping[Measure, float]:
-    """Returns how far patches of one surface lie from patches of a reference of the same texel size, each measure over what tells the reference's own patches apart, at least its general limit."""
+    """Compares patches of one surface with patches of a reference of the same texel size.
+
+    Returns:
+        How far they lie apart in each measure, over what tells the reference's own patches apart and at least its general limit, and below zero where the patches hold less of it than the reference.
+    """
 
     def each(pairs: Iterable[tuple[Texture, Texture]], /) -> Mapping[Measure, tuple[float, ...]]:
         found = tuple(one.difference(other) for one, other in pairs)
         return {measure: tuple(held[measure] for held in found if measure in held) for measure in Measure if any(measure in held for held in found)}
 
+    def more(measure: Measure, /) -> float:
+        return float(numpy.median([patch.value(measure) for patch in made]) - numpy.median([patch.value(measure) for patch in reference]))
+
     own = each(combinations(reference, 2))
-    return {measure: float(numpy.median(apart)) / max((measure.limit, *own.get(measure, ()))) for measure, apart in each(product(made, reference)).items()}
+    return {measure: math.copysign(float(numpy.median(apart)) / max((measure.limit, *own.get(measure, ()))), more(measure)) for measure, apart in each(product(made, reference)).items()}
 
 
 def bands(plane: Plane, /) -> tuple[Plane, ...]:

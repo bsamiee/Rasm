@@ -64,7 +64,7 @@ from rasm.records.iterables import grouped
 from rasm.records.progress import continued
 from rasm.render.capture.results import RENDERS
 from rasm.render.previews.feeds import PictureFeed
-from rasm.review.comparison import Captioned, ImageComparison
+from rasm.review.comparison import Captioned, ComparisonSettings, ImageComparison
 from rasm.review.frames import Frame, Frames, FrameSource, PackedPicture, Picture, PictureFile, Place, Plane
 from rasm.review.history import HISTORY
 from rasm.review.stored_renders import StoredRender
@@ -273,16 +273,30 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @cached_property
     def pictures(self) -> PictureFeed[Place, ViewedPicture, Plane]:
-        """Before frames in display colors, where a screen compares."""
+        """Before frames in display colors, where a screen compares, with the one the next render of a scene is watched beside, as none is made while Blender renders."""
 
         def asked(addon: Addon, editor: bpy.types.Context, source: FrameSource, frame: Frame) -> Outcome[ViewedPicture | None]:
             compares = self.compare.compared(addon, editor).map(Option.is_some)
             return compares.bind(lambda on: _unless_absent(self.earlier(addon, editor, (source, frame))) if on else Ok(None))
 
+        def coming(addon: Addon, editor: bpy.types.Context, source: FrameSource, frame: Frame) -> Outcome[ViewedPicture | None]:
+            def beside(on: Option[ComparisonSettings], browser: Browsing) -> Outcome[ViewedPicture | None]:
+                if on.is_none() or Baseline[browser.baseline] in {Baseline.STORED_RENDER, Baseline.REFERENCE}:
+                    return asked(addon, editor, source, frame)
+                return self.frames.view(editor).map(lambda view: ViewedPicture(source=source, view=view))
+
+            return combined(self.compare.compared(addon, editor), self.browsing.read(addon, editor)).bind(beside)
+
         def formed(addon: Addon, picture: ViewedPicture) -> Outcome[Plane]:
             return self.frames.read(addon, picture.source).bind(picture.formed).map(lambda file: Plane(rgba(file.pixels)))
 
-        return self.frames.feed(asked, formed, limit=self.limit, size=lambda plane: plane.rows.nbytes, follows=(lambda addon: HISTORY[addon].changed,))
+        def wanted(addon: Addon, context: bpy.types.Context) -> Outcome[Mapping[Place, ViewedPicture]]:
+            renders = upcoming.wanted(addon, context).map(lambda found: {(scene, None, 0): request for (scene, image, _), request in found.items() if image is None})
+            return combined(renders, shown.wanted(addon, context)).map(lambda later, now: {**later, **now})
+
+        shown = self.frames.feed(asked, formed, limit=self.limit, size=lambda plane: plane.rows.nbytes, follows=(lambda addon: HISTORY[addon].changed,))
+        upcoming = self.frames.feed(coming, formed)
+        return msgspec.structs.replace(shown, wanted=wanted)
 
     @cached_property
     def changes(self) -> PictureFeed[Place, tuple[ViewedPicture, ViewedPicture], Plane]:
@@ -450,7 +464,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     return load_image(path, ImageSettings(use_view_as_render=version.light)).bind(partial(show_image, context))
                 case PackedPicture(image=image):
                     return image.resolve().bind(partial(show_image, context))
-                case int() as number:
+                case int(number):
                     return _open_slot(addon, context, number)
                 case key:
                     render = present("Render history", "that render", history.stored.get(key))

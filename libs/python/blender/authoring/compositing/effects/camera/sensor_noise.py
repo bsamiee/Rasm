@@ -17,7 +17,6 @@ from rasm.rasters.color.processors import GRAY
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
-from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -32,8 +31,6 @@ class SensorNoise(CompositorRecord, frozen=True, kw_only=True):
     ] = 6000
     color: Annotated[Input[Unit], msgspec.Meta(description="Noise of its own in each channel, none for brightness noise alone")] = 1.0
     pattern: RandomPattern = RandomPattern()
-
-    requested = PassRequest(precise=True)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:

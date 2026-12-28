@@ -64,24 +64,28 @@ def eval_graph(extension: Extension, scene: bpy.types.Scene) -> EvaluateGraph:
 
 def test_shapes_and_gradients_measure_the_distances_geometry_gives(addon: Addon) -> None:
     """Distances to each outline at points worked out by hand, below zero inside, and the round seam a smooth join adds."""
-    middle, right, top, inner, far, off, low, lobe = range(8)
-    points = numpy.array([[0.0, 0.0], [0.5, 0.0], [0.0, 0.5], [0.25, 0.25], [1.5, 0.0], [0.4, 0.2], [0.0, -0.5], [0.226541, 0.5]])
+    middle, right, top, inner, far, off, high, low, lobe = range(9)
+    points = numpy.array([[0.0, 0.0], [0.5, 0.0], [0.0, 0.5], [0.25, 0.25], [1.5, 0.0], [0.4, 0.2], [0.25, 0.7], [0.0, -0.5], [0.226541, 0.5]])
     point = named_attribute("point", bpy.types.NodeSocketVector)
-    box, circle = shapes.box(point, 0.8, 0.4, 0.0), shapes.ellipse(point, 1.0, 1.0, 2.0)
+    box, circle = shapes.box(point, 0.8, 0.4, 0.0), shapes.ellipse(point, 1.0, 1.0)
     mortar, cell = shapes.lattice(point, 0.5, 0.5, 0.5, 0.1)
     radial = float(numpy.hypot(0.4, 0.2)) - 0.5
     seam = (0.1 + radial) ** 2 / 0.4
-    cases: dict[str, tuple[Expr, dict[int, float]]] = {
+    joints = {middle: -0.05, right: -0.05, top: -0.05, inner: 0.2, far: -0.05, off: 0.05, high: -0.05}
+    outlines: dict[str, tuple[Expr, dict[int, float]]] = {
         "box": (box.distance, {middle: -0.2, right: 0.1}),
         "circle": (circle.distance, {middle: -0.5, right: 0.0, far: 1.0}),
         "stroke": (shapes.stroke(point, combine_xyz(-0.2), combine_xyz(0.2), 0.1, 0.1).distance, {middle: -0.1, right: 0.2}),
+        "line": (shapes.line(point, 1.0, 0.2, 0.0, 1.0).distance, {middle: -0.1}),
         "cross": (shapes.cross(point, 1.0, 0.2, 1.0, 0.0).distance, {middle: -0.1, far: 1.0}),
         "triangle": (shapes.triangle(point, combine_xyz(-0.5, -0.5), combine_xyz(0.5, -0.5), combine_xyz(0.0, 0.5), 0.0).distance, {middle: -0.2236068, far: 1.118034}),
         "square": (shapes.polygon(point, 0.5, 4.0, 0.0, 0.0).distance, {middle: -0.3535534, right: 0.0, far: 1.0}),
         "heart": (shapes.heart(point, 1.0).distance, {middle: -0.3535534, low: 0.0, lobe: 0.0}),
+    }
+    measures: dict[str, tuple[Expr, dict[int, float]]] = {
         "coverage": (shapes.coverage(box.distance, Some(box.width), 0.0, 0.02), {middle: 1.0, far: 0.0, off: 0.5}),
-        "grid": (shapes.grid(point, 0.5, 0.5, 0.1, 0.5).distance, {middle: -0.05, inner: 0.2, off: 0.05}),
-        "bricks": (mortar, {middle: -0.05, inner: 0.2, off: 0.05}),
+        "grid": (shapes.grid(point, 0.5, 0.5, 0.1, 0.5).distance, joints),
+        "bricks": (mortar, joints),
         "union": (box.joined(circle, 0.1, shapes.Join.UNION).distance, {off: radial - seam, far: 1.0}),
         "intersection": (box.joined(circle, 0.1, shapes.Join.INTERSECTION).distance, {off: seam, far: 1.1}),
         "difference": (box.joined(circle, 0.1, shapes.Join.DIFFERENCE).distance, {off: seam - radial, far: 1.1}),
@@ -91,20 +95,21 @@ def test_shapes_and_gradients_measure_the_distances_geometry_gives(addon: Addon)
         "diamond": (shapes.diamond(point, 1.0), {inner: 0.5}),
         "rectangular": (shapes.rectangular(point, 0.5, 0.5), {right: 1.0}),
     }
+    cases = tuple((name, atol, *case) for atol, held in ((1e-4, outlines), (1e-5, measures)) for name, case in held.items())
     fields = numpy.column_stack((points, numpy.zeros(len(points))))
-    *found, cells = settled(evaluate_fields(addon.manifest.id, {"point": fields}, *(expression for expression, _ in cases.values()), cell))
-    for (name, (_, expected)), values in zip(cases.items(), found, strict=True):
-        numpy.testing.assert_allclose(values[list(expected)], list(expected.values()), atol=1e-4, err_msg=name)
-    numpy.testing.assert_array_equal(cells[[middle, right, top, far]], [[0, 0, 0], [1, 0, 0], [-1, 1, 0], [3, 0, 0]])
+    *found, cells = settled(evaluate_fields(addon.manifest.id, {"point": fields}, *(expression for _, _, expression, _ in cases), cell))
+    for (name, atol, _, expected), values in zip(cases, found, strict=True):
+        numpy.testing.assert_allclose(values[list(expected)], list(expected.values()), atol=atol, err_msg=name)
+    numpy.testing.assert_array_equal(cells[list(joints)], [[0, 0, 0], [1, 0, 0], [-1, 1, 0], [0, 0, 0], [3, 0, 0], [0, 0, 0], [0, 1, 0]])
 
 
 def test_borders_repeat_a_picture_as_openimageio_wraps_it(addon: Addon, eval_graph: EvaluateGraph) -> None:
-    """Coordinates past an edge fold back, and a row read half a frame further on continues by black, its last pixel, itself or its mirror."""
+    """Coordinates past an edge fold back, and a row read half a frame further on continues by nothing, its last pixel, itself or its mirror."""
     borders = {
-        Border.BLACK: ((0.0, 0.3, 1.0, 1.0), (0.0, 1.0, 0.0, 0.0), (0.6, 0.8, 0.0, 0.0)),
-        Border.CLAMP: ((0.0, 0.3, 1.0, 1.0), (1.0,) * 4, (0.6, 0.8, 0.8, 0.8)),
-        Border.PERIODIC: ((0.75, 0.3, 0.25, 0.75), (1.0,) * 4, (0.6, 0.8, 0.2, 0.4)),
-        Border.MIRROR: ((0.25, 0.3, 0.75, 0.75), (1.0,) * 4, (0.6, 0.8, 0.8, 0.6)),
+        Border.BLACK: ((0.0, 0.3, 1.0, 1.0), (0.0, 1.0, 0.0, 0.0), (0.6, 0.8, 0.0, 0.0), (1.0, 1.0, 0.0, 0.0)),
+        Border.CLAMP: ((0.0, 0.3, 1.0, 1.0), (1.0,) * 4, (0.6, 0.8, 0.8, 0.8), (1.0,) * 4),
+        Border.PERIODIC: ((0.75, 0.3, 0.25, 0.75), (1.0,) * 4, (0.6, 0.8, 0.2, 0.4), (1.0,) * 4),
+        Border.MIRROR: ((0.25, 0.3, 0.75, 0.75), (1.0,) * 4, (0.6, 0.8, 0.8, 0.6), (1.0,) * 4),
     }
     place = named_attribute("place")
     terms = tuple(combine_xyz(*folded(border, place)) for border in borders)
@@ -115,10 +120,11 @@ def test_borders_repeat_a_picture_as_openimageio_wraps_it(addon: Addon, eval_gra
         space = inputs.space
         return extended(inputs.color, space.sampled(vector_math("ADD", space.fraction, (0.5, 0.0, 0.0))), border, clipped=False, interpolation="Nearest")
 
-    for (border, (coordinates, coverage, reds)), field in zip(borders.items(), found, strict=True):
+    for (border, (coordinates, coverage, reds, alphas)), field in zip(borders.items(), found, strict=True):
         numpy.testing.assert_allclose(field[:, :2], numpy.column_stack((coordinates, coverage)), atol=1e-5, err_msg=border.name)
-        picture = eval_graph(lambda inputs, border=border: shifted(border, inputs), row)
-        assert_pixels_close(picture[..., 0], numpy.tile(numpy.array(reds, dtype=numpy.float32), (4, 1)), label=border.name)
+        continued = numpy.zeros_like(row)
+        continued[..., 0], continued[..., 3] = reds, alphas
+        assert_pixels_close(eval_graph(lambda inputs, border=border: shifted(border, inputs), row), continued, label=border.name)
 
 
 def test_corner_pin_projects_both_ways(addon: Addon) -> None:
@@ -143,28 +149,31 @@ def test_a_mirrored_or_turned_picture_keeps_its_pixels_and_a_flat_one_is_clear(e
     """A size below zero mirrors, half a turn reverses both sides, and a size of zero leaves nothing."""
     plate = numpy.random.default_rng(23).uniform(size=(4, 4, 4)).astype(numpy.float32)
     plate[..., 3] = 1.0
-    for rotation, scale, expected in ((0.0, 0.0, numpy.zeros_like(plate)), (0.0, -1.0, plate[:, ::-1]), (pi, 1.0, plate[::-1, ::-1])):
+    plate[1, 2] = (1.7, 0.15, 0.4, 0.25)
+    for rotation, scale, expected, atol in ((0.0, 0.0, numpy.zeros_like(plate), 1e-5), (0.0, -1.0, plate[:, ::-1], 2e-2), (pi, 1.0, plate[::-1, ::-1], 2e-2)):
 
         def placed(inputs: GraphInputs, rotation: float = rotation, scale: float = scale) -> Expr:
             return Placement(rotation=rotation, scale=(scale, 1.0)).placed(inputs.color, inputs.space)
 
-        assert_pixels_close(eval_graph(placed, plate), expected, atol=2e-2, label=f"turned {rotation} at {scale}")
+        assert_pixels_close(eval_graph(placed, plate), expected, atol=atol, label=f"turned {rotation} at {scale}")
 
 
 def test_ranked_finds_the_order_statistics_of_the_pixels_around(eval_graph: EvaluateGraph) -> None:
-    """The second and fourth largest of five signed neighbors, those outside the picture left out, and how many there were."""
+    """The largest, middle and smallest of five signed neighbors, those outside the picture left out, and how many there were."""
     values = numpy.random.default_rng(19).uniform(-0.9, 0.9, size=(5, 7)).astype(numpy.float32)
     offsets = ((0, 0), (-1, 0), (2, 0), (0, -1), (1, 1))
-
-    def graph(inputs: GraphInputs) -> Expr:
-        (second, count), (fourth, _) = (filters.ranked(inputs.color["Red"], offsets, rank) for rank in (2, 4))
-        return combine_color(second, fourth, count)
-
     padded = numpy.pad(values, 2, constant_values=-numpy.inf)
     around = numpy.sort(numpy.stack([numpy.roll(padded, (dy, -dx), axis=(0, 1))[2:-2, 2:-2] for dx, dy in offsets]), axis=0)[::-1]
-    expected = numpy.stack((*(numpy.where(numpy.isfinite(around[rank - 1]), around[rank - 1], 0.0) for rank in (2, 4)), numpy.isfinite(around).sum(axis=0)), axis=-1)
     plane = numpy.stack((values, values, values, numpy.ones_like(values)), axis=-1)
-    assert_pixels_close(eval_graph(graph, plane)[..., :3], expected)
+    for rank in (1, 3, 5):
+
+        def graph(inputs: GraphInputs, rank: int = rank) -> Expr:
+            value, count = filters.ranked(inputs.color["Red"], offsets, rank)
+            return combine_color(value, count, 0.0)
+
+        ranked, count = numpy.moveaxis(eval_graph(graph, plane)[..., :2], -1, 0)
+        numpy.testing.assert_allclose(ranked, numpy.where(numpy.isfinite(around[rank - 1]), around[rank - 1], 0.0), atol=1e-4, err_msg=f"rank {rank}")
+        numpy.testing.assert_array_equal(count, numpy.isfinite(around).sum(axis=0))
 
 
 def test_bilateral_smooths_within_an_edge_and_never_across_it(eval_graph: EvaluateGraph) -> None:

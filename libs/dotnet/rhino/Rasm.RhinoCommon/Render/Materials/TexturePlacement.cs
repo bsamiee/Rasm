@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -18,12 +17,13 @@ namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record PlacementParts(Vector3d Position, Vector3d Scale, Vector3d Rotation, Vector3d Offset, Vector3d Repeat, Vector3d Turn);
-
 public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
     public Option<Transform> Local { get; init; }
 
     private Transform Moved => Local.IfNone(Transform.Identity);
+
+    [Description("The mesh that lays the material, where the mapping has one. It stands in the space of the mapping, and its texture coordinates are not yet divided into repeats")]
+    public IO<Option<Mesh>> Sheet => Scopes.Acquired(Calls.Maybe(() => Mapping.TryGetMappingMesh(out Mesh? held) ? held : null));
 
     // --- [OBJECTS]
 
@@ -70,7 +70,7 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
 
     [Description("Changes when a material would lie elsewhere. It holds what the model stores, to 9 digits, so every machine that opens the model has the same number")]
     public IO<UInt128> Digest
-        => (from sheet in Scopes.Acquired(Calls.Maybe(() => Mapping.TryGetMappingMesh(out Mesh? held) ? held : null))
+        => (from sheet in Sheet
             select ContentKeys.Of(nameof(TexturePlacement), hash => Seq(Mapping.PrimitiveTransform, Mapping.UvwTransform, Moved).Bind(static motion => toSeq(motion.ToDoubleArray(rowDominant: true)))
                 .Fold(hash.Integer((int)Mapping.MappingType).Integer((int)Mapping.Projection).Flag(Mapping.Capped), static (rows, entry) => rows.Number(double.Round(entry, 9)))
                 .Optional(sheet, static (rows, mesh) => rows.Integer(mesh.DataCRC(0u))))).Bracket().OnMainThread;
@@ -85,60 +85,31 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
     public static IO<Unit> Cleared(RhinoDoc doc, string label, Seq<RhinoObject> objects, int channel)
         => Commits.Commit(doc, label, objects.IterM(found => Calls.Accepted(() => found.SetTextureMapping(channel, tm: null) is not 0))).Map(static _ => unit);
 
-    // --- [PARTS]
-
-    public IO<PlacementParts> Parts
-        => IO.lift(() => {
-            Mapping.Decompose(
-                Moved, out Vector3d position, out Vector3d scale, out Vector3d rotation, out Vector3d offset, out Vector3d repeat, out Vector3d turn);
-            return new PlacementParts(position, scale, rotation, offset, repeat, turn);
-        });
+    // --- [COORDINATES]
 
     public IO<Seq<(Point3d Texture, int Side)>> Evaluate(Seq<(Point3d Point, Vector3d Normal)> samples)
-        => (from points in IO.lift(Fin<Transform> () => Moved.TryGetInverse(out Transform inverse) switch {
-            true => inverse,
-            false => Fault.Of(RhinoReason.Declined, Moved),
-        })
-            from sheet in Scopes.Acquired(Calls.Maybe(() => Mapping.TryGetMappingMesh(out Mesh? held) ? held : null))
+        => (from points in IO.lift(Fin<Transform> () => Moved.TryGetInverse(out Transform inverse) ? inverse : Fault.Of(RhinoReason.Declined, Moved))
+            from sheet in Sheet
             from found in IO.lift(() => Calls.Each(samples, (sample, index) => sheet.Match(
-                Some: mesh => Drawn(mesh, Mapping.PrimitiveTransform * (points * sample.Point), index),
+                Some: mesh => Fin.Succ((Texture: Mapping.UvwTransform * CoordinatesAt(mesh.ClosestMeshPoint(Mapping.PrimitiveTransform * (points * sample.Point), maximumDistance: 0d)), Side: 1)),
                 None: () => Mapping.Evaluate(sample.Point, sample.Normal, out Point3d texture, points, Moved.Transpose()) switch {
                     0 => Fin.Fail<(Point3d Texture, int Side)>(Fault.Of(RhinoReason.Declined, sample.Point, index)),
                     var side => Fin.Succ((texture, side)),
                 })))
             select found).Bracket();
 
-    private Fin<(Point3d Texture, int Side)> Drawn(Mesh sheet, Point3d point, int index)
-        => Optional(sheet.ClosestMeshPoint(point, maximumDistance: 0d)).ToFin(Fault.Of(RhinoReason.Declined, point, index)).Map(found => {
-            MeshFace face = sheet.Faces[found.FaceIndex];
-            Seq<(double Share, Point2f At)> corners = toSeq(found.T).Map((share, corner) => (share, sheet.TextureCoordinates[face[corner]])).Strict();
-            return (Mapping.UvwTransform * new Point3d(corners.Sum(static corner => corner.Share * corner.At.X), corners.Sum(static corner => corner.Share * corner.At.Y), 0d), 1);
-        });
-
-    // --- [COORDINATES]
+    [Description("Texture coordinates at a point of a mesh, as Mesh.NormalAt and Mesh.ColorAt answer for normals and colors")]
+    public static Point3d CoordinatesAt(MeshPoint at) {
+        MeshFace face = at.Mesh.Faces[at.FaceIndex];
+        return toSeq(at.T).Map((share, corner) => (Share: share, At: at.Mesh.TextureCoordinates[face[corner]]))
+            .Fold(Point3d.Origin, static (sum, held) => sum + new Vector3d(held.Share * held.At.X, held.Share * held.At.Y, 0d));
+    }
 
     public IO<Seq<Mesh>> Projected(MeshingParameters meshing, GeometryBase shape)
         => MeshRequest.Tessellate(shape, MeshType.Render, Some(meshing)).Map(meshes => {
             _ = meshes.Iter(mesh => mesh.SetTextureCoordinates(Mapping, Moved, lazy: false, seamCheck: true));
             return meshes;
         }).OnMainThread;
-
-    public IO<(Mesh Mesh, int Dimension, Seq<Point3d> Coordinates)> Prepare(Mesh source)
-        => Prepared(source, mesh => {
-            Transform local = Moved;
-            mesh.SetCachedTextureCoordinates(Mapping, ref local);
-        }, mesh => mesh.GetCachedTextureCoordinates(Mapping.Id));
-
-    public static IO<(Mesh Mesh, int Dimension, Seq<Point3d> Coordinates)> Prepare(Mesh source, RhinoObject owner, Material material, Texture texture)
-        => Prepared(source, mesh => mesh.SetCachedTextureCoordinatesFromMaterial(owner, material), mesh => mesh.GetCachedTextureCoordinates(owner, texture))
-            .OnMainThread;
-
-    private static IO<(Mesh Mesh, int Dimension, Seq<Point3d> Coordinates)> Prepared(
-        Mesh source, Action<Mesh> prepare, Func<Mesh, CachedTextureCoordinates?> read, [CallerArgumentExpression(nameof(read))] string expression = "")
-        => Scopes.Transfer(Calls.Copied(source, prepare), mesh =>
-            Scopes.Acquired(Calls.Of(() => read(mesh), expression))
-                .Map(cache => (mesh, cache.Dim, toSeq(cache).Strict()))
-                .Bracket());
 }
 
 public sealed record DecalPlacement(Plane Frame, UnitsNet.Length Width, UnitsNet.Length Height) {

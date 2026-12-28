@@ -308,7 +308,7 @@ internal sealed class ResponseHooks : Responses, IResponsive {
 internal sealed class CanvasNudging {
     private sealed record Gesture(Document Document, Seq<(IDocumentObject Object, PivotAction Prior, PointF Latest)> Rows, HashSet<Keys> Pressed) {
         internal static Gesture Of(Document document)
-            => new(document, PlacementRule.Movable(document, toSeq(document.Objects.SelectedObjects)).Map(static row => (row, new PivotAction(row), row.Attributes.Pivot)).Strict(), []);
+            => new(document, ObjectPlacement.Movable(document, toSeq(document.Objects.SelectedObjects)).Map(static row => (row, new PivotAction(row), row.Attributes.Pivot)).Strict(), []);
 
         private bool Owns(IDocumentObject item, PointF position) => ReferenceEquals(item.Document, Document) && item.Attributes.Pivot == position;
 

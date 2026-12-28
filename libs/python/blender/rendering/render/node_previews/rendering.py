@@ -3,11 +3,12 @@
 from collections import Counter
 from collections.abc import Hashable, Mapping
 from contextlib import ExitStack, nullcontext
+from dataclasses import dataclass, field
 from functools import cache, partial, reduce
 from itertools import chain, islice
 import os
 from pathlib import Path
-from typing import Final, override
+from typing import Final
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some, try_downcast
@@ -49,8 +50,8 @@ from rasm.render.dependencies import content_fingerprint
 from rasm.render.execution.render import private
 from rasm.render.node_previews.targets import Editor, NODE_PREVIEWS, node_views, NodePreviews, NodeView, PreviewTarget, RenderKind, targets
 from rasm.render.previews.compositor import Staging
-from rasm.render.previews.feeds import PreviewPriority
-from rasm.render.previews.fingerprints import REVISIONS
+from rasm.render.previews.feeds import animation_playing, PreviewPriority
+from rasm.render.previews.revisions import REVISIONS
 from rasm.render.previews.scene import PreviewScene, Readback
 from rasm.render.previews.studio import PreviewLighting
 from rasm.render.view_layers.overrides import Clay
@@ -77,22 +78,15 @@ class Cell(msgspec.Struct, frozen=True, kw_only=True):
     rank: PreviewPriority
 
 
-class Thumbnail(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Thumbnail:
     """Picture of one output, the same as another under one hash of everything both are drawn from."""
 
     key: Hashable
-    size: int
-    revision: int
-    lighting: PreviewLighting
-    view: DisplayView
-
-    @override
-    def __eq__(self, other: object, /) -> bool:
-        return isinstance(other, Thumbnail) and other.key == self.key
-
-    @override
-    def __hash__(self) -> int:
-        return hash(self.key)
+    size: int = field(compare=False)
+    revision: int = field(compare=False)
+    lighting: PreviewLighting = field(compare=False)
+    view: DisplayView = field(compare=False)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -102,8 +96,7 @@ class Thumbnail(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 def wanted_pictures(addon: Addon, preview: PreviewScene, shown: Mapping[Cell, Thumbnail], /) -> Outcome[Mapping[Cell, Thumbnail]]:
     """Returns what the node editors on screen show, those already `shown` while an animation plays that the settings do not follow."""
-    manager, config = bpy.context.window_manager, PyOpenColorIO.GetCurrentConfig()
-    playing = manager is not None and any(window.screen.is_animation_playing for window in manager.windows)
+    config, playing = PyOpenColorIO.GetCurrentConfig(), animation_playing()
 
     def asked(settings: NodePreviews) -> Outcome[Mapping[Cell, Thumbnail]]:
         if playing and not settings.frames:
@@ -112,10 +105,10 @@ def wanted_pictures(addon: Addon, preview: PreviewScene, shown: Mapping[Cell, Th
         host = bpy.app.version, bpy.app.build_hash, config.getCacheID(config.getCurrentContext()), working_space()
 
         @cache
-        def light(kind: RenderKind) -> Outcome[tuple[PreviewLighting, tuple[str, int] | None]]:
-            """Reads the light of a kind, with the file of its picture."""
+        def light(kind: RenderKind) -> Outcome[tuple[PreviewLighting, Option[ContentHash]]]:
+            """Reads the light of a kind, with the hash of its picture."""
             lighting = lighting_for(kind, settings.lighting)
-            return lighting.image().map(lambda image: (lighting, None if image is None else _stamped(image)))
+            return lighting.image().bind(lambda image: Ok((lighting, NOTHING)) if image is None else content_fingerprint(image).map(lambda key: (lighting, key)))
 
         @cache
         def scened(scene: bpy.types.Scene) -> Outcome[tuple[Snapshot, DisplayView, tuple[float, ...]]]:
@@ -148,9 +141,9 @@ def wanted_pictures(addon: Addon, preview: PreviewScene, shown: Mapping[Cell, Th
         def pictured(row: Row) -> Outcome[tuple[Cell, Thumbnail]]:
             (cell, size, scene, _), (revision, content) = row, contents[row[0].target]
 
-            def keyed(basis: tuple[Snapshot, DisplayView, tuple[float, ...]], lit: tuple[PreviewLighting, tuple[str, int] | None]) -> tuple[Cell, Thumbnail]:
+            def keyed(basis: tuple[Snapshot, DisplayView, tuple[float, ...]], lit: tuple[PreviewLighting, Option[ContentHash]]) -> tuple[Cell, Thumbnail]:
                 (engine, view, frame), (lighting, image) = basis, lit
-                drawn = content_hash(PreviewTarget, cell.target.kind, cell.target.socket, engine, size, lighting, image, view.content_key, frame, *host)
+                drawn = content_hash(PreviewTarget, cell.target.kind, cell.target.socket, engine, size, lighting, image.to_optional(), view.content_key, frame, *host)
                 key: Hashable = content_hash(Thumbnail, drawn, content) if isinstance(content, bytes) else (drawn, content)
                 return cell, Thumbnail(key=key, size=size, revision=revision, lighting=lighting, view=view)
 
@@ -185,11 +178,6 @@ def _cells(addon: Addon, settings: NodePreviews, metrics: Metrics, editor: Edito
         )
 
     return targets(addon, editor, view.tree, settings).map(sized)
-
-
-def _stamped(image: bpy.types.Image, /) -> tuple[str, int]:
-    path = Path(bpy.path.abspath(image.filepath, library=image.library))
-    return str(path), catch(path.stat, exception=OSError)().map(lambda found: found.st_mtime_ns).default_value(0)
 
 
 # --- [PICTURES]

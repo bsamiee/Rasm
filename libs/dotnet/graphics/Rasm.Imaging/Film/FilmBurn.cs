@@ -52,7 +52,7 @@ public sealed partial record FilmBurn : IEffect<FilmBurn> {
         PixelExtent size = context.Canvas.Fitted(s_small);
         return context.Shot.Filter(_ => context.Time.IsSome).Traverse(_ => context.Ahead(standing, Some(size))).As()
             .Map(found => found.Filter(static held => held.Context.Window.IsNone).Map(Picture (held) => new Picture.Filtered(
-                held.Context.Extent == size ? held.Context.Decoded(held.Input) : new Picture.Filtered(held.Context.Decoded(held.Input), new ImageFilter.Scale(size, Sampling.Linear)),
+                held.Context.Extent == size ? held.Context.Decoded(held.Input) : new Picture.Filtered(held.Context.Decoded(held.Input), new ImageFilter.Scale(size, Resampling.Linear)),
                 film(new FilmRun(size, run.Time) { Reel = run.Reel }))));
     }
 

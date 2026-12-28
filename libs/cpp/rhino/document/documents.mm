@@ -286,6 +286,37 @@ auto with_table(std::uint32_t document, std::invocable<CRhinoPlugIn&, CRhinoDoc&
     });
 }
 
+auto with_written_table(std::uint32_t document, std::invocable<std::span<const std::uint8_t>> auto use) -> std::expected<void, values::Rhino_error> {
+    return with_table(document, [&use](CRhinoPlugIn& keeper, CRhinoDoc& doc) {
+        return values::with_archive([&](ON_BinaryArchive& archive) { return require(keeper.WriteDocument(doc, archive, CRhinoFileWriteOptions{}) != 0, values::Rhino_error::failed); }, use);
+    });
+}
+
+}
+
+extern "C" rhino_status rhino_snapshot_table_read(uint32_t document, rhino_rows text) noexcept {
+    return values::boundary(
+        [document](const rhino_rows& receiver) {
+            return with_written_table(document, [&receiver](std::span<const std::uint8_t> written) {
+                ON_Read3dmBufferArchive archive{written.size(), written.data(), false, ON_BinaryArchive::CurrentArchiveVersion(), ON::Version()};
+                ON_wString title;
+                int version{};
+                int major{};
+                int minor{};
+                std::size_t size{};
+                return require(archive.ReadInt(&version) && archive.ReadString(title) && archive.BeginRead3dmChunk(TCODE_USER, &major, &minor) && archive.ReadInt(&version)
+                                   && archive.ReadCompressedBufferSize(&size),
+                    values::Rhino_error::failed)
+                    .and_then([&] {
+                        return filled(std::vector<std::uint8_t>(size), values::Rhino_error::failed, [&archive](std::vector<std::uint8_t>& read) {
+                            bool damaged{};
+                            return archive.ReadCompressedBuffer(read.size(), read.data(), &damaged) && !damaged && archive.EndRead3dmChunk();
+                        });
+                    })
+                    .and_then([&receiver](const std::vector<std::uint8_t>& read) { return values::answer(receiver, read); });
+            });
+        },
+        values::receiver_of(text));
 }
 
 extern "C" rhino_status rhino_snapshot_view_read(uint32_t document, rhino_text name, ON_3dmView* view) noexcept {
@@ -300,12 +331,7 @@ extern "C" rhino_status rhino_snapshot_view_read(uint32_t document, rhino_text n
 extern "C" rhino_status rhino_snapshot_data_read(uint32_t document, rhino_text name, rhino_uuid client, rhino_rows bytes) noexcept {
     return values::boundary(
         [=](const rhino_rows& receiver) {
-            const auto table = [&] {
-                return with_table(document, [&receiver](CRhinoPlugIn& keeper, CRhinoDoc& doc) {
-                    return values::with_archive([&](ON_BinaryArchive& archive) { return require(keeper.WriteDocument(doc, archive, CRhinoFileWriteOptions{}) != 0, values::Rhino_error::failed); },
-                        [&receiver](std::span<const std::uint8_t> written) { return values::answer(receiver, written); });
-                });
-            };
+            const auto table = [&] { return with_written_table(document, [&receiver](std::span<const std::uint8_t> written) { return values::answer(receiver, written); }); };
             const auto data = [&] {
                 const auto id = std::bit_cast<ON_UUID>(client);
                 return with_client(document, name, id, [&](const CRhinoDocProperties& held, const ON_wString& title) {

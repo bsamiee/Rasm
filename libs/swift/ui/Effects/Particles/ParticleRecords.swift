@@ -1,5 +1,6 @@
 internal import Darwin
 internal import Encoding
+internal import Imaging
 internal import Interface
 public import Rendering
 internal import ShadingLayout

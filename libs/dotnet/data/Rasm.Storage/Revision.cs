@@ -1,7 +1,9 @@
+using System.ComponentModel;
 using System.Text.Json.Serialization;
 using LanguageExt.Traits.Domain;
 using NodaTime;
 using Rasm.Storage.Digests;
+using Rasm.Storage.Files;
 using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage;
@@ -39,6 +41,13 @@ public closed record Precondition {
     public sealed record Matching(Revision Revision) : Precondition;
 
     public sealed record AtVersion(long Version) : Precondition;
+
+    [Description("Condition of a write that keeps this mode, so a new file never takes the place of one that stands")]
+    public static Option<Precondition> Of(FileWriteMode mode)
+        => mode switch {
+            FileWriteMode.CreateNew => Some<Precondition>(new Absent()),
+            FileWriteMode.Overwrite => None,
+        };
 
     public Fin<Unit> Met<TSubject>(Option<Revision> held, TSubject subject)
         => this switch {
@@ -90,7 +99,7 @@ public closed record Precondition {
     internal static Fin<Unit> MatchingAllowed(StoreInterpreter target, Option<Scope> scope, Option<Precondition> when, bool document = false)
         => Fault.Unless(
             !scope.Exists(static held => held is Scope.Batch) || !when.Exists(static held => held is Matching)
-                || (document ? target.AcceptsDocumentBatchMatching : target.Capabilities.HasFlag(StoreCapabilities.BatchMatching)),
+                || target.Capabilities.HasFlag(StoreCapabilities.BatchMatching) || (document && target.Capabilities.HasFlag(StoreCapabilities.DocumentBatchMatching)),
             StorageReason.Unsupported,
             (Engine: target.GetType(), Scope: scope, When: when));
 
@@ -106,9 +115,5 @@ public closed record Precondition {
         => Fault.Unless(!when.Exists(static condition => condition is Absent), StorageReason.Invalid, when).Bind(_ => Revisioned(when));
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
-public closed record WriteOutcome<T>(T Value) {
-    public sealed record Created(T Value) : WriteOutcome<T>(Value);
-
-    public sealed record Deduplicated(T Value) : WriteOutcome<T>(Value);
-}
+[Description("What a write left in the store. Deduplicated says that it stood there before")]
+public sealed record WriteOutcome<T>(T Value, bool Deduplicated = false);

@@ -231,7 +231,7 @@ internal static class CameraRows {
         View Placing(string key, Point3d from, int at, CameraPath.FromPoints proposed) {
             Fin<CameraPath.FromPoints> Moved(Point3d position) => proposed.Moved(at, position, doc.ModelAbsoluteTolerance);
             return Started(doc, key, CameraMotion.Picking(doc, CameraMotion.Point(doc, "Camera.PlacePoint", new PointRequest { Base = Some(from) }
-                    .Previewed(move => CameraGuides.RailGuide(Moved(move.At).IfFail(proposed), at, path.Target))))
+                    .Previewed(pick => CameraGuides.RailGuide(Moved(pick.Point).IfFail(proposed), at, path.Target))))
                 .Bind(position => IO.lift(() => Moved(position)).OnMainThread).Bind(next => CameraMotion.Changed(workspace, entry, path.Redrawn(next))));
         }
     }

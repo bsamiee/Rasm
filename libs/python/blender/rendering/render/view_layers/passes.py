@@ -4,11 +4,10 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
 import enum
-from enum import auto, Enum
 import functools
 from functools import partial
 from itertools import chain
-from typing import Annotated, Final, Self
+from typing import Final, Self
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
@@ -19,7 +18,6 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import Expr, Input
@@ -223,19 +221,6 @@ class PassRequest(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the passes turned on while an engine renders."""
         engines = _engine_groups()
         return frozenset(path for path in self.passes if engines.get(path.partition(".")[0], engine) == engine)
-
-
-class Recolor(Enum):
-    """Colors an ID recolor writes onto layer names."""
-
-    SPREAD = auto()
-    SHUFFLE = auto()
-
-
-class Recoloring(bpy.types.PropertyGroup):
-    """Colors an ID recolor writes."""
-
-    mode: Annotated[str, bpy.props.EnumProperty(name="Colors", description="Evenly spaced hues, or the held colors shuffled among names", items=enum_items(Recolor))]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -96,6 +96,11 @@ internal static class Routing {
                 false => mount.Arranging(mount.Laid.Applied(next)).Handled,
             };
 
+        private Mount Scrolled(PaneTree tree, Reconciliation next)
+            => (mount with {
+                Pointers = mount.Pointers.Stopped(path => tree.Scrollers.Find(path).Exists(scroller => tree.Offsets.Find(scroller.Stored) != next.Tree.Offsets.Find(scroller.Stored))),
+            }).Changed(next);
+
         internal Mount Replied(Reply reply, Option<Seq<Key>> busy = default) {
             Option<TextSession> entering = reply.ClearedEntering ? None : reply.Track.Bind(static held => held.Entering) || mount.Keys.Entering;
             Mount answered = mount with { Keys = mount.Keys with { Entering = entering } };
@@ -160,11 +165,18 @@ internal static class Routing {
             => toSeq(mount.Pointers.Coasts.AsIterable()).Fold(mount, (held, coast) => (
                     from tree in coast.Key.Head.Bind(held.Laid.Trees.Find)
                     let elapsed = now - coast.Value.Start
-                    let moved = tree.Adjust(coast.Key, _ => coast.Value.From + coast.Value.Distance * (float)coast.Value.Curve.At(elapsed).Map(static at => at.Progress).IfNone(1d))
+                    let travelled = coast.Value.Distance * (float)coast.Value.Curve.At(elapsed).Map(static at => at.Progress).IfNone(1d)
+                    let step = travelled - coast.Value.Travelled
+                    let moved = tree.Adjust(coast.Key, value => value + step)
                     let applied = held.Arranging(held.Laid.Applied(moved))
-                    select (ReferenceEquals(moved.Tree, tree) || coast.Value.Curve.Settled(elapsed)) switch {
-                        true => applied with { Pointers = applied.Pointers with { Coasts = applied.Pointers.Coasts.Remove(coast.Key) } },
-                        false => applied,
+                    let ends = coast.Value.Curve.Settled(elapsed) || (step is not 0f && ReferenceEquals(moved.Tree, tree))
+                    select applied with {
+                        Pointers = applied.Pointers with {
+                            Coasts = ends switch {
+                                true => applied.Pointers.Coasts.Remove(coast.Key),
+                                false => applied.Pointers.Coasts.TrySetItem(coast.Key, coast.Value with { Travelled = travelled }),
+                            },
+                        },
                     })
                 .IfNone(() => held with { Pointers = held.Pointers with { Coasts = held.Pointers.Coasts.Remove(coast.Key) } }));
 
@@ -258,7 +270,7 @@ internal static class Routing {
             => gesture.Action.SwitchPartially(
                     (Mount: mount, Map: map, Target: target),
                     @default: static (held, act) => act.Toward.Bind(toward => held.Mount.Offset(held.Map, held.Target, scroller => scroller.Navigated(toward))),
-                    scrollToVisible: static held => held.Map.Tree(held.Target).Map(tree => held.Mount.Changed(tree.Reveal(held.Target))),
+                    scrollToVisible: static held => held.Map.Tree(held.Target).Map(tree => held.Mount.Scrolled(tree, tree.Reveal(held.Target))),
                     increment: static held => held.Mount.Offset(held.Map, held.Target, static scroller => Some(scroller.Value + scroller.Step)),
                     decrement: static held => held.Mount.Offset(held.Map, held.Target, static scroller => Some(scroller.Value - scroller.Step)),
                     paste: static held => held.Mount.Refocused(Some(held.Target)).Pasting(held.Target))
@@ -315,7 +327,7 @@ internal static class Routing {
             => from tree in map.Tree(target)
                from scroller in tree.ScrollerAt(target)
                from value in moved(scroller)
-               select mount.Changed(tree.Adjust(scroller.Owner, _ => value));
+               select mount.Scrolled(tree, tree.Adjust(scroller.Owner, _ => value));
 
         private Option<Mount> Navigated(Bearing toward)
             => from focus in mount.Keys.Focused

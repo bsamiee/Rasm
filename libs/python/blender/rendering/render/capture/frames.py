@@ -22,7 +22,7 @@ from rasm.rasters.color.processors import color_space
 from rasm.rasters.color.viewing import captured_scene_source, DisplayView
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Layer, Multilayer
-from rasm.records.faults import Fault, Outcome, present, Reason
+from rasm.records.faults import converted_value, Fault, Outcome, present, Reason
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.capture.color_origins import output_origin
 from rasm.render.files.written import Written
@@ -47,15 +47,10 @@ class RenderSource(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def optics(self) -> Outcome[Option[Optics]]:
         """Physical optics from captured native lens millimeters and f-number."""
-
-        def physical(camera: tuple[float, float]) -> Outcome[Option[Optics]]:
-            focal_length, f_number = camera
-            try:
-                return Ok(Some(msgspec.convert({"focal_length": focal_length / 1000.0, "f_number": f_number}, Optics)))
-            except msgspec.ValidationError as error:
-                return Error(Fault.of(Reason.OUTSIDE, f"{type(self).__name__}.camera", error, member=Optics))
-
-        return option.of_optional(self.camera).map(physical).default_value(Ok(NOTHING))
+        if self.camera is None:
+            return Ok(NOTHING)
+        focal_length, f_number = self.camera
+        return converted_value(Optics, f"{type(self).__name__}.camera", {"focal_length": focal_length / 1000.0, "f_number": f_number}).map(Some)
 
 
 class RenderOrigin(msgspec.Struct, frozen=True, kw_only=True):
@@ -131,8 +126,15 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         )
 
     def source(self, *, layer: str | None = None, view: str | None = None) -> Outcome[ImageFile]:
-        """Reads pre-effects pixels using captured native source selection."""
-        return present(self.file.path, "raw render source", self.raw).bind(lambda raw: source_image(self.file, self.config, raw, layer=layer, view=view))
+        """Reads the pixels of a view layer before any effect, of the one the render shows unless a layer is named."""
+        return present(self.file.path, "raw render source", self.raw).bind(
+            lambda raw: (
+                present(self.file.path, "raw render view layer", raw.layer if layer is None else layer)
+                .bind(lambda name: combined_layer(self.file, layer=name, view=view))
+                .bind(partial(combined_image, self.file, self.config))
+                .map(lambda image: msgspec.structs.replace(image, colorspace=raw.space))
+            )
+        )
 
 
 class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
@@ -248,22 +250,15 @@ def source_file(namespace: str, /) -> RecordProperty[str]:
     return RecordProperty.of(namespace, "source_file", msgspec.msgpack.Decoder(str))
 
 
-def source_image(file: Multilayer, config: PyOpenColorIO.Config, raw: RenderSource, *, layer: str | None = None, view: str | None = None) -> Outcome[ImageFile]:
-    """Reads a captured raw encoding and selected native view layer, requiring a choice when no default is proven."""
-    return (
-        option
-        .of_optional(raw.layer if layer is None else layer)
-        .to_result_with(partial(Fault.of, Reason.UNMET, file.path, member="raw render view layer"))
-        .bind(lambda name: combined_layer(file, layer=name, view=view))
-        .bind(partial(combined_image, file, config))
-        .map(lambda image: msgspec.structs.replace(image, colorspace=raw.space))
-    )
-
-
 def owners_of(file: Multilayer) -> Mapping[str, tuple[Layer, ...]]:
     """Indexes every native Combined layer under its output owner."""
     entries = sorted(((owner, found) for found in file.layers for owner, _, kind in (found.name.rpartition("."),) if kind in {COMBINED, ""}), key=lambda pair: pair[0])
     return MappingProxyType({owner: tuple(found for _, found in group) for owner, group in groupby(entries, key=lambda pair: pair[0])})
+
+
+def shown_owner(owners: Mapping[str, tuple[Layer, ...]], layer: str | None, /) -> str | None:
+    """Returns the owner of the picture Blender shows: the compositor, else the view layer named, else the first one, `None` for a file without any."""
+    return next((name for name in (COMPOSITE, "", layer) if name in owners), next(iter(owners), None))
 
 
 def combined_pass(path: Path, config: PyOpenColorIO.Config, /, *, layer: str | None = None, view: str | None = None) -> Outcome[ImageFile]:
@@ -294,7 +289,7 @@ def combined_image(file: Multilayer, config: PyOpenColorIO.Config, layer: Layer,
 def combined_layer(file: Multilayer, *, layer: str | None = None, view: str | None = None, preferred: str | None = None) -> Outcome[Layer]:
     """Selects a Combined layer by its owner and camera view, the compositor's result first, or a `REQUIRED` fault where a file has several views and none is named."""
     owners, views = owners_of(file), {index: spec.get_string_attribute("view") or None for index, spec in file.parts.items()}
-    owner = next((name for name in (COMPOSITE, "", preferred) if name in owners), next(iter(owners), None)) if layer is None else layer
+    owner = shown_owner(owners, preferred) if layer is None else layer
 
     def selected(owner: str) -> Outcome[Layer]:
         match tuple(found for found in owners.get(owner, ()) if view is None or views[found.part] == view):
@@ -311,12 +306,11 @@ def combined_layer(file: Multilayer, *, layer: str | None = None, view: str | No
 def picture_hash(file: Multilayer, layer: str | None = None, /) -> Outcome[ContentHash]:
     """Hashes the picture a render finished with, every camera view of it: the compositor's result, or that of a view layer without one."""
     owners = owners_of(file)
-    owner = next((name for name in (COMPOSITE, "", layer) if name in owners), next(iter(owners), None))
-    match owners.get(owner or "", ()):
+    match owners.get(shown_owner(owners, layer) or "", ()):
         case ():
             return Error(Fault.of(Reason.ABSENT, file.path, member=COMBINED))
         case found:
-            views = sorted(found, key=lambda held: str(file.parts[held.part].get_string_attribute("view")))
+            views = sorted(found, key=lambda held: file.parts[held.part].get_string_attribute("view"))
             return file.planes(held.picked(combined_channels(held.channels)) for held in views).map(lambda planes: content_hash(CompletedRender, arrays=planes))
 
 

@@ -373,6 +373,7 @@
           "BitMiracle.LibTiff.NET": "[2.4.660, )",
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
           "Egami": "[1.7.0, )",
+          "Egami.Heic": "[1.7.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "Microsoft.macOS.Ref.net10.0_26.0": "[26.0.11017, )",
@@ -430,6 +431,7 @@
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "Rasm.Diagnostics": "[0.1.0, )",
+          "Rasm.Geometry": "[0.1.0, )",
           "Rasm.Geometry.Meshes": "[0.1.0, )",
           "Rasm.Imaging": "[0.1.0, )",
           "Rasm.Materials": "[0.1.0, )",
@@ -775,6 +777,15 @@
         "requested": "[1.7.0, )",
         "resolved": "1.7.0",
         "contentHash": "9I0aqynrvPmJ6Hr4tM9VABVKFogg0gZtnUbbKzawhpw0uAIUTxACEWQXRez3ZFYjmXIyQLTe7zM96zffnnUHVg=="
+      },
+      "Egami.Heic": {
+        "type": "CentralTransitive",
+        "requested": "[1.7.0, )",
+        "resolved": "1.7.0",
+        "contentHash": "TaxEuBjArjNWM5Q0ovP0aXd3PYX/siWVRS2ZrQAenQK5BuopOz3ss3h2axKHNFQ83Si0/6DofalVQxfPUSVSvw==",
+        "dependencies": {
+          "Egami": "[1.7.0]"
+        }
       },
       "Eto.Forms": {
         "type": "CentralTransitive",

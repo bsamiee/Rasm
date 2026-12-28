@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.ComponentModel;
+using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Reflection;
@@ -14,6 +15,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 using Rasm.Storage.Digests;
@@ -102,8 +104,12 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
 
     internal static Seq<BoundRecord<KernelSource>> Walked(DistanceProgram shape) => shape.Steps.Map(static step => BoundRecord.Of<metal_field_instruction_parameters, KernelSource>(step)).Strict();
 
-    internal static KernelRecord Stitched(Seq<KernelRecord> steps)
-        => new KernelRecord(ShaderFunction.ImagingColorProgram).Followed(steps) with { Steps = steps.Map(static step => (step.Library, step.StepName)).Strict() };
+    [Description("Steps run as one program. In a window of a larger picture each counts its place from the first pixel of that picture")]
+    internal static KernelRecord Stitched(Seq<KernelRecord> steps, Option<(PixelExtent Extent, Point Origin)> window = default)
+        => new KernelRecord(ShaderFunction.ImagingColorProgram).Followed(steps) with {
+            Buffers = [Rows(new imaging_color_part { origin = window.Corner, whole = window.Size })],
+            Steps = steps.Map(static step => (step.Library, step.StepName)).Strict(),
+        };
 
     internal static PixelKernel Kernel(ShaderFunction function) => new(Shaders, s_names[function]);
 
@@ -191,20 +197,19 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
         WorkKey work = Work([source]);
         Seq<IMTLTexture> tables = handles.Map(static handle => handle.Texture).Distinct().Strict();
         return (from pipeline in use(stream.Drawing(Called(ShaderFunction.ImagingColorProgramDrawn), destination.PixelFormat))
-                from argument in Argument(destination.Device, Arguments([], handles)[0], 0)
-                from drawn in stream.Regions(work, (nuint)covered.Size.Width, (nuint)covered.Size.Height, new MTLSize(1, 1, 1)).IterM(piece => Drawn(piece, pipeline.Value, argument))
+                from arguments in Arguments(Buffers, handles).Map(static (held, slot) => (Held: held, Slot: (nuint)slot)).MapM(bound => Argument(destination.Device, bound.Held, bound.Slot))
+                from drawn in stream.Regions(work, (nuint)covered.Size.Width, (nuint)covered.Size.Height, new MTLSize(1, 1, 1)).IterM(piece => Drawn(piece, pipeline.Value, arguments))
                 select drawn).Bracket();
 
-        IO<Unit> Drawn(MTLRegion piece, IMTLRenderPipelineState pipeline, Action<ArgumentSlots> argument) {
+        IO<Unit> Drawn(MTLRegion piece, IMTLRenderPipelineState pipeline, Seq<Action<ArgumentSlots>> arguments) {
             MTLLoadAction load = (piece.Size.Width, piece.Size.Height) == ((nint)destination.Width, (nint)destination.Height) ? MTLLoadAction.DontCare : MTLLoadAction.Load;
             return CommandStream.Encoded(() => stream.Drawing(work, (double)piece.Size.Width * piece.Size.Height, destination, load), pass => {
                 ArgumentSlots slots = ArgumentSlots.Of(pass);
                 pass.InsertDebugSignpost(work.Function);
                 pass.SetRenderPipelineState(pipeline);
-                slots.Inline([(uint)destination.Width, (uint)destination.Height], 1);
                 pass.SetScissorRect(new MTLScissorRect((nuint)(covered.Origin.X + piece.Origin.X), (nuint)(covered.Origin.Y + piece.Origin.Y),
                     (nuint)piece.Size.Width, (nuint)piece.Size.Height));
-                argument(slots);
+                arguments.Iter(argument => argument(slots));
                 pass.SetFragmentTexture(source, 1);
                 tables.Iter(texture => pass.UseResource(texture, MTLResourceUsage.Read, MTLRenderStages.Fragment));
                 pass.DrawPrimitives(MTLPrimitiveType.Triangle, 0, 3);

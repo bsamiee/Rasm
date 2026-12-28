@@ -187,7 +187,7 @@ public sealed record Handle(WidgetPart Grip) {
 
     private Widget Ruled(PartInput.Hold hold, Option<RhinoDoc> document) {
         Drag drag = hold.Drag;
-        Seq<PartMotion> parent = drag.Carriers(Grip.Motions);
+        Seq<PartMotion> parent = Grip.Motions.Filter(held => !drag.Motions.Exists(motion => ReferenceEquals(motion, held))).Strict();
         Option<Bound> field = hold.Held;
         bool Matches(Bound bound) => field.Exists(held => held.Key == bound.Key);
         Seq<(GraduatedTrack Track, Primitive.Ruler Ruler, WidgetPaint Feedback)> tracks = drag.Motions
@@ -320,19 +320,19 @@ public static class Handles {
 
     public static Handle Point(Bound<Point3d> at, Option<Plane> on = default)
         => Of(new Drag(new PartMotion.Translate(at, Plane.WorldXY, Axes.XYZ)) {
-            Guide = new Guide { Constraint = on.Map(static plane => (GuideConstraint)new GuideConstraint.OnPlane(plane)) },
+            Guide = new Guide { Constraint = on.Map<GuideConstraint>(static plane => plane) },
         });
 
     public static Handle Moving(Bound<Plane> placement, params Seq<Guid> objects)
         => Of(new Drag(new PartMotion.Translate(placement, Plane.WorldXY, Axes.XYZ)) { Previews = objects })
-            .Gripped(static grip => grip with { Readout = Some(new Readout(new ReadoutRun.Displacement())) });
+            .Gripped(static grip => grip with { Readout = Some(Readout.Displacement) });
 
     public static Widget Turning(Bound<Plane> frame, Bound<Point3d> corner, double reach) {
         Plane held = frame.Value.IfNone(Plane.WorldXY);
         Point3d pivot = corner.Value.IfNone(held.Origin);
         return Of(new PartMotion.Rotate(frame, held) { Origin = Some<ScalarPoint>(corner) }).Gripped(grip => grip with {
             Frame = new PartFrame.Model(held with { Origin = pivot + reach * held.XAxis }),
-            Readout = Some(new Readout(new ReadoutRun.Displacement())),
+            Readout = Some(Readout.Displacement),
         }) + Point(corner, Some(held));
     }
 
@@ -493,14 +493,14 @@ public static class Handles {
     // --- [EDITORS]
 
     public static Handle Frame(RhinoDoc doc, Bound<Plane> frame, GumballDirections directions)
-        => Frame(doc, frame, plane => IO.pure(new GumballRequest(new GumballFrame { Plane = plane }, []) { Directions = Some(directions) }));
+        => Frame(doc, frame, plane => IO.pure(new GumballRequest(new GumballFrame { Plane = plane }) { Directions = Some(directions) }));
 
     public static Handle Frame(RhinoDoc doc, Bound<Plane> frame, Func<Plane, IO<GumballRequest>> request)
         => new(new WidgetPart(s_origin) {
             Role = WidgetRole.Handle,
             Frame = new PartFrame.Model(frame.Value.IfNone(Plane.WorldXY)),
             Enabled = frame.Settable && frame.Value.IsSome,
-            Readout = Some(new Readout(new ReadoutRun.Displacement())),
+            Readout = Some(Readout.Displacement),
             Input = new PartInput.Press(StateEdit.Gumball(doc, frame, request, static (_, moved) => moved.Frame.Plane)) { Key = Some(frame.Key) },
         });
 

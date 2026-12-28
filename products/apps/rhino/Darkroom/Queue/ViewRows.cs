@@ -237,8 +237,8 @@ internal static class ViewRows {
     private static IO<(ViewportTarget Source, Point3d Point)> PickedCameraPoint(RhinoDoc doc, string prompt, Option<Point3d> start = default,
         Option<CameraView> camera = default) {
         PointRequest request = new() { Base = start, Guide = new() { Elevator = ElevatorMode.FromPlane } };
-        PointRequest aimed = (from opening in camera from eye in start select request.Previewed(move =>
-            opening.Aimed(eye, move.At).ToOption().Map(CameraGuides.Frustum).IfNone(Widget.Empty))).IfNone(request);
+        PointRequest aimed = (from opening in camera from eye in start select request.Previewed(pick =>
+            opening.Aimed(eye, pick.Point).ToOption().Map(CameraGuides.Frustum).IfNone(Widget.Empty))).IfNone(request);
         return Prompt.Of(Wording.Write(LocalText.Culture, prompt), aimed, pick => Viewports.With(doc,
             pick.View.Map<ViewportTarget>(static view => view.Viewport).IfNone(static () => ViewportTarget.Active), row =>
             IO.lift(() => Fault.Unless(Viewports.SpaceIn(row.Viewport) == Space.Model && pick.Point.IsValid

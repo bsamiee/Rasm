@@ -1,31 +1,25 @@
 """View layers of a scene: which of them render, what each collection does in them, what they are named and for, and the color that marks each."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 import colorsys
 from contextlib import ExitStack
 from enum import auto, Enum
-from functools import partial
 from itertools import batched, count, cycle, islice
 from types import MappingProxyType
-from typing import Annotated, Final
+from typing import Annotated, ClassVar, Final
 
 import bpy
 from expression import Ok
-from expression.extra.result import catch
 import mathutils
 import msgspec
 
-from rasm.addons.addon import Addon
-from rasm.addons.layout.presets import PresetList
-from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.presets import Preset
 from rasm.datablocks.collections import layer_collections
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member, owning_id
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import accumulated, Fault, Outcome, present, Reason
+from rasm.records.faults import accumulated, Outcome, present
 from rasm.records.transactions import commit, remove_on_exit
 from rasm.render_jobs.outputs import Fields, NumberKey, OutputName, TextKey
 
@@ -71,6 +65,17 @@ class LayerTag(bpy.types.PropertyGroup):
     ]
 
 
+class RenderedLayers(msgspec.Struct, frozen=True):
+    """View layers that a render of the scene in context includes."""
+
+    owner_type: ClassVar[type[bpy.types.ViewLayer]] = bpy.types.ViewLayer
+
+    @staticmethod
+    def owners(context: bpy.types.Context, /) -> Outcome[tuple[bpy.types.ViewLayer, ...]]:
+        """Returns the layers in list order."""
+        return context_member(context, bpy.types.Scene).map(rendered_layers)
+
+
 # --- [VALUES] ---------------------------------------------------------------------------
 
 SATURATION: Final = 0.7
@@ -88,7 +93,7 @@ def rendered_layers(scene: bpy.types.Scene) -> tuple[bpy.types.ViewLayer, ...]:
 
 def layer_of(scene: bpy.types.Scene, name: str) -> Outcome[bpy.types.ViewLayer]:
     """Returns the scene's view layer `name`, absent fault naming it."""
-    return catch(lambda: scene.view_layers[name], exception=KeyError)().map_error(lambda cause: Fault.of(Reason.ABSENT, scene.view_layers, cause, member=name))
+    return present(scene.view_layers, name, scene.view_layers.get(name))
 
 
 def render_alone(layer: bpy.types.ViewLayer, /, *, scope: ExitStack | None = None) -> Outcome[bool]:
@@ -187,41 +192,6 @@ def split_layers(scene: bpy.types.Scene, others: str = "indirect_only", /, *, sc
 
 
 # --- [SETTINGS]
-
-
-def spread[T](
-    value: T,
-    layers: tuple[bpy.types.ViewLayer, ...],
-    captured: Callable[[bpy.types.ViewLayer], Outcome[T]],
-    same: Callable[[T, T], bool],
-    applied: Callable[[T, bpy.types.ViewLayer], Outcome[object]],
-    reason: str,
-) -> Outcome[OperatorResult]:
-    """Applies value to each layer whose capture differs, cancelled for `reason` when every layer holds it."""
-
-    def wrote(current: tuple[T, ...]) -> Outcome[OperatorResult]:
-        differing = tuple(layer for layer, held in zip(layers, current) if not same(held, value))
-        return Finished.of(tuple(applied(value, layer) for layer in differing), unchanged=reason)
-
-    return accumulated(map(captured, layers)).bind(wrote)
-
-
-def layer_listing[T: msgspec.Struct](
-    preset: Preset[T], captured: Callable[[bpy.types.ViewLayer], Outcome[T]], same: Callable[[T, T], bool], applied: Callable[[Addon, T, bpy.types.ViewLayer], Outcome[object]]
-) -> PresetList[T]:
-    """Preset listing over the context layer's capture, a preset applied to every used layer of the context scene whose capture differs."""
-
-    def current(_addon: Addon, context: bpy.types.Context) -> Outcome[T]:
-        return context_member(context, bpy.types.ViewLayer).bind(captured)
-
-    return PresetList(
-        preset=preset,
-        current=current,
-        apply=lambda addon, context, value: context_member(context, bpy.types.Scene).bind(
-            lambda scene: spread(value, rendered_layers(scene), captured, same, partial(applied, addon), f"Used view layers of {scene.name} match preset")
-        ),
-        matches=lambda addon, context, values: current(addon, context).map(lambda held: tuple(same(held, value) for value in values)),
-    )
 
 
 def colors(count: int, palette: Palette = Palette.SPECTRUM, *, saturation: float = SATURATION, value: float = VALUE) -> tuple[tuple[float, float, float], ...]:

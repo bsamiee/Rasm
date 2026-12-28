@@ -54,14 +54,14 @@ public sealed class FolderDocumentTests(Fixtures fixtures) : DocumentTests {
         await File.WriteAllBytesAsync(page, [2], token);
         File.SetLastWriteTimeUtc(page, written);
 
-        _ = await Expect.FailReasonAsync(store.Run((drafts with { Schema = new SchemaRange(Maximum: 1) }).Read("page").MapFin(static entry => entry.Envelope())), StorageReason.Contended);
+        _ = await Expect.FailReasonAsync(store.Run((drafts with { Schema = new SchemaRange(Maximum: 1) }).Read("page")), StorageReason.Contended);
 
         string replacement = Path.Join(address.Root.To(), "replacement");
         await File.WriteAllBytesAsync(replacement, [3], token);
         File.SetLastWriteTimeUtc(replacement, written);
         File.Move(replacement, page, overwrite: true);
 
-        Stored<int> current = Assert.Single((await store.Run(drafts.Read("page").MapFin(static entry => entry.Envelope())).RunAsync(token)).Present.ToSeq());
+        Stored<int> current = Assert.Single((await store.Run(drafts.Read("page")).RunAsync(token)).Bind(static entry => entry.Present).ToSeq());
         Assert.Equal((3, Option<int>.None), (current.Value, current.SchemaVersion));
         Assert.NotEqual(previous, current.Revision);
     }
@@ -93,16 +93,15 @@ public sealed class FolderDocumentTests(Fixtures fixtures) : DocumentTests {
         await File.WriteAllTextAsync(first, "1", token);
         await File.WriteAllTextAsync(Path.Join(drafts.FullName, "b.json"), "2", token);
         await using Store store = await address.Open(Now).RunAsync(token);
-        await using LiveView<Stored<Unit>> view = await ChangeNotice.Bind(store, Document.List("drafts"), "drafts", static row => row.Key,
-            static row => Document.Put("drafts", row.Key, new EncodedBytes(CodecKind.Json, "3"u8.ToArray()), schemaVersion: row.SchemaVersion)
-                .Map(static _ => unit)).RunAsync(token);
+        await using LiveView<Seq<Stored<Unit>>> view = await ChangeNotice.Live(store, Document.List("drafts"), "drafts").RunAsync(token);
 
-        _ = await Expect.FailReasonAsync(view.Apply(static row => row.Key is "b"
-            ? Fault.Of(StorageReason.Invalid, row.Key)
-            : row with { SchemaVersion = 2 }), StorageReason.Invalid);
+        _ = await Expect.FailReasonAsync(view.Apply(static rows => rows
+            .Traverse(static Fin<Stored<Unit>> (row) => row.Key is "b" ? Fault.Of(StorageReason.Invalid, row.Key) : row with { SchemaVersion = 2 }).As()
+            .Map(static edits => Operation.Traverse(edits, static row =>
+                Document.Put("drafts", row.Key, new EncodedBytes(CodecKind.Json, "3"u8.ToArray()), schemaVersion: row.SchemaVersion)).Map(static _ => unit))), StorageReason.Invalid);
         Assert.Equal("1", await File.ReadAllTextAsync(first, token));
         Assert.Equal("2", await File.ReadAllTextAsync(Path.Join(drafts.FullName, "b.json"), token));
-        Assert.Equal(Seq(("a", Option<int>.None), ("b", Option<int>.None)), (await view.Read.RunAsync(token)).Map(static row => (row.Key, row.SchemaVersion)));
+        Assert.Equal(Seq(("a", Option<int>.None), ("b", Option<int>.None)), (await view.Read.RunAsync(token)).Value.Map(static row => (row.Key, row.SchemaVersion)));
     }
 }
 
@@ -147,7 +146,7 @@ public abstract class BlobTests() : ListingTests(
 
         byte[] expected = SHA256.HashData(data);
         Assert.Equal($"objects/{Convert.ToHexStringLower(expected)}", only.Key);
-        _ = Assert.Single(results, static outcome => outcome is WriteOutcome<FileReceipt>.Deduplicated);
+        _ = Assert.Single(results, static outcome => outcome.Deduplicated);
         Assert.All(results, outcome => {
             Assert.Equal(only.Key, outcome.Value.Key);
             Assert.Equal(Some(only.Revision), outcome.Value.Revision);
@@ -177,7 +176,7 @@ public abstract class BlobTests() : ListingTests(
                 await using MemoryStream copy = new();
                 await stream.CopyToAsync(copy, env.Token).ConfigureAwait(false);
                 return copy.ToArray();
-            }), new BlobRead.Range(offset, length));
+            }), new BlobRead(offset, length));
 
         await Gen.Int[0, data.Length - 1].Select(Gen.Int[1, data.Length * 2]).SampleAsync(async (offset, length) => {
             byte[] actual = Assert.Single((await store.Run(Slice(offset, length)).RunAsync(token)).ToSeq());
@@ -194,7 +193,7 @@ public abstract class BlobTests() : ListingTests(
     public async Task InvalidRangesAreRejectedBeforeOpeningEvenAMissingObject(long offset, long length) {
         StoreAddress address = await AddressAsync();
         await using Store store = await address.Open(Now).RunAsync(TestContext.Current.CancellationToken);
-        _ = Expect.FailedReason(store.Check(Blob.Read("missing", static (_, _) => IO.pure(unit), new BlobRead.Range(offset, length))), StorageReason.RangeNotSatisfiable);
+        _ = Expect.FailedReason(store.Check(Blob.Read("missing", static (_, _) => IO.pure(unit), new BlobRead(offset, length))), StorageReason.RangeNotSatisfiable);
     }
 
     [Fact]
@@ -211,7 +210,7 @@ public abstract class BlobTests() : ListingTests(
         _ = await Expect.FailReasonAsync(store.Run(Blob.Delete(target.Key, match)), delete);
 
         Option<byte[]> digest = await store.Run(Blob.Read(target.Key, static (_, stream) => IO.liftVAsync(env => SHA256.HashDataAsync(stream, env.Token)),
-            new BlobRead.Verified())).RunAsync(token);
+            new BlobRead(Verified: true))).RunAsync(token);
         Assert.Equal(SHA256.HashData("new"u8), Assert.Single(digest.ToSeq()));
     }
 }
@@ -270,7 +269,7 @@ public sealed class FolderBlobTests(Fixtures fixtures) : BlobTests {
         File.SetLastWriteTimeUtc(path, written);
 
         _ = await Expect.FailReasonAsync(store.Run(Blob.Read("file", (_, stream) =>
-            IO.liftVAsync(env => stream.ReadAtLeastAsync(new byte[consumed], consumed, throwOnEndOfStream: false, env.Token)), new BlobRead.Verified())),
+            IO.liftVAsync(env => stream.ReadAtLeastAsync(new byte[consumed], consumed, throwOnEndOfStream: false, env.Token)), new BlobRead(Verified: true))),
             StorageReason.Corrupt);
     }
 
@@ -311,7 +310,7 @@ public sealed class FolderBlobTests(Fixtures fixtures) : BlobTests {
         _ = await store.Run(Blob.Write(new BlobTarget.Named("first"), new BlobSource.Bytes("one"u8.ToArray()))).RunAsync(token);
         _ = await store.Run(Blob.Write(new BlobTarget.Named("second"), new BlobSource.Bytes("two"u8.ToArray()))).RunAsync(token);
         Operation<Option<Unit>> opened = Blob.Read("first", static (_, _) => IO.pure(unit));
-        Operation<Option<Unit>> refused = Blob.Read("second", static (_, _) => IO.pure(unit), new BlobRead.Range("two"u8.Length));
+        Operation<Option<Unit>> refused = Blob.Read("second", static (_, _) => IO.pure(unit), new BlobRead("two"u8.Length));
 
         _ = await Expect.FailReasonAsync(store.Run(Operation.Apply(opened.Map<Func<Option<Unit>, Option<Unit>>>(static _ => static held => held), refused).As()),
             StorageReason.RangeNotSatisfiable);

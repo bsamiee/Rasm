@@ -87,7 +87,7 @@ public sealed class TransferTests(RustFs server) {
         await using Store store = await address.Open(s_now).RunAsync(token);
         Assert.Equal(Some(digest), Assert.Single((await store.Run(Blob.Head("payload")).RunAsync(token)).ToSeq()).Digest);
         _ = await Expect.FailReasonAsync(store.Run(Blob.Read("payload",
-            static (_, stream) => IO.liftVAsync(env => SHA256.HashDataAsync(stream, env.Token)), new BlobRead.Verified())), StorageReason.Corrupt);
+            static (_, stream) => IO.liftVAsync(env => SHA256.HashDataAsync(stream, env.Token)), new BlobRead(Verified: true))), StorageReason.Corrupt);
     }
 
     [Fact]
@@ -131,7 +131,7 @@ public sealed class TransferTests(RustFs server) {
         Option<(long Length, string Text)> tail = await store.Run(Blob.Read(Key, static (meta, content) => IO.liftAsync(async env => {
             using StreamReader reader = new(content, leaveOpen: true);
             return (meta.ByteCount, await reader.ReadToEndAsync(env.Token));
-        }), new BlobRead.Range(3, Some(20L)))).RunAsync(token);
+        }), new BlobRead(3, Some(20L)))).RunAsync(token);
         Assert.Equal(Some((7L, "vate")), tail);
         ListObjectsV2Response contents = await server.Client.ListObjectsV2Async(new ListObjectsV2Request { BucketName = address.Bucket }, token);
         Assert.Equal(Key, Assert.Single(contents.S3Objects).Key);

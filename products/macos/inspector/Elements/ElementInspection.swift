@@ -85,8 +85,8 @@ nonisolated struct ElementInspection: Sendable {
     }
 
     private(set) var refreshed: ElementSnapshot<Element>?
-    private(set) var attribute: (name: NSAccessibility.Attribute, graph: Hierarchy<Element>, writability: Result<Bool, AccessibilityError>?)?
-    private(set) var capabilities: (names: Element.Capabilities, details: ElementMetadata)?
+    private(set) var attribute: (name: NSAccessibility.Attribute, graph: Hierarchy<Element>)?
+    private(set) var capabilities: ElementMetadata?
     private(set) var response: (name: NSAccessibility.ParameterizedAttribute, arguments: [String], value: AttributeValue<Element>)?
 
     // --- [READING]
@@ -94,27 +94,10 @@ nonisolated struct ElementInspection: Sendable {
     @concurrent func reading(_ request: Request, from element: Element, timeout: Duration) async throws(AccessibilityError) -> (Self, Result<ElementSnapshot<Element>, AccessibilityError>) {
         let deadline = ContinuousClock.now.advanced(by: timeout)
         func remaining() throws(AccessibilityError) -> Duration { try HierarchyCapture.remaining(until: deadline) }
-        func snapshot(
-            _ attributes: [NSAccessibility.Attribute] = [], details: ElementSnapshotRequest.Details = [], checking: [NSAccessibility.Attribute] = []
-        ) async -> Result<ElementSnapshot<Element>, AccessibilityError> {
+        func snapshot(_ attributes: [NSAccessibility.Attribute] = [], details: ElementSnapshotRequest.Details = []) async -> Result<ElementSnapshot<Element>, AccessibilityError> {
             await Result { () async throws(AccessibilityError) in
-                let request = ElementSnapshotRequest(attributes: attributes, details: details, checkingSettable: checking, retryingOmissions: true, excludingProtectedContent: true)
+                let request = ElementSnapshotRequest(attributes: attributes, details: details, retryingOmissions: true, excludingProtectedContent: true)
                 return try await element.snapshot(request, timeout: remaining())
-            }
-        }
-        func protected<Value: Sendable>(
-            details: ElementSnapshotRequest.Details = [], _ read: () async throws(AccessibilityError) -> Value
-        ) async throws(AccessibilityError) -> ((Value, ElementMetadata)?, Result<ElementSnapshot<Element>, AccessibilityError>) {
-            let before = await snapshot()
-            switch before {
-            case .success(let reading) where reading.canDisclose: break
-            default: return (nil, before)
-            }
-            let outcome = await Result(catching: read)
-            let after = await snapshot(details: details)
-            return switch after {
-            case .success(let reading) where reading.canDisclose: ((try outcome.get(), reading.metadata), after)
-            default: (nil, after)
             }
         }
         var next = self
@@ -132,29 +115,27 @@ nonisolated struct ElementInspection: Sendable {
             let graph = try await element.hierarchy(
                 .init(
                     attributes: [name], relationships: [], maxDepth: 0, maxNodes: 1, maxArrayCount: HierarchyCapture.pageSize, arrayOffsets: offsets, timeout: remaining(),
-                    excludingProtectedContent: true))
-            let evidence = graph.rootReading
-            switch (evidence, offset, attribute) {
-            case (.success(let captured), 0, _) where captured.canDisclose:
-                let refreshed = await snapshot(checking: [name])
-                switch refreshed {
-                case .success(let observed) where observed.canDisclose: next.attribute = (name, graph, observed.metadata.writability[name])
-                default: return (next, refreshed)
-                }
-            case (_, _, let previous?) where previous.name == name: next.attribute = (name, graph, previous.writability)
-            default: next.attribute = (name, graph, nil)
-            }
-            return (next, evidence)
+                    excludingProtectedContent: true, checkingSettable: [name]))
+            next.attribute = (name, graph)
+            return (next, graph.rootReading)
         case .capabilities:
-            let (report, evidence) = try await protected(details: [.actionDescriptions, .settableValue]) { () async throws(AccessibilityError) in
-                try await element.capabilities([.attributes, .parameterizedAttributes], timeout: remaining())
-            }
-            next.capabilities = report
+            let evidence = await snapshot(details: [.attributeNames, .parameterizedAttributes, .actionDescriptions, .settableValue])
+            next.capabilities = try? evidence.get().metadata
             return (next, evidence)
         case .parameter(let name, let arguments, let read):
-            let (response, evidence) = try await protected { () async throws(AccessibilityError) in try await read(element, remaining()) }
-            next.response = response.map { value, _ in (name, arguments, value) }
-            return (next, evidence)
+            let before = await snapshot()
+            switch before {
+            case .success(let reading) where reading.canDisclose: break
+            default: return (next, before)
+            }
+            let outcome = await Result { () async throws(AccessibilityError) in try await read(element, remaining()) }
+            let after = await snapshot()
+            next.response =
+                switch after {
+                case .success(let reading) where reading.canDisclose: (name, arguments, try outcome.get())
+                default: nil
+                }
+            return (next, after)
         }
     }
 }

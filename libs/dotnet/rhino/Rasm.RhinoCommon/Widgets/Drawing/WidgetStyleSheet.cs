@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Media;
@@ -233,8 +234,8 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
             _ => s_combined.GetOrAdd(this, static _ => []).GetOrAdd(other, over => new(Styles.Union(over.Styles, Merge: static (_, under, held) => under.Combine(held)))),
         };
 
-    public WidgetStyleSheet Tinted(ColorBinding paint)
     [Description("Handles, lines, ticks, previews, labels and measures in one color, kept readable over the ground of each viewport")]
+    public WidgetStyleSheet Tinted(ColorBinding paint)
         => Combine(new WidgetStyleSheet(toHashMap(
             Seq(WidgetRole.Handle, WidgetRole.Line, WidgetRole.Trace, WidgetRole.Guide, WidgetRole.Tick, WidgetRole.Preview)
                 .Map(role => Row(role, Stroked(paint.With(Legible(3d)))))

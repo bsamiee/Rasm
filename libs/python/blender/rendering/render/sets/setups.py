@@ -1,17 +1,17 @@
 """Setups of a render set: what one keeps of a member scene, as a preset, and writes to the others."""
 
 from collections.abc import Mapping
-from functools import cached_property
+from functools import cached_property, partial
 from typing import ClassVar, Protocol
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import Ok
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.items import Content
 from rasm.addons.layout.presets import PresetList
-from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
@@ -32,20 +32,20 @@ class Capture[C: msgspec.Struct](Protocol):
         """Setup presets of the record a capture decodes as."""
         ...
 
-    def captured(self, members: "Members", scene: bpy.types.Scene, /) -> Outcome[C]:
+    def captured(self, members: Members, scene: bpy.types.Scene, /) -> Outcome[C]:
         """Captures a member scene."""
         ...
 
-    def projected(self, members: "Members", scene: bpy.types.Scene, recipe: C, current: C, /) -> Outcome[tuple[C, C]]:
+    def projected(self, members: Members, scene: bpy.types.Scene, recipe: C, current: C, /) -> Outcome[tuple[C, C]]:
         """Returns the sparse writes and the projected capture of a recipe over a scene's current capture, its locks kept."""
         ...
 
-    def applied(self, members: "Members", scene: bpy.types.Scene, sparse: C, /) -> Outcome[None]:
+    def applied(self, members: Members, scene: bpy.types.Scene, sparse: C, /) -> Outcome[None]:
         """Writes sparse values to a member scene."""
         ...
 
-    def rows(self, members: "Members", scope: "SetupScope[C]", /) -> tuple[Content, ...]:
-        """Rows drawn above the member lists."""
+    def rows(self, members: Members, setups: PresetList[C], /) -> tuple[Content, ...]:
+        """Rows drawn above the member lists, over the presets of its setups."""
         ...
 
 
@@ -100,55 +100,37 @@ class SettingSetups(msgspec.Struct, frozen=True, dict=True):
         return layers.map(lambda _: None)
 
     @staticmethod
-    def rows(_members: Members, _scope: "SetupScope[CategorySettings]", /) -> tuple[Content, ...]:
+    def rows(_members: Members, _setups: PresetList[CategorySettings], /) -> tuple[Content, ...]:
         """Draws nothing above the member lists."""
         return ()
 
 
-class SetupScope[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True):
-    """Setup recipes of a render set's capture over its unlocked member scenes."""
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
-    members: Members
-    capture: Capture[C]
 
-    @property
-    def listing(self) -> PresetList[C]:
-        """Setup preset actions with matches against the active scene."""
-        return PresetList(preset=self.capture.preset, current=self.current, apply=self.applied, matches=self.matched)
+def setup_presets[C: msgspec.Struct](members: Members, capture: Capture[C], /) -> PresetList[C]:
+    """Returns the setups of a capture, those the active scene holds already marked, each applied to every unlocked member scene it changes."""
 
-    def current(self, _addon: Addon, context: bpy.types.Context) -> Outcome[C]:
-        """Captures active scene, substituting no source."""
-        return context_member(context, bpy.types.Scene).bind(lambda scene: self.capture.captured(self.members, scene))
+    def current(_addon: Addon, context: bpy.types.Context) -> Outcome[C]:
+        return context_member(context, bpy.types.Scene).bind(partial(capture.captured, members))
 
-    def matched(self, _addon: Addon, context: bpy.types.Context, recipes: tuple[C, ...]) -> Outcome[tuple[bool, ...]]:
-        """Answers per recipe whether projecting it leaves the active scene unchanged."""
-        return context_member(context, bpy.types.Scene).bind(
-            lambda scene: self.capture.captured(self.members, scene).bind(
-                lambda held: accumulated(self.capture.projected(self.members, scene, recipe, held).map(lambda pair: pair[1] == held) for recipe in recipes)
-            )
-        )
+    def planned(recipes: tuple[C, ...], scene: bpy.types.Scene) -> Outcome[tuple[tuple[C, bool], ...]]:
+        """Returns what each setup would write to a scene, and whether that changes it."""
+        return capture.captured(members, scene).bind(lambda held: accumulated(capture.projected(members, scene, recipe, held).map(lambda pair: (pair[0], pair[1] != held)) for recipe in recipes))
 
-    def applied(self, _addon: Addon, context: bpy.types.Context, recipe: C) -> Outcome[OperatorResult]:
-        """Applies recipe to each unlocked member scene it changes."""
+    def matched(_addon: Addon, context: bpy.types.Context, recipes: tuple[C, ...]) -> Outcome[tuple[bool, ...]]:
+        return context_member(context, bpy.types.Scene).bind(partial(planned, recipes)).map(lambda plans: tuple(not changes for _, changes in plans))
 
-        def planned(scene: bpy.types.Scene) -> Outcome[Option[tuple[bpy.types.Scene, C]]]:
-            return self.capture.captured(self.members, scene).bind(
-                lambda held: self.capture.projected(self.members, scene, recipe, held).map(lambda pair: Some((scene, pair[0])) if pair[1] != held else NOTHING)
-            )
+    def applied(_addon: Addon, context: bpy.types.Context, recipe: C) -> Outcome[OperatorResult]:
+        def wrote(scenes: tuple[bpy.types.Scene, ...], plans: tuple[tuple[tuple[C, bool], ...], ...]) -> Outcome[OperatorResult]:
+            edits = tuple(capture.applied(members, scene, sparse) for scene, ((sparse, changes),) in zip(scenes, plans, strict=True) if changes)
+            return Finished.of(edits, unchanged="Unlocked render set members match setup" if plans else "Every render set member is locked")
 
-        def wrote(plans: tuple[Option[tuple[bpy.types.Scene, C]], ...]) -> Outcome[OperatorResult]:
-            changing = tuple(plan for held in plans for plan in held.to_list())
-            match changing, plans:
-                case (), ():
-                    return Ok(Cancelled(reason="Every render set member is locked"))
-                case (), _:
-                    return Ok(Cancelled(reason="Unlocked render set members match setup"))
-                case _:
-                    return Finished.of(tuple(self.capture.applied(self.members, scene, sparse) for scene, sparse in changing))
+        return members.member_scenes(context).map(members.unlocked).bind(lambda scenes: accumulated(map(partial(planned, (recipe,)), scenes)).bind(partial(wrote, scenes)))
 
-        return self.members.member_scenes(context).bind(lambda scenes: accumulated(map(planned, self.members.unlocked(scenes)))).bind(wrote)
+    return PresetList(preset=capture.preset, current=current, apply=applied, matches=matched)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Capture", "CategorySettings", "SettingSetups", "SetupScope"]
+__all__ = ["Capture", "CategorySettings", "SettingSetups"]

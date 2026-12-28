@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Eto.Forms;
 using Grasshopper2.Components;
@@ -58,6 +60,7 @@ internal sealed class BodyLayout {
     private const string SizeKey = "Attr.Size";
     private readonly IAttributes _attributes;
     private readonly Seq<Func<IDocumentObject, Body>> _bodies;
+    private readonly Responses _responder;
     private readonly Func<RectangleF> _capsule;
     private readonly Func<Response> _cancelResize;
     private readonly Ref<Option<Owned<Unit>>> _watch = Ref(Option<Owned<Unit>>.None);
@@ -71,7 +74,7 @@ internal sealed class BodyLayout {
     private bool _layingOut;
 
     public BodyLayout(IAttributes attributes, Seq<Func<IDocumentObject, Body>> bodies, Responses responder, Func<RectangleF> capsule) {
-        (_attributes, _bodies, _capsule) = (attributes, bodies, capsule);
+        (_attributes, _bodies, _responder, _capsule) = (attributes, bodies, responder, capsule);
         _faces = new(Faces);
         _layout = new(Measure);
         _cancelResize = CanvasDrag.Capture(responder, () => _canvas, args => Resizing(args.ContentLocation)).Cancel;
@@ -195,12 +198,51 @@ internal sealed class BodyLayout {
                 .Subscribe(_ => ignore(Session.Run(Scopes.Clear(_watch))))
             from lost in HostEvent.Of<EventArgs>(handler => canvas.LostFocus += handler, handler => canvas.LostFocus -= handler)
                 .Subscribe(_ => LoseFocus())
+            from entered in HostEvent.Of<KeyEventArgs>(handler => canvas.KeyDown += handler, handler => canvas.KeyDown -= handler)
+                .Subscribe(args => args.Handled = args.Handled || (args.KeyData is Keys.Enter && Entered(canvas)))
+            from lifted in HostEvent.Of<KeyEventArgs>(handler => canvas.KeyUp += handler, handler => canvas.KeyUp -= handler)
+                .Subscribe(args => args.Handled = args.Handled || (_responder.HasFocus && _responder.KeyUp(args) is not Response.Ignored))
             select unit);
 
     private Unit LoseFocus() {
         _ = _cancelResize();
         _ = Blurred();
-        return Optional(_attributes as IResponsive).Iter(target => _canvas?.PopFocus(target));
+        return Optional(_canvas).Iter(canvas => {
+            _ = Optional(_attributes as IResponsive).Iter(canvas.PopFocus);
+            _ = Session.Run(when(Mouse.Buttons is MouseButtons.None, IO.lift(() => ReferenceEquals(Active(canvas), _responder) ? Activated(canvas, null) : unit)).As());
+        });
+    }
+
+    // --- [KEYBOARD]
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_ActiveResponsive")]
+    private static extern Responses? Active(Canvas canvas);
+
+    [Description("The Edit menu asks the active object alone, so while a field has the keyboard and its object is not the active one, Delete removes the object")]
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_ActiveResponsive")]
+    private static extern void Activate(Canvas canvas, Responses? responder);
+
+    private static Unit Activated(Canvas canvas, Responses? responder) {
+        Activate(canvas, responder);
+        return unit;
+    }
+
+    [Description("Return on the one selected object. Grasshopper leaves that key free on its canvas, where Tab goes on through its window")]
+    private bool Entered(Canvas canvas)
+        => canvas is { FocusObject: null or ResponseHooks, Document: { } document, AllowedActions.AllowObjectResponse: true }
+            && toSeq(document.Objects.SelectedObjects.Take(2)) is [var only] && ReferenceEquals(only, _attributes.Owner.FoundingObject)
+            && Session.Run(IO.lift(() => Active(canvas) is null && Opened(canvas))).IfFail(alternative: false);
+
+    private bool Opened(Canvas canvas) {
+        Activate(canvas, _responder);
+        bool taken = _layout.Value.Slots.Choose(static row => row.Face.Responder).Exists(held => Takes(held.Responder));
+        if (!taken) Activate(canvas, null);
+        return taken;
+
+        bool Takes(Responses target) {
+            _ = Focus(Some(target));
+            return target.KeyDown(new KeyEventArgs(Keys.Tab, KeyEventType.KeyDown)) is Response.Handled or Response.Capture;
+        }
     }
 
     private Unit Blurred() {

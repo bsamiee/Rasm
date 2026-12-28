@@ -306,4 +306,4 @@ def extended(source: Input[float], uv: Expr, borders: Border | Input[float] | tu
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Border", "FrameSpace", "PixelGrid", "Placement", "WarpSampling", "dimensions", "extended", "folded", "pinned", "shorter", "uv_mapped"]
+__all__ = ["Border", "FrameSpace", "PixelGrid", "Placement", "WarpSampling", "dimensions", "extended", "folded", "pin_rows", "pinned", "shorter", "uv_mapped"]

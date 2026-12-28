@@ -23,9 +23,9 @@ from rasm.records.faults import combined, completed, Fault, Outcome
 from rasm.records.files import atomic_write
 from rasm.records.progress import portion
 from rasm.textures.errors import TextureReason
-from rasm.textures.materials.listing import Listing, Plane
+from rasm.textures.materials.listing import listed, Listing, Plane
 from rasm.textures.materials.maps import beside, COVERAGE, HIGHLIGHT, in_bands, MaterialFile, MaterialMaps, OpenPBR, Window
-from rasm.textures.materials.texture_sets import BRIGHTNESS, color_config, Lane, LAYOUT, Levels, listed, TextureFile
+from rasm.textures.materials.texture_sets import BRIGHTNESS, color_config, Lane, LAYOUT, Levels, TextureFile
 from rasm.textures.materialx.surfaces import surface_document, SurfaceLane, Texture
 
 # --- [VALUES] ---------------------------------------------------------------------------

@@ -21,7 +21,7 @@ internal abstract class SurveyPlugIn : IDefined<PlugInDefinition> {
     public static PlugInDefinition Definition { get; } = new() { Commands = [Stations.Command] };
 }
 internal static class Stations {
-    private static readonly Prompt<Seq<ObjRef>, Seq<Guid>> s_picked = Prompt.Of("Select curves", new ObjectRequest(ObjectType.Curve),
+    private static readonly Prompt<Seq<Guid>> s_picked = Prompt.Of("Select curves", new ObjectRequest(ObjectType.Curve),
         static picks => IO.pure(picks.Map(static pick => pick.ObjectId).Strict()));
     public static CommandDefinition Command { get; } = new("MarkStations", static run =>
         from ids in run.Ask(s_picked)

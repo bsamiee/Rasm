@@ -110,7 +110,7 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
             found = Ok(Fields()) if name.keys.isdisjoint(stated.keys) else Error(Fault.of(BlenderReason.REQUIRED, SAVED_FILE.message)) if source is None else stated.parse(source.stem)
             texts = {
                 TextKey.SCENE: scene.name,
-                TextKey.DATE: (today() if day is None else day).isoformat(),
+                TextKey.DATE: (datetime.datetime.now(datetime.UTC).astimezone().date() if day is None else day).isoformat(),
                 TextKey.FILE: bpy.app.translations.pgettext_data("Unsaved") if source is None else source.stem,
                 **({} if scene.camera is None else {TextKey.CAMERA: scene.camera.name}),
             }
@@ -238,11 +238,6 @@ DECODER: Final = msgspec.msgpack.Decoder(OutputPath, dec_hook=lambda kind, value
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def today() -> datetime.date:
-    """Returns the local calendar date."""
-    return datetime.datetime.now(datetime.UTC).astimezone().date()
-
-
 def relative_text(path: str, folder: Path, /) -> str:
     """Returns a path as a file in a folder names it, an absolute one on another drive as it is and a last slash kept."""
     named = catch(lambda: bpy.path.relpath(path, start=str(folder)), exception=ValueError)().default_value(path).replace(os.sep, "/")
@@ -270,7 +265,7 @@ def _root(folder: Path | str | None, variable: str | None, source: Path | None, 
 
     match folder, variable:
         case _, str(name):
-            return present("Blender project path variable", name, option.of_optional(bpy.data.project).bind(lambda project: project_path_variable(project, name))).bind(partial(below, name))
+            return present("Blender project path variable", name, None if bpy.data.project is None else project_path_variable(bpy.data.project, name)).bind(partial(below, name))
         case None, _:
             held = context_member(bpy.context, bpy.types.Preferences).map(lambda preferences: preferences.filepaths.render_output_directory)
         case given, _:

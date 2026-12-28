@@ -225,7 +225,7 @@ def add_effect_strip[R: CompositorRecord](
         scope: Scope that removes it again when it closes.
 
     Returns:
-        The effect in place, or a fault that leaves the sequencer as it was, as for inputs that share no frame or an effect that reads render passes.
+        The effect in place, or a fault that leaves the sequencer as it was, as for inputs that share no frame or an effect that reads more than a picture.
     """
     scene = present(editor, "scene", owning_id(editor, bpy.types.Scene))
 
@@ -261,7 +261,7 @@ def add_effect_strip[R: CompositorRecord](
 
 def _picture_alone[R: CompositorRecord](effect: CompositorEffect[R], entry: Entry[R], scene: bpy.types.Scene, /) -> Outcome[None]:
     """Refuses an effect that reads more of a render than the picture a strip has."""
-    return Ok(None) if entry.record.requested is None else Error(Fault.of(Reason.OUTSIDE, scene.sequence_editor, effect.title, member="effects that read no render pass"))
+    return Ok(None) if entry.record.standalone else Error(Fault.of(Reason.OUTSIDE, scene.sequence_editor, effect.title, member="effects that read a picture alone"))
 
 
 def _strip_key(kind: Identifier, /, *, whole: bool) -> Identifier:

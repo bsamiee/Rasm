@@ -45,7 +45,7 @@ from rasm.render.execution.engines import ENGINE_SAMPLES
 from rasm.render.execution.render import NATIVE_RENDERER, private, RenderCall, Renderer
 from rasm.render.files.nodes import FileItem, FileItems
 from rasm.render.formats import OutputFormat
-from rasm.render.previews.compositor import compose_preview, RoutedEntry, Staging
+from rasm.render.previews.compositor import compose_preview, INPUT_GROUP, INPUT_IMAGE, RoutedEntry, Staging
 from rasm.render.previews.studio import CAMERA_OBJECT, CameraPose, CAMERAS, PreviewLighting, PreviewMesh, SUN_OBJECT, SURFACE_OBJECTS
 from rasm.render.resolution.framing import RESOLUTION
 
@@ -76,8 +76,6 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
     render: Renderer = NATIVE_RENDERER
     scene: ClassVar[Ownership[bpy.types.Scene]] = Ownership(kind=bpy.types.Scene, key="preview_scene", persistence=Persistence.RUNTIME)
     world: ClassVar[Ownership[bpy.types.World]] = Ownership(kind=bpy.types.World, key="preview_world", persistence=Persistence.RUNTIME)
-    image: ClassVar[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="preview_image", persistence=Persistence.RUNTIME)
-    input_group: ClassVar[Ownership[bpy.types.NodeTree]] = Ownership(kind=bpy.types.CompositorNodeTree, key="preview_input", persistence=Persistence.RUNTIME)
     value: ClassVar[Identifier] = "value"
 
     # --- [RENDERS]
@@ -133,7 +131,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 return (
                     combined(viewed(scene, camera, lens), write(light[0], {"data.energy": staging.lighting.key, "rotation_euler": staging.lighting.aim}), environment(scene))
                     .bind(lambda *_: write(scene, {"camera": chosen}, scope=release))
-                    .bind(lambda _: compose_preview(addon, staging, scene, release, image_owner=self.image, input_key=self.input_group.key))
+                    .bind(lambda _: compose_preview(addon, staging, scene, release))
                     .bind(lambda _: self._read(addon, scene, staging))
                 )
 
@@ -161,8 +159,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 return (
                     combined(write(scene, settings), self.engine(source).bind(lambda snapshot: snapshot.apply(scene).outcome))
                     .map(lambda *_: (staging.time or SceneFrame.of(source)).apply(scene))
-                    .bind(lambda _: combined(CAMERA_OBJECT.placed(addon, scene), SUN_OBJECT.placed(addon, scene)))
-                    .bind(partial(arranged, scene))
+                    .bind(lambda _: combined(CAMERA_OBJECT.placed(addon, scene), SUN_OBJECT.placed(addon, scene)).bind(partial(arranged, scene)))
                 )
 
             return self.scene.acquire(addon.manifest.id, lambda: bpy_call("Preview", bpy.data.scenes.new, "Preview")).bind(prepared)
@@ -268,8 +265,8 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         return (
             self.scene,
             self.world,
-            self.image,
-            self.input_group,
+            INPUT_IMAGE,
+            INPUT_GROUP,
             *(row for piece in SURFACE_OBJECTS.values() for row in (piece.objects, piece.data)),
             *(row for piece in (CAMERA_OBJECT, SUN_OBJECT) for row in (piece.objects, piece.data)),
         )

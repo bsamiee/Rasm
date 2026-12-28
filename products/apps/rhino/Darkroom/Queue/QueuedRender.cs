@@ -189,8 +189,7 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
     public Fin<EffectChain> Stack(LookLibrary looks, EffectChain documentStack) => looks.Resolve(Look, documentStack);
 
     public Option<string> LookName(LookLibrary looks, Option<Guid> activeLook, EffectChain documentStack)
-        => (Look.Bind(looks.Find) || activeLook.Bind(looks.Find)).Map(static look => look.Name)
-            || looks.Matching(documentStack).Map(static look => look.Name);
+        => (Look.Bind(looks.FindStack) || activeLook.Bind(looks.FindStack) || looks.Matching(documentStack)).Map(static look => look.Name);
 
     [Description("This view once more in each proportion, with its longest side, its look and every setting")]
     internal Seq<QueuedRender> InFormats(System.Drawing.Size pixels, params Seq<FrameRatio> ratios) {

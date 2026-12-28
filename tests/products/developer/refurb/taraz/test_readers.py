@@ -13,6 +13,9 @@ from refurb_taraz.readers import ErrorNameReaders
 RULES = (ErrorNameReaders,)
 CASES = frozendict(
     nested_readers=dedent("""\
+        from collections.abc import Callable
+        from typing import TypeGuard
+
         def _within(value: float) -> int:  # expect: TRZ106 `_within` `round` `nested_readers.summed` "one reader"
             return round(value)
 
@@ -35,6 +38,12 @@ CASES = frozendict(
 
         def _unread(value: float) -> float:  # expect: TRZ106 `_unread` "no reader, delete"
             return value
+
+        def _takes_text(value: object) -> TypeGuard[Callable[[str], str]]:
+            return callable(value)
+
+        def shown(value: object) -> str:
+            return value("text") if _takes_text(value) else ""
 
         def _kind(value: float) -> str:
             match value:
@@ -279,6 +288,7 @@ def test_a_name_reports_by_the_readers_the_build_graph_gives_it(unmatched: tuple
     """A name reports by the readers the build graph gives it, each message naming its kind.
 
     A function forwarding its parameters that one unit reads once reports with its callee and the unit to call it from, whatever the nesting of its read, and one read twice in its unit, one two units read, and a stage or per-element decision doing more than forward pass.
+    A predicate narrowing to a type its callee leaves out passes.
     A public member of a private class reads as a private member.
     An override, a member a subclass redeclares, a member of a protocol a parameter names where a call passes its class, a member of a class passed to an untyped callee, and a member of a host subclass or of a class with an unresolved base pass.
     An unread private function reports for deletion.

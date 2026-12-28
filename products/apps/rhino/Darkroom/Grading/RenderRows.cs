@@ -85,7 +85,7 @@ internal static class RenderRows {
             },
             .. Some(workspace.Picture.Changes.Count).Filter(static count => count > 0).Map(count => (Row<Workspace>)Row.Change<Workspace>(
                 Wording.Write(culture, "Picture.ChangesCount", ("count", count)),
-                static state => state.Tooled(state.View.Held<PictureTool.Changes>().IsSome ? None : Some<PictureTool>(new PictureTool.Changes())))).ToSeq(),
+                static state => state.Toggled(new PictureTool.Changes()))).ToSeq(),
         ];
 
     internal static Seq<Row<Workspace>> ActiveRender(Workspace workspace, CultureInfo culture)

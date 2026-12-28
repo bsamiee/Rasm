@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -212,6 +213,12 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             }, held.State))).Map(static _ => Reduced.Continue(unit))).Fork(), static fork => fork.Cancel).Uninterrupted
             from answer in IO.liftAsync(env => dialog.Task.WaitAsync(env.Token))
             select answer).Bracket();
+
+    [Description("Runs work that takes the keyboard elsewhere, as a pick in a model. A control that had it before has it again once the work ends")]
+    public IO<T> Lending<T>(IO<T> work)
+        => IO.lift(() => Volatile.Read(ref _applied).Mount).Bind(mount => mount.Keys.Pane.Bind(_ => mount.Returns).Match(
+            Some: returns => work.Ensuring(Posted(Stepped(held => Reshown(held, held.State, returns)))),
+            None: () => work));
 
     public IO<Unit> Tell(Toast toast) => Stepped(held => Reshown(held.Notified(toast, _messages), held.State)).Map(static _ => unit);
 

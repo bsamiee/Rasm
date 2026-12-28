@@ -17,9 +17,6 @@ _SHARPNESS: Final = 2.0 ** numpy.arange(-3.0, 6.5, 0.5)
 _BRIGHTEST: Final = float(numpy.finfo(numpy.float16).max)
 _GLARE: Final = 16.0
 _LUMINANCE: Final = (0.2126, 0.7152, 0.0722)
-_REACH: Final = 0.3
-_SETTLING: Final = 16
-_SWEEPS: Final = 4
 _TRACE: Final = 0.02
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -66,7 +63,7 @@ def _setup(swatch: NDArray[numpy.float64], lamps: int, /) -> ReferenceLighting:
     cover = float(covered.sum())
     usual = float((level * covered).sum()) / cover
     trace = _TRACE * usual * cover
-    for _ in range(_SETTLING):
+    for _ in range(16):
         usual = float((numpy.minimum(level, _GLARE * usual) * covered).sum()) / cover
     held = numpy.minimum(1.0, _GLARE * usual / numpy.maximum(level, 2.0**-30))[..., None]
     glare, light, level = light * (1.0 - held), light * held, numpy.minimum(level, _GLARE * usual)
@@ -84,7 +81,7 @@ def _setup(swatch: NDArray[numpy.float64], lamps: int, /) -> ReferenceLighting:
         if not (count and shone.size):
             return ()
         levels = shone @ _LUMINANCE
-        near = numpy.square(places - places[levels.argmax()]).sum(axis=1) < _REACH**2
+        near = numpy.square(places - places[levels.argmax()]).sum(axis=1) < 0.09
         total = float(levels[near].sum())
         if total <= trace:
             return suns(places[~near], shone[~near], count)
@@ -114,7 +111,7 @@ def _setup(swatch: NDArray[numpy.float64], lamps: int, /) -> ReferenceLighting:
         return int(scale), int(row), int(column)
 
     def settled(fit: _Fit) -> _Fit:
-        for _ in range(_SWEEPS):
+        for _ in range(4):
             before = fit.glows
             for lamp in range(len(before)):
                 rest = solved((*fit.glows[:lamp], *fit.glows[lamp + 1 :]))

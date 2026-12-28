@@ -169,9 +169,9 @@ def uv_names(prim: object, /) -> frozenset[str]:
     )
 
 
-def mesh_charts(stage: object, /) -> frozenset[str]:
+def mesh_charts(stage: object, /) -> dict[str, str]:
     """Names every UV primvar of the meshes of a stage."""
-    return frozenset(name for prim in usd.Stage.Traverse(stage) if prim.IsA(geom.Mesh) for name in uv_names(prim))
+    return {name: name for prim in usd.Stage.Traverse(stage) if prim.IsA(geom.Mesh) for name in uv_names(prim)}
 
 
 def drawn_charts(prim: object, meshes: tuple[bpy.types.Mesh, ...], /, *, renamed_uv: bool) -> Receiver:

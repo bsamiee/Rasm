@@ -152,7 +152,7 @@ public sealed record Track {
            from trace in offset.IsZero ? IO.pure(curve) :
                Scopes.Acquired(IO.lift(curve.DuplicateCurve)).Bind(held =>
                    Calls.Accepted(() => held.Translate(offset)).Map(_ => held))
-           select Some<GuideConstraint>(new GuideConstraint.OnGeometry(trace));
+           select Some<GuideConstraint>(new GuideGeometry(trace));
 
     // --- [STATIONS]
 
@@ -294,10 +294,12 @@ public sealed record SnapCurve(Track Track) {
     public CurveSnaps Snaps { get; init; } = CurveSnaps.Near;
     public InferenceKinds Inference { get; init; }
 
-    internal Seq<Point3d> Candidates(ScalarScope scope, Point3d origin, Point3d near, Plane plane)
-        => Track.OnCurve<Seq<Point3d>>(scope, curve => curve.ClosestPoint(near, out double seed)
-            ? Candidates(curve, origin, near, plane, seed).Strict()
-            : Seq<Point3d>()).IfFail([]);
+    internal IO<Option<Curve>> Placed(ScalarScope scope, Transform placement)
+        => Scopes.Acquired(IO.lift(() => Track.OnCurve(scope, static curve => Fin.Succ(curve.DuplicateCurve())).ToOption()))
+            .Bind(held => IO.lift(() => held.Filter(curve => placement.IsIdentity || curve.Transform(placement))));
+
+    internal Seq<Point3d> Candidates(Curve curve, Point3d origin, Point3d near, Plane plane)
+        => curve.ClosestPoint(near, out double seed) ? Candidates(curve, origin, near, plane, seed).Strict() : [];
 
     private Seq<Point3d> Candidates(Curve curve, Point3d origin, Point3d near, Plane plane, double seed)
         => Seq(

@@ -34,7 +34,7 @@ public static class HostedGroups {
             Command<TState>(nameof(HistoryBinding.Redo), history.Redo.Map(unit), s_options),
             Command<TState>(nameof(HistoryBinding.Clear), history.Clear, s_options)));
 
-    public static IO<Seq<Command<TState>>> Presets<TState, T>(StateReading<Seq<Preset<T>>> presets, IO<Func<T, bool>> shown, Func<T, IO<Unit>> apply)
+    public static IO<Seq<Command<TState>>> Presets<TState, T>(StateReading<Seq<PresetEntry<T>>> presets, IO<Func<T, bool>> shown, Func<T, IO<Unit>> apply)
         where TState : notnull where T : notnull {
         return presets.Read.Map(listed =>
             Seq(Command<TState>("Back", Stepped(-1), s_presets), Command<TState>("Next", Stepped(1), s_presets))
@@ -44,10 +44,10 @@ public static class HostedGroups {
             => from listed in presets.Read
                from matches in shown
                let current = listed.Find(preset => preset.Value.Exists(matches)).Map(static preset => preset.Id)
-               from applied in Preset.Stepped(listed, current, steps).Traverse(Applied).As()
+               from applied in PresetEntry.Stepped(listed, current, steps).Traverse(Applied).As()
                select unit;
 
-        IO<Unit> Applied(Preset<T> preset) => IO.lift(preset.Value).Bind(apply);
+        IO<Unit> Applied(PresetEntry<T> preset) => IO.lift(preset.Value).Bind(apply);
     }
 
     private static Command<TState> Command<TState>(string name, IO<Unit> run, IconResource icon) where TState : notnull => Row.Run<TState>(name, _ => run)
