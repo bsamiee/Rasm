@@ -190,6 +190,33 @@ def relief(height: NDArray[numpy.float32 | numpy.float64], normal: NDArray[numpy
     return shared / max(energy, _TINY), shared / max(math.sqrt(energy * float((stated**2).sum())), _TINY)
 
 
+def height_slope(height: NDArray[numpy.float32], covered: NDArray[numpy.bool_], pitch: float, /, *, periodic: tuple[bool, bool] = (False, False)) -> NDArray[numpy.float32]:
+    """Finds how far a height in meters rises for each meter to the right and down, from the covered texels beside each one.
+
+    Args:
+        height: Rows and columns of heights, the top row first.
+        covered: Texels that hold one.
+        pitch: Meters between two texels.
+        periodic: Whether the rows, and the columns, go on at the opposite side.
+
+    Returns:
+        Both slopes of each texel, 0 along a way where no neighbor is covered.
+    """
+
+    def risen(axis: int, /) -> NDArray[numpy.float32]:
+        size = height.shape[axis]
+        places = numpy.arange(size)
+
+        def beside(step: int, /) -> tuple[NDArray[numpy.float32], NDArray[numpy.bool_]]:
+            inside = numpy.expand_dims((places + step == (places + step) % size) | periodic[axis], 1 - axis)
+            return step * (numpy.take(height, places + step, axis=axis, mode="wrap") - height), numpy.take(covered, places + step, axis=axis, mode="wrap") & inside
+
+        (ahead, reached), (behind, left) = beside(1), beside(-1)
+        return (ahead * reached + behind * left) / (pitch * numpy.maximum(1.0, reached.astype(numpy.float32) + left))
+
+    return numpy.stack((risen(1), risen(0)), axis=-1, dtype=numpy.float32)
+
+
 def _gloss(made: Channel | None, reference: Channel | None, weight: Plane, /) -> Mapping[Measure, float]:
     match made, reference:
         case Channel(), Channel(independent=True):
@@ -296,4 +323,4 @@ def _weighted(terms: Plane, weights: Plane, /) -> float:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Channel", "Measure", "Texture", "bands", "relative_differences", "relief"]
+__all__ = ["Channel", "Measure", "Texture", "bands", "height_slope", "relative_differences", "relief"]

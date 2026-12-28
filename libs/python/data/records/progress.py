@@ -1,4 +1,4 @@
-"""Work written as generators that yield the share done and return their result, so a caller can show it and close it to stop."""
+"""Long work written as generators, which yield the share done and return their result, so a caller can show it and stop it by closing it."""
 
 from collections.abc import Callable, Generator
 from contextlib import closing

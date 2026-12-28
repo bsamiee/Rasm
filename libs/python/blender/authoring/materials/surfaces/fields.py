@@ -25,14 +25,15 @@ from rasm.materials.surfaces.layers import layered, mix_fields, mix_terms
 from rasm.materials.surfaces.normals import bump, displacement, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_fields, ImagePlane, ImageSource
 from rasm.nodes.expressions.values import Expr, Input, math, vector_math
+from rasm.rasters.files.bands import BandFile
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, completed, Outcome
 from rasm.records.files import remove_file
 from rasm.records.hashes import content_hash
 from rasm.records.names import label
+from rasm.records.progress import portion
 from rasm.textures.materials.listing import Listing, Plane
-from rasm.textures.materials.maps import BandFile, COVERAGE, MaterialFile, MaterialMaps, Window
-from rasm.textures.materials.progress import portion
+from rasm.textures.materials.maps import COVERAGE, MaterialFile, MaterialMaps, Window
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

@@ -28,9 +28,9 @@ from rasm.materials.surfaces.inputs import arithmetic, product
 from rasm.materials.surfaces.normals import tangent_normal
 from rasm.nodes.expressions.values import Expr, Input, vector_math, vector_rotate
 from rasm.nodes.trees.traversal import nested
+from rasm.rasters.analysis.texture import height_slope
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.records.transactions import unwrap
-from rasm.textures.materials.derived import height_slope
 from rasm.textures.materials.listing import Listing, packaged_listing, Plane
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps
 
@@ -497,7 +497,7 @@ def _faced(name: str, normal: Plane, height: Plane, covered: NDArray[numpy.bool_
     if name == _NORMAL and not _is_tilted(normal):
         return {}
     tilt = normal[..., :2] * numpy.array((-1.0, 1.0), numpy.float32) / numpy.maximum(normal[..., 2:], 0.05)
-    slope = tilt + height_slope(height, covered, pitch) if pitch > 0.0 and height.shape[:2] == covered.shape else tilt
+    slope = tilt + height_slope(height[..., 0], covered, pitch) if pitch > 0.0 and height.shape[:2] == covered.shape else tilt
     facing = numpy.concatenate((slope * numpy.array((-1.0, 1.0), numpy.float32), numpy.ones_like(slope[..., :1])), axis=-1)
     return {name: facing / numpy.linalg.norm(facing, axis=-1, keepdims=True), "slope" if name == _NORMAL else "coat_slope": slope}
 

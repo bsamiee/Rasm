@@ -1,6 +1,6 @@
-"""Texture sets of baked materials, packed as other programs read them."""
+"""Texture files of a surface, packed as another program reads them."""
 
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
 from functools import cache, cached_property
 import math
 from pathlib import Path
@@ -22,7 +22,6 @@ from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, Fault, Outcome
 from rasm.records.files import atomic_write
 from rasm.textures.errors import TextureReason
-from rasm.textures.materials.derived import with_derived
 from rasm.textures.materials.listing import Plane, Transform
 from rasm.textures.materials.maps import MaterialMaps
 from rasm.textures.materialx.surfaces import surface_document, SurfaceLane, Texture
@@ -73,7 +72,7 @@ class PackedFile(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_field
         return f"{stem}_{self.suffix}.png"
 
     def limits(self, maps: MaterialMaps, position: int, /) -> tuple[float, float]:
-        """Values encoded at black and white, measured per lane for unbounded properties."""
+        """Returns the values a channel holds at black and white, those the whole surface reaches where the property has no bounds."""
         lane = self.lanes[position]
         channel = maps.listing.channels[lane.name]
         ends = tuple(end for end in (channel.least, channel.most) if end is not None and abs(end) < numpy.finfo(numpy.float32).max)
@@ -85,11 +84,12 @@ class PackedFile(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_field
             case (least, most):
                 return least, most
             case _:
-                values = maps[lane.name][..., lane.index]
-                return float(values.min()), float(values.max())
+                least, most = maps.reach(lane.name)[:, lane.index].tolist()
+                return least, most
 
     def packed(self, maps: MaterialMaps, /, *, luminance: float | None = None) -> tuple[Plane, dict[str, str]]:
         """Linear pixels and decoding ranges before the file's color transform and quantization."""
+        planes = {name: maps[name] for name in dict.fromkeys(lane.name for lane in self.lanes)}
         ranges = tuple(self.limits(maps, position) for position in range(len(self.lanes)))
         shared = {name for name in {lane.name for lane in self.lanes} if len({bounds for lane, bounds in zip(self.lanes, ranges, strict=True) if lane.name == name}) == 1}
         spans = {
@@ -97,7 +97,7 @@ class PackedFile(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_field
         }
 
         def encoded(lane: Lane, bounds: tuple[float, float], /) -> Plane:
-            plane = maps[lane.name]
+            plane = planes[lane.name]
             values = plane[..., lane.index]
             if luminance is not None and lane.name == "emission_color" and lane.index < 3:
                 values = values * (plane[..., 3] / (luminance or 1.0))
@@ -116,7 +116,7 @@ class Delivery(msgspec.Struct, frozen=True):
 
 
 class TextureProfile(msgspec.Struct, frozen=True, dict=True):
-    """A reusable channel layout for baking, packing and shading a set of textures."""
+    """Files a program expects of a surface, and what each channel of them holds."""
 
     files: tuple[PackedFile, ...]
 
@@ -125,25 +125,34 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
         """Baked properties needed by this layout, in first-use order."""
         return tuple(dict.fromkeys(lane.name for file in self.files for lane in file.lanes))
 
-    def written(self, maps: MaterialMaps, folder: Path, stem: str, /) -> Outcome[Delivery]:
-        """Writes the profile's PNGs with decoding metadata, then the MaterialX document that shades with them on the bake's tile or chart.
+    @classmethod
+    @cache
+    def named(cls) -> "Mapping[str, TextureProfile]":
+        """Returns the profile of each program and exchange format the library states, by its name."""
+        layouts = msgspec.json.decode(Path(__file__).with_name("profiles.json").read_bytes(), type=dict[str, tuple[PackedFile, ...]])
+        return MappingProxyType({name: cls(files) for name, files in layouts.items()})
 
-        Properties that follow from others are formed from them. One nobody stated is written at the value
-        of an untouched surface.
+    def write(self, maps: MaterialMaps, folder: Path, stem: str, /) -> Generator[float, None, Outcome[Delivery]]:
+        """Writes the textures with their decoding metadata, then the MaterialX document that shades with them on the tile or UV layer of the maps.
+
+        A property nobody stated is written at the value of an untouched surface. Closing the generator
+        keeps the files written so far.
 
         Returns:
             Files, and as losses what they leave out, unstated properties among them.
-        """
-        maps = with_derived(maps, self.properties)
-        unstated = tuple(fault for name in self.properties if maps.sampled(name) is None for fault in Fault.of(TextureReason.OMITTED, stem, member=name))
-        config = PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
-        luminance = self._luminance(maps)
-        metadata = maps.attributes()
-        if luminance is not None:
-            metadata[f"material:{maps.listing.channels['emission_color'].inputs[1]}"] = str(luminance)
 
-        def written(file: PackedFile, /) -> Outcome[Path]:
-            pixels, spans = file.packed(maps, luminance=luminance)
+        Yields:
+            Share done, after each file.
+        """
+        formed = msgspec.structs.replace(maps, values={**maps.values, **{name: maps[name] for name in self.properties if maps.listing.channels[name].derived}})
+        unstated = tuple(fault for name in self.properties if formed.sampled(name) is None for fault in Fault.of(TextureReason.OMITTED, stem, member=name))
+        config = PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
+        luminance = self._luminance(formed)
+        carried = {} if luminance is None else {f"material:{formed.listing.channels['emission_color'].inputs[1]}": str(luminance)}
+        metadata = formed.attributes(metadata=carried)
+
+        def packed(file: PackedFile, /) -> Outcome[Path]:
+            pixels, spans = file.packed(formed, luminance=luminance)
             rows, columns, lanes = pixels.shape
             header = OpenImageIO.ImageSpec(columns, rows, lanes, OpenImageIO.FLOAT)
             image = ImageFile(pixels=pixels, colorspace="lin_rec709" if file.color else PyOpenColorIO.ROLE_DATA, header=header)
@@ -151,9 +160,13 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
             path = folder / file.filename(stem)
             return shown.bind(lambda held: held.written(path, Storage(depth=Depth[file.depth]), metadata | spans, config, straight=True))
 
-        document, losses = self.surface(maps, stem)
+        textures = list[Outcome[Path]]()
+        for file in self.files:
+            textures.append(packed(file))
+            yield len(textures) / (len(self.files) + 1)
+        document, losses = self.surface(formed, stem)
         return (
-            accumulated(map(written, self.files))
+            accumulated(textures)
             .bind(lambda paths: atomic_write(folder / f"{stem}.mtlx", writeToXmlString(document).encode()).map(lambda path: (*paths, path)))
             .map(lambda paths: Delivery(paths, (*unstated, *losses)))
         )
@@ -188,7 +201,8 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
             """Finds the lanes of a file that hold a term, or states the one value left of it."""
             sources = tuple(held[term] for held in (_PROJECTED, fed) if term in held)
             count = plane.shape[-1]
-            found = next((lanes for name, offset in sources if None not in (lanes := tuple(packed.get((name, offset + index)) for index in range(count)))), None)
+            whole = ((name, offset) for name, offset in sources if all((name, offset + index) in packed for index in range(count)))
+            found = next((tuple(packed[name, offset + index] for index in range(count)) for name, offset in whole), None)
             if term == "emission_luminance" and luminance is not None:
                 return (luminance,)
             varies = numpy.ptp(plane, axis=(0, 1)).max() > numpy.finfo(numpy.float32).eps
@@ -224,16 +238,6 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
         return surface_document(f"material_{stem}", terms, uv_map=maps.uv_map, size=span, height=height), tuple(losses)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-@cache
-def profiles() -> Mapping[str, TextureProfile]:
-    """Reads the named texture layouts distributed with the library."""
-    layouts = msgspec.json.decode(Path(__file__).with_name("profiles.json").read_bytes(), type=dict[str, tuple[PackedFile, ...]])
-    return {name: TextureProfile(files) for name, files in layouts.items()}
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Delivery", "Lane", "PackedFile", "TextureProfile", "profiles"]
+__all__ = ["Delivery", "PackedFile", "TextureProfile"]
