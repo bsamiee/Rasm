@@ -2,6 +2,7 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -55,7 +56,7 @@ typedef struct ROLE(join, 2.0F) material_patching {
             };
             return draw.x < area.value ? beside() : nearest;
         });
-        const Dual<2> strayed = wander > 0.0F ? ruggedness(held.site, metal::max(size.x, size.y), metal::exp2(-brownian), branch(seed, 1U)) * wander : Dual<2>();
+        const Dual<2> strayed = wander > 0.0F ? rough(held.site, metal::max(size.x, size.y), brownian, branch(seed, 1U)) * wander : Dual<2>();
         const Dual<2> edge = outline + strayed;
         const Dual<2> sealed = band * thickness > 0.0F ? band_coverage(edge, 0.5F * band) : Dual<2>();
         const Surface_state filled = covered(held, second.raised(rise), coverage(edge));

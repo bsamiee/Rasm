@@ -2,11 +2,12 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/impressions.h"
-#include "graphics/materials/structure/treads.h"
+#include "graphics/materials/structure/shrinkage.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -30,36 +31,37 @@ typedef struct material_lanes {
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction walked or driven in");
     uint32_t seed SEED("Draw of the ways");
 #ifdef __METAL_VERSION__
-    auto placed(const Surface_location at, const metal::float3x3 bend, const float step, const Pattern_period period) const -> struct Lane_place;
+    auto placed(const Surface_location at, const float step, const Pattern_period period) const -> struct Lane_place;
 
     template <typename State, typename Step>
     auto followed(const struct Lane_place& place, const float margin, const State start, const Step step) const -> State;
 
-    auto passing(const Surface_location at, const metal::float3x3 bend, const float width, const Pattern_period period) const -> Dual<2>;
+    auto passing(const Surface_location at, const float width, const Pattern_period period) const -> Dual<2>;
 #endif
 } material_lanes;
 
-typedef struct ROLE(wear, 1.5F) material_tracks {
+typedef struct material_traffic {
     material_lanes lanes MEANING("Ways taken, their gauge the track of an axle or the distance between left and right prints. The teeth of a rake are lanes close together");
-    material_silhouette outline MEANING("Outline of a right foot, a hoof or a paw");
-    material_tread tread MEANING("Lugs of a sole or a tire");
-    float length PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Length of one print, 0 for a wheel or a tooth that runs on") USUAL(0.0F, 0.32F);
-    float width PARAMETER(parameter_unit_meter, 0.0F, 5.0F, "Breadth of what runs on") USUAL(0.015F, 0.6F);
+    material_indenter indenter MEANING("Right foot, hoof, paw, wheel or tooth that presses");
     float stride PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between two prints of one foot") USUAL(0.2F, 1.6F);
     float splay PARAMETER(parameter_unit_radian, -1.5708F, 1.5708F, "Turn of a foot out from the way it walks") USUAL(0.0F, 0.2F);
-    float pressure PARAMETER(parameter_unit_pascal, 0.0F, 1.0e8F, "Pressure under the part that presses deepest") USUAL(20000.0F, 700000.0F);
-    float unevenness PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of that pressure between steps and between wheels") USUAL(0.0F, 0.4F);
+    float unevenness PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of the pressure between steps and between wheels") USUAL(0.0F, 0.4F);
     float passes PARAMETER(parameter_unit_one, 0.0F, 100000000.0F, "Times each way was taken, a later pass sinking less than the first") USUAL(1.0F, 1000.0F);
     float disorder PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn of a crossing from the direction of its ways");
     uint32_t crossings PARAMETER(parameter_unit_one, 0, material_track_crossings, "Times the ground was crossed, each on ways of its own");
     float wetness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores water filled as they passed, where the ground was wetter then than now");
 #ifdef __METAL_VERSION__
-    auto active() const -> bool { return float(crossings) * lanes.spacing * lanes.share * pressure * (length > 0.0F ? length * stride : width) > 0.0F; }
+    auto active() const -> bool { return indenter.active() && float(crossings) * lanes.spacing * lanes.share * (indenter.rolling() ? 1.0F : stride) > 0.0F; }
 
-    auto pressed(const Surface_location at, const metal::float3x3 bend, const Pattern_period period, const struct Track_ground& ground) const -> Impression;
+    auto pressed(const Surface_location at, const Pattern_period period, const material_bearing strength, const Dual<2>& moisture, const Impression& found) const -> Impression;
 
-    auto passing(const Surface_location at, const metal::float3x3 bend, const Pattern_period period) const -> Dual<2> { return length > 0.0F ? Dual<2>() : lanes.passing(at, bend, width, period); }
+    auto passing(const Surface_location at, const Pattern_period period) const -> Dual<2> { return indenter.rolling() ? lanes.passing(at, indenter.width, period) : Dual<2>(); }
 #endif
+} material_traffic;
+
+typedef struct ROLE(wear, 1.5F) material_tracks {
+    material_traffic traffic;
+    material_shrinkage breaking MEANING("How plates that had dried, or a crust of the depth stated, break under it");
     STAGE
 } material_tracks;
 
@@ -83,38 +85,22 @@ struct Track_lane {
     Dual<2> along;
     float4 draw;
     int index;
-};
-
-struct Track_ground {
-    material_bearing strength;
-    Dual<2> moisture;
-    Dual<2> packed;
-
-    auto under(const float load, const float breadth) const -> Impression_section { return strength.under(load, breadth, moisture, packed); }
-
-    auto crumbled(const Surface_location at, const metal::float3x3 bend, const float breadth, const uint field) const -> Dual<2> {
-        return strength.crumb > 0.0F ? ruggedness(at, breadth, metal::exp2(-brownian), field, bend) * (0.5F * strength.crumb) : Dual<2>();
-    }
+    uint name;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LANES]
 
-inline auto material_lanes::placed(const Surface_location at, const metal::float3x3 bend, const float step, const Pattern_period period) const -> Lane_place {
-    const auto axis = [&](const float2 rate) {
-        const Dual<2> line = plane_axis(at, rate);
-        const float3 change = float3(rate, 0.0F) * bend;
-        return with<&Dual<2>::curvature>(line, line.curvature + metal::float2x2(change.xy, change.yz));
-    };
+inline auto material_lanes::placed(const Surface_location at, const float step, const Pattern_period period) const -> Lane_place {
     const float2 ahead = bearing(direction);
     const Repeating_lattice lattice = repeating(metal::float2x2(ahead * step, float2(-ahead.y, ahead.x) * spacing), period);
     const metal::float2x2 rates = metal::transpose(lattice.inverse);
     const float stray = metal::min(metal::sqrt(reach > 0.0F ? 6.0F : 12.0F) * wander, spacing);
     const float sway = metal::sqrt(metal::max(wander * wander - stray * stray / 12.0F, 0.0F));
-    const Dual<2> beside = axis(rates[1] * spacing);
+    const Dual<2> beside = plane_axis(at, rates[1] * spacing);
     const Dual<2> across = sway * reach > 0.0F ? beside + undulation(at, float3(reach), branch(seed, 2U)) * sway : beside;
-    return {across, axis(rates[0] * step), length(gradient(across.without_unresolved_variance())), lattice, {lattice.stated, lattice.rows()}, spacing, step, stray};
+    return {across, plane_axis(at, rates[0] * step), length(gradient(across.without_unresolved_variance())), lattice, {lattice.stated, lattice.rows()}, spacing, step, stray};
 }
 
 template <typename State, typename Step>
@@ -124,16 +110,17 @@ inline auto material_lanes::followed(const Lane_place& place, const float margin
     const float count = metal::floor((place.across.value + span) / spacing) - first + 1.0F;
     return fold(Steps<material_track_lanes>(count), start, [&](const uint order, const State& held) {
         const float index = first + float(order);
-        const float4 draw = unit_draws(int4(place.rows.wrapped(int(index)), 0, 0, 0), seed);
-        return draw.z < share ? step(held, Track_lane{place.across - index * spacing - place.stray * (draw.x - 0.5F), place.along, draw, int(index)}) : held;
+        const uint4 words = hashed(int4(place.rows.wrapped(int(index)), 0, 0, 0), seed);
+        const float4 draw = unit_draws(words);
+        return draw.z < share ? step(held, Track_lane{place.across - index * spacing - place.stray * (draw.x - 0.5F), place.along, draw, int(index), words.w}) : held;
     });
 }
 
-inline auto material_lanes::passing(const Surface_location at, const metal::float3x3 bend, const float width, const Pattern_period period) const -> Dual<2> {
+inline auto material_lanes::passing(const Surface_location at, const float width, const Pattern_period period) const -> Dual<2> {
     constexpr float farthest = 3.0F;
     const float breadth = metal::sqrt(2.0F * (wander * wander + width * width / 12.0F));
     const auto trafficked = [&] {
-        const Lane_place place = with<&Lane_place::stray>(placed(at, bend, spacing, period), 0.0F);
+        const Lane_place place = with<&Lane_place::stray>(placed(at, spacing, period), 0.0F);
         const Dual<2> near = place.seen(farthest * breadth + 0.5F * gauge);
         const Dual<2> busy = followed(place, farthest * breadth, Dual<2>(), [&](const Dual<2>& held, const Track_lane way) {
             const Dual<2> beside = gauge > 0.0F ? abs(way.across) - 0.5F * gauge : way.across;
@@ -147,46 +134,39 @@ inline auto material_lanes::passing(const Surface_location at, const metal::floa
 
 // --- [PRESSING]
 
-inline auto material_tracks::pressed(const Surface_location at, const metal::float3x3 bend, const Pattern_period period, const Track_ground& ground) const -> Impression {
+inline auto material_traffic::pressed(const Surface_location at, const Pattern_period period, const material_bearing strength, const Dual<2>& moisture, const Impression& found) const -> Impression {
     constexpr float heaviest = 2.5F;
     constexpr float repeated = 1.0F / 3.0F;
-    constexpr float broken = 3.0F;
+    constexpr float strewn = 1.5F;
     constexpr float loose = 0.2F;
-    const bool stepping = length > 0.0F;
-    const Outline_measure print = stepping ? outline.measured(length) : Outline_measure{width, 2.0F, 0.5F * width};
-    const float breadth = stepping ? metal::sqrt(print.area) : width;
+    const bool stepping = !indenter.rolling();
+    const Outline_measure print = indenter.measured();
     const float step = stepping ? 0.5F * stride : lanes.spacing;
-    const float load = pressure * metal::powr(metal::max(passes, 1.0F), repeated * ground.strength.stiffening);
-    const auto section = [&](const float carried) { return ground.under(load * carried, breadth); };
-    const Impression_section usual = section(1.0F);
-    const float beyond = section(metal::exp(heaviest * unevenness)).reach() + broken * ground.strength.crumb;
-    const float margin = print.reach + beyond;
-    const Dual<2> pixel = at.footprint(bend);
-    const Dual<2> ragged = ground.crumbled(at, bend, breadth, branch(lanes.seed, 1U));
-    const auto sunk = [&](const Impression& before, const Dual<2>& edge, const float draw, const auto floor) {
-        const auto landed = [&] { return (unevenness > 0.0F ? section(lognormal(unevenness, normal_quantile(draw))) : usual).over(edge + ragged, floor); };
-        return edge.value < beyond + pixel.value ? before.joined(landed()) : before;
+    const float load = indenter.pressure * metal::powr(metal::max(passes, 1.0F), repeated * strength.stiffening);
+    const auto section = [&](const float carried, const Dual<2>& packed) { return strength.under(load * carried, print.breadth, moisture, packed); };
+    const float margin = print.reach + section(metal::exp(heaviest * unevenness), 0.0F).reach() + strewn * strength.crumb;
+    const Dual<2> pixel = at.footprint(metal::float3x3(0.0F));
+    const Dual<2> ragged = strength.crumbled(at, print.breadth, branch(lanes.seed, 1U));
+    const auto landed = [&](const Impression& before, const Dual_vector<2, 2>& place, const float draw, const uint name, const float rest) {
+        const auto sunk = [&] { return indenter.pressed(before, place, section(unevenness > 0.0F ? lognormal(unevenness, normal_quantile(draw)) : 1.0F, before.pressed), ragged, name, rest); };
+        return (stepping ? metal::length(place.value()) : metal::abs(place[0].value)) < margin + pixel.value ? sunk() : before;
     };
     const auto rolled = [&](const material_lanes& ways, const Track_lane& way, const Impression& before) {
         const Dual<2> beside = ways.gauge > 0.0F ? abs(way.across) - 0.5F * ways.gauge : way.across;
-        return sunk(before, abs(beside) - 0.5F * width, way.draw.y, [&](const Dual<2>& depth) { return min(tread(way.along, beside), depth); });
+        return landed(before, {{{beside, way.along}}}, way.draw.y, way.name ^ (uint(way.across.value < 0.0F) << 1U), 0.0F);
     };
     const auto trodden = [&](const material_lanes& ways, const Lane_place& place, const Track_lane& way, const int count, const Impression& before) {
-        const float4 draw = unit_draws(int4(place.lattice.wrapped(int2(count, way.index)), 0, 1), ways.seed);
+        const uint4 words = hashed(int4(place.lattice.wrapped(int2(count, way.index)), 0, 1), ways.seed);
+        const float4 draw = unit_draws(words);
         const float hand = (count & 1) == 0 ? -1.0F : 1.0F;
         const Dual<2> ahead = way.along - (float(count) + way.draw.w + loose * (draw.x - 0.5F)) * step;
-        const auto turned_foot = rotation(hand * splay) * Dual_vector<2, 2>{{{way.across - 0.5F * hand * ways.gauge, ahead}}};
-        const Dual<2> inward = turned_foot[0] * hand;
-        const Outline_sample found = outline(Dual_vector<2, 2>{{{inward, turned_foot[1]}}}, length);
-        return sunk(before, found.edge, draw.y, [&](const Dual<2>& depth) {
-            const Dual<2> domed = outline.crown * squared(saturate(1.0F + found.edge / max(found.radius, finest_relief)));
-            return min(depth * (1.0F - found.load * (1.0F - domed)) + tread(turned_foot[1], inward), depth);
-        });
+        const auto own = rotation(hand * splay) * Dual_vector<2, 2>{{{way.across - 0.5F * hand * ways.gauge, ahead}}};
+        return landed(before, {{{own[0] * hand, own[1]}}}, draw.y, words.w, found.rise.value);
     };
     const auto crossed = [&](const uint crossing, const Impression& before) {
         const uint own = branch(lanes.seed, uint(material_track_crossings) + crossing);
         const material_lanes ways = with<&material_lanes::direction, &material_lanes::seed>(lanes, lanes.direction + disorder * (2.0F * unit_draws(uint2(own)).x - 1.0F), own);
-        const Lane_place place = ways.placed(at, bend, step, period);
+        const Lane_place place = ways.placed(at, step, period);
         return ways.followed(place, margin, before, [&](const Impression& so, const Track_lane way) {
             const auto walked = [&] {
                 const float middle = way.along.value / step - way.draw.w;
@@ -200,26 +180,23 @@ inline auto material_tracks::pressed(const Surface_location at, const metal::flo
     };
     const auto left = [&] {
         const Dual<2> crowd = (1.0F + (2.0F * margin + lanes.spacing + lanes.gauge + pixel) / lanes.spacing) / float(material_track_lanes);
-        const Dual<2> seen = frequency_clamp(max(pixel / (stepping ? length : lanes.spacing), crowd));
-        const Impression near = seen.value > 0.0F ? fold(Steps<material_track_crossings>(crossings), Impression{}, crossed) : Impression{};
+        const Dual<2> seen = frequency_clamp(max(pixel / (stepping ? indenter.length : lanes.spacing), crowd));
+        const Impression near = seen.value > 0.0F ? fold(Steps<material_track_crossings>(crossings), found, crossed) : found;
         const float area = lanes.share * print.area * (stepping || lanes.gauge == 0.0F ? 1.0F : 2.0F) / (lanes.spacing * (stepping ? step : 1.0F));
         const float cover = shading::removed_share(float(crossings) * area);
-        const float2 mean = usual.mean(print);
-        const Dual<2> lost = cover * (1.0F - seen);
-        return Impression{near.rise * seen + mean.x * lost + at.hidden(mean.y * cover, seen.value), near.pressed * seen + lost};
+        const float2 mean = section(1.0F, found.pressed).mean(print);
+        return with<&Impression::rise, &Impression::pressed>(
+            near, mix(found.rise + mean.x * cover, near.rise, seen) + at.hidden(mean.y * cover, seen.value), mix(found.pressed + cover * (1.0F - found.pressed), near.pressed, seen));
     };
-    return active() && ground.strength.pressure > 0.0F ? left() : Impression{};
+    return active() && strength.pressure > 0.0F ? left() : found;
 }
 
 [[gnu::always_inline]] inline auto material_tracks::operator()(const Surface_state held) const -> Surface_state {
-    const Dual<2> damp = held.moisture.field();
-    const Track_ground ground{material_bearing::met(held.hardness, damp), max(damp, wetness), 0.0F};
-    const Impression left = pressed(held.site, metal::float3x3(0.0F), held.period, ground);
-    const Dual<2> firmer = ground.strength.hardness(0.0F, left.pressed);
-    return held
-        .with<&Surface_state::hardness, &Surface_state::pores, &Surface_state::wear>(
-            max(held.hardness, firmer), held.pores * ground.strength.closed(left.pressed), metal::max(held.wear, left.pressed.value))
-        .raised(left.rise);
+    const Dual<2> damp = max(held.moisture.field(), traffic.wetness);
+    const material_bearing ground = material_bearing::met(held.hardness, damp);
+    const Impression left = traffic.pressed(held.site, held.period, ground, damp, {});
+    const Surface_state crushed = breaking.broken(held, left.pressed, [](const Surface_state plate, const Fractured&) { return plate; });
+    return traffic.active() ? ground.settled(crushed, left) : held;
 }
 
 #endif

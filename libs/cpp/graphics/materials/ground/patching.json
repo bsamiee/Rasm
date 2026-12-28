@@ -14,6 +14,7 @@
             "source": "studies/evidence/masonry/ground.md [04]: overband 75 to 125 mm wide and 3 to 6 mm thick"
         },
         "pothole_repairs": { "share": 0.45, "spacing": [1.8, 1.8], "size": [0.7, 0.55], "disorder": 0.2, "wander": 0.018, "rise": 0.007, "seed": 2, "source": "studies/evidence/masonry/ground.md [04]: a patch covers at least 0.1 m2" },
-        "gravel_fill": { "base": "pothole_repairs", "size": [0.9, 0.8], "wander": 0.05, "rise": -0.004, "seed": 3 }
+        "gravel_fill": { "base": "pothole_repairs", "size": [0.9, 0.8], "wander": 0.05, "rise": -0.004, "seed": 3 },
+        "pothole": { "base": "pothole_repairs", "size": [0.35, 0.3], "disorder": 0.8, "wander": 0.05, "rise": -0.035, "seed": 4, "source": "studies/evidence/masonry/ground.md [04]: 25 to 50 mm deep and at least 150 mm wide. The second surface is what lies at its foot" }
     }
 }
