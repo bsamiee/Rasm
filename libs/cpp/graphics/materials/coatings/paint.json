@@ -110,8 +110,8 @@
                 "film": {
                     "colorants": [
                         { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.15 },
-                        { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.0283 },
-                        { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.1189 }
+                        { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.019 },
+                        { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.091 }
                     ],
                     "thickness": 7e-5,
                     "leveling": 0.0011,
@@ -134,8 +134,8 @@
                 "film": {
                     "colorants": [
                         { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.15 },
-                        { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.0073 },
-                        { "name": "chrome_oxide_green", "pigment": "pigment_chrome_oxide_green", "share": 0.0187 }
+                        { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.00602 },
+                        { "name": "chrome_oxide_green", "pigment": "pigment_chrome_oxide_green", "share": 0.0155 }
                     ],
                     "thickness": 0.00016,
                     "leveling": 0.0007,
@@ -157,8 +157,8 @@
                 "film": {
                     "colorants": [
                         { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.15 },
-                        { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.046 },
-                        { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.2566 }
+                        { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.0263 },
+                        { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.16 }
                     ],
                     "thickness": 0.00011,
                     "leveling": 0.0012,
@@ -304,8 +304,8 @@
                 "film": {
                     "colorants": [
                         { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.15 },
-                        { "name": "chrome_oxide_green", "pigment": "pigment_chrome_oxide_green", "share": 0.1246 },
-                        { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.0075 }
+                        { "name": "chrome_oxide_green", "pigment": "pigment_chrome_oxide_green", "share": 0.0878 },
+                        { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.00489 }
                     ],
                     "thickness": 0.00035,
                     "leveling": 0.003,
@@ -330,8 +330,8 @@
                 "film": {
                     "colorants": [
                         { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.04 },
-                        { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.043 },
-                        { "name": "raw_umber", "pigment": "pigment_raw_umber", "share": 0.085 }
+                        { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.0443 },
+                        { "name": "raw_umber", "pigment": "pigment_raw_umber", "share": 0.0744 }
                     ],
                     "thickness": 0.0016,
                     "leveling": 0.002,
@@ -358,8 +358,8 @@
                 "film": {
                     "colorants": [
                         { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.15 },
-                        { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.0283 },
-                        { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.1189 }
+                        { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.019 },
+                        { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.091 }
                     ],
                     "thickness": 0.0014,
                     "leveling": 0.02,

@@ -68,7 +68,7 @@
                 "primer": {
                     "film": {
                         "colorants": [
-                            { "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.25 },
+                            { "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.193 },
                             { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.03 }
                         ],
                         "thickness": 4e-5,
