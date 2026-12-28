@@ -4,6 +4,7 @@
 #import <Metal/Metal.h>
 #include <objc/objc.h>
 
+#include <chrono>
 #include <concepts>
 #include <cstdint>
 #include <expected>
@@ -30,6 +31,7 @@ namespace graphics::scheduling {
 
 struct Opening {
     std::span<const scheduling_shaders> shaders{};
+    std::span<const id<MTLLibrary>> libraries{};
     std::filesystem::path archives{};
     std::optional<std::uint64_t> layout{};
     scheduling_memory memory{};
@@ -41,6 +43,11 @@ struct Submission {
     const std::uint32_t* _Nullable cancelled{};
     double* _Nullable share{};
     std::uint64_t memory{};
+};
+
+struct Built {
+    id<MTLComputePipelineState> state;
+    std::optional<std::chrono::duration<double>> took{};
 };
 
 class Queue {
@@ -58,6 +65,10 @@ public:
     auto add(const scheduling_shaders& shaders) const -> std::expected<id<MTLLibrary>, Failure>;
 
     auto library(const std::string& function) const -> id<MTLLibrary> _Nullable { return machine_->pipelines().library(function); }
+
+    auto begin(std::span<const Kernel> kernels) const -> void;
+
+    auto built(const Kernel& kernel) const -> std::optional<Built>;
 
     auto prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled = {}) const -> std::expected<void, Failure>;
 
