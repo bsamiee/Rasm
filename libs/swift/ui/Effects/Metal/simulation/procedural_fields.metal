@@ -7,7 +7,7 @@
 #include "graphics/effects/particles/populations.h"
 #include "graphics/effects/procedural.h"
 #include "graphics/effects/sky/lightning.h"
-#include "graphics/effects/volumes/flames.h"
+#include "graphics/effects/volumes/fire.h"
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/patterns/density.h"
 #include "graphics/imaging/procedural/atmosphere.h"

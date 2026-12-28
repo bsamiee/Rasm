@@ -196,8 +196,6 @@ static inline auto channel_mean(const metal::vec<float, N> spectrum) -> float {
     return metal::dot(spectrum, metal::vec<float, N>(1.0F / float(N)));
 }
 
-static inline auto swung(const float level, const float variation) -> float { return metal::max(metal::fma(variation, 2.0F * level - 1.0F, 1.0F), 0.0F); }
-
 template <int N = 3>
 struct Medium {
     metal::vec<float, N> absorption;
@@ -209,6 +207,8 @@ struct Medium {
     auto extinction() const -> metal::vec<float, N> { return absorption + scattering; }
 
     auto transmission(const float distance) const -> metal::vec<float, N> { return metal::exp(-extinction() * metal::min(distance, FLT_MAX)); }
+
+    friend auto operator+(const Medium a, const Medium b) -> Medium { return {a.absorption + b.absorption, a.scattering + b.scattering, a.emission + b.emission}; }
 
     friend auto operator*(const Medium medium, const float density) -> Medium { return {medium.absorption * density, medium.scattering * density, medium.emission * density}; }
 };

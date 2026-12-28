@@ -1,12 +1,11 @@
 #pragma once
 
 #include "fire.h"
-#include "flames.h"
 #include "froxels.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/pictures.h"
-#include "graphics/shading/fields/placement.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/light/transport.h"
@@ -45,20 +44,20 @@ extern "C" {
 #endif
 
 typedef enum effect_volume_role : uint32_t {
-    effect_volume_role_picture MEANING("The scene seen through its volumes, premultiplied linear light"),
-    effect_volume_role_scene MEANING("What lies behind them, premultiplied linear light, which the caller gives"),
-    effect_volume_role_depth MEANING("Depth of the scene, coded as the camera states, which cuts shafts and hides what lies beyond. The caller gives it"),
-    effect_volume_role_light MEANING("Light of the volumes alone, and the first moment of its distance from the eye in alpha"),
-    effect_volume_role_transmission MEANING("Share of the light behind them that passes, and the second moment of that distance in alpha"),
-    effect_volume_role_deflection MEANING("Way hot air bends each ray, in radians to the right and up"),
-    effect_volume_role_froxel_light MEANING("Light from the eye to the far face of each slice, as Froxels reads it"),
-    effect_volume_role_froxel_transmission MEANING("Share that passes up to there, as Froxels reads it"),
-    effect_volume_role_froxel_fluence MEANING("Light that arrives from all sides at the far face of each slice, and the share of the first distant lamp in alpha, as Froxel_light reads it"),
-    effect_volume_role_froxel_light_state MEANING("Samples, drift and deviation of that light over the frames"),
-    effect_volume_role_froxel_transmission_state,
-    effect_volume_role_froxel_fluence_state,
-    effect_volume_role_glow MEANING("Light of each fire by temperature, a row for each effect_fire_row and volume"),
-    effect_volume_role_grid MEANING("Volumes the caller gives, one role for each number a field names from here on"),
+    effect_volume_role_picture MEANING("The scene seen through its volumes, premultiplied linear light") = 0,
+    effect_volume_role_scene MEANING("What lies behind them, premultiplied linear light, which the caller gives") = 1,
+    effect_volume_role_depth MEANING("Depth of the scene, coded as the camera states, which cuts shafts and hides what lies beyond. The caller gives it") = 2,
+    effect_volume_role_light MEANING("Light of the volumes alone, and the first moment of its distance from the eye in alpha") = 3,
+    effect_volume_role_transmission MEANING("Share of the light behind them that passes, and the second moment of that distance in alpha") = 4,
+    effect_volume_role_deflection MEANING("Way hot air bends each ray, in radians to the right and up") = 5,
+    effect_volume_role_froxel_light MEANING("Light from the eye to the far face of each slice, as Froxels reads it") = 6,
+    effect_volume_role_froxel_transmission MEANING("Share that passes up to there, as Froxels reads it") = 7,
+    effect_volume_role_froxel_fluence MEANING("Light that arrives from all sides at the far face of each slice, and the share of the first distant lamp in alpha, as Froxel_light reads it") = 8,
+    effect_volume_role_froxel_light_state MEANING("Samples, drift and deviation of that light over the frames") = 9,
+    effect_volume_role_froxel_transmission_state = 10,
+    effect_volume_role_froxel_fluence_state = 11,
+    effect_volume_role_glow MEANING("Light of each fire by temperature, a row for each effect_fire_row and volume") = 12,
+    effect_volume_role_grid MEANING("Volumes the caller gives, one role for each number a field names from here on") = 13,
     effect_volume_role_lamp MEANING("Pictures and profiles of the lamps and pictures of the masks, one role for each number a lamp or a mask names from here on") = effect_volume_role_grid
         + effect_volume_most_grids,
     effect_volume_role_shade MEANING("Depth of the scene drawn from a lamp, one role for each number a lamp names from here on") = effect_volume_role_lamp + effect_volume_most_pictures

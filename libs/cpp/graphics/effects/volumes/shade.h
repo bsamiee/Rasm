@@ -38,7 +38,6 @@ struct Scene_shade {
     metal_contact_parameters contact;
     float reach;
     metal::texture2d<float, metal::access::read> surfaces;
-    Depth_shade sunward;
     uint2 pixel;
     float draw;
 
@@ -49,8 +48,6 @@ struct Scene_shade {
         const auto open = [&] { return 1.0F - shading::contact_occlusion<most_steps>(view, texture_extent(surfaces), pixel, contact, draw, point, toward * metal::min(distance, reach), read); };
         return metal::is_null_texture(surfaces) || reach <= 0.0F || contact.thickness <= contact.bias || contact.steps == 0U ? 1.0F : open();
     }
-
-    auto sunned(const float3 point) const -> float { return sunward(point); }
 };
 
 #endif

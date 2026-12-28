@@ -194,8 +194,8 @@ static inline auto read_or(const Texture texture, const uint2 at, const decltype
     return metal::is_null_texture(texture) ? absent : texture.read(at);
 }
 
-template <typename Texture, typename Value>
-static inline auto write_bound(const Texture texture, const Value value, const uint2 at) -> void {
+template <typename Texture, typename Value, typename Place>
+static inline auto write_bound(const Texture texture, const Value value, const Place at) -> void {
     metal::is_null_texture(texture) ? void() : texture.write(value, at);
 }
 
