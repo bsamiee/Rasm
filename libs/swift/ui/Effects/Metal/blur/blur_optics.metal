@@ -6,8 +6,8 @@
 #include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/signed_distance.h"
-#include "graphics/shading/filter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 #include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

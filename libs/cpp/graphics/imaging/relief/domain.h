@@ -39,63 +39,24 @@ static inline auto texel_index(const Relief_domain domain, const int2 at, const 
 static inline auto span_level(const float span) -> float { return metal::max(0.0F, metal::log2(span)); }
 
 static inline auto disc_level(const metal::texture2d<float, metal::access::sample> heights, const Relief_domain domain, const float radius) -> float {
-    constexpr float box = 1.0F / 12.0F;
-    constexpr float spline = 4.0F * box;
     const float reach = texels(domain, radius);
-    return metal::clamp(0.5F * metal::log2((0.25F * reach * reach + box) / (box + spline)), 0.0F, float(heights.get_num_mip_levels() - 1U));
+    return metal::min(cubic_bspline_level(0.25F * reach * reach), float(heights.get_num_mip_levels() - 1U));
 }
 
 // --- [SAMPLES]
 
-template <metal::s_address Across, metal::t_address... Down>
-static constexpr auto domain_row() -> metal::array<metal::sampler, 4> {
-    return {{metal::sampler(metal::coord::normalized, Across, Down, metal::filter::linear, metal::mip_filter::linear)...}};
-}
-
-template <metal::s_address... Across>
-static constexpr auto domain_table() -> metal::array<metal::array<metal::sampler, 4>, 4> {
-    return {{domain_row<Across, metal::t_address::clamp_to_zero, metal::t_address::clamp_to_edge, metal::t_address::repeat, metal::t_address::mirrored_repeat>()...}};
-}
-
-constexpr constant auto domain_samplers = domain_table<metal::s_address::clamp_to_zero, metal::s_address::clamp_to_edge, metal::s_address::repeat, metal::s_address::mirrored_repeat>();
-
-static_assert(metal_wrap_mode_code_black == 0U && metal_wrap_mode_code_clamp == 1U && metal_wrap_mode_code_periodic == 2U && metal_wrap_mode_code_mirror == 3U);
-
 static inline auto domain_sample(const metal::texture2d<float, metal::access::sample> image, const Relief_domain domain, const float2 at, const float level) -> float4 {
-    return image.sample(domain_samplers[domain.across & 3U][domain.down & 3U], at / float2(texture_extent(image)), metal::level(level));
-}
-
-static inline auto spline_basis(const float share) -> metal::float3x4 {
-    const float2 t(share, 1.0F - share);
-    const float2 inner = 4.0F + t * t * (3.0F * t - 6.0F);
-    const float2 outer = t * t * t;
-    const float2 slope = 0.5F * t * (4.0F - 3.0F * t);
-    return metal::float3x4(float4(outer.y, inner, outer.x) / 6.0F, float4(-0.5F * t.y * t.y, -slope.x, slope.y, 0.5F * t.x * t.x), float4(t.y, 3.0F * t - 2.0F, t.x));
+    return trilinear(image, at, level, domain.across, domain.down);
 }
 
 template <typename Texture>
 [[gnu::always_inline]] static inline auto image_duals(const Texture image, const Relief_domain domain, const float2 at, const uint level = 0U) -> metal::array<Dual<2>, 4> {
-    const uint2 extent = texture_extent(image, level);
-    const float2 scale = float2(extent) / float2(texture_extent(image));
-    const float2 grid = at * scale - 0.5F;
-    const int2 base = int2(metal::floor(grid));
-    const auto across = spline_basis(metal::fract(grid.x));
-    const auto down = spline_basis(metal::fract(grid.y));
-    const int4 columns = metal::select(wrapped_index(domain.across, base.x + int4(-1, 0, 1, 2), int(extent.x)), -1, across[0] == 0.0F);
-    const int4 rows = metal::select(wrapped_index(domain.down, base.y + int4(-1, 0, 1, 2), int(extent.y)), -1, down[0] == 0.0F);
-    const auto line = [&](const int y) {
-        const auto read = [&](const int x) { return metal::min(x, y) >= 0 ? image.read(uint2(int2(x, y)), level) : float4(0.0F); };
-        return metal::float4x4(read(columns.x), read(columns.y), read(columns.z), read(columns.w));
-    };
-    const metal::array<metal::float4x4, 4> taps{{line(rows.x), line(rows.y), line(rows.z), line(rows.w)}};
-    const auto blended = [&](const int order_across, const int order_down) {
-        const float4 weights = across[order_across];
-        return metal::float4x4(taps[0] * weights, taps[1] * weights, taps[2] * weights, taps[3] * weights) * down[order_down];
-    };
-    const auto value = blended(0, 0);
-    const auto first = metal::transpose(metal::float2x4(blended(1, 0) * scale.x, blended(0, 1) * scale.y));
-    const auto second = metal::transpose(metal::float3x4(blended(2, 0) * (scale.x * scale.x), blended(1, 1) * (scale.x * scale.y), blended(0, 2) * (scale.y * scale.y)));
-    const auto channel = [&](const int index) { return Dual<2>(value[index], first[index], metal::float2x2(second[index].xy, second[index].yz)); };
+    const Texture_level seen{image, level};
+    const float2 scale = float2(texture_extent(seen)) / float2(texture_extent(image));
+    const Texture_slopes found = texture_slopes(seen, at * scale, domain.across, domain.down);
+    const auto first = metal::transpose(metal::float2x4(found.slope[0] * scale.x, found.slope[1] * scale.y));
+    const auto second = metal::transpose(metal::float3x4(found.curvature[0] * (scale.x * scale.x), found.curvature[1] * (scale.x * scale.y), found.curvature[2] * (scale.y * scale.y)));
+    const auto channel = [&](const int index) { return Dual<2>(found.value[index], first[index], metal::float2x2(second[index].xy, second[index].yz)); };
     return {{channel(0), channel(1), channel(2), channel(3)}};
 }
 

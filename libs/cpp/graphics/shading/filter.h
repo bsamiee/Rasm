@@ -10,12 +10,6 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename T>
-static inline auto gaussian_weight(const T squared, const float sigma) -> T {
-    const float variance = sigma * sigma;
-    return variance >= FLT_MIN ? metal::fast::exp2(squared * (-0.5F * M_LOG2E_F / variance)) : metal::select(T(0.0F), T(1.0F), squared == 0.0F);
-}
-
 static inline auto karis_weight(const float4 color) -> float { return 1.0F / (1.0F + metal::max(rec709_luma(color.rgb), 0.0F)); }
 
 static inline auto footprint_taps(const float footprint, const float budget) -> float { return metal::max(1.0F, metal::min(metal::ceil(footprint), metal::floor(budget))); }

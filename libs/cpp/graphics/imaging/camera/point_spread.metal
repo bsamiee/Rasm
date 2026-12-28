@@ -52,7 +52,7 @@ INSTANTIATE("defocus_spread", kernel, point_spread, Defocus_spread);
     const uint2 target = texture_extent(output);
     const auto upsample = [&](const metal::texture2d<float, metal::access::sample> image) {
         const uint2 extent = texture_extent(image);
-        return cubic_bspline_pixel(image, (float2(position) + 0.5F) / float2(target) * float2(extent), extent != target);
+        return cubic_bspline(image, (float2(position) + 0.5F) / float2(target) * float2(extent), extent != target);
     };
     const float4 blurred = upsample(coarse_convolved);
     output.write(metal::any(central_energy > 0.0F) ? metal::fma(central_energy, full_input.read(position) - upsample(coarse_input), blurred) : blurred, position);

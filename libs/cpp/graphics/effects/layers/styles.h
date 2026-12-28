@@ -181,9 +181,8 @@ struct Styled_shape {
     auto traced(const float2 offset, const float deviation) const -> Shape_contour {
         const Steps<effect_most_reads> steps(metal::max(at.site.reads, 1U));
         const auto turned = rotation(math_tau * sample_sequence(as_type<uint2>(int2(metal::floor(at.site.texel()))), 0U, 0U)(0U).scalar());
-        const auto taps = disc_taps(steps, [](const float share) { return metal::sqrt(-2.0F * metal::log(1.0F - share)); });
-        const float3 sum = taps(float3(0.0F), [&](const float2 step, const float3 held) {
-            const float2 away = turned * step;
+        const float3 sum = fold(steps, float3(0.0F), [&](const uint index, const float3 held) {
+            const float2 away = turned * fibonacci_point(index, steps.count).gaussian();
             const float seen = at.sample(at.site.position - offset + deviation * away).a;
             return held + seen * float3(1.0F, away);
         });

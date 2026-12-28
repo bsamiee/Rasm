@@ -52,7 +52,7 @@ inline auto distance_at(const metal::texture2d<float, metal::access::read> dista
     const Glare glare = parameters;
     const float texel = level.texel;
     const float2 scale = float2(texture_extent(wider)) / float2(texture_extent(output));
-    const float4 beyond = cubic_bspline_pixel(wider, (float2(position) + 0.5F) * scale, scale != 1.0F);
+    const float4 beyond = cubic_bspline(wider, (float2(position) + 0.5F) * scale, scale != 1.0F);
     const float4 gathered = level.widest != 0U ? lane_share(glare_moved(glare, 2.0F * texel, true)) * beyond : beyond;
     output.write(texel > 1.0F ? metal::fma(lane_share(glare_moved(glare, texel, false)), finer.read(position), gathered) : gathered, position);
 }

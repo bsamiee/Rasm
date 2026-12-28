@@ -1,11 +1,11 @@
 #pragma once
 
-#include "graphics/shading/random/hash.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/camera.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/stars.h"
-#include "graphics/shading/varying.h"
+#include "graphics/shading/textures.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -58,8 +58,8 @@ static_assert(sizeof(Starfield_layer) == 1120U && alignof(Starfield_layer) == 8U
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <uint Most = metal_star_budget, typename Sky, typename Read, typename Read_cluster, typename Palette>
-[[gnu::always_inline]] static inline auto starfield_radiance(const Sky& sky, const float2 at, const float pixel, const uint colors, const Read read, const Read_cluster read_cluster, const Palette palette)
-    -> float3 {
+[[gnu::always_inline]] static inline auto starfield_radiance(
+    const Sky& sky, const float2 at, const float pixel, const uint colors, const Read read, const Read_cluster read_cluster, const Palette palette) -> float3 {
     const metal_star_parameters stars = sky.stars;
     const metal_scatter_parameters elements = stars.population.elements;
     const uint field = seeded(elements.seed);

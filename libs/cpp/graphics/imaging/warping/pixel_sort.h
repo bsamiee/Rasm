@@ -11,7 +11,7 @@
 #else
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/motion.h"
-#include "graphics/shading/varying.h"
+#include "graphics/shading/textures.h"
 
 #ifdef __cplusplus
 extern "C" {

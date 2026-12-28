@@ -4,7 +4,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/varying.h"
+#include "graphics/shading/textures.h"
 #ifdef __METAL_VERSION__
 #include "coverage.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -340,7 +340,7 @@ struct Scatter_frame {
 
     auto operator()(const metal_table_texture stream, const float2 site) const -> float2 {
         const float2 uv = metal::saturate(within * float3(site, 1.0F));
-        return clamped_bilinear(stream, uv * float2(texture_extent(stream))).xy;
+        return bilinear(stream, uv * float2(texture_extent(stream))).xy;
     }
 };
 

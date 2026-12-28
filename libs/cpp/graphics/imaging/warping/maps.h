@@ -6,7 +6,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/varying.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -399,7 +398,7 @@ template <typename Plane>
             const float4 seen = place(stored);
             return stored.w > 0.0F && present(seen) ? stored.w * float4(reference + nearest_way(seen.xy - reference, turn), seen.z, 1.0F) : float4(0.0F);
         };
-        const float4 sum = bilinear(plane, share * size, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, float2(0.0F), weighed);
+        const float4 sum = bilinear(plane, share * size, weighed);
         return Warp_point{safe_div(sum.xy, float2(sum.w)) * extent, metal::saturate(sum.w), safe_div(sum.z, sum.w)};
     };
     const auto bent = [&] {

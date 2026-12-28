@@ -206,17 +206,6 @@ struct Patch_hit {
     float squared;
 };
 
-struct Image_level {
-    metal_table_texture image;
-    uint level;
-
-    auto get_width() const -> uint { return image.get_width(level); }
-
-    auto get_height() const -> uint { return image.get_height(level); }
-
-    auto read(const uint2 at) const -> float4 { return image.read(at, level); }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [RAMPS]
@@ -423,27 +412,9 @@ template <uint Rows>
 
 template <typename Place>
 [[gnu::noinline]] static inline auto image_color(const thread vector_paint& paint, const float2 pixel, const thread Place& place) -> float4 {
-    constexpr uint most_taps = 8U;
-    constexpr float rounding = 1.0F - 8.0F * FLT_EPSILON;
     const float2 at = place(pixel);
-    const float2 along = place(pixel + float2(1.0F, 0.0F)) - at;
-    const float2 down = place(pixel + float2(0.0F, 1.0F)) - at;
-    const float2 spans(metal::length(along), metal::length(down));
-    const float scale_of_footprint = metal::max(spans.x, spans.y);
-    const float2 across = safe_div(along, float2(scale_of_footprint));
-    const float2 vertical = safe_div(down, float2(scale_of_footprint));
-    const float2 squared(metal::length_squared(across), metal::length_squared(vertical));
-    const float2 eigenvalues = 0.5F * float2(squared.x + squared.y, metal::length(float2(squared.x - squared.y, 2.0F * metal::dot(across, vertical))));
-    const float major = metal::sqrt(eigenvalues.x + eigenvalues.y);
-    const float minor = safe_div(metal::abs(wedge(across, vertical)), major);
-    const float finest = scale_of_footprint * metal::max(minor, major / float(most_taps));
-    const Image_level image{paint.image, uint(metal::clamp(metal::log2(finest), 0.0F, float(paint.image.get_num_mip_levels() - 1U)))};
-    const float2 scale = float2(texture_extent(image)) / float2(texture_extent(paint.image));
-    const uint2 taps = uint2(metal::clamp(metal::ceil(metal::ldexp(spans, -int2(int(image.level))) * rounding), 1.0F, float(most_taps)));
-    return fold(Steps<most_taps * most_taps>(taps.x * taps.y), float4(0.0F), [&](const uint index, const float4 sum) {
-        const float2 offset = (float2(index % taps.x, index / taps.x) + 0.5F) / float2(taps) - 0.5F;
-        return sum + bilinear(image, (at + offset.x * along + offset.y * down) * scale, paint.across, paint.down);
-    }) / float(taps.x * taps.y);
+    const metal::float2x2 steps(place(pixel + float2(1.0F, 0.0F)) - at, place(pixel + float2(0.0F, 1.0F)) - at);
+    return anisotropic(paint.image, at, steps, paint.across, paint.down);
 }
 
 // --- [PAINTS]

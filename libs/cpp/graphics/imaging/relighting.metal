@@ -8,6 +8,7 @@
 #include "graphics/shading/motion.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/layers.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/textures.h"
@@ -70,9 +71,9 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
         const float reach = record.reach * float(metal::min(extent.x, extent.y));
         const auto turn = rotation(math_tau * unit_draws(int2(id), 0U).x);
         const float falloff = 0.5F / (record.likeness * record.likeness);
-        const auto disc = disc_taps(Steps<uint(relighting_most_taps)>(record.taps), [&](const float share) { return reach * metal::sqrt(share); });
-        const float2 sum = disc(float2(metal::powr(mine.x, 12.0F), 1.0F), [&](const float2 offset, const float2 held) {
-            const float4 color = input.read(beside(turn * offset));
+        const Steps<uint(relighting_most_taps)> taps(record.taps);
+        const float2 sum = fold(taps, float2(metal::powr(mine.x, 12.0F), 1.0F), [&](const uint tap, const float2 held) {
+            const float4 color = input.read(beside(turn * (reach * fibonacci_point(tap, taps.count).disc())));
             const float3 other = measured(color);
             const float weight = metal::saturate(color.a) * metal::exp(-falloff * metal::length_squared(other.yz - mine.yz));
             return held + weight * float2(metal::powr(other.x, 12.0F), 1.0F);

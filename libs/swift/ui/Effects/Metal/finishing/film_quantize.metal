@@ -126,9 +126,8 @@ struct Glitched {
         const shader_scatter blocks{.density = follows[0], .size = follows[1], .gain = follows[2], .attractor = follows[3], .elements = record.blocks};
         const auto read = scatter_reader(blocks, site, [&](const float2 sample) { return at.clamped(sample); }, site.middle(), site.pixel * record.scale(extent));
         const auto tap = [&](const float2 point) {
-            const float2 across = folded(record.wrap, point.x, extent.x, 0.5F * extent.x);
-            const float2 down = folded(record.wrap, point.y, extent.y, 0.5F * extent.y);
-            const float4 color = float4(at.clamped(site.bounds.xy + site.pixel * float2(across.x, down.x))) * (across.y * down.y);
+            const float3 place = wrapped_point(record.wrap, record.wrap, point, extent, 0.5F * extent);
+            const float4 color = float4(at.clamped(site.bounds.xy + site.pixel * place.xy)) * place.z;
             return coded ? color : display_encoded_premultiplied(color, metal_display_encoding_srgb);
         };
         const float4 shown = record(site.centered() / site.pixel, extent, read, tap);

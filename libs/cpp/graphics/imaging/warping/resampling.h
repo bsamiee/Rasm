@@ -4,7 +4,6 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/varying.h"
 #include "maps.h"
 
 #ifdef __METAL_VERSION__
@@ -49,6 +48,9 @@ typedef struct Warp_sampling {
     uint32_t frames PARAMETER(parameter_unit_one, 0, warp_most_frames, "Pictures bound, the newest first");
     float interval PARAMETER(parameter_unit_second, 0.0F, 1000.0F, "Time from one of them to the next");
     float absent MEANING("Number written where exact content has no source");
+#ifdef __METAL_VERSION__
+    auto filter() const -> Texture_filter;
+#endif
 } Warp_sampling;
 
 typedef struct Warp_moment {
@@ -118,6 +120,8 @@ struct Warp_exposure {
     float4 light;
     float covered;
 };
+
+inline auto Warp_sampling::filter() const -> Texture_filter { return {sampling, reach, across, down, true}; }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
