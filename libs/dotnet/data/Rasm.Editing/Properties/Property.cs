@@ -259,6 +259,8 @@ public static class Property {
                     .Map(member => member.Read(this))
                     .IfNone(() => Fault.Of(EditingReason.Missing, (Shape.Type, next)).Throw<Property<TState>>()),
                 None: () => {
+                    Lazy<Option<Seq<TOwner>>> named = new(() => Shape.Naming.Map(held =>
+                        (held.Choices<TOwner>() + Default.Filter(static rest => rest is IDomains { Title.IsSome: true }).ToSeq()).Distinct().Strict()));
                     Lazy<Domain<TOwner>> fallback = new(() => Shape switch {
                         StateShape.Value { Notation: var quantity } => Measured(Measuring.Match(Some: member => member.Measured(quantity), None: () => quantity.Map(Scale.Of))),
                         StateShape.Choice { Items: var items } => new Domain<TOwner>.Offered(toSeq(items.Map(static item => item.Item).OfType<TOwner>())),
@@ -273,7 +275,8 @@ public static class Property {
                         Help = Help,
                         Write = Write,
                         Domain = state => (Rulings.Choose(ruling => ruling.Owner(state).Bind(owner => owner.Ruled<TOwner>(ruling.Path))).Head
-                            || Read(state).Bind(static held => held is IDomains own ? own.Ruled<TOwner>(new Key.Path([])) : None)).IfNone(() => fallback.Value),
+                            || named.Value.Map<Domain<TOwner>>(items => new Domain<TOwner>.Offered((items + Read(state).ToSeq()).Distinct()) { Open = true }))
+                            .IfNone(() => fallback.Value),
                         Default = Default.IsSome ? Some<Func<TState, Option<TOwner>>>(_ => Default) : None,
                         ResolvedShape = Some(Shape),
                     };
@@ -321,7 +324,8 @@ public static class Property {
         public Property<TState, T> Inside() {
             Property<TState, T> inside = Of<T, T>([]).Under<Option<T>>(static held => held, static (_, inner) => Some(inner)).Under(property);
             return inside with {
-                Domain = state => property.Domain(state) is Domain<Option<T>>.Offered { Items: var items } ? new Domain<T>.Offered(items.Somes()) : inside.Domain(state),
+                Domain = state => property.Domain(state) is Domain<Option<T>>.Offered { Items: var items, Open: var open }
+                    ? new Domain<T>.Offered(items.Somes()) { Open = open } : inside.Domain(state),
             };
         }
     }
