@@ -77,24 +77,24 @@ public sealed record MaterialExr : MaterialFormat {
             Fields = fields.AddOrUpdate(PropertiesAttribute, s_properties.Value).AddOrUpdate(RangesAttribute, Ranges(planes.Choose(static plane => plane.Range.Map(range => (plane.Property.Channel, range))))),
         };
 
-    private static string Ranges(Seq<(MaterialChannel Channel, LaneRange Range)> planes)
+    private static string Ranges(Seq<(TexelChannel Channel, LaneRange Range)> planes)
         => $"{{{string.Join(',', planes.Map(static plane => (plane.Channel, Ends: toSeq(Enumerable.Range(0, plane.Channel.Lanes)).Bind(lane => Seq(plane.Range.Least[lane], plane.Range.Most[lane])).Strict()))
             .Filter(static plane => !plane.Channel.Derived && plane.Ends.ForAll(float.IsFinite))
             .Map(static plane => $"\"{plane.Channel.Exchange}\":[{string.Join(',', plane.Ends.Map(static end => string.Create(CultureInfo.InvariantCulture, $"{end,16:E8}")))}]"))}}}";
 
-    private static ExrChannels Layout(MaterialChannel channel) => new(toSeq(channel.Color ? "RGBA" : "XYZW").Take(channel.Lanes).Map(static lane => lane.ToString()).Strict());
+    private static ExrChannels Layout(TexelChannel channel) => new(toSeq(channel.Color ? "RGBA" : "XYZW").Take(channel.Lanes).Map(static lane => lane.ToString()).Strict());
 
     // --- [STATEMENTS]
 
-    internal static Map<string, string> Fields(MaterialMaps maps, Seq<(MaterialChannel Channel, int Lane, float Value)> stated)
+    internal static Map<string, string> Fields(MaterialMaps maps, Seq<(TexelChannel Channel, int Lane, float Value)> stated)
         => Stated(maps.Fields, maps.Placement, maps.Pitch, stated);
 
-    internal static Seq<(MaterialChannel Channel, int Lane, float Value)> Constants(MaterialMaps maps)
+    internal static Seq<(TexelChannel Channel, int Lane, float Value)> Constants(MaterialMaps maps)
         => material_texel.Stored.Bind(channel => toSeq(Enumerable.Range(0, channel.Lanes)).Choose(lane => maps.Constant(channel.Property, lane).Map(value => (channel, lane, value)))).Strict();
 
     private static Map<string, string> Stated(
-        Map<string, string> fields, MapPlacement placement, Option<UnitsNet.Length> pitch, Seq<(MaterialChannel Channel, int Lane, float Value)> stated) {
-        (Seq<IGrouping<MaterialProperty, (MaterialChannel Channel, int Lane, float Value)>> whole, Seq<IGrouping<MaterialProperty, (MaterialChannel Channel, int Lane, float Value)>> parts)
+        Map<string, string> fields, MapPlacement placement, Option<UnitsNet.Length> pitch, Seq<(TexelChannel Channel, int Lane, float Value)> stated) {
+        (Seq<IGrouping<MaterialProperty, (TexelChannel Channel, int Lane, float Value)>> whole, Seq<IGrouping<MaterialProperty, (TexelChannel Channel, int Lane, float Value)>> parts)
             = toSeq(stated.GroupBy(static row => row.Channel.Property)).Partition(static rows => rows.Count() == rows.Key.Lanes);
         Seq<(string, string)> rows = [
             (TexelAttribute, JsonSerializer.Serialize(whole.ToDictionary(static rows => rows.Key.Exchange, static rows => rows.Select(static row => row.Value).ToArray(), StringComparer.Ordinal), JsonSerializerOptions.Strict)),
@@ -189,12 +189,12 @@ public sealed record MaterialExr : MaterialFormat {
            from maps in IO.lift(() => MaterialMaps.Of(description.Values, planes))
            select description.Applied(maps) with { DisplayOrigin = origin, File = mapped };
 
-    private static IO<Seq<PropertyPlane>> Decoded(ExrSource file, Seq<(MaterialChannel Channel, ExrPlane Plane)> layers)
+    private static IO<Seq<PropertyPlane>> Decoded(ExrSource file, Seq<(TexelChannel Channel, ExrPlane Plane)> layers)
         => layers.AsEnumerable().GroupBy(static layer => layer.Plane.Part).MapM(part =>
             file.Read(toSeq(part).Map(static layer => (layer.Plane, Layout(layer.Channel)))).Map(frames =>
                 toSeq(part.Zip(frames, static (layer, pixels) => PropertyPlane.Of(layer.Channel.Property, pixels))).Strict())).Map(static planes => planes.Flatten().Strict());
 
-    private static Seq<PropertyPlane> Mapped(MappedLanes lanes, Seq<MaterialChannel> channels, PixelReader shape, Map<string, string> fields) {
+    private static Seq<PropertyPlane> Mapped(MappedLanes lanes, Seq<TexelChannel> channels, PixelReader shape, Map<string, string> fields) {
         FrozenDictionary<string, ImmutableArray<float>> ranges = fields.Find(RangesAttribute).Bind(static text => Decoded<ImmutableArray<float>>(text).ToOption())
             .IfNone([]).ToFrozenDictionary(StringComparer.Ordinal);
         return [.. channels.AsParallel().Select(channel => lanes.Plane(channel, shape.Extent, shape.Window,
@@ -203,13 +203,13 @@ public sealed record MaterialExr : MaterialFormat {
         static Vector4 Ends(ImmutableArray<float> ends, int end) => Enumerable.Range(0, ends.Length / 2).Aggregate(Vector4.Zero, (held, lane) => held.WithElement(lane, ends[(2 * lane) + end]));
     }
 
-    private static Option<Seq<(MaterialProperty Property, int Lane, ImmutableArray<long> Starts)>> Plain(ExrSource file, MaterialChannel channel, ExrPlane plane)
+    private static Option<Seq<(MaterialProperty Property, int Lane, ImmutableArray<long> Starts)>> Plain(ExrSource file, TexelChannel channel, ExrPlane plane)
         => file.Rows(plane).Bind(rows => Layout(channel).Names.Map(static (name, lane) => (Name: name, Lane: lane)).Traverse(row =>
             plane.Components.Zip(rows).Find(held => string.Equals(held.First, row.Name, StringComparison.Ordinal)).Map(held => (channel.Property, row.Lane, held.Second))).As());
 
-    private static Fin<Option<(MaterialChannel Channel, ExrPlane Plane)>> Found(MaterialChannel channel, Seq<ExrPlane> planes)
+    private static Fin<Option<(TexelChannel Channel, ExrPlane Plane)>> Found(TexelChannel channel, Seq<ExrPlane> planes)
         => planes.Filter(plane => plane.Name == Some(channel.Exchange)).Strict() switch {
-            [] => Option<(MaterialChannel Channel, ExrPlane Plane)>.None,
+            [] => Option<(TexelChannel Channel, ExrPlane Plane)>.None,
             [var plane] => Some((channel, plane)),
             _ => Fault.Of(ImagingReason.Repeated, channel.Exchange),
         };

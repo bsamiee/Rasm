@@ -25,7 +25,7 @@ public sealed partial record TextureLane(MaterialProperty Property, int Index = 
     [Description("What black and white stand for, where they are not the limits of the property")]
     public Option<LevelRange> Range { get; init; }
 
-    internal MaterialChannel Channel => Property.Channel;
+    internal TexelChannel Channel => Property.Channel;
 
     public static Fault<ImagingReason>? Validate(string? value, IFormatProvider? provider, out TextureLane? item) {
         (Fault<ImagingReason>? rejection, item) = Fault.Validate(value, Of, ImagingReason.Malformed);
@@ -87,7 +87,7 @@ public sealed record TextureFile(string Suffix, Seq<TextureLane> Channels) {
 
     [Description("A property by itself, a color apart from its weight")]
     public static Seq<TextureFile> Of(MaterialProperty property) {
-        MaterialChannel channel = property.Channel;
+        TexelChannel channel = property.Channel;
         Seq<TextureLane> lanes = toSeq(Enumerable.Range(0, channel.Lanes)).Map(index => new TextureLane(property, index)).Strict();
         return channel is { Color: true, Lanes: 4 }
             ? [new(channel.Exchange, lanes.Take(3).Strict()) { Color = true, Depth = OutputDepth.UInt16 }, Weight(lanes[3]) with { Depth = OutputDepth.UInt16 }]
@@ -254,7 +254,7 @@ public sealed record TextureSet([property: Description("Whose way of packing it 
         (Seq<MaterialProperty> sunk, Seq<MaterialProperty> apart) = s_layers.Partition(Sinks);
         bool takes = sunk.Exists(weight => maps.Reaches(weight, 3));
         Seq<TextureFile> needed = Textures.Filter(file => file.Channels.Exists(lane => (takes && Sees(lane)) || Sources(lane).Exists(source => OmitUniform ? maps.Varies(source) : maps.States(source)))).Strict();
-        Seq<(MaterialChannel Channel, int Lane, float Value)> stated = MaterialExr.Constants(maps)
+        Seq<(TexelChannel Channel, int Lane, float Value)> stated = MaterialExr.Constants(maps)
             .Filter(row => row.Channel.Property.Owner is var owner && !(Joins && owner is MaterialProperty.Haze) && !(takes && sunk.Exists(weight => weight == owner))).Strict();
         Map<string, string> fields = white.Fold(MaterialExr.Fields(maps, stated), static (held, level) => held.AddOrUpdate(s_luminance, level.ToString("R", CultureInfo.InvariantCulture)));
         return (needed.IsEmpty ? Textures.Take(1) : needed).Map(file => {

@@ -55,7 +55,7 @@ public sealed record MaterialValues {
     [Description("Whether a property is known to be the same everywhere, for a derived one through every source of it")]
     public bool Includes(MaterialProperty property) => property.Sources.ForAll(source => source.Floats.All(Lanes.Contains));
 
-    internal Seq<(MaterialChannel Channel, int Lane, float Value)> Omitted(Seq<MaterialProperty> written)
+    internal Seq<(TexelChannel Channel, int Lane, float Value)> Omitted(Seq<MaterialProperty> written)
         => material_texel.Stored.Bind(channel => toSeq(Enumerable.Range(0, channel.Lanes))
             .Filter(lane => Lanes.Contains((int)channel.Property + lane) && !written.Exists(property => property.Floats.Contains((int)channel.Property + lane)))
             .Map(lane => (channel, lane, Texel.Values(channel.Property)[lane]))).Strict();

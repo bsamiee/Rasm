@@ -27,7 +27,7 @@ internal sealed record SurfaceModel(
         MaterialProperty.Base, MaterialProperty.Conductor, MaterialProperty.Specular, MaterialProperty.SpecularRoughness, MaterialProperty.SpecularIor, MaterialProperty.GeometryOpacity,
         MaterialProperty.Slope, MaterialProperty.Visibility,
     ];
-    private static readonly Seq<MaterialChannel> s_ports = material_texel.Stored.Filter(static channel => !channel.Inputs.IsEmpty).Strict();
+    private static readonly Seq<TexelChannel> s_ports = material_texel.Stored.Filter(static channel => !channel.Inputs.IsEmpty).Strict();
     private static readonly SurfaceModel s_openPbr = new(static (start, port, _) => OpenPbr(start, port), FidelityTable.OpenPbr.Own.Filter(static property => property is not (
         MaterialProperty.Height or MaterialProperty.CoatHeight or MaterialProperty.Haze or MaterialProperty.HazeRoughness or MaterialProperty.HazeAnisotropy or MaterialProperty.HazeWithin or
         MaterialProperty.Fluorescence or MaterialProperty.FluorescenceBand)).Strict());

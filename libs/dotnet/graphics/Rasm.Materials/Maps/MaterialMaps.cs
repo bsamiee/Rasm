@@ -70,9 +70,8 @@ public sealed record MaterialMaps {
 
     [Description("A window of a raster for parts to be laid on. It holds these values all over, and those of an unformed surface for what the parts will vary")]
     public static Fin<MaterialMaps> Of(PixelExtent extent, Rectangle window, MapPlacement placement, MaterialValues values, Seq<MaterialProperty> varying = default)
-        => from within in Fault.Unless(window is { Width: > 0, Height: > 0 } && new Rectangle(0, 0, extent.Width, extent.Height).Contains(window), ImagingReason.Range, (extent, window))
-           from maps in Even(values, extent, window, placement).Holding(values, varying.Distinct().Map(property => PropertyPlane.Even(property, extent, window, material_texel.Unformed.Values(property))).Strict()).Valid
-           select maps;
+        => Fault.Unless(window is { Width: > 0, Height: > 0 } && new Rectangle(0, 0, extent.Width, extent.Height).Contains(window), ImagingReason.Range, (extent, window))
+           .Bind(_ => Even(values, extent, window, placement).Holding(values, varying.Distinct().Map(property => PropertyPlane.Even(property, extent, window, material_texel.Unformed.Values(property))).Strict()).Valid);
 
     public static Fin<MaterialMaps> Of(PixelExtent extent, Rectangle window, Seq<MaterialProperty> properties, Func<int, material_texel> texel) {
         ImmutableArray<MaterialProperty> written = [.. properties.Distinct()];
@@ -100,12 +99,12 @@ public sealed record MaterialMaps {
         };
     }
 
-    private static MaterialChannel Widest(MaterialChannel channel) => material_texel.Stored.Find(wider => wider.Covers(channel)).IfNone(channel);
+    private static TexelChannel Widest(TexelChannel channel) => material_texel.Stored.Find(wider => wider.Covers(channel)).IfNone(channel);
 
-    private static Seq<PropertyPlane> Whole(MaterialChannel channel, MaterialValues values, Seq<PropertyPlane> planes) {
+    private static Seq<PropertyPlane> Whole(TexelChannel channel, MaterialValues values, Seq<PropertyPlane> planes) {
         (int first, Seq<PropertyPlane> narrow) = ((int)channel.Property, toSeq(planes.OrderBy(static plane => plane.Channel.Lanes)).Strict());
         return planes.ForAll(plane => plane.Property == channel.Property) || !channel.Property.Floats.All(lane => values.Lanes.Contains(lane) || narrow.Exists(plane => plane.Property.Floats.Contains(lane)))
-            ? planes : [new PropertyPlane(channel, planes[0].Extent, planes[0].Window, [.. Enumerable.Range(0, channel.Lanes).SelectMany(Owned)])];
+            ? planes : [new PropertyPlane(channel, planes[0].Extent, planes[0].Window, [.. toSeq(Enumerable.Range(0, channel.Lanes)).Bind(Owned)])];
 
         Seq<LaneSamples> Owned(int lane)
             => narrow.Find(plane => plane.Property.Floats.Contains(first + lane)).Match(
@@ -274,7 +273,7 @@ public sealed record MaterialMaps {
                 Vector4.ConditionalSelect(Vector4.Equals(Vector4.Abs(value), new Vector4(float.MaxValue)), value, value * Gain(channel)))),
             toSeq(Planes).Map(plane => plane.Changed(lane => lane with { Gain = lane.Gain * Gain(plane.Channel) })).Strict());
 
-        float Gain(MaterialChannel channel) => channel.Unit switch {
+        float Gain(TexelChannel channel) => channel.Unit switch {
             parameter_unit.meter => factor,
             parameter_unit.per_meter => 1f / factor,
             parameter_unit.per_square_meter => 1f / (factor * factor),

@@ -71,7 +71,7 @@ public sealed record MeasuredSurface(PixelFrame Coverage, UnitsNet.Length Texel,
         """)]
     public Seq<MeasuredPlane> Given(double scale = 1d, float reach = float.MaxValue)
         => Planes.Map(plane => {
-            MaterialChannel channel = plane.Property.Channel;
+            TexelChannel channel = plane.Property.Channel;
             ReadOnlyMemory2D<float>[] lanes = [.. toSeq(Enumerable.Range(0, channel.Lanes)).Map(lane => Lane(plane.Property, lane, plane.Radius, margin: 2)).Somes()];
             (float unit, float most) = channel.Unit switch {
                 parameter_unit.meter => ((float)(1d / scale), reach),

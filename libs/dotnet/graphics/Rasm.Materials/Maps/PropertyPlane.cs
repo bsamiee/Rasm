@@ -117,13 +117,13 @@ public sealed class PropertyPlane {
     private const int BlockPixels = 1 << 12;
 
     public MaterialProperty Property => Channel.Property;
-    internal MaterialChannel Channel { get; }
+    internal TexelChannel Channel { get; }
     public PixelExtent Extent { get; }
     public Rectangle Window { get; }
     public LaneRange Range { get; }
     internal ImmutableArray<LaneSamples> Samples { get; }
 
-    internal PropertyPlane(MaterialChannel channel, PixelExtent extent, Rectangle window, ImmutableArray<LaneSamples> samples) {
+    internal PropertyPlane(TexelChannel channel, PixelExtent extent, Rectangle window, ImmutableArray<LaneSamples> samples) {
         (Channel, Extent, Window, Samples) = (channel, extent, window, samples);
         Range = new(Reached(static range => range.Least, float.MinNumber), Reached(static range => range.Most, float.MaxNumber));
 
@@ -162,7 +162,7 @@ public sealed class PropertyPlane {
     internal static PropertyPlane Even(MaterialProperty property, PixelExtent extent, Rectangle window, Vector4 value)
         => new(property.Channel, extent, window, [.. Enumerable.Range(0, property.Channel.Lanes).Select(lane => LaneSamples.Even(lane, window, value[lane]))]);
 
-    internal static Seq<PropertyPlane> Of(Seq<MaterialChannel> channels, PixelExtent extent, Rectangle window, Action<int, int, Span2D<Vector4>> fill) {
+    internal static Seq<PropertyPlane> Of(Seq<TexelChannel> channels, PixelExtent extent, Rectangle window, Action<int, int, Span2D<Vector4>> fill) {
         ImmutableArray<(int Channel, int Lane)> lanes = [.. channels.Map(static (channel, index) => (channel.Lanes, index)).Bind(static row => toSeq(Enumerable.Range(0, row.Lanes)).Map(lane => (row.index, lane)))];
         float[][][] rows = [.. lanes.Select(_ => new float[window.Height][])];
         (float Least, float Most)[] ranges = ParallelEnumerable.Range(0, window.Height).Select(Filled).Aggregate(static (held, next) =>
@@ -198,7 +198,7 @@ public sealed class PropertyPlane {
         return new(Channel, extent, new Rectangle(corner, Window.Size), [.. Samples.Select(held => held.Moved(by))]);
     }
 
-    internal PropertyPlane Seen(MaterialChannel channel, int first = 0)
+    internal PropertyPlane Seen(TexelChannel channel, int first = 0)
         => new(channel, Extent, Window, [.. Samples.Where(held => held.Lane >= first && held.Lane < first + channel.Lanes).Select(held => held with { Lane = held.Lane - first })]);
 
     internal PropertyPlane Mapped(Func<Vector4, Vector4> value) => Of([Channel], Extent, Window, (y, x, block) => {
@@ -303,7 +303,7 @@ internal sealed unsafe class MappedLanes {
 
     internal static bool Reaches(string path) => !OperatingSystem.IsWindows() && new DriveInfo(path).DriveType is not DriveType.Network;
 
-    internal PropertyPlane Plane(MaterialChannel channel, PixelExtent extent, Rectangle window, Option<LaneRange> range)
+    internal PropertyPlane Plane(TexelChannel channel, PixelExtent extent, Rectangle window, Option<LaneRange> range)
         => new(channel, extent, window, [.. Enumerable.Range(0, channel.Lanes).Select(lane => range.Match(
             Some: held => new LaneSamples(lane, window.Location, [window], held.Least[lane], held.Most[lane], _lanes[(channel.Property, lane)].Rows),
             None: () => new LaneSamples(lane, window.Location, [window], float.NegativeInfinity, float.PositiveInfinity, _lanes[(channel.Property, lane)].Rows).Measured()))]);

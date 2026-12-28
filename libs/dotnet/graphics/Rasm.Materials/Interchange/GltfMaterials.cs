@@ -48,10 +48,9 @@ public sealed record GltfMaterials : MaterialFormat {
            select files.Map(static held => (held.Name, (BlobSource)new BlobSource.Bytes(held.Data))).Strict();
 
     public override IO<Seq<MaterialImport>> Read(string path)
-        => from model in IO.lift(() => ModelRoot.Load(Path.GetFullPath(path), new ReadSettings { Validation = ValidationMode.TryFix }))
-               .Catch(static error => error.IsExceptional, error => IO.fail<ModelRoot>(Fault.Of(ImagingReason.Unreadable, path, inner: error))).As()
-           from materials in model.LogicalMaterials.MapM(static material => new GltfSource(material).Read)
-           select materials;
+        => IO.lift(() => ModelRoot.Load(Path.GetFullPath(path), new ReadSettings { Validation = ValidationMode.TryFix }))
+               .Catch(static error => error.IsExceptional, error => IO.fail<ModelRoot>(Fault.Of(ImagingReason.Unreadable, path, inner: error)))
+               .Bind(model => model.LogicalMaterials.MapM(static material => new GltfSource(material).Read));
 }
 
 internal sealed class GltfAsset {
@@ -137,7 +136,7 @@ internal sealed class GltfAsset {
         => from coding in IO.lift(codings.Head.ToFin(Fault.Of(ImagingReason.Oversize, limit)))
            from images in toSeq(_pictures.Values).Filter(static picture => picture.IsMap).MapM(picture =>
                PackedPicture.Held(stream => picture.Packed.Write(stream, coding.Divisor, coding.Quality)).Map(bytes => (picture.Picture.Suffix, Content: new MemoryImage(bytes))))
-           from files in IO.lift(() => apart ? Apart(file, Model(images)) : Seq((file, (ReadOnlyMemory<byte>)Model(images).WriteGLB())))
+           from files in IO.lift(() => apart ? Apart(file, Model(images)) : Seq((Name: file, Data: (ReadOnlyMemory<byte>)Model(images).WriteGLB())))
            from fitted in limit.ForAll(most => UnitsNet.Information.FromBytes(files.Sum(static held => held.Data.Length)) <= most) ? IO.pure(files) : Fitted(file, apart, limit, codings.Tail)
            select fitted;
 
@@ -254,7 +253,7 @@ internal sealed class GltfAsset {
 internal sealed class GltfSource {
     private readonly Material _material;
     private readonly string _name;
-    private readonly FrozenDictionary<string, SharpGLTF.Schema2.MaterialChannel> _channels;
+    private readonly FrozenDictionary<string, MaterialChannel> _channels;
 
     internal GltfSource(Material material) {
         _material = material;
@@ -314,9 +313,9 @@ internal sealed class GltfSource {
                     Optional(held.Texture).Map(texture => Picture(_material.LogicalParent.LogicalTextures[texture.LogicalTextureIndex], 0, color: false)), 0, held.Factor))).ToSeq(),
             ];
             Seq<(string Port, MaterialExpression Value)> ports = toSeq((constants + GltfAsset.Slots.Filter(slot => !(divided && slot.Port is "base_color")).Bind(slot =>
-                _channels.TryGetValue(slot.Channel, out SharpGLTF.Schema2.MaterialChannel channel) ? Ports(slot, channel) : [])).DistinctBy(static row => row.Port, StringComparer.Ordinal)).Strict();
-            JsonObject statement = new((_material.Extras is JsonObject extras ? toSeq(extras) : []).Filter(static field => field.Value?.GetValueKind() is JsonValueKind.String)
-                .Map(static field => KeyValuePair.Create(field.Key, field.Value?.DeepClone())));
+                _channels.TryGetValue(slot.Channel, out MaterialChannel channel) ? Ports(slot, channel) : [])).DistinctBy(static row => row.Port, StringComparer.Ordinal)).Strict();
+            JsonObject statement = new((_material.Extras is JsonObject extras ? toSeq(extras) : []).Filter(static entry => entry.Value?.GetValueKind() is JsonValueKind.String)
+                .Map(static entry => KeyValuePair.Create(entry.Key, entry.Value?.DeepClone())));
             return new(new XElement("materialx", new XAttribute("version", MaterialExpression.Version), ports.Bind(static row => row.Value.Nodes).DistinctBy(MaterialExpression.Name, StringComparer.Ordinal),
                 new XElement(divided ? SurfaceModel.SpecularGlossinessName : SurfaceModel.GltfName, new XAttribute("name", "surface"), new XAttribute("type", "surfaceshader"),
                     new XAttribute("nodedef", "ND_gltf_pbr_surfaceshader"), ports.Map(static row => new XElement("input", new XAttribute("name", row.Port), row.Value.Attributes))),
@@ -325,9 +324,9 @@ internal sealed class GltfSource {
         }
     }
 
-    private Option<float> Held(string channel, string factor) => _channels.TryGetValue(channel, out SharpGLTF.Schema2.MaterialChannel held) ? Some(held.GetFactor(factor)) : None;
+    private Option<float> Held(string channel, string factor) => _channels.TryGetValue(channel, out MaterialChannel held) ? Some(held.GetFactor(factor)) : None;
 
-    private static Seq<(string Port, MaterialExpression Value)> Ports(GltfAsset.Slot slot, SharpGLTF.Schema2.MaterialChannel channel) {
+    private static Seq<(string Port, MaterialExpression Value)> Ports(GltfAsset.Slot slot, MaterialChannel channel) {
         Option<MaterialExpression> picture = Optional(channel.Texture).Map(texture => Picture(texture, channel.TextureCoordinate, slot.Color));
         return slot.Port switch {
             "normal" or "clearcoat_normal" => One(picture.Map(map => Named("ND_normalmap_float", slot.Port, ("in", map), ("scale", Value(channel.GetFactor("NormalScale")))))),

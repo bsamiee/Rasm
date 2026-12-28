@@ -48,7 +48,7 @@ internal sealed record Derivation(Func<material_texel, Vector4> Value, Seq<(Mate
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class MaterialTexels {
-    private static readonly FrozenDictionary<MaterialProperty, MaterialChannel> s_channels = MaterialListing.Current.Channels.ToFrozenDictionary(static channel => channel.Property);
+    private static readonly FrozenDictionary<MaterialProperty, TexelChannel> s_channels = MaterialListing.Current.Channels.ToFrozenDictionary(static channel => channel.Property);
 
     internal static FrozenDictionary<MaterialProperty, Derivation> Derivations { get; } = new Dictionary<MaterialProperty, Derivation> {
         [MaterialProperty.Color] = Derivation.Color,
@@ -68,7 +68,7 @@ public static class MaterialTexels {
             static surface => surface.Highlight, MaterialProperty.Anisotropy, MaterialProperty.SlopeVariance, MaterialProperty.SlopeCovariance),
     }.ToFrozenDictionary();
 
-    private static readonly Seq<MaterialChannel> s_stored
+    private static readonly Seq<TexelChannel> s_stored
         = toSeq(MaterialListing.Current.Channels).Filter(static channel => !channel.Derived && !MaterialListing.Current.Channels.Any(wider => wider.Covers(channel))).Strict();
 
     private static readonly Seq<MaterialProperty> s_properties = s_stored.Map(static channel => channel.Property).Strict();
@@ -82,7 +82,7 @@ public static class MaterialTexels {
     // --- [PROPERTIES]
 
     extension(MaterialProperty property) {
-        internal MaterialChannel Channel => s_channels[property];
+        internal TexelChannel Channel => s_channels[property];
 
         [Description("What a person reads")]
         public string Title => property.Channel.Title;
@@ -150,7 +150,7 @@ public static class MaterialTexels {
     // --- [TEXELS]
 
     extension(material_texel) {
-        internal static Seq<MaterialChannel> Stored => s_stored;
+        internal static Seq<TexelChannel> Stored => s_stored;
 
         [Description("Every property a texel stores, a part of a wider one left out")]
         public static Seq<MaterialProperty> Properties => s_properties;
@@ -180,7 +180,7 @@ public static class MaterialTexels {
 
     internal static Span<float> Floats(ref material_texel texel) => MemoryMarshal.Cast<material_texel, float>(new Span<material_texel>(ref texel));
 
-    internal static Span<float> At(ref material_texel texel, MaterialChannel channel) => Floats(ref texel).Slice((int)channel.Property, channel.Lanes);
+    internal static Span<float> At(ref material_texel texel, TexelChannel channel) => Floats(ref texel).Slice((int)channel.Property, channel.Lanes);
 
     internal static Vector4 Padded(ReadOnlySpan<float> lanes) {
         Vector4 padded = default;

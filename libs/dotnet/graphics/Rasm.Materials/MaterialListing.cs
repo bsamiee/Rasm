@@ -23,10 +23,10 @@ namespace Rasm.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record MaterialChannel(
+internal sealed record TexelChannel(
     MaterialProperty Property, string Name, string Title, string Exchange, Seq<string> Inputs, bool Color, bool Derived, Seq<MaterialProperty> Sources,
     material_transform Transform, int Lanes, parameter_unit Unit, string Code, float Least, float Most, string Meaning, Seq<float> Unformed) {
-    internal bool Covers(MaterialChannel other) => other.Property != Property && Property <= other.Property && (int)other.Property + other.Lanes <= (int)Property + Lanes;
+    internal bool Covers(TexelChannel other) => other.Property != Property && Property <= other.Property && (int)other.Property + other.Lanes <= (int)Property + Lanes;
 }
 
 // --- [MATERIALS]
@@ -138,9 +138,18 @@ internal sealed record MaterialCondition(string Path, string Case);
 
 [Description("Member of a record, as its header states it")]
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
-[JsonDerivedType(typeof(Number), "number")] [JsonDerivedType(typeof(Color), "color")] [JsonDerivedType(typeof(Choice), "choice")] [JsonDerivedType(typeof(Entry), "entry")]
-[JsonDerivedType(typeof(Surface), "surface")] [JsonDerivedType(typeof(Field), "field")] [JsonDerivedType(typeof(Word), "word")] [JsonDerivedType(typeof(Part), "part")]
-[JsonDerivedType(typeof(Rows), "rows")] [JsonDerivedType(typeof(Picture), "picture")] [JsonDerivedType(typeof(Guide), "guide")] [JsonDerivedType(typeof(Response), "response")]
+[JsonDerivedType(typeof(Number), "number")]
+[JsonDerivedType(typeof(Color), "color")]
+[JsonDerivedType(typeof(Choice), "choice")]
+[JsonDerivedType(typeof(Entry), "entry")]
+[JsonDerivedType(typeof(Surface), "surface")]
+[JsonDerivedType(typeof(Field), "field")]
+[JsonDerivedType(typeof(Word), "word")]
+[JsonDerivedType(typeof(Part), "part")]
+[JsonDerivedType(typeof(Rows), "rows")]
+[JsonDerivedType(typeof(Picture), "picture")]
+[JsonDerivedType(typeof(Guide), "guide")]
+[JsonDerivedType(typeof(Response), "response")]
 internal closed record MaterialParameter {
     [Description("Lanes that lie in the bytes of the record")]
     internal closed record Valued : MaterialParameter {
@@ -404,7 +413,7 @@ public sealed record MaterialListing {
 
     private readonly FrozenDictionary<string, MaterialRecord> _records = FrozenDictionary<string, MaterialRecord>.Empty;
 
-    [JsonInclude] internal ImmutableArray<MaterialChannel> Channels { get; init; } = [];
+    [JsonInclude] internal ImmutableArray<TexelChannel> Channels { get; init; } = [];
     [JsonInclude] internal ImmutableDictionary<string, MaterialPreset> Chains { get; init; } = [];
     [JsonInclude]
     internal ImmutableDictionary<string, ImmutableArray<double>> Deviations {
@@ -442,7 +451,7 @@ public sealed record MaterialListing {
     }
 
     [Description("Property by the name files give it")]
-    internal static Option<MaterialChannel> Channel(string exchange) => toSeq(Current.Channels).Find(channel => string.Equals(channel.Exchange, exchange, StringComparison.Ordinal));
+    internal static Option<TexelChannel> Channel(string exchange) => toSeq(Current.Channels).Find(channel => string.Equals(channel.Exchange, exchange, StringComparison.Ordinal));
 
     [Description("Reads what a library states about itself, with the file of looks it made of its presets where there is one. A preset that file leaves out has no look")]
     public static MaterialListing Read(ReadOnlySpan<byte> source, ReadOnlySpan<byte> looks = default)
