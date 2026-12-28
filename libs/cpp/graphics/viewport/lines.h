@@ -50,7 +50,8 @@ typedef enum __attribute__((flag_enum)) viewport_line_flags : uint32_t {
 
 typedef struct viewport_pen_stroke {
     uint32_t stroke MEANING("Row of the vector_stroke, viewport_none to leave these parts out");
-    uint32_t beneath MEANING("Row of the stroke under it, as a halo that clears what it crosses. viewport_none for none");
+    uint32_t beneath MEANING("Row of the stroke under it, as a halo that parts it from what it crosses. viewport_none for none");
+    uint32_t beneath_paint MEANING("Row of the paint of that halo. viewport_none takes away what lies there, where lines gather their ink");
     uint32_t paint MEANING("Row of its paint, or of the first of several");
     uint32_t paints MEANING("Paints from that row on, one for each material by its number. 0 for one paint alone");
 } viewport_pen_stroke;
@@ -209,7 +210,7 @@ typedef struct viewport_line_sample {
     uint32_t entered MEANING("1 where the line comes into the picture");
 } viewport_line_sample;
 
-static_assert(sizeof(viewport_pen) == 52U && alignof(viewport_pen) == 4U);
+static_assert(sizeof(viewport_pen) == 64U && alignof(viewport_pen) == 4U);
 static_assert(sizeof(viewport_edge) == 16U && alignof(viewport_edge) == 4U);
 static_assert(sizeof(viewport_topology) == 48U && alignof(viewport_topology) == 8U && __builtin_offsetof(viewport_topology, first_edge) == 32U);
 static_assert(sizeof(viewport_level) == 76U && alignof(viewport_level) == 4U && __builtin_offsetof(viewport_level, light) == 36U);

@@ -49,7 +49,7 @@ constexpr float endless = std::numeric_limits<float>::infinity();
 constexpr viewport_level cut{.field = viewport_field_distance, .kind = viewport_line_flags_cut, .first = 0, .interval = endless, .count = 1, .cut = 1};
 constexpr viewport_level silhouette{.field = viewport_field_facing, .kind = viewport_line_flags_contour, .first = 0, .interval = endless, .count = 1, .cut = 0};
 
-constexpr auto stroked(std::uint32_t row) -> viewport_pen_stroke { return {.stroke = row, .beneath = viewport_none, .paint = 0, .paints = 0}; }
+constexpr auto stroked(std::uint32_t row) -> viewport_pen_stroke { return {.stroke = row, .beneath = viewport_none, .beneath_paint = viewport_none, .paint = 0, .paints = 0}; }
 
 constexpr auto pen(std::uint32_t kinds, std::uint32_t visible, std::uint32_t hidden = viewport_none, std::uint32_t within = viewport_none) -> viewport_pen {
     return {.kinds = static_cast<viewport_line_flags>(kinds), .visible = stroked(visible), .hidden = stroked(hidden), .within = stroked(within)};
