@@ -33,9 +33,8 @@ internal static class Surfaces {
                 viewport_terrain_role.exposure, [
                     (viewport_terrain_role.positions, view.Points), (viewport_terrain_role.normals, view.Normals), (viewport_terrain_role.heights, exposure.Ground.Heights),
                 ])),
-            SurfaceReading reading => PlannedOperation.Of(nameof(Planners.viewport_measure_plan), pins => Read(view, reading, pins), viewport_measure_role.picture, [
-                .. Seen<viewport_measure_role>(view), (viewport_measure_role.scene, reading is SurfaceReading.Hidden hidden ? Some(hidden.Scene) : None),
-            ]),
+            SurfaceReading.Hidden hidden => Measured(hidden, hidden.Scene),
+            SurfaceReading reading => Measured(reading, None),
             SunShadow shadow => shadow.Direction.ToFin(Fault.Of(ImagingReason.Missing, nameof(SunShadow.Direction))).Map(sun => PlannedOperation.Of(nameof(Planners.viewport_shadow_plan), Cast(view, shadow, sun),
                 viewport_shadow_role.picture, [.. Seen<viewport_shadow_role>(view), (viewport_shadow_role.scene, drawn.Scene)])),
             SurfaceReflection mirror => PlannedOperation.Of(nameof(Planners.viewport_reflection_plan), Mirrored(view, mirror), viewport_reflection_role.picture,
@@ -79,6 +78,11 @@ internal static class Surfaces {
             ]),
             ModelLayers => Fault.Of(ImagingReason.Unsupported, nameof(ModelLayers)),
         };
+
+        PlannedOperation Measured(SurfaceReading reading, Option<Picture> scene)
+            => PlannedOperation.Of(nameof(Planners.viewport_measure_plan), pins => Read(view, reading, pins), viewport_measure_role.picture, [
+                .. Seen<viewport_measure_role>(view), (viewport_measure_role.scene, scene),
+            ]);
 
         PlannedOperation Occluded(AmbientOcclusion search, viewport_occlusion_role wanted, params Seq<(viewport_occlusion_role Role, PlannedSource Source)> beside)
             => PlannedOperation.Of(nameof(Planners.viewport_occlusion_plan), Searched(view, search), wanted, Seen<viewport_occlusion_role>(view) + beside);
