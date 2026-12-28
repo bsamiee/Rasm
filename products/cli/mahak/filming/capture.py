@@ -1,7 +1,7 @@
 """Clips of a stated scene, solved and drawn by the native libraries of a Mac, with the manifest a comparison reads."""
 
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
-from functools import cache, partial, reduce
+from functools import partial, reduce
 from itertools import chain, starmap
 import math
 from pathlib import Path
@@ -25,7 +25,7 @@ from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.rasters.files.buffers import applied, Coding, Depth, reduced, srgb_curve
 from rasm.rasters.files.clips import write_clips
 from rasm.rasters.files.formats import Storage
-from rasm.rasters.files.images import ImageFile, read_file
+from rasm.rasters.files.images import default_config, ImageFile, read_file
 from rasm.records.faults import accumulated, combined, completed, converted_value, Fault, keyed, Outcome, Reason
 from rasm.records.files import atomic_write, RecordFile
 from rasm.records.hashes import file_hash
@@ -122,34 +122,29 @@ def staged(stage: Stage, setting: Setting, take: Take, folder: Path, piece: int,
 
 def began(playback: Playback, take: Take, progress: Progress, /) -> Outcome[float]:
     """Solves a scene to the moment a take begins, in seconds."""
-    match take.begins:
-        case Reached() as reached:
-            held = SolverField(solver=reached.solver, field=reached.field)
-        case float(seconds) | int(seconds):
-            return Ok(float(seconds))
+    if not isinstance(take.begins, Reached):
+        return Ok(take.begins)
+    reached = take.begins
 
     def passed(volume: Volume, /) -> bool:
         box, values = volume.native, volume.read()
         first = math.floor((reached.height - box.place.origin.y) / box.extent.y * values.shape[1])
         return bool(numpy.any(values[:, max(first, 0) :] > reached.level))
 
-    moments = (index * take.step for index in range(1, math.ceil(reached.within / take.step) + 1))
-    found = (outcome.map(lambda _, moment=moment: moment) for moment in moments if (outcome := playback.field(moment, held, progress=progress).map(passed)).default_with(bool))
-    return next(found, Error(Fault.of(Reason.ABSENT, f"{reached.within:g} s of {reached.solver}", member=f"{reached.field} over {reached.level:g} above {reached.height:g} m")))
+    def sought(index: int, /) -> Outcome[float] | None:
+        outcome = playback.field(index * take.step, SolverField(solver=reached.solver, field=reached.field), progress=progress).map(passed)
+        return outcome.map(lambda _: index * take.step) if outcome.default_with(bool) else None
+
+    absent = Fault.of(Reason.ABSENT, f"{reached.within:g} s of {reached.solver}", member=f"{reached.field} over {reached.level:g} above {reached.height:g} m")
+    return next(filter(None, map(sought, range(1, math.ceil(reached.within / take.step) + 1))), Error(absent))
 
 
 # --- [GROUNDS]
 
 
-@cache
-def color_config() -> PyOpenColorIO.Config:
-    """Reads the color spaces a picture can be tagged with once."""
-    return PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
-
-
 def light_of(path: Path, /) -> Outcome[Plane]:
     """Reads a picture in linear Rec.709."""
-    config = color_config()
+    config = default_config()
     return read_file(path, config).bind(lambda image: space_processor(config, image.colorspace, REC709_SCENE).map(lambda convert: image.transformed(convert, REC709_SCENE).rgba()))
 
 
@@ -199,7 +194,7 @@ def recorded(stage: Stage, take: Take, source: Path, folder: Path, run: Run, /) 
     def finished(index: int, pictures: Mapping[str, Texture], /) -> Outcome[Sequence[NDArray[numpy.uint8]]]:
         planes = tuple(numpy.divide(pictures[ending].read()[..., :3], take.white, dtype=numpy.float32) for _, ending in run.clips)
         stills = (
-            ImageFile(pixels=plane, colorspace=REC709_SCENE).written(path.with_suffix(f".{index:04d}.exr"), Storage(depth=Depth.HALF), {}, color_config())
+            ImageFile(pixels=plane, colorspace=REC709_SCENE).written(path.with_suffix(f".{index:04d}.exr"), Storage(depth=Depth.HALF), {}, default_config())
             for path, plane in zip(paths, planes, strict=True)
             if index in kept
         )
@@ -244,7 +239,7 @@ def taken(stage: Stage, source: Path, setting: Setting, named: str, take: Take, 
             return combined(identity, pieces).bind(lambda identity, pieces: ledger.write(msgspec.structs.replace(told(identity, digest, runs[0]), captures=tuple(chain.from_iterable(pieces)))))
 
         libraries = filter(None, (stage.effects, runs[0].solvers))
-        identity = accumulated(library.identity for library in libraries).map(lambda hashes: "-".join(held.hex()[:12] for held in hashes))
+        identity = accumulated(library.native.identity for library in libraries).map(lambda hashes: "-".join(held.hex()[:12] for held in hashes))
         return atomic_write(folder, whole).map(lambda path: Clips(subject=setting.name, take=named, manifest=path / MANIFEST, clips=sum(len(run.clips) for run in runs), pictures=take.count))
 
     runs = (

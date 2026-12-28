@@ -23,7 +23,7 @@ from rasm.records.faults import accumulated, combined, converted_value, Fault, F
 from rasm.records.fields import Count, NonNegative, Positive
 from rasm.records.files import read_bytes
 from rasm.solvers.library import SolverLibrary
-from rasm.solvers.simulations import Frame, solver_arguments, solver_kinds
+from rasm.solvers.simulations import Frame, solver_kinds
 from rasm.solvers.timelines import Follows, Settings, Timeline
 from rasm.visual_effects.library import EffectLibrary
 from rasm.visual_effects.operations import Catalog, Operation, Result, Stream
@@ -31,7 +31,7 @@ from rasm.visual_effects.operations import Catalog, Operation, Result, Stream
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _STEP: Final = re.compile(r"\w+")
-_UNREAD: Final = Texture(native=0, backing=None, shape=(), copied=lambda: numpy.empty(0, numpy.float32))
+_UNREAD: Final = Texture(native=0, backing=None, shape=(), read=lambda: numpy.empty(0, numpy.float32))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -201,8 +201,8 @@ class Scene(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         Args:
             source: File, its text, or a mapping in the same form.
-            catalog: Operations its layers draw with, as `packaged_catalog` gives them.
-            solving: Records of its solvers, as `packaged_records` gives them. A scene without solvers needs none.
+            catalog: Operations its layers draw with, those of an opened library or of its listing alone.
+            solving: Records of its solvers, read from the same places. A scene without solvers needs none.
             folder: Where its paths start, the folder of the file or the present one if left out.
 
         Returns:
@@ -331,7 +331,7 @@ class Playback(msgspec.Struct, kw_only=True, eq=False):
 
         def read(path: Path, /) -> Outcome[Texture]:
             held = self._pictures.get(path)
-            return self.read(path).bind(self.effects.queue.upload) if held is None else Ok(held)
+            return self.read(path).bind(self.effects.native.queue.upload) if held is None else Ok(held)
 
         def kept(layers: tuple[_Drawn, ...], /) -> Iterator[LayerOutput]:
             stated = tuple(LayerOutput(layer=layer.stated.name, output=role) for layer in layers[:-1] for role in layer.stated.outputs)
@@ -343,7 +343,7 @@ class Playback(msgspec.Struct, kw_only=True, eq=False):
             return self._follow(scene)
 
         pictures = keyed((path, read(path)) for path in scene.files)
-        targets = keyed((output, self.effects.queue.create((rows, columns, 4))) for output in kept(scene.layers))
+        targets = keyed((output, self.effects.native.queue.create((rows, columns, 4))) for output in kept(scene.layers))
         return combined(pictures, targets).bind(changed)
 
     # --- [STEPS]
@@ -551,7 +551,7 @@ def _checked(scene: Scene, /) -> Outcome[object]:
     def solved(records_of: Records, name: str, maker: str, /) -> Iterator[Outcome[object]]:
         place, records = f"solvers.{name}", {key: value for key, value in scene.solvers[name].items() if key != "kind"}
         yield from (referred(reference, place, ()) for reference in _references(records))
-        yield from (solver_arguments(records_of, maker, _resolved(records, time, blank), place=place) for time in _times(records))
+        yield from (records_of.arguments(maker, _resolved(records, time, blank), place) for time in _times(records))
 
     def parts(makers: tuple[tuple[str, str], ...], /) -> Outcome[object]:
         solvers = () if solving is None else chain.from_iterable(solved(solving, name, maker) for name, maker in makers)

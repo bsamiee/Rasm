@@ -19,7 +19,7 @@ from rasm.bindings.listing import named
 from rasm.bindings.metal import Texture
 from rasm.records.faults import accumulated, combined, Fault, keyed, Outcome, Reason
 from rasm.records.progress import portion, run_steps
-from rasm.textures.materials.library import Device, MaterialLibrary
+from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import Channel, Listing, Plane
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps, Window
 
@@ -326,7 +326,6 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """
 
     library: MaterialLibrary
-    device: Device
     name: str
     width: float
     places: tuple[str, ...]
@@ -355,7 +354,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         match domain:
             case Tile():
                 supplied: Planes = {}
-                usual = native.read("program_domain_read", self.handle, domain.span or 0.0, columns, rows)
+                usual = native.read("material_program_domain_read", self.handle, domain.span or 0.0, columns, rows)
                 overlap, feather = (held if stated is None else stated for held, stated in ((usual.overlap, domain.overlap), (usual.feather, domain.feather)))
                 texel, edges = usual.placement.texel, {"across": domain.across, "down": domain.down, "overlap": overlap, "feather": feather, "stretch": domain.stretch}
             case Atlas():
@@ -379,11 +378,11 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             def baked(instance: ctypes.Structure, area: ctypes.Structure, around: ctypes.Structure, pace: ctypes.Structure, /) -> Outcome[Raster]:
                 def created() -> Outcome[_Bake]:
                     stated = (*map(ctypes.byref, (instance, area, around)), options.get("memory", 0.0), pace)
-                    made = native.create("bake_create", self.name, self.handle, *stated)
+                    made = native.create("material_bake_create", self.name, self.handle, *stated)
                     return made.map(lambda handle: _Bake(handle, lying, (planes, passes), pictures))
 
                 def continued(held: _Bake, /) -> Outcome[_Bake]:
-                    changed = native.call("bake_edit", self.name, held.handle, self.handle, ctypes.byref(instance))
+                    changed = native.call("material_bake_edit", self.name, held.handle, self.handle, ctypes.byref(instance))
                     return changed.map(lambda _: _Bake(held.handle, lying, held.planes, pictures))
 
                 match _taken(idle):
@@ -405,8 +404,8 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         placed = (named(dict.fromkeys(self.places), place, "design") for place in pictures)
 
         def uploaded() -> Outcome[Raster]:
-            shown = keyed((place, self.device.uploaded(plane)) for place, plane in pictures.items())
-            return combined(self.device.held(domain, planes), shown, self._drawn(options.get("passes", {}))).bind(laid)
+            shown = keyed((place, self.library.uploaded(plane)) for place, plane in pictures.items())
+            return combined(self.library.held(domain, planes), shown, self._drawn(options.get("passes", {}))).bind(laid)
 
         return accumulated((*known, *refused, *placed)).bind(lambda _: uploaded())
 
@@ -414,7 +413,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Uploads the mask of an outline, the one pass that takes a picture."""
         match passes.get("outline"):
             case {"mask": numpy.ndarray() as mask, **rest}:
-                return self.device.uploaded(mask).map(lambda texture: {"outline": {**rest, "mask": texture}})
+                return self.library.uploaded(mask).map(lambda texture: {"outline": {**rest, "mask": texture}})
             case _:
                 return Ok({})
 
@@ -436,7 +435,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                         idle.put(held)
 
         def cost() -> Cost:
-            found = native.read("bake_cost_read", bake.handle)
+            found = native.read("material_bake_cost_read", bake.handle)
             return Cost(bytes=found.bytes, least=found.least, allowed=found.allowed, seconds=None if math.isnan(found.seconds) else found.seconds, parts=found.parts)
 
         def edited(program: Program, /) -> Outcome[Raster]:
@@ -452,14 +451,14 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             record = native.records.record("material_window", {"planes": planes, "first": {"x": window.left, "y": window.top}, "reduction": reduction})
             return record.map(lambda held: (outputs, held))
 
-        match keyed((name, self.device.create((*shape, channel.lanes))) for name, channel in properties.items()).bind(stated):
+        match keyed((name, self.library.create((*shape, channel.lanes))) for name, channel in properties.items()).bind(stated):
             case Error(faults):
                 return Error(faults)
             case Ok((outputs, record)):
                 bake.begun[:] = (outputs,)
                 share = ctypes.c_double()
                 while share.value < 1.0:
-                    match native.call("bake_write", self.name, bake.handle, ctypes.byref(record), None, 1, None, ctypes.byref(share)):
+                    match native.call("material_bake_write", self.name, bake.handle, ctypes.byref(record), None, 1, None, ctypes.byref(share)):
                         case Error(faults):
                             return Error(faults)
                         case Ok(_):
@@ -502,9 +501,9 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         record, methods = native.records.record, native.records.listing.interface.cases["material_method"]
         shaped = record("material_shape", {"surfaces": ({"program": self},), "form": form})
         prepared = combined(
-            shaped.bind(lambda shape: native.create("scene_create", self.name, self.library.handle, ctypes.byref(shape), 1, None)),
+            shaped.bind(lambda shape: native.create("material_scene_create", self.name, self.library.native.handle, ctypes.byref(shape), 1, None)),
             record("material_view", {"toward": toward, "distance": distance, "share": share}),
-            self.device.create((rows, columns, 4)).bind(lambda texture: record("material_picture", {"radiance": texture}).map(lambda target: (texture, target))),
+            self.library.create((rows, columns, 4)).bind(lambda texture: record("material_picture", {"radiance": texture}).map(lambda target: (texture, target))),
             record("scheduling_pace", pace, "pace"),
             named(methods, method, "picture"),
         )
@@ -512,11 +511,11 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             case Error(faults):
                 return Error(faults)
             case Ok((scene, view, (texture, target), paced, way)):
-                shot = native.read("scene_shot_read", scene, view, columns / rows)
+                shot = native.read("material_scene_shot_read", scene, view, columns / rows)
                 total, shot.sampling.method = shot.sampling.samples if samples is None else samples, way
                 for start in range(0, total, _SAMPLED):
                     shot.sampling.samples = min(_SAMPLED, total - start)
-                    match native.call("scene_render", self.name, scene, None, ctypes.byref(shot), 1, ctypes.byref(target), paced, None):
+                    match native.call("material_scene_render", self.name, scene, None, ctypes.byref(shot), 1, ctypes.byref(target), paced, None):
                         case Error(faults):
                             return Error(faults)
                         case Ok(_):
@@ -537,7 +536,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         def sampled(listed: Channel, /) -> Outcome[Plane]:
             values = numpy.empty((len(places), 4), numpy.float32)
             positions, output = (array.ctypes.data_as(ctypes.POINTER(library.native.records.types.structure(kind))) for array, kind in ((places, "packed_float3"), (values, "packed_float4")))
-            return library.native.call("program_sample", self.name, self.handle, positions, len(places), footprint, listed.property, output).map(lambda _: values[:, : listed.lanes])
+            return library.native.call("material_program_sample", self.name, self.handle, positions, len(places), footprint, listed.property, output).map(lambda _: values[:, : listed.lanes])
 
         return library.listing.channel(channel).bind(sampled)
 

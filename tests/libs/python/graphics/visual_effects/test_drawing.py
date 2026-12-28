@@ -1,5 +1,6 @@
 """Operations as the session of the native library takes them, answered by the suite in its place."""
 
+from contextlib import nullcontext
 import ctypes
 from unittest.mock import create_autospec
 
@@ -8,7 +9,6 @@ import msgspec
 import numpy
 import pytest
 
-from rasm.bindings.errors import NativeFailure
 from rasm.bindings.library import NativeLibrary
 from rasm.bindings.listing import Listing
 from rasm.bindings.metal import Queue, Texture
@@ -62,7 +62,6 @@ def library(seen: list[Seen]) -> EffectLibrary:
         {"status": ("done",), "scheduling_format": ("any", "rgba16_float"), "effect_volume_role": ("picture", "light", "scene"), "imaging_film_role": ("scene", "picture")},
     )
     records = Records(listing=msgspec.convert({"interface": interface}, Listing))
-    signatures = records.listing.interface.functions
 
     def run(_session: object, operations: ctypes._Pointer[ctypes.Structure], count: int, *_: object) -> int:
         for operation in operations[:count]:
@@ -73,21 +72,19 @@ def library(seen: list[Seen]) -> EffectLibrary:
                     operation.resources[role].object = resource.object or 0x1000 + role
         return 0
 
-    def failure(operation: str, status: str, _: object) -> NativeFailure:
-        return NativeFailure(operation=operation, status=status, message=status)
-
     planner = ctypes.CFUNCTYPE(ctypes.c_size_t)(lambda: 0)
-    session = ctypes.CFUNCTYPE(ctypes.c_uint32, *map(records.types.native, signatures["graphics_session_run"].parameters))(run)
+    session = records.types.function(records.listing.interface.functions["graphics_session_run"])(run)
     functions = {"graphics_session_run": session, "effect_volume_plan": planner, "imaging_film_plan": planner}
     queue = create_autospec(Queue, instance=True)
     queue.texture.side_effect = lambda address: Ok(picture(address))
-    native = NativeLibrary(files=(), records=records, signatures=signatures, functions=functions, failure=failure)
-    return EffectLibrary(queue=queue, catalog=Catalog(records), native=native, handle=ctypes.pointer(records.types.structure("graphics_session")()))
+    queue.pool.side_effect = nullcontext
+    handle = ctypes.pointer(records.types.structure("graphics_session")())
+    return EffectLibrary(native=NativeLibrary(files=(), records=records, functions=functions, queue=queue, failure=lambda _: {}, handle=handle), catalog=Catalog(records))
 
 
 def picture(address: int, /) -> Texture:
     """Texture at an address, as a caller or the library holds one."""
-    return Texture(native=address, backing=None, shape=(32, 64, 4), copied=lambda: numpy.zeros((32, 64, 4), numpy.float16))
+    return Texture(native=address, backing=None, shape=(32, 64, 4), read=lambda: numpy.zeros((32, 64, 4), numpy.float16))
 
 
 # --- [TESTS] ----------------------------------------------------------------------------

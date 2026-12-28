@@ -68,7 +68,7 @@ class Appearance(msgspec.Struct, frozen=True):
         def measured(pixels: Plane, /) -> Outcome[Self]:
             structure, (rows, columns, _) = native.records.types.structure, pixels.shape
             held, texels = structure("Appearance_measurement")(), pixels.ctypes.data_as(ctypes.POINTER(structure("packed_float4")))
-            answer = native.call("appearance_measure", "picture", texels, columns, rows, 0.0 if width is None else width, held)
+            answer = native.call("material_appearance_measure", "picture", texels, columns, rows, 0.0 if width is None else width, held)
             return answer.map(lambda _: cls(_lanes(held.colors, held.color_count), _lanes(held.octaves, held.octave_count), held.finest, held.width))
 
         return (read_plane(picture, color=True) if isinstance(picture, Path) else Ok(picture)).bind(averaged).bind(measured)
@@ -154,7 +154,7 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True):
         usual = 0.5 if len(first.palette) == 1 and not first.octaves else 0.0
         stated = {"stops": self.stops, "tint": self.tint, "unmatched": usual if self.unmatched is None else self.unmatched, "turning": 0 if self.upright else 1}
         records = combined(native.records.record("Appearance_comparison", stated), _recorded(library, first), accumulated(_recorded(library, other) for other in others))
-        return records.map(lambda settings, one, rows: tuple(self._told(one, row, native.read("appearance_compare", one, row, settings)) for row in rows))
+        return records.map(lambda settings, one, rows: tuple(self._told(one, row, native.read("material_appearance_compare", one, row, settings)) for row in rows))
 
     def _told(self, first: ctypes.Structure, second: ctypes.Structure, found: ctypes.Structure, /) -> Difference:
         color, texture = found.color, found.texture

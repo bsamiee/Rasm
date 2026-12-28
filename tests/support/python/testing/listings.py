@@ -61,10 +61,10 @@ def material_listing(target: Path, /) -> Path:
     return target
 
 
-def material_library() -> tuple[Path, Path] | None:
-    """Finds the native library built last and the shaders beside it."""
+def material_library() -> Path | None:
+    """Finds the material library built last, as the path its files share."""
     built = max(_ROOT.glob(".artifacts/cmake/*/rasm-materials/*.metallib"), key=lambda path: path.stat().st_mtime, default=None)
-    return None if built is None else (built.with_name(f"lib{built.stem}.dylib"), built)
+    return None if built is None else built.with_suffix("")
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

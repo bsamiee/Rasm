@@ -143,7 +143,7 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
 
         def gathered(rows: tuple[ctypes.Structure, ...], /) -> Outcome[Handle]:
             listed = (native.records.types.structure("material_search_entry") * len(rows))(*rows)
-            return native.create("search_create", "search", library.handle, listed, len(rows))
+            return native.create("material_search_create", "search", library.native.handle, listed, len(rows))
 
         handle = accumulated(map(stated, own)).bind(gathered)
         seen = _looks(shown) if looks is not None or shown.is_file() else Ok({})
@@ -170,12 +170,12 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
 
     def _found(self, text: str, least: float, /) -> Outcome[Handle]:
         words = text.encode()
-        return self.library.native.create("search_find", text, self.handle, words, len(words), least)
+        return self.library.native.create("material_search_find", text, self.handle, words, len(words), least)
 
     @cached_property
     def _whole(self) -> float:
         """Weight of a word that names a single material, by how many there are."""
-        return self._found("", 0.0).map(lambda handle: math.log1p(self.library.native.read("matches_read", handle).count)).default_value(1.0)
+        return self._found("", 0.0).map(lambda handle: math.log1p(self.library.native.read("material_matches_read", handle).count)).default_value(1.0)
 
     def _alike(self, matches: tuple[Match, ...], like: Appearance, comparison: Comparison, least: float, /) -> Outcome[tuple[Match, ...]]:
         """Ranks matches by their words and by how alike they look together."""
@@ -193,7 +193,7 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
 
     def _matches(self, handle: Handle, /) -> tuple[Match, ...]:
         native, stages = self.library.native, self.library.listing.stages
-        found = native.read("matches_read", handle)
+        found = native.read("material_matches_read", handle)
         words = tuple((word.text.decode(), word.weight) for word in found.words[: found.word_count])
         kinds = {code: AnswerKind(case) for case, code in native.records.listing.interface.cases["material_answer_kind"].items()}
         return tuple(map(partial(_match, self, stages, kinds, words), found.matches[: found.count]))

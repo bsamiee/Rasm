@@ -25,7 +25,7 @@ from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.files import atomic_write
 from rasm.records.hashes import content_hash, ContentHash, file_hash
-from rasm.textures.materials.library import Device, MaterialLibrary
+from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import Control, joined, Part, Plane, Role, SlotKind, Stage, Value
 from rasm.textures.materials.programs import Program
 from rasm.textures.materials.texture_sets import color_config, read_plane
@@ -356,7 +356,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                 for place, kind, text, address in rows
             )
         )
-        return native.create("design_edit", "design", self.handle, edits, len(rows)).map(partial(self._opened, self.library, self.folder, planes))
+        return native.create("material_design_edit", "design", self.handle, edits, len(rows)).map(partial(self._opened, self.library, self.folder, planes))
 
     def moved(self, place: str, offset: int, /) -> Outcome[Self]:
         """Moves a stage within its list, preserving the relative order of its siblings."""
@@ -371,14 +371,14 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     def lifted(self, place: str, /) -> Outcome[Self]:
         """Makes a design of the stage or list at a place, with the fields and chains it uses."""
-        lifted = self.library.native.create("design_lift", "design", self.handle, place.encode())
+        lifted = self.library.native.create("material_design_lift", "design", self.handle, place.encode())
         return lifted.map(partial(self._opened, self.library, self.folder, self.planes))
 
     def changes(self, other: Self | None = None, /) -> tuple[str, ...]:
         """Lists the places where another design differs, or those that differ from the presets this one stands on."""
         if other is None:
             return tuple(dict.fromkeys(f"{step.place}.{path}" for step in (*self.fields.values(), *self.steps) for path in sorted(step.changed)))
-        read = self.library.native.functions["design_changes_read"]
+        read = self.library.native.functions["material_design_changes_read"]
         count = msgspec.convert(read(self.handle, other.handle, None, 0), int)
         places = (ctypes.c_char_p * count)()
         read(self.handle, other.handle, places, count)
@@ -400,23 +400,23 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     def program(self) -> Outcome[Program]:
         """Compiles the design with its images, each read once for as long as a program that shows it lives."""
 
-        def texture(device: Device, image: Picture, /) -> Outcome[Texture | None]:
+        def texture(image: Picture, /) -> Outcome[Texture | None]:
             path, plane = self.folder / image.path, self.planes.get(image.path)
             if not image.path:
                 return Ok(None)
             if plane is not None:
-                return device.picture(image.path, lambda: Ok(plane))
+                return self.library.picture(image.path, lambda: Ok(plane))
             written = catch(Path.stat, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNREADABLE, path))
-            return written.bind(lambda file: device.picture((path.resolve(), file.st_mtime_ns, file.st_size, image.color), lambda: read_plane(path, color=image.color)))
+            return written.bind(lambda file: self.library.picture((path.resolve(), file.st_mtime_ns, file.st_size, image.color), lambda: read_plane(path, color=image.color)))
 
-        def compiled(device: Device, pictures: tuple[Texture | None, ...], /) -> Outcome[Program]:
+        def compiled(pictures: tuple[Texture | None, ...], /) -> Outcome[Program]:
             name = "design" if self.substance is None else self.substance.name
             addresses = (ctypes.c_void_p * len(pictures))(*(None if picture is None else picture.native for picture in pictures))
-            made = self.library.native.create("design_compile", name, self.handle, addresses, len(addresses), None)
+            made = self.library.native.create("material_design_compile", name, self.handle, addresses, len(addresses), None)
             held, places = tuple(picture for picture in pictures if picture is not None), tuple(image.place for image in self.images)
-            return made.map(lambda handle: Program(library=self.library, device=device, name=name, width=self.width, places=places, pictures=held, handle=handle))
+            return made.map(lambda handle: Program(library=self.library, name=name, width=self.width, places=places, pictures=held, handle=handle))
 
-        return self.library.device.bind(lambda device: completed(texture(device, image) for image in self.images).bind(lambda pictures: compiled(device, pictures)))
+        return self.library.device.bind(lambda _: completed(map(texture, self.images))).bind(compiled)
 
     def write(self, path: Path, /) -> Outcome[Path]:
         """Writes the design for any machine, its image paths relative to the new folder and supplied planes saved in `textures` there.
@@ -451,14 +451,14 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     @classmethod
     def _read(cls, library: MaterialLibrary, text: bytes, folder: Path, planes: Mapping[str, Plane] = MappingProxyType({}), /) -> Outcome[Self]:
-        return library.native.create("design_read", "design", library.handle, text, len(text)).map(partial(cls._opened, library, folder, planes))
+        return library.native.create("material_design_read", "design", library.native.handle, text, len(text)).map(partial(cls._opened, library, folder, planes))
 
     @classmethod
     def _opened(cls, library: MaterialLibrary, folder: Path, planes: Mapping[str, Plane], handle: Handle, /) -> Self:
         """Reads what an immutable native design holds, and none of its image files."""
         native, stages = library.native, library.listing.stages
-        graph = native.read("design_graph_read", handle)
-        text = msgspec.convert(native.functions["design_text_read"](handle), bytes).decode()
+        graph = native.read("material_design_graph_read", handle)
+        text = msgspec.convert(native.functions["material_design_text_read"](handle), bytes).decode()
         document = msgspec.json.decode(text, type=dict[str, object])
 
         def step(node: ctypes.Structure, /) -> Step:

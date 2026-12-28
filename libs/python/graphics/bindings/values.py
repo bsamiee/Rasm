@@ -1,18 +1,19 @@
 """Native records from plain values and back, on any machine that has the listing of a library."""
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Buffer, Callable, Iterable, Mapping
 import ctypes
 from functools import cache, cached_property, partial, reduce
-from itertools import chain, groupby, starmap
+from itertools import chain, groupby, starmap, takewhile
+from pathlib import Path
 import re
 from types import MappingProxyType
-from typing import Final, Protocol, runtime_checkable
+from typing import Final, Protocol, runtime_checkable, Self
 
 from expression import Error, Ok
 import msgspec
 import numpy
 
-from rasm.bindings.listing import Control, Description, Field, Function, Listing, named, NativeType, Preset, Record
+from rasm.bindings.listing import Control, Description, Field, Listing, named, NativeType, Preset, Record, Signature
 from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -43,28 +44,20 @@ class _Follows(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=
     value: object = None
 
 
-class _Answer(msgspec.Struct, frozen=True, kw_only=True):
-    """A number a field answers: its bytes from the start of its row, and the list and entry that row is, 0 for the record itself."""
+class _Answer(msgspec.Struct, frozen=True):
+    """A number a field answers: what it follows, where it stands in what the caller wrote, and where in the record or in the entry of a list, as a control states that."""
 
-    offset: int
-    lanes: int
-    scalar: str
-    rows: int
-    row: int
     follows: Mapping[str, object]
     place: str
-
-    @property
-    def field(self) -> object:
-        """The field it follows, as text where the scene states that one by name."""
-        return self.follows["field"]
+    target: Mapping[str, object]
 
 
 class _Types(msgspec.Struct, frozen=True, eq=False):
-    """C types of one set of declarations, `structure` by record and `native` by type and pointer depth."""
+    """C types of one set of declarations, `structure` by record, `native` by type and pointer depth and `function` by signature."""
 
     structure: Callable[[str], type[ctypes.Structure]]
     native: Callable[[NativeType], "type[ctypes._CDataType]"]
+    function: Callable[[Signature], Callable[[object], Callable[..., object]]]
 
 
 class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
@@ -76,11 +69,39 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     listing: Listing
     resolved: Mapping[str, Callable[[str], Outcome[object]]] = MappingProxyType({})
 
+    @classmethod
+    def read(cls, path: Path, /) -> Outcome[Self]:
+        """Reads the listing of the library whose files share a folder and a name, on a machine that need not run it."""
+        return Listing.read(path.with_suffix(".json")).map(lambda listing: cls(listing=listing))
+
     @cached_property
     def types(self) -> _Types:
-        """C types of the declarations, shared by every reader of the same listing."""
-        interface = self.listing.interface
-        return _types(frozenset(interface.records.items()), frozenset(interface.scalars.items()))
+        """C types of the declarations, as two of one name never fit each other."""
+        return _types(self.listing.interface.records, self.listing.interface.scalars)
+
+    def arguments(self, function: str, given: Mapping[str, object], place: str = "", /, *, first: int = 1) -> Outcome[tuple[object, ...]]:
+        """Builds the arguments of a function from values by their names, those up to where it writes its answers.
+
+        Args:
+            function: Function by its name in the headers.
+            given: Values as the members of a record take them.
+            place: Where they stand in what the caller wrote, which each fault names.
+            first: Arguments before them the caller has, the object it acts on if left out.
+
+        Returns:
+            Arguments in the function's order, or a fault for each name it does not have, each it lacks and each value it does not take.
+        """
+        stated = self.listing.interface.functions[function].parameters
+        answers = sum(1 for _ in takewhile(lambda parameter: parameter.pointer > 1, reversed(stated)))
+        parameters = {parameter.name: Field(name=parameter.name, type=parameter.type, pointer=parameter.pointer) for parameter in stated[first : len(stated) - answers]}
+
+        def built(name: str, parameter: Field, /) -> Outcome[object]:
+            if name not in given:
+                return Error(Fault.of(Reason.UNMET, place or function, member=name))
+            return self._stored(parameter, None, given[name], f"{place}.{name}" if place else name)
+
+        unknown = accumulated(named(parameters, name, place or function) for name in given if name not in parameters)
+        return unknown.bind(lambda _: accumulated(starmap(built, parameters.items())))
 
     def record(self, kind: str, values: Mapping[str, object], place: str = "", /) -> Outcome[ctypes.Structure]:
         """Builds a record from values by member, which keeps the records its pointers reach.
@@ -102,33 +123,32 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         Returns:
             Record, or a fault for each name the record does not hold, each value a member does not take and each number outside its limits.
         """
-        records = self.listing.interface.records
+        records, started = self.listing.interface.records, self._based(kind, values)
         graph = next((name for name, member in records[kind].members.items() if member.type in records and {"fields", "controls"} <= records[member.type].members.keys()), None)
-        return self._built(kind, values, place) if graph is None else self._followed(kind, graph, values, place)
+        return self._built(kind, started, place) if graph is None else self._followed(kind, graph, started, place)
+
+    def _described(self, kind: str, /) -> Description:
+        return self.listing.descriptions.get(kind, Description(name=kind))
+
+    def _based(self, kind: str, values: Mapping[str, object] | str, /) -> Mapping[str, object]:
+        """States the preset a record starts from, the first where the caller names none."""
+        if isinstance(values, str):
+            return {"base": values}
+        first = next(iter(self._described(kind).settings), None)
+        return values if first is None or "base" in values else {"base": first.name, **values}
 
     def _built(self, kind: str, values: Mapping[str, object], place: str, /) -> Outcome[ctypes.Structure]:
-        match values:
-            case {"base": str(base), **stated}:
-                description = self.listing.descriptions.get(kind, Description(name=kind))
-                started = named(description.presets, base, place or kind).map(partial(self._seeded, kind))
-            case {"base": None, **stated}:
-                started = self._cleared(kind, place or kind)
-            case stated:
-                started = self._started(kind, place or kind)
+        base, stated = values.get("base"), {name: value for name, value in values.items() if name != "base"}
+        started = named(self._described(kind).presets, base, place or kind).map(partial(self._seeded, kind)) if isinstance(base, str) else self._cleared(kind, place or kind)
         return started.bind(lambda record: self._filled(kind, record, stated, place))
-
-    def _started(self, kind: str, place: str, /) -> Outcome[ctypes.Structure]:
-        """Returns a record at its first preset, or cleared where it has none."""
-        first = next(iter(self.listing.descriptions.get(kind, Description(name=kind)).settings), None)
-        return self._cleared(kind, place) if first is None else Ok(self._seeded(kind, first))
 
     def _cleared(self, kind: str, place: str, /) -> Outcome[ctypes.Structure]:
         """Returns a record at 0, moved to the nearest number each control accepts, its parts as they start."""
-        record, description = self.types.structure(kind)(), self.listing.descriptions.get(kind, Description(name=kind))
-        nearest = {control: control.least if control.least is not None and control.least > 0 else control.most for control in description.parameters if control.outside(0)}
+        record, controls = self.types.structure(kind)(), self._described(kind).parameters
+        nearest = {control: control.least if control.least is not None and control.least > 0 else control.most for control in controls if control.outside(0)}
         _place(record, {control.path: (limit,) * control.lanes for control, limit in nearest.items() if limit is not None})
-        parts = {control: control.part for control in description.parameters if control.kind == "part" and control.part is not None and control.count is None}
-        return accumulated(self._started(part, place).map(partial(setattr, record, control.path)) for control, part in parts.items()).map(lambda _: record)
+        parts = {control.path: control.part for control in controls if control.kind == "part" and control.part is not None and control.count is None}
+        return accumulated(self._built(part, self._based(part, {}), place).map(partial(setattr, record, path)) for path, part in parts.items()).map(lambda _: record)
 
     def _seeded(self, kind: str, preset: Preset, /) -> ctypes.Structure:
         record = self.types.structure(kind)()
@@ -136,14 +156,13 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return record
 
     def _filled(self, kind: str, record: ctypes.Structure, values: Mapping[str, object], place: str, /) -> Outcome[ctypes.Structure]:
-        members = self.listing.interface.records[kind].members
-        description = self.listing.descriptions.get(kind)
-        controls: Mapping[str, Control] = {} if description is None else description.controls
+        members, controls = self.listing.interface.records[kind].members, self._described(kind).controls
 
         def filled(name: str, value: object, /) -> Outcome[None]:
             at = f"{place}.{name}" if place else name
 
-            def assigned(member: Field, held: object, /) -> Outcome[None]:
+            def assigned(held: object, /) -> Outcome[None]:
+                member = members[name]
                 try:
                     setattr(record, name, held)
                 except (TypeError, ValueError, RuntimeError, OverflowError):
@@ -152,11 +171,8 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                     setattr(record, counter, len(value))
                 return Ok(None)
 
-            def stored(member: Field, /) -> Outcome[None]:
-                held = self._stored(member, getattr(record, name), value, at)
-                return held.bind(lambda held: _within(controls.get(name), held, at)).bind(lambda held: assigned(member, held))
-
-            return named(members, name, place or kind).bind(stored)
+            stored = named(members, name, place or kind).bind(lambda member: self._stored(member, getattr(record, name), value, at))
+            return stored.bind(lambda held: _within(controls.get(name), held, at)).bind(assigned)
 
         return accumulated(starmap(filled, values.items())).map(lambda _: record)
 
@@ -170,21 +186,23 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                 return Ok(ctypes.pointer(copied) if member.pointer else copied)
             case Native(native=native):
                 return Ok((native,) if isinstance(native, int) and layout is not None and not member.pointer else native)
+            case Callable() if isinstance(value, Buffer):
+                return Ok(ctypes.c_void_p.from_buffer_copy(value).value)
             case str() if member.type in self.resolved:
                 return self.resolved[member.type](value)
             case str() if member.type in interface.cases:
                 return named(interface.cases[member.type], value, place)
             case str() if member.type == "char" and member.pointer:
                 return Ok(value.encode())
-            case str() if layout is not None and member.count <= 1 and self.listing.descriptions.get(member.type, Description(name=member.type)).settings:
+            case str() if layout is not None and member.count <= 1 and self._described(member.type).settings:
                 return self._stored(member, None, {"base": value}, place)
             case float() if abs(value - round(value)) < 1e-6 and numpy.dtype(interface.scalars.get(member.type, "float32")).kind in "iu":
                 return Ok(round(value))
             case Mapping() if layout is not None and member.count <= 1:
                 stated = {str(name): held for name, held in value.items()}
                 if member.pointer:
-                    return self.record(member.type, stated, place).map(_pointed)
-                if isinstance(stated.get("base"), str) or not isinstance(present, ctypes.Structure):
+                    return self.record(member.type, stated, place).map(ctypes.pointer)
+                if "base" in stated or not isinstance(present, ctypes.Structure):
                     return self.record(member.type, stated, place)
                 return self._filled(member.type, type(present).from_buffer_copy(present), stated, place)
             case list() | tuple() if member.type in interface.cases and not member.pointer:
@@ -193,10 +211,8 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                 return held if member.count > 1 else held.map(lambda bits: sum({bit for bit in bits if isinstance(bit, int)}))
             case list() | tuple() if layout is not None and not member.pointer and member.count <= 1 and _lists(layout):
                 return self.record(member.type, {_lists(layout)[0]: value}, place)
-            case list() | tuple() if layout is not None and (member.pointer or member.count > 1) and any(isinstance(row, Mapping | Native | ctypes.Structure | str) for row in value):
+            case list() | tuple() if member.pointer or (layout is not None and member.count > 1):
                 return self._rows(member, value, place)
-            case list() | tuple() if member.pointer:
-                return Ok((self.types.native(NativeType(type=member.type, pointer=member.pointer - 1)) * len(value))(*_lanes(value)))
             case list() | tuple():
                 return Ok(_lanes(value))
             case _:
@@ -206,24 +222,16 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Builds the entries of a list as one array."""
         if not member.pointer and len(rows) > member.count:
             return Error(Fault.of(Reason.OUTSIDE, place, len(rows), member=f"{member.count} entries"))
+        single = msgspec.structs.replace(member, pointer=max(member.pointer - 1, 0), count=1)
+        nested = not single.pointer and member.type in self.listing.interface.records
 
         def entry(index: int, row: object, /) -> Outcome[object]:
             at = f"{place}[{index}]"
-            match row:
-                case Native() | ctypes.Structure():
-                    return self._stored(msgspec.structs.replace(member, pointer=max(member.pointer - 1, 0), count=1), None, row, at)
-                case Mapping():
-                    return self.record(member.type, {str(name): held for name, held in row.items()}, at)
-                case str():
-                    return self.record(member.type, {"base": row}, at)
-                case _:
-                    return Error(Fault.of(Reason.OUTSIDE, at, row, member=member.type))
+            fits = self._stored(single, None, row, at)
+            return fits.filter_with(lambda held: not nested or isinstance(held, ctypes.Structure | tuple), lambda _: Fault.of(Reason.OUTSIDE, at, row, member=member.type))
 
-        def joined(entries: tuple[object, ...], /) -> object:
-            count, depth = (len(entries), member.pointer - 1) if member.pointer else (member.count, 0)
-            return (self.types.native(NativeType(type=member.type, pointer=depth)) * count)(*entries)
-
-        return accumulated(starmap(entry, enumerate(rows))).map(joined)
+        size = len(rows) if member.pointer else member.count
+        return accumulated(starmap(entry, enumerate(rows))).map(lambda entries: (self.types.native(single) * size)(*entries))
 
     # --- [FIELDS]
 
@@ -233,32 +241,30 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         shared = {str(name): field for name, field in stated.items()} if isinstance(stated, Mapping) else {}
         names = {name: number for number, name in enumerate(shared, 1)}
         plain, answers = self._parted(kind, {name: value for name, value in values.items() if name != "fields"}, names, place)
-        own = tuple(answer for answer in answers if not isinstance(answer.field, str))
-        fields = (*((f"{place or kind}.fields.{name}", field) for name, field in shared.items()), *((answer.place, answer.field) for answer in own))
-
-        def numbered(answer: _Answer, /) -> Outcome[ctypes.Structure]:
-            number = named(names, answer.field, answer.place) if isinstance(answer.field, str) else Ok(len(names) + 1 + own.index(answer))
-            return number.bind(partial(self._control, answer))
+        own = tuple(answer for answer in answers if not isinstance(answer.follows["field"], str))
+        fields = (*((f"{place or kind}.fields.{name}", field) for name, field in shared.items()), *((answer.place, answer.follows["field"]) for answer in own))
 
         def joined(nodes: tuple[ctypes.Structure, ...], controls: tuple[ctypes.Structure, ...], /) -> Outcome[ctypes.Structure]:
             rows = {name: held for name, held in (("fields", nodes), ("controls", controls)) if held}
             return self._built(kind, {**plain, graph: rows} if rows else plain, place).map(lambda record: _keeping(record, nodes, controls))
 
-        return combined(accumulated(self._node(field, names, at) for at, field in fields), accumulated(map(numbered, answers))).bind(joined)
+        return combined(accumulated(self._node(field, names, at) for at, field in fields), accumulated(map(partial(self._control, names, own), answers))).bind(joined)
 
-    def _parted(
-        self, kind: str, values: Mapping[str, object], names: Mapping[str, int], place: str, /, *, first: int = 0, rows: int = 0, row: int = 0
-    ) -> tuple[dict[str, object], tuple[_Answer, ...]]:
-        """Takes the numbers that follow a field out of values, those of a preset included, and writes the number of a named field in the place of its name."""
+    def _parted(self, kind: str, values: Mapping[str, object], names: Mapping[str, int], place: str, first: int = 0, rows: int = 0, row: int = 0, /) -> tuple[dict[str, object], tuple[_Answer, ...]]:
+        """Takes the numbers that follow a field out of values, those of a preset included, for a record that starts at `first` in the one it lies in, as entry `row` of its list `rows`.
+
+        Returns:
+            Values with the number of a named field in the place of its name, and what each number taken out follows.
+        """
         interface = self.listing.interface
         records, members = interface.records, interface.records[kind].members
 
         def answer(member: Field, lane: int | None, follows: Mapping[str, object], at: str, /) -> _Answer:
             layout = records.get(member.type)
-            kinds = tuple(field.type for field in layout.fields if isinstance(field, Field)) if layout is not None else (member.type,) * member.count
+            kinds = tuple(field.type for field in layout.fields) if layout is not None else (member.type,) * member.count
             scalar = interface.scalars[kinds[0]]
             offset = first + member.offset + (lane or 0) * numpy.dtype(scalar).itemsize
-            return _Answer(offset=offset, lanes=len(kinds) if lane is None else 1, scalar=scalar, rows=rows, row=row, follows=follows, place=at)
+            return _Answer(follows, at, {"offset": offset, "lanes": len(kinds) if lane is None else 1, "scalar": scalar, "rows": rows, "row": row})
 
         def part(name: str, value: object, /) -> tuple[object, tuple[_Answer, ...]]:
             member, at = members.get(name), f"{place}.{name}" if place else name
@@ -271,25 +277,22 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                 case {"field": _} if layout is None or "field" not in layout.members:
                     return value.get("value"), (answer(member, None, value, at),)
                 case str() | Mapping() if layout is not None and not member.pointer and member.count <= 1:
-                    return self._parted(member.type, {"base": value} if isinstance(value, str) else value, names, at, first=offset, rows=rows, row=row)
+                    return self._parted(member.type, self._based(member.type, value) if isinstance(value, str) else value, names, at, offset, rows, row)
                 case list() | tuple() if layout is not None and (member.pointer or member.count > 1 or _lists(layout)):
-                    entry = layout.members[_lists(layout)[0]].type if not member.pointer and _lists(layout) else member.type
-                    size = 0 if member.pointer or _lists(layout) else layout.size or 0
-                    where = [{"first": offset + index * size, "rows": rows, "row": row} if size else {"rows": offset + 1, "row": index} for index in range(len(value))]
-                    held = [
-                        self._parted(entry, {"base": item} if isinstance(item, str) else item, names, f"{at}[{index}]", **where[index]) if isinstance(item, str | Mapping) else (item, ())
-                        for index, item in enumerate(value)
-                    ]
-                    return [item for item, _ in held], tuple(chain.from_iterable(answers for _, answers in held))
+                    kind, size = (member.type, 0) if member.pointer else (layout.members[_lists(layout)[0]].type, 0) if _lists(layout) else (member.type, layout.size or 0)
+
+                    def entry(index: int, held: object, /) -> tuple[object, tuple[_Answer, ...]]:
+                        stands = (offset + index * size, rows, row) if size else (0, offset + 1, index)
+                        return self._parted(kind, self._based(kind, held), names, f"{at}[{index}]", *stands) if isinstance(held, str | Mapping) else (held, ())
+
+                    return _joined(starmap(entry, enumerate(value)))
                 case list() | tuple():
-                    followed = tuple(answer(member, lane, item, f"{at}[{lane}]") for lane, item in enumerate(value) if isinstance(item, Mapping))
-                    return ([item.get("value", 0.0) if isinstance(item, Mapping) else item for item in value] if followed else value), followed
+                    return _joined((item.get("value", 0.0), (answer(member, lane, item, f"{at}[{lane}]"),)) if isinstance(item, Mapping) else (item, ()) for lane, item in enumerate(value))
                 case _:
                     return value, ()
 
         parts = {name: part(name, value) for name, value in values.items()}
-        description = self.listing.descriptions.get(kind)
-        preset = None if description is None else description.presets.get(str(values.get("base")))
+        preset = self._described(kind).presets.get(str(values.get("base")))
         kept = {} if preset is None else {path: follows for path, follows in preset.follows.items() if _STEP.findall(path)[0] not in values}
         looks = tuple(answer(members[name], int(lane[0]) if lane else None, follows, f"{place}.{path}") for path, follows in kept.items() for name, *lane in (_STEP.findall(path),))
         return {name: value for name, (value, _) in parts.items() if value is not None}, (*looks, *chain.from_iterable(answers for _, answers in parts.values()))
@@ -299,8 +302,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
         def built(stage: str, record: Outcome[ctypes.Structure], answers: tuple[_Answer, ...], /) -> Outcome[ctypes.Structure]:
             kind = named(self.listing.interface.cases["field_kind"], stage.removeprefix("field_"), place)
-            controls = accumulated(named(names, str(answer.field), answer.place).bind(partial(self._control, answer)) for answer in answers)
-            return combined(kind, record, controls).bind(
+            return combined(kind, record, accumulated(map(partial(self._control, names, ()), answers))).bind(
                 lambda kind, record, controls: self._built("field_node", {"type": kind, "record": ctypes.addressof(record), "controls": controls}, place).map(lambda node: _keeping(node, record))
             )
 
@@ -310,21 +312,21 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             case {"stage": str(stage), "values": dict() as values}:
                 return built(stage, Ok(self._seeded(stage, Preset(name=stage, values=values))), ())
             case {"stage": str(stage), **stated} if stage in self.listing.interface.records:
-                plain, answers = self._parted(stage, {str(name): value for name, value in stated.items()}, names, place)
+                plain, answers = self._parted(stage, self._based(stage, {str(name): value for name, value in stated.items()}), names, place)
                 return built(stage, self._built(stage, plain, place), answers)
             case _:
                 return Error(Fault.of(Reason.OUTSIDE, place, field, member="a field with its stage, a volume or the name of a field"))
 
-    def _control(self, answer: _Answer, field: int, /) -> Outcome[ctypes.Structure]:
-        """Builds the control that writes a field's answer into a record."""
-        where = {"offset": answer.offset, "lanes": answer.lanes, "scalar": answer.scalar, "rows": answer.rows, "row": answer.row}
+    def _control(self, names: Mapping[str, int], own: tuple[_Answer, ...], answer: _Answer, /) -> Outcome[ctypes.Structure]:
+        """Builds the control that writes a field's answer into a record, the field one stated by name or that of an answer with its own."""
 
-        def controlled(follows: _Follows, /) -> Outcome[ctypes.Structure]:
+        def controlled(field: int, follows: _Follows, /) -> Outcome[ctypes.Structure]:
             knots = tuple({"at": at, "value": (*(value if isinstance(value, tuple) else (value,)), 0.0, 0.0, 0.0)[:4]} for at, value in follows.knots)
             response = {"blend": follows.blend, "measure": follows.measure, **({"knots": knots} if knots else {})}
-            return self._built("field_control", {"field": field, "lane": follows.lane, "reach": follows.reach, "response": response, **where}, answer.place)
+            return self._built("field_control", {"field": field, "lane": follows.lane, "reach": follows.reach, "response": response, **answer.target}, answer.place)
 
-        return converted_value(_Follows, answer.place, dict(answer.follows)).bind(controlled)
+        number = Ok(len(names) + 1 + own.index(answer)) if answer in own else named(names, str(answer.follows["field"]), answer.place)
+        return combined(number, converted_value(_Follows, answer.place, dict(answer.follows))).bind(controlled)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -350,25 +352,23 @@ def _lanes(value: "list[object] | tuple[object, ...]", /) -> tuple[object, ...]:
     return tuple(_lanes(lane) if isinstance(lane, list | tuple) else lane for lane in value)
 
 
-def _numbers(value: object, /) -> Iterator[float]:
+def _numbers(value: object, /) -> tuple[float, ...]:
     match value:
-        case bool():
-            return iter(())
-        case int() | float():
-            return iter((float(value),))
         case tuple():
-            return chain.from_iterable(map(_numbers, value))
+            return tuple(chain.from_iterable(map(_numbers, value)))
+        case int() | float() if not isinstance(value, bool):
+            return (float(value),)
         case _:
-            return iter(())
+            return ()
 
 
 def _within(control: Control | None, value: object, place: str, /) -> Outcome[object]:
     """Keeps a value whose numbers lie within the limits of its control."""
-    broken = None if control is None else next(filter(control.outside, _numbers(value)), None)
-    if control is None or broken is None:
+    broken = () if control is None else tuple(filter(control.outside, _numbers(value)))[:1]
+    if control is None or not broken:
         return Ok(value)
     limits = " to ".join("any" if limit is None else f"{limit:g}" for limit in (control.least, control.most))
-    return Error(Fault.of(Reason.OUTSIDE, place, broken, member=f"{limits} {control.code}" if control.code != "1" else limits))
+    return Error(Fault.of(Reason.OUTSIDE, place, broken[0], member=f"{limits} {control.code}" if control.code != "1" else limits))
 
 
 def _place(record: ctypes.Structure, values: Mapping[str, tuple[float, ...]], /) -> None:
@@ -389,10 +389,6 @@ def _place(record: ctypes.Structure, values: Mapping[str, tuple[float, ...]], /)
             setattr(owner, last, held)
 
 
-def _pointed(record: ctypes.Structure, /) -> object:
-    return ctypes.pointer(record)
-
-
 def _keeping(record: ctypes.Structure, *held: object) -> ctypes.Structure:
     """Keeps what a record names by a bare address for as long as the record lives."""
     record.kept = held
@@ -400,6 +396,12 @@ def _keeping(record: ctypes.Structure, *held: object) -> ctypes.Structure:
 
 
 # --- [LISTS]
+
+
+def _joined(entries: Iterable[tuple[object, tuple[_Answer, ...]]], /) -> tuple[tuple[object, ...], tuple[_Answer, ...]]:
+    """Joins what the entries of a list hold, and what their numbers follow."""
+    held = tuple(entries)
+    return tuple(value for value, _ in held), tuple(chain.from_iterable(answers for _, answers in held))
 
 
 def _lists(layout: Record, /) -> tuple[str, ...]:
@@ -418,32 +420,23 @@ def _counter(members: Mapping[str, Field], member: Field, records: Mapping[str, 
 # --- [TYPES]
 
 
-@cache
-def _types(declarations: frozenset[tuple[str, Record]], representations: frozenset[tuple[str, str]], /) -> _Types:
-    """Builds ctypes pointer and record types once for the same declarations, as two types of one name never fit each other."""
-    records, scalars = dict(declarations), dict(representations)
+def _types(records: Mapping[str, Record], scalars: Mapping[str, str], /) -> _Types:
+    """Builds ctypes types from declarations, each record once."""
 
     def native(value: NativeType, /) -> "type[ctypes._CDataType]":
-        depth = value.pointer
-        match value.type:
-            case "void":
-                kind, depth = ctypes.c_void_p, depth - 1
-            case "char" if depth:
-                kind, depth = ctypes.c_char_p, depth - 1
-            case "char":
-                kind = ctypes.c_char
-            case "size_t":
-                kind = ctypes.c_size_t
-            case "bool":
-                kind = ctypes.c_bool
-            case name:
-                kind = structure(name) if name in records else numpy.ctypeslib.as_ctypes_type(scalars[name])
+        name, depth = value.type, value.pointer
+        if depth and name in {"void", "char"}:
+            kind, depth = ctypes.c_void_p if name == "void" else ctypes.c_char_p, depth - 1
+        else:
+            plain = {"char": ctypes.c_char, "size_t": ctypes.c_size_t, "bool": ctypes.c_bool}.get(name)
+            kind = plain or (structure(name) if name in records else numpy.ctypeslib.as_ctypes_type(scalars[name]))
         return reduce(lambda element, _: ctypes.POINTER(element), range(depth), kind)
 
-    def member(field: Field | Function, /) -> "type[ctypes._CDataType]":
-        if isinstance(field, Function):
-            result = None if field.result.type == "void" and not field.result.pointer else native(field.result)
-            return ctypes.CFUNCTYPE(result, *map(native, field.parameters))
+    def function(signature: Signature, /) -> Callable[[object], Callable[..., object]]:
+        result = None if signature.result == NativeType(type="void", pointer=0) else native(signature.result)
+        return ctypes.CFUNCTYPE(result, *map(native, signature.parameters))
+
+    def member(field: Field, /) -> "type[ctypes._CDataType]":
         kind = native(field)
         return kind * field.count if field.count > 1 else kind
 
@@ -455,7 +448,7 @@ def _types(declarations: frozenset[tuple[str, Record]], representations: frozens
         fields = [(f"at_{index}", unions[f"at_{index}"]) if len(fields) > 1 else fields[0] for index, fields in enumerate(members)]
         return type(name, (ctypes.Structure,), {} if record.size is None else {"_align_": record.alignment, "_anonymous_": tuple(unions), "_fields_": fields})
 
-    return _Types(structure=structure, native=native)
+    return _Types(structure=structure, native=native, function=function)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

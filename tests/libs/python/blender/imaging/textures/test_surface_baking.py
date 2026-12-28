@@ -1,7 +1,6 @@
 """Materials formed by the native shader library of this workspace."""
 
 from pathlib import Path
-import shutil
 import sys
 
 import msgspec
@@ -23,33 +22,14 @@ pytestmark = [pytest.mark.skipif(sys.platform != "darwin" or material_library() 
 
 
 @pytest.fixture(scope="module")
-def built() -> tuple[Path, Path]:
-    """Find the native library and the shaders built last."""
-    paths = material_library()
-    assert paths is not None
-    return paths
-
-
-@pytest.fixture(scope="module")
-def library(built: tuple[Path, Path]) -> MaterialLibrary:
+def library() -> MaterialLibrary:
     """Open the library built last."""
-    native, shaders = built
-    return settled(MaterialLibrary.open(native, (shaders,)))
+    path = material_library()
+    assert path is not None
+    return settled(MaterialLibrary.open(path=path))
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
-
-
-def test_a_listing_of_other_headers_opens_no_library(built: tuple[Path, Path], tmp_path: Path) -> None:
-    """Refuse shaders listed for another version before any command exists."""
-    native, shaders = built
-    listing = msgspec.json.decode(shaders.with_suffix(".json").read_bytes(), type=dict[str, object])
-    interface = msgspec.convert(listing["interface"], dict[str, object])
-    kept = tmp_path / shaders.name
-    shutil.copyfile(shaders, kept)
-    aged = {**interface, "digest": f"{int(str(interface['digest']), 16) ^ 1:x}"}
-    kept.with_suffix(".json").write_bytes(msgspec.json.encode({**listing, "interface": aged}))
-    refused(MaterialLibrary.open(native, (kept,)), Reason.INVALID)
 
 
 def test_a_control_follows_its_picture_and_leaves_the_others_alone(library: MaterialLibrary) -> None:

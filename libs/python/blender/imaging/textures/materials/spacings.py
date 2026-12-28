@@ -79,19 +79,19 @@ class Spacing(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             controls = tuple(SpacingControl(place=held.place.decode(), unit=units[held.unit], number=own(held.number)) for held in row.controls[: row.control_count])
             return cls(program=program, place=row.place.decode(), pattern=row.pattern, node=row.node, steps=own(row.steps), controls=controls)
 
-        found = native.call("program_spacings_read", program.name, program.handle, ctypes.byref(rows), ctypes.byref(count))
+        found = native.call("material_program_spacings_read", program.name, program.handle, ctypes.byref(rows), ctypes.byref(count))
         return found.map(lambda _: tuple(map(pattern, rows[: count.value])))
 
     def fit(self, tile: Tile, /) -> Fit:
         """Tells what forming the design on a tile does to the pattern."""
         native = self.program.library.native
-        found = native.read("spacing_fit_read", self.steps, _sides(self.program, tile))
+        found = native.read("material_spacing_fit_read", self.steps, _sides(self.program, tile))
         cuts = frozenset(name for name, side in native.records.listing.interface.cases["pattern_side_flags"].items() if found.cuts & side)
         return Fit(spacing=(found.spacing.x, found.spacing.y), lean=(found.lean.x, found.lean.y), change=found.change, cuts=cuts)
 
     def closing(self, control: SpacingControl, tile: Tile, /) -> Closing:
         """Finds the number of one of its controls that closes the pattern, which `Design.edited` takes at the place of the control."""
-        found = self.program.library.native.read("spacing_value_read", self.steps, control.number, _sides(self.program, tile))
+        found = self.program.library.native.read("material_spacing_value_read", self.steps, control.number, _sides(self.program, tile))
         return Closing(found.value, found.change)
 
 
@@ -102,7 +102,7 @@ def closing_sizes(program: Program, spacings: Iterable[Spacing], tile: Tile, /) 
     """Finds the widths and the heights nearest those of a tile on which every pattern given closes within the tile's stretch."""
     native, sides, steps = program.library.native, _sides(program, tile), tuple(spacing.steps for spacing in spacings)
     patterns = (native.records.types.structure("Pattern_steps") * len(steps))(*steps)
-    found = (native.read(name, patterns, len(steps), sides) for name in ("spacings_across_read", "spacings_down_read"))
+    found = (native.read(name, patterns, len(steps), sides) for name in ("material_spacings_across_read", "material_spacings_down_read"))
     widths, heights = (Sizes(near.shorter or None, near.longer or None) for near in found)
     return widths, heights
 

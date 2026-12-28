@@ -42,7 +42,7 @@ def library(tmp_path_factory: pytest.TempPathFactory) -> MaterialLibrary:
     built = material_library()
     if built is None:
         pytest.skip("No native material library is built here")
-    return settled(MaterialLibrary.open(*built, archives=tmp_path_factory.mktemp("archives")))
+    return settled(MaterialLibrary.open(path=built, archives=tmp_path_factory.mktemp("archives")))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
