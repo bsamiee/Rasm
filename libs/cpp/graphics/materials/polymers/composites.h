@@ -65,7 +65,8 @@ typedef struct SUBJECT(form) material_honeycomb {
     float dimpling PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Depth a thin skin sinks between the walls as it cures") USUAL(0.0F, 0.00004F);
     float fillet PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height the adhesive climbs the walls from each skin") USUAL(0.0F, 0.002F);
 #ifdef __METAL_VERSION__
-    auto cells(const Pattern_period period) const -> Repeating_pattern;
+    auto cells(const Pattern_period period) const -> Repeating_pattern { return repeating(shading_symmetry{}, metal::float2x2(float2(cell, 0.0F), cell * bearing(M_PI_F / 3.0F)), period); }
+
     auto dimpled(const Surface_location at, const Pattern_period period) const -> Dual<2>;
     auto cut(const Surface_state held, const float depth, const material_constituent adhesive) const -> Surface_state;
 #endif
@@ -84,7 +85,8 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(form) material_composite {
     float cover PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Mean depth of resin over the highest tow") USUAL(0.0F, 0.0005F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of that depth over its mean, starving tows where it falls below 0") USUAL(0.0F, 0.8F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between places rich and poor in resin") USUAL(0.005F, 0.1F);
-    float shrinkage PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Share of its depth the resin loses as it cures, so that tows print through, the less the thicker a gelcoat lies over them") USUAL(0.01F, 0.08F);
+    float shrinkage PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Share of its depth the resin loses as it cures, so that tows print through, the less the thicker a gelcoat lies over them")
+        USUAL(0.01F, 0.08F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the cured face");
     material_marks pinholes MEANING("Holes air left in that face, crowding at the corners between tows");
     material_packing air MEANING("Bubbles caught in the resin, seen through a clear face and opened by a cut");
@@ -95,6 +97,12 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(form) material_composite {
 } material_composite;
 
 #ifdef __METAL_VERSION__
+
+struct Tow_section {
+    Dual<2> area;
+    float3 axis;
+    uint number;
+};
 
 struct Tow_lay {
     float2 pitch MEANING("Meters from one tow to the next, of the warp and of the weft");
@@ -124,13 +132,25 @@ struct Tow_lay {
         return along(0) * along(1);
     }
 
-    auto section(const material_weave& cloth, const Surface_location at, const Dual<2> rise, const float depth, const int side) const -> struct Tow_section;
-};
-
-struct Tow_section {
-    Dual<2> area;
-    float3 axis;
-    uint number;
+    auto section(const material_weave& cloth, const Surface_location at, const Dual<2> rise, const float depth, const int side) const -> Tow_section {
+        const float2 facing = side == 0 ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
+        const Dual<2> across = plane_axis(at, facing);
+        const Dual<2> along = plane_axis(at, facing.yx) / pitch[1 - side] - 0.5F;
+        const float number = metal::floor(across.value / pitch[side]);
+        const float first = metal::floor(along.value);
+        const auto lifted = [&](const float other) { return cloth.ground(side == 0 ? float2(number, other) : float2(other, number)) == (side == 0) ? 1.0F : -1.0F; };
+        const float2 ends(lifted(first), lifted(first + 1.0F));
+        const Dual<2> level = mix(ends.x, ends.y, 0.5F - 0.5F * cospi(along - first));
+        const float height = 0.5F * depth * safe_div(thickness[side], thickness.x + thickness.y);
+        const float width = 0.5F * breadth[side];
+        const auto lens = [&] {
+            const Dual<2> beside = (across - (number + 0.5F) * pitch[side]) / width;
+            const Dual<2> above = (rise - level * (0.5F * depth - height)) / height;
+            const float seen = frequency_clamp(at.footprint() / (2.0F * height));
+            return shape_coverage(squared(beside) + squared(above) - 1.0F) * seen + M_PI_F * width * height / (pitch[side] * depth) * (1.0F - seen);
+        };
+        return {metal::min(height, width) > 0.0F ? lens() : Dual<2>(), float3(facing.yx, 0.0F), as_type<uint>(int(number)) * 2U + uint(side)};
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -168,10 +188,6 @@ inline auto material_chips::pressed(const Surface_state held) const -> Cloth_lay
 }
 
 // --- [HONEYCOMB]
-
-inline auto material_honeycomb::cells(const Pattern_period period) const -> Repeating_pattern {
-    return repeating(shading_symmetry{}, metal::float2x2(float2(cell, 0.0F), cell * bearing(M_PI_F / 3.0F)), period);
-}
 
 inline auto material_honeycomb::dimpled(const Surface_location at, const Pattern_period period) const -> Dual<2> {
     constexpr float mean = 0.302F;
@@ -225,28 +241,6 @@ inline auto material_honeycomb::cut(const Surface_state held, const float depth,
         .with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility>(
             walled, found.own.key(0U, held.element).x, held.local_visibility * (1.0F - fiber_horizon(hollow.value, cell)))
         .raised(at.hidden(steepness * (1.0F - share), seen) - hollow);
-}
-
-// --- [TOWS]
-
-inline auto Tow_lay::section(const material_weave& cloth, const Surface_location at, const Dual<2> rise, const float depth, const int side) const -> Tow_section {
-    const float2 facing = side == 0 ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
-    const Dual<2> across = plane_axis(at, facing);
-    const Dual<2> along = plane_axis(at, facing.yx) / pitch[1 - side] - 0.5F;
-    const float number = metal::floor(across.value / pitch[side]);
-    const float first = metal::floor(along.value);
-    const auto lifted = [&](const float other) { return cloth.ground(side == 0 ? float2(number, other) : float2(other, number)) == (side == 0) ? 1.0F : -1.0F; };
-    const float2 ends(lifted(first), lifted(first + 1.0F));
-    const Dual<2> level = mix(ends.x, ends.y, 0.5F - 0.5F * cospi(along - first));
-    const float height = 0.5F * depth * safe_div(thickness[side], thickness.x + thickness.y);
-    const float width = 0.5F * breadth[side];
-    const auto lens = [&] {
-        const Dual<2> beside = (across - (number + 0.5F) * pitch[side]) / width;
-        const Dual<2> above = (rise - level * (0.5F * depth - height)) / height;
-        const float seen = frequency_clamp(at.footprint() / (2.0F * height));
-        return shape_coverage(squared(beside) + squared(above) - 1.0F) * seen + M_PI_F * width * height / (pitch[side] * depth) * (1.0F - seen);
-    };
-    return {metal::min(height, width) > 0.0F ? lens() : Dual<2>(), float3(facing.yx, 0.0F), as_type<uint>(int(number)) * 2U + uint(side)};
 }
 
 // --- [PLATE]
