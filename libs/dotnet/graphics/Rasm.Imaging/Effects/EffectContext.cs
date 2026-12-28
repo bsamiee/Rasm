@@ -160,11 +160,20 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("Frame of the shot at a time, as the effect that asks finds it, with what is known of that frame")]
     public Fin<(Picture Input, EffectContext Context)> At(NodaTime.Duration time) => Ahead(Numbered(time), None).Map(static held => (held.Input, held.Context));
 
-    [Description("Light of the frames before and after this one, each with the vectors that lead to it from the light of this one. Fewer where the shot begins or ends, none for a still")]
-    internal Seq<(Picture Frame, Picture Motion)> Beside(Picture light)
+    [Description("Light of the frames before and after this one, each with the effect that asks as it is then and what is known of that frame. Fewer where the shot begins or ends, none for a still")]
+    internal Seq<(IEffect State, Picture Light, EffectContext Context)> Beside
         => Seq(-1, 1).Filter(step => Shot.Exists(shot => shot.Key(Number + step) != shot.Key(Number)))
-            .Choose(step => Ahead(Number + step, None).ToOption()).Map(static held => held.Context.Decoded(held.Input))
-            .Map(frame => (Frame: frame, Motion: Field(new Reprojection.Flow(light, frame, FlowSettings.Default)))).Strict();
+            .Choose(step => Ahead(Number + step, None).ToOption()).Map(static held => (held.State, held.Context.Decoded(held.Input), held.Context)).Strict();
+
+    [Description("Vectors that lead from the light of this frame to that of another, with their trust")]
+    internal Picture Motion(Picture light, Picture other) => Field(new Reprojection.Flow(light, other, FlowSettings.Default));
+
+    [Description("Motion of a picture since the frame before, how its vectors read, and the seconds between both. None for a still")]
+    internal Option<(Picture Vectors, motion_field Field, float Seconds)> Since(Picture seen, ColorEncoding encoding)
+        => from shot in Shot.Filter(_ => Time.IsSome)
+           let before = Ahead(Number - 1, None).Map(held => held.Input.Converted(held.Context.Encoding, encoding)).IfFail(seen)
+           let seconds = (float)(1d / shot.Rate)
+           select (Field(new Reprojection.Flow(seen, before, FlowSettings.Default)), ShadingTypes.motion_field_displacement(-seconds), seconds);
 
     [Description("Direction toward the sun of the scene")]
     internal Option<Vector3> Sun => Lights.Bind(static lights => lights.Sun.Map(static sun => sun.AsVector3()));
