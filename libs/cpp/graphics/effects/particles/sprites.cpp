@@ -98,20 +98,9 @@ auto listed(Plan& plan, const effect_sprites& drawing, const Tiles& tiles, const
     return {.ranked = ranked, .entries = entries, .starts = starts};
 }
 
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto drawable(const effect_sprites& drawing, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    return every(within_limits(drawing, drawing.tiles, drawing.rounds, drawing.support),
-        within("capacity", static_cast<double>(drawing.capacity) * drawing.tiles, 0.0, std::numeric_limits<std::uint32_t>::max()),
-        sized(request));
-}
-
-auto drawn(Plan& plan, const effect_sprites& drawing, const scheduling_request& request, const Sprite_reads& reads, Sprite_pictures into) -> Sprite_pictures {
+auto draw(Plan& plan, const effect_sprites& drawing, const scheduling_request& request, const Sprite_reads& reads, const Sprite_pictures& into) -> void {
     const auto tiles = Tiles::of(drawing, request);
     const auto listing = listed(plan, drawing, tiles, reads);
-    into.picture = into.picture == Resource::none ? plan.scratch(plan.picture(scheduling_format_rgba16_float)) : into.picture;
     const auto go_on = [&](this const auto& self, std::uint32_t round, const scheduling::Groups& groups, Resource resumed, Resource waits) -> void {
         auto grid = tiles.grid;
         grid.last = round + 1U == drawing.rounds ? 1U : 0U;
@@ -143,6 +132,21 @@ auto drawn(Plan& plan, const effect_sprites& drawing, const scheduling_request& 
         std::ranges::for_each(std::views::iota(round + 1U, std::min(round + 2U, drawing.rounds)), [&](std::uint32_t later) { self(later, grouped(plan, tiles.finest, 1U, next), waiting, next); });
     };
     go_on(0U, {.most = tiles.finest, .counted = Resource::none}, Resource::none, Resource::none);
+}
+
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto drawable(const effect_sprites& drawing, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
+    return every(within_limits(drawing, drawing.tiles, drawing.rounds, drawing.support),
+        within("capacity", static_cast<double>(drawing.capacity) * drawing.tiles, 0.0, std::numeric_limits<std::uint32_t>::max()),
+        sized(request));
+}
+
+auto drawn(Plan& plan, const effect_sprites& drawing, const scheduling_request& request, const Sprite_reads& reads, Sprite_pictures into) -> Sprite_pictures {
+    into.picture = into.picture == Resource::none ? plan.scratch(plan.picture(scheduling_format_rgba16_float)) : into.picture;
+    draw(plan, drawing, request, reads, into);
     return into;
 }
 
@@ -163,7 +167,7 @@ auto planned(const effect_sprites& drawing, const scheduling_request& request) -
             .froxel_light = plan.supplied(effect_sprites_role_froxel_light, {.kind = scheduling_resource_kind_volume}),
             .froxel_transmission = plan.supplied(effect_sprites_role_froxel_transmission, {.kind = scheduling_resource_kind_volume})
         };
-        drawn(plan,
+        draw(plan,
             drawing,
             request,
             reads,

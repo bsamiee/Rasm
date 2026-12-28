@@ -17,9 +17,9 @@ namespace graphics::effects {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Scene_roles {
-    std::uint32_t scene;
-    std::uint32_t depth;
-    std::uint32_t whole;
+    std::uint32_t scene{};
+    std::uint32_t depth{};
+    std::uint32_t whole{};
     std::optional<std::uint32_t> whole_depth{};
 };
 

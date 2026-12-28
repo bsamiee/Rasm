@@ -65,8 +65,18 @@ auto speed_of(effect_precipitation_kind kind, float melted) -> float {
 }
 
 auto drops_of(const effect_precipitation& look, const shading_weather_precipitation& fall, effect_precipitation_kind kind) -> shading_weather_drops {
+    const auto share = [&] {
+        switch (kind) {
+        case effect_precipitation_kind_drop:
+            return 1.0F;
+        case effect_precipitation_kind_flake:
+            return 1.0F - look.rimed;
+        case effect_precipitation_kind_graupel:
+            return look.rimed;
+        }
+    };
     auto drops = shading_weather_drops_of(fall, kind == effect_precipitation_kind_drop ? shading_weather_form_rain : shading_weather_form_snow);
-    drops.crowding *= look.count * (kind == effect_precipitation_kind_drop ? 1.0F : kind == effect_precipitation_kind_graupel ? look.rimed : 1.0F - look.rimed);
+    drops.crowding *= look.count * share();
     return drops;
 }
 
