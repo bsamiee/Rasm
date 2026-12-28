@@ -489,7 +489,7 @@ def packaged_listing() -> Outcome[Listing]:
     path = SHIPPED.with_suffix(".json")
     installed = Path(*__name__.split(".")[:-1], *path.parts[-2:])
     found = next(filter(Path.is_file, (path, *(Path(entry, installed) for entry in sys.path))), None)
-    remedy = "Its install could not list the native declarations. With clang and jq on PATH, run `uv sync --reinstall-package rasm-textures`"
+    remedy = "Its install could not list the native declarations. `uv sync --reinstall-package rasm-textures --verbose` prints why"
     return Error(Fault.of(Reason.ABSENT, path.parent, remedy, member=path.name)) if found is None else Listing.read((found,))
 
 
