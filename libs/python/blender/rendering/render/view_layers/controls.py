@@ -39,11 +39,28 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, combined, Fault, Outcome, present
 from rasm.records.names import label
 from rasm.records.transactions import commit
-from rasm.render.view_layers.collections import Extent, restrict_collection, RESTRICTIONS, split_layers
 from rasm.render.view_layers.freestyle import Freestyle, LINE_STYLES
 from rasm.render.view_layers.line_art import DRAWINGS, INKS, LineArt
 from rasm.render.view_layers.overrides import Clay, LayerMaterial, ShaderAovs
-from rasm.render.view_layers.selection import colors, layer_listing, layer_of, LAYER_TAG, LayerTag, Palette, rename_layers, render_alone, rendered_layers, Role, SATURATION, spread, VALUE
+from rasm.render.view_layers.selection import (
+    colors,
+    Extent,
+    layer_listing,
+    layer_of,
+    LAYER_TAG,
+    LayerTag,
+    Palette,
+    rename_layers,
+    render_alone,
+    rendered_layers,
+    restrict_collection,
+    RESTRICTIONS,
+    Role,
+    SATURATION,
+    split_layers,
+    spread,
+    VALUE,
+)
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
