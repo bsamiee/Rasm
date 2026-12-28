@@ -117,7 +117,7 @@ INSTANTIATE_EFFECT(effect_population_layer);
             return Population{emission.population}.crowds(element, emission.clearance, emission.contact, beside, clusters);
         });
     };
-    index < count&& crowded() ? void(elements[index].share = 0.0F) : void();
+    (index < count && crowded()) ? void(elements[index].share = 0.0F) : void();
 }
 
 [[kernel]] void population_relax(
