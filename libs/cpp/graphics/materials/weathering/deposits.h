@@ -143,9 +143,12 @@ struct Deposit {
     auto hiding(const material_deposit matter) const -> float { return -expm1(-depth.value * matter.scattering); }
 
     auto worn(const Dual<2> loss) const -> Deposit {
-        const Layer_section kept = Layer_section::remaining(depth - loss);
-        const Dual<2> left = kept.area * kept.thickness;
-        return {left, age, mottle, mound * metal::saturate(safe_div(left.value, depth.value))};
+        const auto abraded = [&] {
+            const Layer_section kept = Layer_section::remaining(depth - loss);
+            const Dual<2> left = min(depth, kept.area * kept.thickness);
+            return Deposit{left, age, mottle, mound * safe_div(left.value, depth.value)};
+        };
+        return loss.value > 0.0F ? abraded() : *this;
     }
 
     MEANING("The layer over the area in view, raising the face by its mean extent over the texel") auto laid(
