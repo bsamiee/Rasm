@@ -614,7 +614,7 @@ auto part_of(const Placed_shape& shape, const Section& section) -> material_part
     const auto& surface = *shape.surfaces[section.surface];
     return {
         .uniform_texel = surface.texel,
-        .rows = {handle(surface.rows)},
+        .rows = handle(surface.rows),
         .varying = surface.rows != nil ? surface.row_mask : 0U,
         .vertices = section.vertices,
         .points = section.points,
