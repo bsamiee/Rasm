@@ -39,6 +39,10 @@ typedef struct metal_distribution_parameters {
 
 static_assert(sizeof(metal_distribution_parameters) == 32U && alignof(metal_distribution_parameters) == 8U);
 
+MEANING("Scale of the sizes of raindrops after Marshall and Palmer, in the units of a draw") static inline float metal_distribution_drop_scale(const metal_distribution_parameters law) {
+    return law.spread * PRECISE(pow)(law.location, 0.21F) / 4.1e3F;
+}
+
 #ifdef __METAL_VERSION__
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -124,9 +128,7 @@ private:
             return use([&](const float x) { return gamma_tails(x < law.most ? metal::ceil(metal::max(x, 0.0F)) : metal::floor(x) + 1.0F, law.location).x; },
                 [&](const float tail) { return poisson_quantile(law.location, tail); });
         case metal_distribution_code_marshall_palmer: {
-            constexpr float slope_per_meter = 4.1e3F;
-            constexpr float rain_exponent = 0.21F;
-            const float scale = law.spread * metal::powr(law.location, rain_exponent) / slope_per_meter;
+            const float scale = metal_distribution_drop_scale(law);
             return use([&](const float x) { return metal::exp(-metal::max(x, 0.0F) / scale); }, [&](const float tail) { return -scale * metal::log(tail); });
         }
         case metal_distribution_code_weibull:

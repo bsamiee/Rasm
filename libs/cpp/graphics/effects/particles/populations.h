@@ -159,6 +159,23 @@ static_assert(sizeof(population_style) == sizeof(field_noise) + 20U && alignof(p
 static_assert(sizeof(population_sprite) == sizeof(population_style) + 168U && alignof(population_sprite) == 4U);
 static_assert(sizeof(effect_population_layer) == sizeof(population_sprite) + 552U && alignof(effect_population_layer) == 8U);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::always_inline]] static inline bool population_sprite_plain(const population_sprite sprite) {
+    return sprite.program.count == 0U && sprite.style.outline_width <= 0.0F && __builtin_fabsf(sprite.style.roughness) <= 0.0F && sprite.style.inverted == 0U;
+}
+
+MEANING("Farthest an element shows from its place, by its size and the scale of its layer") [[gnu::always_inline]] static inline float population_sprite_reach(
+    const population_sprite sprite, const float size, const float scale, const float pixel) {
+    const float nearer = __builtin_fabsf(scale - sprite.lens.focus);
+    const float farther = __builtin_fabsf(scale / __builtin_fmaxf(sprite.lens.spread, 1.0F) - sprite.lens.focus);
+    const float radius = size + sprite.lens.defocus * __builtin_fmaxf(nearer, farther);
+    const float opened = (radius * sprite.lens.iris.circumradius + 0.5F * __builtin_fmaxf(pixel, radius * sprite.softness)) / __builtin_fminf(1.0F, sprite.lens.iris.squeeze);
+    const float outer = sprite.style.inverted != 0U ? -sprite.style.outline_offset : sprite.style.outline_offset + sprite.style.outline_width;
+    const float rim = __builtin_fmaxf(outer, 0.0F) + __builtin_fabsf(sprite.style.roughness) + 0.5F * sprite.style.band;
+    return pixel + sprite.wind.strength + (sprite.lens.iris.circumradius > 0.0F ? opened : size + (population_sprite_plain(sprite) ? 0.0F : rim));
+}
+
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -261,21 +278,9 @@ struct Sprite {
 
     auto lensed() const -> bool { return drawn.lens.iris.circumradius > 0.0F; }
 
-    auto plain() const -> bool { return drawn.program.count == 0U && drawn.style.outline_width <= 0.0F && drawn.style.roughness == 0.0F && drawn.style.inverted == 0U; }
+    auto plain() const -> bool { return population_sprite_plain(drawn); }
 
-    auto rim() const -> float {
-        const float outer = drawn.style.inverted != 0U ? -drawn.style.outline_offset : drawn.style.outline_offset + drawn.style.outline_width;
-        return metal::max(outer, 0.0F) + metal::abs(drawn.style.roughness) + 0.5F * drawn.style.band;
-    }
-
-    auto reach(const float size, const float scale) const -> float {
-        const auto opened = [&] {
-            const float2 ends = metal::abs(scale / float2(1.0F, metal::max(drawn.lens.spread, 1.0F)) - drawn.lens.focus);
-            const float radius = size + drawn.lens.defocus * metal::max(ends.x, ends.y);
-            return (radius * drawn.lens.iris.circumradius + 0.5F * metal::max(pixel, radius * drawn.softness)) / metal::min(1.0F, drawn.lens.iris.squeeze);
-        };
-        return pixel + drawn.wind.strength + (lensed() ? opened() : size + (plain() ? 0.0F : rim()));
-    }
+    auto reach(const float size, const float scale) const -> float { return population_sprite_reach(drawn, size, scale, pixel); }
 
     auto swayed(const float2 site) const -> float2 {
         const auto carried = [&] {
@@ -533,6 +538,10 @@ extern "C" {
 
 [[gnu::nothrow]] MEANING("Passes that write out every element of a population over a square region, the same however finely it is tiled") size_t effect_population_plan(
     const effect_population* population, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Whether a pixel of a picture this wide and high can visit every place the layer asks for. Past that the picture would miss elements. "
+                         "Where not, the refusal names the control to change, its value and the nearest one that passes") bool
+effect_population_layer_fits(const effect_population_layer* layer, uint32_t width, uint32_t height, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Turns the elements a population wrote out into sprites for effect_sprites_plan, those of farther layers behind those of nearer ones") size_t effect_population_sprites_plan(
     const effect_population_sprites* sprites, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
