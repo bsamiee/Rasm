@@ -149,10 +149,10 @@ internal sealed class GripHost : CustomObjectGrips {
                    None: shown.Interrupt)),
                () => shown.IsHeld || mounted.Value.Exists(held => ReferenceEquals(held._request, request))))
            select (painted.Shown with {
-               Presented = painted.Shown.Presentation.Map(shown => presentation(shown, painted.Host.Request)),
-               Refreshed = painted.Shown.Refresh().Bind(shown => reattach.Map(_ => presentation(shown, painted.Host.Request))),
-               ViewBounds = viewport => visibleIn(viewport).Bind(live => live ? painted.Shown.BoundsIn(viewport) : IO.pure(Option<BoundingBox>.None)),
-               ViewInput = viewport => visibleIn(viewport).Bind(live => live ? painted.Shown.AcceptsInputIn(viewport) : IO.pure(value: false)),
+               Presentation = painted.Shown.Presentation.Map(shown => presentation(shown, painted.Host.Request)),
+               Refreshed = painted.Shown.Refreshed.Bind(shown => reattach.Map(_ => presentation(shown, painted.Host.Request))),
+               BoundsIn = viewport => visibleIn(viewport).Bind(live => live ? painted.Shown.BoundsIn(viewport) : IO.pure(Option<BoundingBox>.None)),
+               AcceptsInputIn = viewport => visibleIn(viewport).Bind(live => live ? painted.Shown.AcceptsInputIn(viewport) : IO.pure(value: false)),
            }, painted.Refreshed >> reattach);
 
     private bool Busy => _publishing || GripsMoved || Dragging();

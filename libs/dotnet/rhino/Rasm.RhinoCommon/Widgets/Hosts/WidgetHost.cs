@@ -247,14 +247,14 @@ public closed record WidgetHost {
                Pointed = new(pointed.ValueIO, HostEvent.Of(pointed).Signal().Feed),
                Targets = children.ValueIO.Bind(static rows => toSeq(rows.AsIterable()).MapM(static row =>
                    row.Value.Value.Widget.Targets.Map(targets => (row.Key.Document, row.Key.Owner, Targets: targets)))).Map(JoinedTargets),
-               ViewBounds = viewport => widgets.Bind(rows => rows.MapM(shown => shown.BoundsIn(viewport))).Map(static bounds =>
+               BoundsIn = viewport => widgets.Bind(rows => rows.MapM(shown => shown.BoundsIn(viewport))).Map(static bounds =>
                    bounds.Somes().Fold(Option<BoundingBox>.None, static (all, box) => Some(all.Map(prior => BoundingBox.Union(prior, box)).IfNone(box)))),
-               CurrentNeeds = widgets.Bind(static rows => rows.MapM(static shown => shown.UnservedNow))
+               UnservedNow = widgets.Bind(static rows => rows.MapM(static shown => shown.UnservedNow))
                    .Map(static needs => needs.Fold(WidgetNeeds.None, static (all, next) => all | next)),
                Painted = pipeline => widgets.Bind(rows => rows.IterM(shown => shown.Draw(pipeline))),
-               ViewInput = viewport => widgets.Bind(rows => rows.ExistsM(shown => shown.AcceptsInputIn(viewport))),
-               Presented = JoinedPresentation(children, static shown => shown.Presentation),
-               Refreshed = JoinedPresentation(children, static shown => shown.Refresh()),
+               AcceptsInputIn = viewport => widgets.Bind(rows => rows.ExistsM(shown => shown.AcceptsInputIn(viewport))),
+               Presentation = JoinedPresentation(children, static shown => shown.Presentation),
+               Refreshed = JoinedPresentation(children, static shown => shown.Refreshed),
                IsAdopting = () => children.Value.Values.Any(static owned => !owned.Value.Widget.IsPresented),
            };
 

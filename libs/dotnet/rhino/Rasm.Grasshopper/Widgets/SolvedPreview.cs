@@ -138,7 +138,7 @@ internal sealed class SolvedPreview(Component owner) : WidgetInstances(owner) {
 
     private IO<WidgetPresentation> Mounted(RhinoDoc model)
         => _mounts.Value.Find(model.RuntimeSerialNumber).Match(
-            Some: static mount => mount.Value.Refresh(),
+            Some: static mount => mount.Value.Refreshed,
             None: () => Scopes.Replace(_mounts, model.RuntimeSerialNumber, s_definition.Show(new WidgetSource<Drawing>.State(
                 StateSource.Of(_drawing.ValueIO.Map(static held => held.ToSeq()), Source.empty<Unit>(), static _ => unitIO),
                 new WidgetHost.Overlay { Document = Some(model), Owner = Some(Owner.InstanceId) }) {

@@ -139,7 +139,7 @@ internal sealed unsafe class WidgetPeer<TState>(
             IsAdopting = () => _mount.Value is ( { IsSome: true } shown, var pending, _, _)
                 && (pending.IsSome || shown.Exists(static held => held.Authored.AwaitingSamples)),
             Targets = Current.Map(static held => held.Targets),
-            Presented = IO.lift(() => Presentation(_requested)),
+            Presentation = IO.lift(() => Presentation(_requested)),
             Refreshed = IO.lift(static () => new object()).Bind(request => serialize(RefreshWith(() => request)).Map(_ => Presentation(request))),
             Defined = Current.Map(static held => held.Authored),
             Edits = Some(_edits ??= new EditSamples(Sampled)),

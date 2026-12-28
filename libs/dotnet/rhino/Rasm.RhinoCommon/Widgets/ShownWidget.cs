@@ -14,16 +14,15 @@ namespace Rasm.RhinoCommon.Widgets;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class WidgetPresentation {
-    private readonly Func<Guid, IO<Option<bool>>> _inViewport;
     private readonly IO<bool> _interrupt;
     private readonly Func<bool>? _held;
 
     internal WidgetPresentation(Func<Guid, IO<Option<bool>>> inViewport, IO<bool>? interrupt = null, Func<bool>? held = null)
-        => (_inViewport, _interrupt, _held) = (inViewport, interrupt ?? IO.pure(value: false), held);
+        => (PresentationIn, _interrupt, _held) = (inViewport, interrupt ?? IO.pure(value: false), held);
 
     public bool IsHeld => _held?.Invoke() is true;
 
-    public IO<Option<bool>> PresentationIn(Guid viewport) => _inViewport(viewport);
+    public Func<Guid, IO<Option<bool>>> PresentationIn { get; }
 
     public IO<bool> Interrupt() => _interrupt;
 }
@@ -41,30 +40,19 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
     internal Func<DisplayPipeline, IO<Unit>> Painted { get; init; } = static _ => unitIO;
     internal Func<RhinoDoc, RhinoViewport, System.Drawing.Point, IO<Unit>> Pressed { get; init; } = static (_, _, _) => unitIO;
     internal IO<Widget> Defined { get; init; } = IO.pure(Widget.Empty);
-    internal IO<WidgetPresentation> Presented { get; init; } = IO.pure(s_absent);
-    internal IO<WidgetPresentation> Refreshed { get; init; } = IO.pure(s_absent);
     internal Func<bool> IsAdopting { get; init; } = static () => false;
     internal Func<IO<Unit>, IO<Unit>> Together { get; init; } = static edits => edits;
     internal Option<EditSamples> Edits { get; init; }
-    internal Func<Guid, IO<Option<BoundingBox>>> ViewBounds { get; init; } = static _ => IO.pure(Option<BoundingBox>.None);
-    internal Func<Guid, IO<bool>> ViewInput { get; init; } = static _ => IO.pure(value: false);
-    internal IO<WidgetNeeds>? CurrentNeeds { get; init; }
 
     // --- [PRESENTATION]
 
     public bool IsPresented => !IsAdopting();
 
-    public IO<Option<BoundingBox>> BoundsIn(Guid viewport) => ViewBounds(viewport);
-
-    public IO<WidgetPresentation> Presentation => Presented;
-
-    public IO<Option<bool>> PresentationIn(Guid viewport) => Presentation.Bind(held => held.PresentationIn(viewport));
-
-    public IO<bool> AcceptsInputIn(Guid viewport) => ViewInput(viewport);
-
-    public IO<WidgetNeeds> UnservedNow => CurrentNeeds ?? IO.pure(Unserved);
-
-    public IO<WidgetPresentation> Refresh() => Refreshed;
+    public Func<Guid, IO<Option<BoundingBox>>> BoundsIn { get; internal init; } = static _ => IO.pure(Option<BoundingBox>.None);
+    public Func<Guid, IO<bool>> AcceptsInputIn { get; internal init; } = static _ => IO.pure(value: false);
+    public IO<WidgetPresentation> Presentation { get; internal init; } = IO.pure(s_absent);
+    public IO<WidgetPresentation> Refreshed { get; internal init; } = IO.pure(s_absent);
+    public IO<WidgetNeeds> UnservedNow { get => field ?? IO.pure(Unserved); internal init; }
 
     public unsafe IO<Unit> Draw(DisplayPipeline pipeline)
         => OnList<Unit>(pipeline, LiveHandle, list => (session, _) => HostNative.rhino_display_list_draw(session, list, (CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline)))
@@ -88,10 +76,10 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
         => new(OnList<BoundingBox>(typeof(ShownWidget), handle, list => (session, bounds) => HostNative.rhino_display_list_bounds_read(session, list, document: 0, Guid.Empty, bounds))
             .Bind(static bounds => IO.lift(bounds.ToFin(Fault.Of(RhinoReason.Missing, typeof(ShownWidget))))), WidgetNeeds.None) {
             LiveHandle = handle,
-            ViewBounds = viewport => OnList<BoundingBox>(viewport, () => viewport == Guid.Empty ? default : handle(),
+            BoundsIn = viewport => OnList<BoundingBox>(viewport, () => viewport == Guid.Empty ? default : handle(),
                 list => (session, bounds) => HostNative.rhino_display_list_bounds_read(session, list, document, viewport, bounds)),
-            ViewInput = viewport => Live(document, viewport, handle),
-            Presented = IO.pure(new WidgetPresentation(viewport => Observed(document, viewport, handle).Map(static shown => shown
+            AcceptsInputIn = viewport => Live(document, viewport, handle),
+            Presentation = IO.pure(new WidgetPresentation(viewport => Observed(document, viewport, handle).Map(static shown => shown
                 .Filter(static facts => facts.flags.HasFlag(rhino_display_presentation_flags.attached))
                 .Map(static facts => !facts.flags.HasFlag(rhino_display_presentation_flags.staged))))),
         };
