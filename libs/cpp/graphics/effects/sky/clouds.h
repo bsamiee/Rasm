@@ -202,6 +202,16 @@ typedef struct __attribute__((swift_attr("BitwiseCopyable"))) SUBJECT(form) effe
     float depth PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Height from the base to the top of the tallest cloud, and the way streaks fall from there") USUAL(50.0F, 12000.0F) PER_PIECE;
     float coverage PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of places, cells or heads that hold cloud. It thins a volume and a noise") PER_PIECE;
 
+#ifdef __METAL_VERSION__
+    alignas(effect_cloud_noise) uchar formation[sizeof(effect_cloud_noise)];
+
+    template <typename Body>
+    [[gnu::always_inline]] auto formed() const device -> Body {
+        Body value;
+        __builtin_memcpy(&value, formation, sizeof(Body));
+        return value;
+    }
+#else
     union {
         effect_cloud_updrafts updrafts;
         effect_cloud_sheet sheet;
@@ -209,6 +219,7 @@ typedef struct __attribute__((swift_attr("BitwiseCopyable"))) SUBJECT(form) effe
         effect_cloud_volume volume;
         effect_cloud_noise noise;
     };
+#endif
 
     effect_cloud_edge edge;
     effect_cloud_matter matter;

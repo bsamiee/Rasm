@@ -280,7 +280,7 @@ static inline auto updrafts(const float3 point, const device Cloud_row& row) -> 
         float cap;
     };
 
-    const effect_cloud_updrafts body = row.deck.updrafts;
+    const auto body = row.deck.formed<effect_cloud_updrafts>();
     const float leeward = row.deck.edge.leeward;
     const bool lives = row.deck.life.lasting + row.deck.life.growing > 0.0F;
     const float2 slant(row.deck.lean);
@@ -364,7 +364,7 @@ static inline auto sheet(const float3 point, const device Cloud_row& row) -> Clo
         int2 cell;
     };
 
-    const effect_cloud_sheet body = row.deck.sheet;
+    const auto body = row.deck.formed<effect_cloud_sheet>();
     const float2 place = point.xz - float2(row.deck.lean) * (point.y - row.deck.base_height);
     const Cloud_place here = Cloud_place::of(row, place);
     const bool walls = body.cells == effect_cloud_cells_open;
@@ -426,7 +426,7 @@ static inline auto sheet(const float3 point, const device Cloud_row& row) -> Clo
 }
 
 static inline auto streaks(const float3 point, const device Cloud_row& row) -> Cloud_surface {
-    const effect_cloud_streaks body = row.deck.streaks;
+    const auto body = row.deck.formed<effect_cloud_streaks>();
     const float2 slant(body.slant);
     const float2 bend(body.bend);
     const auto trailed = [&](const float drop, const float fall) { return point.xz - drop * (slant + (0.5F * drop / fall) * bend); };
@@ -494,7 +494,7 @@ static inline auto streaks(const float3 point, const device Cloud_row& row) -> C
 
 static inline auto gridded(const float3 point, const device Cloud_row& row) -> Cloud_surface {
     constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const effect_cloud_volume body = row.deck.volume;
+    const auto body = row.deck.formed<effect_cloud_volume>();
     const Cloud_place here = Cloud_place::of(row, point.xz);
     const Cloud_age age = Cloud_age::of(row, 0.0F);
     const float2 across = (point.xz - float2(row.deck.center)) * rotation(body.turn);
@@ -510,7 +510,7 @@ static inline auto gridded(const float3 point, const device Cloud_row& row) -> C
 }
 
 static inline auto drifting(const float3 point, const float width, const device Cloud_row& row) -> Cloud_surface {
-    const effect_cloud_noise body = row.deck.noise;
+    const auto body = row.deck.formed<effect_cloud_noise>();
     const Cloud_place here = Cloud_place::of(row, point.xz);
     const Cloud_age age = Cloud_age::of(row, 0.0F);
     const float low = here.base + uneven_base(row, point.xz, body.scale);
@@ -624,7 +624,7 @@ static inline auto resolved_cloud(const float3 point, const float width, const d
                                                                                     : Cloud_sample{0.0F, 0.0F, 0.0F, metal::max(form.clearance() - 0.5F * pixel, 0.0F), form.risen, 0.0F, 0.0F};
 }
 
-static inline auto crowded_cloud(const float3 point, const float width, const device Cloud_row& row) -> Cloud_sample {
+static inline auto crowded_cloud(const float3 point, const device Cloud_row& row) -> Cloud_sample {
     const Cloud_place here = Cloud_place::of(row, point.xz - float2(row.deck.lean) * (point.y - row.deck.base_height));
     const float depth = here.depth * row.standing;
     const float height = point.y - here.base;
@@ -636,7 +636,7 @@ static inline auto crowded_cloud(const float3 point, const float width, const de
 
 static inline auto cloud_sample(const float3 point, const float width, const device Cloud_row& row) -> Cloud_sample {
     const float crowded = row.filled > 0.0F ? metal::smoothstep(0.5F, 1.5F, width / row.spacing) : 0.0F;
-    const auto whole = [&] { return crowded_cloud(point, width, row); };
+    const auto whole = [&] { return crowded_cloud(point, row); };
     const auto apart = [&] {
         const Cloud_sample resolved = resolved_cloud(point, width, row);
         return crowded > 0.0F ? resolved.mixed(whole(), crowded) : resolved;
