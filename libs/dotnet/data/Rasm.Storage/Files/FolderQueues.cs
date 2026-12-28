@@ -75,8 +75,8 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
             },
             None: static () => IO.pure(new LeaseTransition(LeaseOutcome.Lost, None)))));
 
-    private static IO<LeaseTransition> Advanced(FolderPath folder, WorkRow row, Durability durability)
-        => FilePublication.Write(Located(folder, row.Id), row, s_codec, durability: durability).Map(_ => new LeaseTransition(
+    private IO<LeaseTransition> Advanced(FolderPath folder, WorkRow row, Durability durability)
+        => Written(folder, row, durability).Map(_ => new LeaseTransition(
             row.CancelRequested ? LeaseOutcome.Cancelled : LeaseOutcome.Applied,
             row.Status is WorkStatus.Leased ? Some(row.VisibleAt) : None));
 
@@ -144,7 +144,9 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
 
     private static IO<Seq<WorkRow>> Rows(FolderPath folder) => folder.Files([s_work]).Bind(static files => files.ChooseM(Row));
 
-    private IO<Unit> Written(FolderPath folder, WorkRow row) => FilePublication.Write(Located(folder, row.Id), row, s_codec, durability: address.Durability);
+    private IO<Unit> Written(FolderPath folder, WorkRow row, Option<Durability> durability = default)
+        => FilePublication.Write(Located(folder, row.Id), row, s_codec, durability: durability.IfNone(address.Durability))
+            .MapFail(error => error is not StorageFailure && StorageReason.Contended.IsCauseOf(error) ? new StorageFailure(WriteDisposition.NotStarted, row.Id, error) : error);
 
     private Fin<Execution<T>> Exclusive<T>(string queue, Func<FolderPath, Instant, IO<T>> body)
         => address.ResolvedFolder(queue).Map(folder => Execution.Direct(NativeFiles.Answered(queue,
