@@ -74,8 +74,7 @@ auto drawn(std::span<const mesh_line_point> points, bool closed, std::uint32_t l
     std::partial_sum(lengths.begin(), lengths.end(), std::ranges::next(starts.begin()));
     return std::views::indices(steps) | std::views::transform([&](std::size_t index) {
         return Piece{
-            .segment = {.start = points[index], .end = after(index), .along = {starts[index], starts[index + 1UZ]}, .line = line},
-            .facings = {Eigen::Vector3f::Zero(), Eigen::Vector3f::Zero()}
+            .segment = {.start = points[index], .end = after(index), .along = {starts[index], starts[index + 1UZ]}, .line = line}, .facings = {Eigen::Vector3f::Zero(), Eigen::Vector3f::Zero()}
         };
     }) | std::ranges::to<std::vector>();
 }
@@ -83,10 +82,7 @@ auto drawn(std::span<const mesh_line_point> points, bool closed, std::uint32_t l
 auto bare_piece(const Eigen::Vector3f& start, const Eigen::Vector3f& end, std::uint32_t line, const Eigen::Vector3f& first, const Eigen::Vector3f& second) -> Piece {
     return {
         .segment =
-            {.start = {.place = packed(start), .width = 0.0F, .pressure = 1.0F},
-                .end = {.place = packed(end), .width = 0.0F, .pressure = 1.0F},
-                .along = {0.0F, (end - start).norm()},
-                .line = line},
+            {.start = {.place = packed(start), .width = 0.0F, .pressure = 1.0F}, .end = {.place = packed(end), .width = 0.0F, .pressure = 1.0F}, .along = {0.0F, (end - start).norm()}, .line = line},
         .facings = {first, second}
     };
 }

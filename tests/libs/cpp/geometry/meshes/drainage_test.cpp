@@ -31,7 +31,8 @@ struct Water {
     std::vector<float> splash;
 
     auto row(std::size_t index, std::size_t width) const -> float {
-        return std::ranges::fold_left(std::span{runoff}.subspan(index * width, width) | std::views::transform([](const auto& flow) static { return flow.y; }), 0.0F, std::plus{}) / static_cast<float>(width);
+        return std::ranges::fold_left(std::span{runoff}.subspan(index * width, width) | std::views::transform([](const auto& flow) static { return flow.y; }), 0.0F, std::plus{})
+               / static_cast<float>(width);
     }
 };
 

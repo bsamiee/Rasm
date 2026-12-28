@@ -349,9 +349,8 @@ auto struck(RTCScene _Nonnull tree, const RTCRay& ray) -> std::optional<Hit> {
     found.hit.geomID = RTC_INVALID_GEOMETRY_ID;
     rtcIntersect1(tree, &found, nullptr);
     const auto& hit = found.hit;
-    return hit.geomID != RTC_INVALID_GEOMETRY_ID
-               ? std::optional{Hit{.site = {.body = hit.geomID, .triangle = hit.primID, .weights = {hit.u, hit.v}, .coverage = 1.0F}, .distance = found.ray.tfar}}
-               : std::nullopt;
+    return hit.geomID != RTC_INVALID_GEOMETRY_ID ? std::optional{Hit{.site = {.body = hit.geomID, .triangle = hit.primID, .weights = {hit.u, hit.v}, .coverage = 1.0F}, .distance = found.ray.tfar}}
+                                                 : std::nullopt;
 }
 
 auto ray_within(const Placed& body, RTCRayN* ray) -> RTCRay {
