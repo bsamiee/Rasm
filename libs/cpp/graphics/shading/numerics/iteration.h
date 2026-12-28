@@ -203,4 +203,36 @@ struct Ranking {
     auto met(const float order, const uint visit) const -> Ranking { return {entered(orders, order, order), entered(visits, order, visit)}; }
 };
 
+#elifdef __cplusplus
+
+#include <algorithm>
+#include <concepts>
+#include <cstdint>
+#include <numeric>
+#include <ranges>
+
+namespace graphics::shading {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+template <std::floating_point T>
+struct Bisection {
+    T before;
+    T after;
+
+    constexpr auto middle() const -> T { return std::midpoint(before, after); }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <std::uint32_t Halvings, std::floating_point T, std::predicate<T> Before>
+constexpr auto bisected(const Bisection<T>& span, const Before& before) -> Bisection<T> {
+    return std::ranges::fold_left(std::views::indices(Halvings), span, [&](const Bisection<T>& held, std::uint32_t) {
+        const auto middle = held.middle();
+        return before(middle) ? Bisection<T>{middle, held.after} : Bisection<T>{held.before, middle};
+    });
+}
+
+}
+
 #endif
