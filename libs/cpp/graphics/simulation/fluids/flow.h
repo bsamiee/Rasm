@@ -340,8 +340,9 @@ simulation_fluid_field_place(const simulation_fluid_step* step, simulation_quant
 [[gnu::nothrow]] MEANING("Time and local speed of the flow at a second of the shot") simulation_play_time simulation_play_at(const simulation_play* play, double shot);
 
 [[gnu::nothrow]]
-MEANING("Carry a volume from either end of the interval along the velocity of that end. Forward and backward take staggered velocity, before and after take the quantity to carry") size_t
-simulation_fluid_blend_plan(const simulation_fluid_blend* blend, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+MEANING("Carry a volume from either end of the interval along the velocity of that end. Forward and backward take staggered velocity, before and after take the quantity to carry") RECORD(
+    simulation_blend_role) size_t
+    simulation_fluid_blend_plan(const simulation_fluid_blend* blend, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("A frame of this flow alone at the requested time between two held frames. Neither the stored states nor the clock advance") scheduling_status simulation_fluid_play(
     const simulation_fluid* fluid,

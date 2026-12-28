@@ -55,11 +55,11 @@ viewport_occlusion_plan(const viewport_occlusion* occlusion, const scheduling_re
 
 [[gnu::nothrow]] size_t viewport_reflection_plan(const viewport_reflection* reflection, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Numbers the lines of water by their growing distance from the shore") size_t viewport_water_lines_plan(
-    const viewport_water_lines* water, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Numbers the lines of water by their growing distance from the shore") RECORD(viewport_water_role) size_t
+    viewport_water_lines_plan(const viewport_water_lines* water, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Draws strokes from level lines or ledges across the contours and down the slope, ending at the requested fall") size_t viewport_hachures_plan(
-    const viewport_hachures* hachures, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Draws strokes from level lines or ledges across the contours and down the slope, ending at the requested fall") RECORD(viewport_hachure_role) size_t
+    viewport_hachures_plan(const viewport_hachures* hachures, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Turns a height picture into a surface seen from a camera or as a map, and adds up the sun and sky that reach it or anything that stands on it") size_t viewport_terrain_plan(
     const viewport_terrain_view* view, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
