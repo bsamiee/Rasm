@@ -219,7 +219,12 @@ private:
         const auto span = std::max(most - least, std::numeric_limits<float>::min());
         std::vector<double> sums(sites_.size());
         std::transform_inclusive_scan(
-            sites_.begin(), sites_.end(), sums.begin(), std::plus{}, [&](const Site& site) { return double{site.openness} * std::pow(double{(level(site) - least) / span}, double{asked_.exponent}); });
+            sites_.begin(),
+            sites_.end(),
+            sums.begin(),
+            std::plus{},
+            [&](const Site& site) { return double{site.openness} * std::pow(double{(level(site) - least) / span}, double{asked_.exponent}); },
+            0.0);
         const auto rank = double{draws_(static_cast<std::uint32_t>(grown_.size()), std::to_underlying(Use::pick))} * sums.back();
         const auto found = std::ranges::upper_bound(sums, rank);
         return std::min(static_cast<std::size_t>(std::ranges::distance(sums.begin(), found)), sites_.size() - 1U);
