@@ -110,7 +110,7 @@ internal static partial class QueueRun {
         => from reading in Read(doc)
            from local in Local(doc)
            from resumed in local.IsSome && reading.Paused ? Controlled(local, SessionControl.Resume)
-               : IO.lift(reading.Work.Filter(_ => reading.CanResume).ToFin(Fault.Of(FinishingReason.Missing, nameof(Resume)))).Bind(ViewRendering.Resume)
+               : IO.lift(reading.Work.Filter(_ => reading.CanResume).ToFin(Fault.Of(FinishingReason.Missing, nameof(Resume)))).Bind(static run => ViewRendering.Resume(run.Jobs))
            select unit;
 
     private static IO<Unit> Controlled(Option<QueuedJob> local, SessionControl control)
@@ -153,10 +153,12 @@ internal static partial class QueueRun {
            from views in ViewList.Read(doc).Map(static held => held with { Starts = None, Target = new QueueTarget.Here() })
            from set in Stated(doc, views)
            from model in DocumentStamp.Of(doc)
-           let asked = run.Jobs.Filter(job => entries.Exists(id => id == job.Entry.Id) && reading.CanRetry(job.Entry.Id))
-               .Map(job => (Job: job, Entry: views.Entries.Find(held => held.Id == job.Entry.Id).IfNone(job.Entry)))
+           let requested = toHashSet(entries)
+           let current = toHashMap(views.Entries.Map(static entry => (entry.Id, entry)))
+           let asked = run.Jobs.Filter(job => requested.Contains(job.Entry.Id) && reading.CanRetry(job.Entry.Id))
+               .Map(job => (Job: job, Entry: current.Find(job.Entry.Id).IfNone(job.Entry)))
                .Partition(row => row.Job.Unfinished && row.Job.Renders(row.Entry) && row.Job.Renders(model, set.Output))
-           from resumed in unless(asked.First.IsEmpty, ViewRendering.Resume(run with { Jobs = asked.First.Map(static row => row.Job).Strict() })).As()
+           from resumed in unless(asked.First.IsEmpty, ViewRendering.Resume(asked.First.Map(static row => row.Job))).As()
            from started in unless(asked.Second.IsEmpty, Started(doc, views with {
                Entries = asked.Second.Map(static row => row.Entry with { Active = true }).Strict(),
            }, Some(run.Id))).As()
@@ -243,7 +245,7 @@ internal static partial class QueueRun {
            from jobs in folder ? queue.Read(ViewRendering.Program) : IO.pure(Seq<QueuedJob>())
            from left in ViewRun.Of(jobs).Filter(static run => !run.Ended).ChooseM(static run => Attended(run).Map(attended => Conversions.Present(!attended, run)))
            from told in left.IterM(run => NoticeSender.Notify(settings.Notices with { Here = true, Phone = false }, QueueNotice.Stopped.Of(run),
-               Some((Caption: Wording.Write(LocalText.Culture, "Run.Resume"), Run: ViewRendering.Resume(run)))))
+               Some((Caption: Wording.Write(LocalText.Culture, "Run.Resume"), Run: ViewRendering.Resume(run.Jobs)))))
            select unit;
 
     private static IO<bool> Attended(ViewRun run)

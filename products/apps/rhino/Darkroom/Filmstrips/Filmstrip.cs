@@ -330,16 +330,17 @@ internal static class Filmstrip {
         Option<AnimationSeries> finished = workspace.Chosen.Filter(entry => workspace.Run.JobOf(entry.Id)
             .Map(static job => job.Job.Saved >= job.Job.Frames).IfNone(() => workspace.Run.Kept.ContainsKey(entry.Id)))
             .Bind(static entry => entry.Series).Filter(static series => series.Count > 1);
-        bool timed = weighted || finished.IsSome || entries.Exists(entry => ViewTimeline.Excluded(workspace, entry) || workspace.Run.Time(entry).IsSome);
+        bool timed = weighted || finished.IsSome || timeline.Rows.Exists(row => ViewTimeline.Excluded(workspace, row.Entry) || row.Duration.IsSome);
         Key frames = views.Member.Key;
-        CollectionView<QueuedRender> film = Frames(frames, entries, static entry => PanelInterface.KeyOf(entry.Id), active.Map(PanelInterface.KeyOf), snapshot.Hovered,
+        Option<Key> selected = active.Map(static value => Item.KeyOf(value));
+        CollectionView<QueuedRender> film = Frames(frames, entries, static entry => Item.KeyOf(entry.Id), selected, snapshot.Hovered,
             Face,
             entry => weighted ? ViewRows.Select(workspace, entry) : ViewRows.Stand(workspace, entry), static _ => unitIO,
             views.Renamed.Map<Func<QueuedRender, Edit<string>, IO<Unit>>>(rename => (entry, edit) => rename(workspace, entry, edit)));
         return film with {
             Weight = Conversions.Present<Func<QueuedRender, float>>(weighted, entry => spans[entry.Id]),
             Track = Conversions.Present<Func<Seq<(QueuedRender Item, float Start, float End)>, View>>(timed, layout =>
-                ViewTimeline.Of(workspace, timeline, layout, frames, snapshot, active.Map(PanelInterface.KeyOf), weighted, finished)),
+                ViewTimeline.Of(workspace, timeline, layout, frames, snapshot, selected, weighted, finished)),
         };
     }
 

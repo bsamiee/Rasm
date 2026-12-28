@@ -97,7 +97,7 @@ public sealed class QueueTests {
         NodaTime.Duration left = NodaTime.Duration.FromMinutes(7);
         ViewRun deferred = Studio.Run((Studio.Shot("Gate"), new JobState.Finished(now), 1), (Studio.Shot("Roof"), new JobState.Failed(now, "Renderer refused the roof"), 0),
             (Studio.Film("Pool"), new JobState.Waiting([]) { Reason = Some("Out of memory") }, 0));
-        ViewRun timed = deferred with { Jobs = deferred.Jobs.Map(job => job.Job.Ended ? job : job with { Job = job.Job with { Finishes = Some(now + left) } }).Strict() };
+        ViewRun timed = new(deferred.Id, deferred.Jobs.Map(job => job.Job.Ended ? job : job with { Job = job.Job with { Finishes = Some(now + left) } }).Strict());
 
         Assert.Equal((Some(left), Some(now + left)), Forecast(timed));
         Assert.Equal((Option<NodaTime.Duration>.None, Option<Instant>.None), Forecast(deferred));

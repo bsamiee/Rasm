@@ -34,7 +34,7 @@ internal static class QueueSession {
         Member = new Property<Workspace, Seq<QueuedRender>>(new Key.Named(nameof(RunEntries)), Wording.Write(LocalText.Culture, "Queue.Title"),
             static workspace => Some(workspace.Run.Entries)),
         Selected = new Field<Workspace, Option<Key>>(new Property<Workspace, Option<Key>>(new Key.Named("Rendering"), Wording.Write(LocalText.Culture, "Queue.Title"),
-            static workspace => Some(workspace.Run.Rendering.Map(PanelInterface.KeyOf)))),
+            static workspace => Some(workspace.Run.Rendering.Map(static value => Item.KeyOf(value))))),
         Weight = Some<Func<Workspace, QueuedRender, float>>(static (_, entry) => entry.Frames),
         Face = static (workspace, entry) => SessionRow(workspace, entry),
         Activated = Some(ViewRows.Select),
@@ -43,17 +43,18 @@ internal static class QueueSession {
         Renamed = None,
     };
 
-    internal static View.Flex Bar(Workspace workspace, QueuedRender entry, Sizing width, Fraction share, Option<Guid> chosen) {
+    internal static View.Flex Bar(Workspace workspace, RunTimeline.Row row, Sizing width, Fraction share, Option<Guid> chosen) {
+        QueuedRender entry = row.Entry;
         bool selected = chosen == Some(entry.Id);
         bool failed = (workspace.Run.InProgress || workspace.ShowsResults) && workspace.Run.Skipped(entry.Id).IsSome;
         ColorValue color = failed ? new ColorValue.Hue(HueRole.Failed) : PanelInterface.Inked(selected ? Fraction.MaxValue : Fraction.Create(0.55f));
         string name = Overlays.CameraName(workspace, Some(entry));
-        string time = workspace.Run.Time(entry).Map(ViewRows.Span).IfNone(static () => Wording.Write(LocalText.Culture, "Views.NoTime"));
+        string time = row.Duration.Map(ViewRows.Span).IfNone(static () => Wording.Write(LocalText.Culture, "Views.NoTime"));
         return new(PhysicalAxis.Horizontal, new View.Layers {
             Style = new(StyleRole.Accent) { Rules = new([(StyleRole.Accent, new ViewStyle { Fills = Seq<Paint>(color) })]) },
             Width = new Sizing.Share(share), Height = Sizing.Fill,
         }) {
-            Key = PanelInterface.KeyOf(entry.Id), Align = UnitPoint.Leading,
+            Key = Item.KeyOf(entry.Id), Align = UnitPoint.Leading,
             Width = width, Height = Sizing.Fill,
             Behavior = Behavior.None with {
                 Interaction = new Interaction.Press(_ => workspace.Run.InProgress ? ViewRows.Select(workspace, entry) : ViewRows.Stand(workspace, entry)),
@@ -71,8 +72,9 @@ internal static class QueueSession {
 
     internal static View Timeline(Workspace workspace, Snapshot<Workspace> state,
         RunTimeline timeline, Option<Guid> chosen, Option<string> estimate) {
-        Option<Guid> focus = state.Hovered.Bind(ViewRows.EntryId).Filter(id => timeline.Rows.Exists(row => row.Entry.Id == id)) || chosen;
-        Seq<View> bars = timeline.Rows.Map<View>(row => Bar(workspace, row.Entry, new Sizing.Grow(Factor.Clamped(timeline.Weight(row))),
+        HashMap<Guid, float> weights = timeline.Weights;
+        Option<Guid> focus = state.Hovered.Bind(ViewRows.EntryId).Filter(weights.ContainsKey) || chosen;
+        Seq<View> bars = timeline.Rows.Map<View>(row => Bar(workspace, row, new Sizing.Grow(Factor.Clamped(weights[row.Entry.Id])),
             Fraction.Clamped(row.Share), focus));
         string caption = Wording.Write(LocalText.Culture, workspace.Run.InProgress ? "Run.Queue" : "Views.RenderTime");
         Option<string> measure = timeline.Duration.IsSome || timeline.Rows.IsEmpty ? None
@@ -158,7 +160,7 @@ internal static class QueueSession {
         RunReading run = workspace.Run;
         Option<ViewJob> job = run.JobOf(entry.Id);
         bool results = workspace.ShowsResults;
-        bool available = results && IsPrint(workspace, entry);
+        bool available = results && run.HasKept(entry.Id);
         int frames = job.Map(static held => held.Job.Saved).IfNone(0);
         bool active = run.Rendering == Some(entry.Id);
         Fin<EffectChain> grade = run.Grade(entry, workspace.Looks, workspace.Grade.Stack);
@@ -222,13 +224,13 @@ internal static class QueueSession {
     public static Items<Workspace, QueuedRender> SheetEntries { get; } = ViewRows.Entries
         .Styled(arrangement: new Arrangement.Gallery { Tile = new Sizing.Fixed(new StyleLength(320f)), FillOdd = false, Spacing = Some(new StyleLength(20f)) }) with {
         Member = new Property<Workspace, Seq<QueuedRender>>(new Key.Named("Prints"), Wording.Write(LocalText.Culture, "Results.Title"), static workspace => Some(
-            workspace.ShowsResults ? workspace.Proofs.Map(entry => IsPrint(workspace, entry) ? entry with { Active = !workspace.View.LeftOut.Contains(entry.Id) } : entry) : workspace.Queue.Entries)) {
+            workspace.ShowsResults ? workspace.Proofs.Map(entry => workspace.Run.HasKept(entry.Id) ? entry with { Active = !workspace.View.LeftOut.Contains(entry.Id) } : entry) : workspace.Queue.Entries)) {
             Write = Some<Func<Workspace, Seq<QueuedRender>, Fin<Workspace>>>(static (workspace, prints) => workspace.ShowsResults
                 ? workspace with { View = workspace.View.Kept(toHashSet(workspace.FinishedPrints.Map(static entry => entry.Id)), prints) } : workspace),
         },
         Selected = new Field<Workspace, Option<Key>>(new Property<Workspace, Option<Key>>(new Key.Named("PrintTarget"),
             Wording.Write(LocalText.Culture, "Results.Title"),
-            static workspace => Some(workspace.View.Held<PictureTool.Sheet>().Bind(static sheet => sheet.Target).Map(PanelInterface.KeyOf))) {
+            static workspace => Some(workspace.View.Held<PictureTool.Sheet>().Bind(static sheet => sheet.Target).Map(static value => Item.KeyOf(value)))) {
             Write = Some<Func<Workspace, Option<Key>, Fin<Workspace>>>(static (workspace, key) => key.Traverse(PanelInterface.IdOf).As().Map(id => workspace.ShowsResults
                 ? id.Filter(key => workspace.FinishedPrints.Exists(print => print.Id == key)).Fold(workspace, static (held,
                     entry) => held with { View = held.View with { LeftOut = held.View.LeftOut.SymmetricExcept([entry]) } })
@@ -276,9 +278,6 @@ internal static class QueueSession {
                         ("look", look.DisplayName(LocalText.Culture))))
                     .IfNone(static () => Wording.Write(LocalText.Culture, "Views.UnavailableLook"))),
         };
-
-    private static bool IsPrint(Workspace workspace, QueuedRender entry)
-        => workspace.Run.HasKept(entry.Id);
 
     private static Option<int> SelectedMoment(Workspace workspace, QueuedRender entry)
         => workspace.View.Entry.Filter(id => id == entry.Id).Map(_ => workspace.View.Moment);

@@ -81,7 +81,7 @@ internal sealed record RunReading(Option<ViewRun> Work, Seq<RenderFinding> Findi
             }));
 
     public Option<NodaTime.Duration> Time(QueuedRender entry)
-        => JobOf(entry.Id).Filter(job => job.Renders(entry with { Look = job.Entry.Look, Grade = job.Entry.Grade })).Bind(static job => job.Time);
+        => JobOf(entry.Id).Bind(job => job.Time(entry));
 
     public Option<string> Wait(Guid entry, DateTimeZone zone, CultureInfo culture) {
         string Clock(Instant at) => Wording.FormatClock(at, zone, culture);
@@ -110,10 +110,12 @@ internal sealed record RunReading(Option<ViewRun> Work, Seq<RenderFinding> Findi
     public bool HasKept(Guid entry) => AvailablePrints.ContainsKey(entry);
 
     public HashMap<Guid, HashMap<int, KeptGeneration>> Committed
-        => toHashMap(Work.ToSeq().Bind(static run => run.Jobs).Map(job => (job.Entry.Id,
-            Chosen.Find(job.Entry.Id).IfNone([]).Fold(job.Committed, static (frames, chosen) => frames.ContainsKey(chosen.Key) ? frames.SetItem(chosen.Key, chosen.Value) : frames))));
+        => toHashMap(Work.ToSeq().Bind(static run => run.Jobs).Map(job => (job.Entry.Id, FramesOf(job))));
 
-    public Option<KeptGeneration> Generation(Guid entry, int moment) => Committed.Find(entry).Bind(frames => frames.Find(moment));
+    internal HashMap<int, KeptGeneration> FramesOf(ViewJob job)
+        => Chosen.Find(job.Entry.Id).IfNone([]).Fold(job.Committed, static (frames, chosen) => frames.ContainsKey(chosen.Key) ? frames.SetItem(chosen.Key, chosen.Value) : frames);
+
+    public Option<KeptGeneration> Generation(Guid entry, int moment) => JobOf(entry).Bind(job => FramesOf(job).Find(moment));
 
     public Fin<EffectChain> Grade(QueuedRender entry, LookLibrary looks, EffectChain stack)
         => JobOf(entry.Id).Bind(static job => job.Work.Grade).Match(Some: ViewWork.Decoded, None: () => entry.Stack(looks, stack));
@@ -178,23 +180,14 @@ internal sealed record RunReading(Option<ViewRun> Work, Seq<RenderFinding> Findi
         HashSet<Guid> omitted = default) {
         Option<ViewRun> run = Work.Filter(_ => phase is not TimelinePhase.Plan);
         Seq<RunTimeline.Row> rows = entries.Map(entry => {
-            Option<ViewJob> job = run.Bind(held => held.Find(entry.Id));
-            int saved = job.Map(static held => held.Job.Saved).IfNone(0);
-            Option<string> reason = job.Bind(static held => held.LeftOut) || Missing(entry.Id);
-            int work = !entry.Active || omitted.Contains(entry.Id) ? 0 : reason.IsSome ? saved : entry.Frames;
-            RunTimeline.TakeState state = (entry.Active, omitted.Contains(entry.Id), reason.IsSome, job.Exists(static held => held.Active), job.Exists(static held => held.Deferred)) switch {
-                (false, _, _, _, _) => new RunTimeline.TakeState.Off(),
-                (_, true, _, _, _) or (_, _, true, _, _) => new RunTimeline.TakeState.LeftOut(reason, job.Filter(static held => held.LeftOut.IsSome).Bind(static held => held.EndedAt)),
-                (_, _, _, true, _) => new RunTimeline.TakeState.Rendering(),
-                (_, _, _, _, true) => new RunTimeline.TakeState.Deferred(),
-                _ when job.IsSome && saved >= entry.Frames => new RunTimeline.TakeState.Saved(job.Bind(static held => held.EndedAt)),
-                _ => new RunTimeline.TakeState.Waiting(),
-            };
-            return new RunTimeline.Row(entry, work, job.IsSome ? saved : entry.Frames, state, JobOf(entry.Id).Bind(static held => held.Measured), Time(entry));
+            Option<ViewJob> history = JobOf(entry.Id);
+            Option<ViewJob> job = history.Filter(_ => phase is not TimelinePhase.Plan);
+            return new RunTimeline.Row(entry, job, omitted.Contains(entry.Id), job.Bind(static held => held.LeftOut) || Missing(entry.Id), history.Bind(held => held.Time(entry)));
         }).Strict();
         Seq<RunTimeline.Row> included = rows.Filter(static row => row.Work > 0).Strict();
         Option<NodaTime.Duration> duration = included.IsEmpty ? None
-            : included.Traverse(static row => row.Omitted ? row.Measured : row.Duration).As().Map(static times => times.Fold(NodaTime.Duration.Zero, static (total, time) => total + time));
+            : included.Traverse(static row => row.Omitted ? row.Job.Bind(static job => job.Measured) : row.Duration).As()
+                .Map(static times => times.Fold(NodaTime.Duration.Zero, static (total, time) => total + time));
         Option<Instant> completed = phase is TimelinePhase.Finished ? run.Bind(static held => held.EndedAt) : None;
         Option<Instant> forecast = phase is TimelinePhase.Run ? run.Bind(static held => held.Finishes) : None;
         return new RunTimeline(rows, duration, now, run.Bind(static held => held.Started),
@@ -212,21 +205,12 @@ internal enum TimelinePhase { Plan, Run, Finished }
 internal sealed record RunTimeline(Seq<RunTimeline.Row> Rows, Option<NodaTime.Duration> Duration, Instant Now,
     Option<Instant> Started, Option<Instant> Scheduled, Option<Instant> CompletedAt, Option<Instant> Finish,
     Option<NodaTime.Duration> Remaining, HashMap<Guid, (Option<Instant> Start, Option<Instant> Finish)> Due) {
-    internal closed record TakeState {
-        internal sealed record Off : TakeState;
-        internal sealed record LeftOut(Option<string> Reason, Option<Instant> At) : TakeState;
-        internal sealed record Waiting : TakeState;
-        internal sealed record Deferred : TakeState;
-        internal sealed record Rendering : TakeState;
-        internal sealed record Saved(Option<Instant> At) : TakeState;
-    }
-
-    internal sealed record Row(QueuedRender Entry, int Work, int Saved, TakeState State, Option<NodaTime.Duration> Measured, Option<NodaTime.Duration> Duration) {
-        public float Share => (float)Saved / int.Max(1, Entry.Frames);
-        public bool Active => State is TakeState.Rendering;
-        public bool Deferred => State is TakeState.Deferred;
-        public bool Omitted => State is TakeState.LeftOut or TakeState.Off;
-        public Option<string> Omission => State is TakeState.LeftOut omitted ? omitted.Reason : None;
+    internal sealed record Row(QueuedRender Entry, Option<ViewJob> Job, bool Excluded, Option<string> Omission, Option<NodaTime.Duration> Duration) {
+        private Option<int> Saved => Job.Map(static held => held.Job.Saved);
+        internal int Work => !Entry.Active || Excluded ? 0 : Omission.IsSome ? Saved.IfNone(0) : Entry.Frames;
+        internal float Share => (float)Saved.IfNone(Entry.Frames) / int.Max(1, Entry.Frames);
+        internal bool Active => !Omitted && Job.Exists(static held => held.Active);
+        internal bool Omitted => !Entry.Active || Excluded || Omission.IsSome;
     }
 
     internal float OmissionShare { get; init; } = 0.07f;
@@ -246,8 +230,6 @@ internal sealed record RunTimeline(Seq<RunTimeline.Row> Rows, Option<NodaTime.Du
             return toHashMap(widths.Map(row => (row.Id, row.Weight is > 0f and < float.PositiveInfinity ? row.Weight : slot)));
         }
     }
-
-    public float Weight(Row row) => Weights.Find(row.Entry.Id).IfNone(1f);
 
     public Option<Instant> Opens => Started || Scheduled;
 }

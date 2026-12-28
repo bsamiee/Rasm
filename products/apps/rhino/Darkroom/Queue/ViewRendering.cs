@@ -37,8 +37,6 @@ internal sealed record ViewJob(QueuedJob Job, ViewWork Work, HashMap<int, KeptGe
 
     internal bool Delivering => Active && Job.Saved >= Job.Frames;
 
-    internal bool Deferred => Job.State is JobState.Waiting && Job.Failure.IsSome;
-
     internal bool Unfinished => Job.State is JobState.Failed or JobState.Cancelled;
 
     internal bool Renders(QueuedRender entry) => (Entry.RenderIdentity() with { Name = entry.Name, Active = entry.Active }) == entry.RenderIdentity();
@@ -63,18 +61,24 @@ internal sealed record ViewJob(QueuedJob Job, ViewWork Work, HashMap<int, KeptGe
 
     internal Option<NodaTime.Duration> Measured => Some(Job.Spent).Filter(static spent => spent > NodaTime.Duration.Zero);
 
-    internal Option<NodaTime.Duration> Time
-        => Job.Left.Map(left => Job.Spent + left) || Measured.Map(spent => Job.Saved >= Job.Frames ? spent : spent / Job.Saved * Job.Frames);
+    internal Option<NodaTime.Duration> Time(QueuedRender entry)
+        => Renders(entry with { Look = Entry.Look, Grade = Entry.Grade })
+            ? Job.Left.Map(left => Job.Spent + left) || Measured.Map(spent => Job.Saved >= Job.Frames ? spent : spent / Job.Saved * Job.Frames)
+            : None;
 }
 
 internal sealed record ViewRun(Guid Id, Seq<ViewJob> Jobs) {
+    private readonly HashMap<Guid, ViewJob> _entries = toHashMap(Jobs.Map(static job => (job.Entry.Id, job)));
+
+    public Seq<ViewJob> Jobs { get; } = Jobs;
+
     internal Seq<QueuedRender> Entries => Jobs.Map(static job => job.Entry);
 
     internal bool Ended => Jobs.ForAll(static job => job.Job.Ended);
 
     internal bool Finished => Ended && !Jobs.Exists(static job => job.Job.State is JobState.Cancelled);
 
-    internal Option<ViewJob> Active => Jobs.Find(static job => job.Active);
+    internal Option<ViewJob> Active { get; } = Jobs.Find(static job => job.Active);
 
     internal Option<Instant> Started => Jobs.Choose(static job => job.Job.Started).Fold(Option<Instant>.None, static (first, at) => Some(first.Map(held => Instant.Min(held, at)).IfNone(at)));
 
@@ -83,7 +87,7 @@ internal sealed record ViewRun(Guid Id, Seq<ViewJob> Jobs) {
     internal Option<Instant> Finishes
         => Jobs.Filter(static job => !job.Job.Ended).Traverse(static job => job.Job.Finishes).As().Bind(Latest);
 
-    internal Option<ViewJob> Find(Guid entry) => Jobs.Find(job => job.Entry.Id == entry);
+    internal Option<ViewJob> Find(Guid entry) => _entries.Find(entry);
 
     internal static Option<Instant> Latest(Seq<Instant> times) => times.Fold(Option<Instant>.None, static (last, at) => Some(last.Map(held => Instant.Max(held, at)).IfNone(at)));
 
@@ -138,10 +142,10 @@ internal static partial class ViewRendering {
            from told in Signal
            select unit;
 
-    internal static IO<Unit> Resume(ViewRun run)
+    internal static IO<Unit> Resume(Seq<ViewJob> jobs)
         => from settings in QueueSettings.Read
            from queue in settings.Queue
-           from resumed in run.Jobs.Filter(static job => job.Unfinished).IterM(job => queue.Resume(job.Job.Id).Map(unit))
+           from resumed in jobs.Filter(static job => job.Unfinished).IterM(job => queue.Resume(job.Job.Id).Map(unit))
            from started in Start(queue.Folder)
            select unit;
 
@@ -224,7 +228,7 @@ internal static partial class ViewRendering {
 
     private static IO<Unit> Ended(RenderQueue queue, QueueSettings settings, QueueEvent.Settled settled, ViewRun run)
         => !run.Finished
-            ? Told(settings, settled.Job, Some<QueueNotice>(QueueNotice.Stopped.Of(run)), Some((Wording.Write(LocalText.Culture, "Run.Resume"), Resume(run))))
+            ? Told(settings, settled.Job, Some<QueueNotice>(QueueNotice.Stopped.Of(run)), Some((Wording.Write(LocalText.Culture, "Run.Resume"), Resume(run.Jobs))))
             : from armed in settings.After.Filter(_ => settled.Queue.ForAll(static job => job.Ended)).Traverse(Armed).As()
               from picture in s_picture.SwapIO(identity)
               from told in Told(settings, settled.Job, Some<QueueNotice>(new QueueNotice.Complete(run.Jobs.Count(static job => job.Job.State is JobState.Finished), run.Jobs.Count,

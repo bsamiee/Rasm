@@ -4,6 +4,7 @@ using Darkroom.Queue;
 using NodaTime;
 using NodaTime.Text;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia;
@@ -37,7 +38,7 @@ internal static class ViewTimeline {
         float width = spans[^1].End;
         Seq<Positioned> bars = spans.Bind(span => {
             Fraction share = Fraction.Clamped(span.Row.Share);
-            Positioned bar = new(new Vector2(span.Start / width, 0.375f), QueueSession.Bar(workspace, span.Row.Entry, Sizing.Fill, share, workspace.Run.Rendering)) {
+            Positioned bar = new(new Vector2(span.Start / width, 0.375f), QueueSession.Bar(workspace, span.Row, Sizing.Fill, share, workspace.Run.Rendering)) {
                 Span = new Vector2((span.End - span.Start) / width, 0.25f),
             };
             return span.Row.Active
@@ -99,15 +100,15 @@ internal static class ViewTimeline {
 
     private static View Estimates(Workspace workspace, RunTimeline timeline, Seq<(RunTimeline.Row Row, float Start, float End)> spans, Key frames, CultureInfo culture, Option<Key> hover) {
         bool overview = spans.Count > 12;
-        Option<Key> chosen = hover.Filter(key => spans.Exists(span => PanelInterface.KeyOf(span.Row.Entry.Id) == key)) || workspace.View.Entry.Map(PanelInterface.KeyOf);
+        Option<Key> chosen = hover.Filter(key => spans.Exists(span => Item.KeyOf(span.Row.Entry.Id) == key)) || workspace.View.Entry.Map(static value => Item.KeyOf(value));
         Option<Guid> selected = chosen.Bind(static key => PanelInterface.IdOf(key).ToOption());
         Seq<(Key Key, Cue Cue, View Face)> bars = spans.Map(span => {
             QueuedRender entry = span.Row.Entry;
-            Key key = PanelInterface.KeyOf(entry.Id);
+            Key key = Item.KeyOf(entry.Id);
             bool away = Excluded(workspace, entry);
             Option<string> label = away ? Some(Wording.Write(culture, entry.Active ? "Views.LeftOut" : "Views.Off")) : span.Row.Duration.Map(time => Wording.FormatSpan(time, culture));
             Sizing width = PanelInterface.Fixed(span.End - span.Start);
-            View bar = QueueSession.Bar(workspace, entry, width, away ? Fraction.MinValue : Fraction.MaxValue, selected) with { Height = PanelInterface.Fixed(2f) };
+            View bar = QueueSession.Bar(workspace, span.Row, width, away ? Fraction.MinValue : Fraction.MaxValue, selected) with { Height = PanelInterface.Fixed(2f) };
             return (key, (Cue)new Cue.Clip(AxisRange.Validated(span.Start, span.End).ThrowIfFail()), (View)new View.Flex(PhysicalAxis.Vertical, Seq(bar)
                 + label.Filter(_ => !overview || chosen == Some(key)).Map<View>(text => new View.Fitted(
                     new View.Text(text) { Role = chosen == Some(key) ? TypeRole.Value : TypeRole.Note, MaxLines = 1 }, new View.Layers())).ToSeq()) {

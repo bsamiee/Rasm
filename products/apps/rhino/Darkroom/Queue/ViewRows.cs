@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Linq.Expressions;
 using Darkroom.Cameras;
@@ -45,7 +44,7 @@ internal static class ViewRows {
 
     private static readonly Field<Workspace, Option<Key>> s_chosen = new(
         Property.Of(static (Workspace workspace) => workspace.View.Entry)
-            .Mapped(static id => id.Map(PanelInterface.KeyOf), static key => key.Traverse(PanelInterface.IdOf).As()));
+            .Mapped(static id => id.Map(static value => Item.KeyOf(value)), static key => key.Traverse(PanelInterface.IdOf).As()));
 
     public static Command<Workspace> Settings { get; } =
         Row.Run<Workspace>(Wording.Write(LocalText.Culture, "Views.Settings"), static workspace => PlugInSettings.Page.Show(workspace.Document));
@@ -55,7 +54,7 @@ internal static class ViewRows {
     internal static Items<Workspace, QueuedRender> Entries { get; } = Row.Each(static (Workspace workspace) => workspace.Queue.Entries)
         .Styled(arrangement: new Arrangement.List { ExpandSelection = true }) with {
         Selected = s_chosen,
-        Identity = Some<Func<QueuedRender, Key>>(static entry => PanelInterface.KeyOf(entry.Id)),
+        Identity = Some<Func<QueuedRender, Key>>(static entry => Item.KeyOf(entry.Id)),
         Added = AddView,
         Face = Entry,
         Activated = Some<Func<Workspace, QueuedRender, IO<Unit>>>(static (workspace, entry) => Stand(workspace, entry)),
@@ -178,7 +177,7 @@ internal static class ViewRows {
     internal static CollectionView<QueuedRender> Listed(Form<Workspace> form, Items<Workspace, QueuedRender> rows,
         Func<QueuedRender, Item<QueuedRender>> face, Arrangement.List layout, Option<Guid> selected, Func<QueuedRender, IO<Unit>> select, Option<Func<QueuedRender, IO<Unit>>> open = default) {
         Bound<Seq<QueuedRender>> values = rows.Member.In(form.State);
-        return new CollectionView<QueuedRender>(values, face, static entry => PanelInterface.KeyOf(entry.Id)) {
+        return new CollectionView<QueuedRender>(values, face, static entry => Item.KeyOf(entry.Id)) {
             Arrangement = layout,
             Find = form.Filter, Hover = form.State.Hovered,
             Ordered = rows.Ordered, Removable = rows.Removable,
@@ -186,7 +185,7 @@ internal static class ViewRows {
             Renamed = from workspace in form.State.Targets.Head
                       from edit in rows.Renamed
                       select par(edit, workspace),
-        }.WithSelection(selected.Map(PanelInterface.KeyOf), select);
+        }.WithSelection(selected.Map(static value => Item.KeyOf(value)), select);
     }
 
     internal static Option<Guid> EntryId(Key key)
@@ -281,7 +280,7 @@ internal static class ViewRows {
             let view = state.Head.IfNone(workspace.View)
             let historical = !showViewport && (workspace.Walking || workspace.ShowsSheet || workspace.Run.Running || workspace.Run.Paused)
             let queued = queue.Head.Bind(held => held.Entries.Find(found => found.Id == entry.Id))
-            let run = workspace.Run.Entries.Find(found => found.Id == entry.Id)
+            let run = workspace.Run.JobOf(entry.Id).Map(static job => job.Entry)
             from current in IO.lift((historical ? run || queued : queued || run).ToFin(Fault.Of(FinishingReason.Missing, entry.Id)))
             let moment = Moment(view, current, frame)
             from print in historical ? Printed(workspace, current.Id, moment).Bind(LocatedPrint)
@@ -321,7 +320,7 @@ internal static class ViewRows {
 
     internal static WorkspaceView Located(Workspace workspace, WorkspaceView view, QueuedRender entry, int moment, Option<(KeptGeneration Kept, EffectChain Grade)> print)
         => Positioned(view, entry, moment) with {
-            Pinned = print.Map(stored => (workspace.Run.Committed.Find(entry.Id).IfNone([]).AddOrUpdate(moment, stored.Kept), Some(stored.Grade))),
+            Pinned = print.Map(stored => (workspace.Run.JobOf(entry.Id).Map(workspace.Run.FramesOf).IfNone([]).AddOrUpdate(moment, stored.Kept), Some(stored.Grade))),
         };
 
     private static int Moment(WorkspaceView view, QueuedRender entry, Option<int> frame)

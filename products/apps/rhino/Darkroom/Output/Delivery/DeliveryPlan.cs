@@ -121,16 +121,15 @@ internal sealed record DeliveryRequest(OutputCapture Capture, Option<FilePath> D
         Seq<QueuedRender> entries = Run.Match(
             Some: id => workspace.Run.Work.Filter(run => run.Id == id).Map(static run => run.Entries).IfNone([]),
             None: () => workspace.Queue.Entries);
-        return Of(workspace, Run, Views.Choose(view => entries.Find(entry => entry.Id == view.Entry.Id)));
+        HashMap<Guid, QueuedRender> current = toHashMap(entries.Map(static entry => (entry.Id, entry)));
+        return Of(workspace, Run, Views.Choose(view => current.Find(view.Entry.Id)));
     }
 
-    private static IO<DeliveryRequest> Of(Workspace workspace, Option<Guid> run, Seq<QueuedRender> entries) {
-        HashMap<Guid, HashMap<int, KeptGeneration>> committed = run.IsSome ? workspace.Run.Committed : [];
-        return Of(workspace.Document, workspace.Queue.Output, workspace.Looks, workspace.Grade.ActiveLook, workspace.Grade.Stack, entries.Strict(),
+    private static IO<DeliveryRequest> Of(Workspace workspace, Option<Guid> run, Seq<QueuedRender> entries)
+        => Of(workspace.Document, workspace.Queue.Output, workspace.Looks, workspace.Grade.ActiveLook, workspace.Grade.Stack, entries.Strict(),
                 run.Map(_ => toHashMap(entries.Choose(entry => workspace.Run.JobOf(entry.Id)
-                    .Map(job => (entry.Id, new RenderedFrames(job.Work.Grade, committed.Find(entry.Id).IfNone([]), job.Job.OutputVersion)))))), table: Some(workspace.Stack))
+                    .Map(job => (entry.Id, new RenderedFrames(job.Work.Grade, workspace.Run.FramesOf(job), job.Job.OutputVersion)))))), table: Some(workspace.Stack))
             .Map(request => request with { Run = run, Published = run.IsSome ? workspace.Run.Published : [] });
-    }
 }
 
 internal sealed record DeliveryPlan(DeliveryRequest Request, Guid Key, FolderPath Folder, Seq<PlannedFile> Files, long FreeBytes) {
