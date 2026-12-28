@@ -36,7 +36,7 @@ public sealed class SliderTests(RasterFixture ui) {
 
     [Fact]
     public void ScaleMarksTickAcrossTheBandOfTheTrackAndNotTheWholeBox() {
-        Scale scale = new Scale(new Notation.Number(1)).Within(0d, 8d) with { Landmarks = [new Landmark(2d, "2"), new Landmark(6d, "6")] };
+        Scale scale = new Scale(new Notation.Number(1)).Within(0d, 8d) with { Detents = [new Detent(2d, "2"), new Detent(6d, "6")] };
         View bar = new Slider<double>(Measured(4d, scale)).Styled(new SliderStyle { Band = AxisRange.Validated(0.3f, 0.7f).ToOption() });
 
         Seq<Seq<Vector2>> ticks = toSeq(Flattened(bar, ui.Context).OfType<View.Mark>()).Filter(static mark => mark.Style.Role == Some(StyleRole.Grid))

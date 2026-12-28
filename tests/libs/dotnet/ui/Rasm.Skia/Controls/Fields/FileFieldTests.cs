@@ -15,7 +15,7 @@ public sealed class FileFieldTests(RasterFixture ui) {
     public static TheoryData<DataTransfer, SkiaReason> InvalidFileDrops
         => new() {
             { Seq<FileSystemInfo>(), SkiaReason.Missing },
-            { Seq(Seq<Key>(new Key.Ordinal(0u))), SkiaReason.Unfit },
+            { new CarriedItems([[new Key.Ordinal(0u)]]), SkiaReason.Unfit },
         };
 
     [Theory]

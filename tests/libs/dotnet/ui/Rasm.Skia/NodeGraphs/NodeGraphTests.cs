@@ -87,7 +87,7 @@ public sealed class NodeGraphTests(ViewFixture ui) : IClassFixture<ViewFixture> 
         PlacedGraph after = new GraphLayout().Solve(moved, s_plane);
 
         Assert.Equal([s_kiln], moved.Placed.Keys);
-        Assert.All(before.Positions.AsIterable(), held => Assert.Equal(held.Key == s_kiln ? to : held.Value, after.Positions[held.Key]));
+        Assert.All(before.Positions.AsIterable().ToSeq(), held => Assert.Equal(held.Key == s_kiln ? to : held.Value, after.Positions[held.Key]));
     }
 
     [Fact]

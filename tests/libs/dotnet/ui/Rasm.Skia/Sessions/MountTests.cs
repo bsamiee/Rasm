@@ -414,7 +414,7 @@ public sealed class MountTests(RasterFixture raster) {
             Key = glassKey,
             Width = Fixed(50f), Height = Fixed(32f),
             Style = new ElementStyle(StyleRole.Panel) {
-                Rules = new StyleSheet(HashMap((StyleRole.Panel, new ViewStyle { Backdrop = new Backdrop.Glass(GlassStyle.Regular) { Refraction = 12f } }))),
+                Rules = new StyleSheet(HashMap((StyleRole.Panel, new ViewStyle { Backdrop = new Backdrop.Glass(GlassStyle.Regular) { Sheet = Some(new GlassSheet { Thickness = 12f }) } }))),
             },
             Accessibility = new() { Role = AccessibilityRole.Group },
         };
@@ -429,7 +429,7 @@ public sealed class MountTests(RasterFixture raster) {
 
         (Mount after, Dispatch output) = mounted.Show([Floating(Pane, updated)], NodaTime.Duration.FromSeconds(1)).ThrowIfFail();
 
-        (Painting since, Seq<SKRect> area) = Assert.Single(Presented(mounted, after, output).Find(Pane).Bind(static shown => shown.Damage));
+        (Painting since, Seq<SKRect> area) = Assert.Single(Presented(mounted, after, output).Find(Pane).Bind(static shown => shown.Damage).ToSeq());
         Assert.Same(Shown(mounted).Find(Pane).Map(static shown => shown.Painting).ValueUnsafe(), since);
         Assert.Contains(area, rect => rect.Contains(sampled.MidX, sampled.MidY));
         Assert.DoesNotContain(area, rect => rect.Contains(unchanged.MidX, unchanged.MidY));
