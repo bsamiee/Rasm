@@ -250,5 +250,5 @@ template <typename State, typename Step>
         const float4 veiled = scene.sample(smooth, at / size, metal::level(metal::log2(metal::max(scattered * frame.focal, 1.0F))));
         return fog > 0.0F ? metal::mix(seen, metal::mix(veiled, room, 0.25F), fog) : seen;
     };
-    output.write(display_encoded_premultiplied(metal::is_null_texture(scene) ? float4(0.0F) : drawn(), frame.encoding), position);
+    output.write(display_encoded(metal::is_null_texture(scene) ? float4(0.0F) : drawn(), frame.encoding), position);
 }
