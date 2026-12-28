@@ -61,13 +61,13 @@ struct Solid {
 };
 
 struct Release {
-    static auto operator()(mesh_shape* shape) noexcept -> void { mesh_shape_destroy(shape); }
+    static auto operator()(mesh_shape* _Nullable shape) noexcept -> void { mesh_shape_destroy(shape); }
 
-    static auto operator()(mesh_scene* scene) noexcept -> void { mesh_scene_destroy(scene); }
+    static auto operator()(mesh_scene* _Nullable scene) noexcept -> void { mesh_scene_destroy(scene); }
 
-    static auto operator()(mesh_atlas* atlas) noexcept -> void { mesh_atlas_destroy(atlas); }
+    static auto operator()(mesh_atlas* _Nullable atlas) noexcept -> void { mesh_atlas_destroy(atlas); }
 
-    static auto operator()(mesh_lines* lines) noexcept -> void { mesh_lines_destroy(lines); }
+    static auto operator()(mesh_lines* _Nullable lines) noexcept -> void { mesh_lines_destroy(lines); }
 };
 
 struct Stage {

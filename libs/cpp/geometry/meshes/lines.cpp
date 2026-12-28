@@ -172,7 +172,7 @@ auto measure(RTCPointQueryFunctionArguments* arguments) -> bool {
     const float outside = std::max(0.0F, distance - 0.5F * std::lerp(segment.start.width, segment.end.width, share));
     constexpr auto same_way = 0.17F;
     const bool seen = (facings[0].isZero() && facings[1].isZero()) || search.facing.isZero() || std::max(facings[0].dot(search.facing), facings[1].dot(search.facing)) > same_way;
-    const bool nearer = seen && (outside < arguments->query->radius || (outside == arguments->query->radius && !search.nearest));
+    const bool nearer = seen && (outside < arguments->query->radius || (outside <= arguments->query->radius && !search.nearest));
     search.nearest = nearer ? std::optional{Nearest{.segment = arguments->primID, .share = share, .distance = distance}} : search.nearest;
     arguments->query->radius = nearer ? outside : arguments->query->radius;
     return nearer;

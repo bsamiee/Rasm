@@ -128,7 +128,7 @@ auto leaf_of(const Clusters& clusters, std::span<const RTCBuildPrimitive> primit
     std::ranges::for_each(held, [&](std::uint32_t triangle) {
         const Eigen::Matrix3f places = shape.corners(triangle);
         leaf.bounds.extend(places.rowwise().minCoeff()).extend(places.rowwise().maxCoeff());
-        const double area = edges.areas[triangle];
+        const auto area = static_cast<double>(edges.areas[triangle]);
         const Eigen::Matrix3d turned = std::ranges::fold_left(edges.sides[triangle],
             Eigen::Matrix3d{clusters.bends[triangle].cast<double>() * area},
             [&](const Eigen::Matrix3d& sum, std::uint32_t side) -> Eigen::Matrix3d { return sum + 0.5 * edge_bend(shape, edges.edges[side]); });
@@ -217,7 +217,8 @@ auto inside_share(const Disc& disc, const Eigen::Vector3f& from, const Eigen::Ve
     const Eigen::Vector3d side = (to - from).cast<double>();
     const double length = side.squaredNorm();
     const double middle = -start.dot(side);
-    const double inside = middle * middle - length * (start.squaredNorm() - static_cast<double>(disc.radius) * disc.radius);
+    const auto radius = static_cast<double>(disc.radius);
+    const double inside = middle * middle - length * (start.squaredNorm() - radius * radius);
     return length > 0.0 && inside > 0.0 ? std::max(0.0, std::min(1.0, (middle + std::sqrt(inside)) / length) - std::max(0.0, (middle - std::sqrt(inside)) / length)) : 0.0;
 }
 
@@ -226,9 +227,10 @@ auto exact(const Clusters& clusters, const Disc& disc, std::uint32_t triangle) -
     const auto& edges = shape.edges();
     const Eigen::Vector3f face = edges.normals[triangle];
     const Eigen::Matrix3f places = shape.corners(triangle);
-    const double share = facing_share(face.dot(disc.facing));
-    const double height = face.dot(disc.center - places.col(0));
-    const double level = static_cast<double>(disc.radius) * disc.radius - height * height;
+    const auto share = static_cast<double>(facing_share(face.dot(disc.facing)));
+    const auto height = static_cast<double>(face.dot(disc.center - places.col(0)));
+    const auto radius = static_cast<double>(disc.radius);
+    const double level = radius * radius - height * height;
     const Eigen::Vector3f across = face.unitOrthogonal();
     Eigen::Matrix<float, 3, 2> plane;
     plane << across, face.cross(across);

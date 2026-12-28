@@ -97,7 +97,7 @@ TEST_CASE("the nearest other body is found within reach, and the largest number 
         return distance;
     };
     CHECK_THAT(beside(1.0F), Catch::Matchers::WithinAbs(0.5, 1.0e-6));
-    CHECK(beside(0.4F) == std::numeric_limits<float>::max());
+    CHECK(beside(0.4F) >= std::numeric_limits<float>::max());
 }
 
 TEST_CASE("faces that repeat their vertices still share their edges, named by the first vertex at each place") {

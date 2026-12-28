@@ -176,7 +176,7 @@ auto covered(const Eigen::Matrix<float, 2, 3>& corners) -> float {
             const float b = across(end);
             return (end - start) * (std::abs(b - a) > 1.0e-4F ? (swept(b) - swept(a)) / (b - a) : std::clamp(0.5F * (a + b), 0.0F, 1.0F));
         };
-        return start != end ? crossed() : 0.0F;
+        return std::abs(end - start) > 0.0F ? crossed() : 0.0F;
     };
     return std::abs(beside(0) + beside(1) + beside(2));
 }
@@ -305,7 +305,7 @@ auto mesh_atlas::traced(const mesh_window& window, std::uint32_t reach, std::spa
     const auto row = [&](std::size_t offset) {
         const float middle = static_cast<float>(window.y + offset) + 0.5F;
         std::vector<geometry::meshes::Beside> nearest(window.width, {.distance = limit, .border = geometry::meshes::absent, .share = 0.0F});
-        const auto near = close | std::views::filter([&](std::uint32_t border) {
+        auto near = close | std::views::filter([&](std::uint32_t border) {
             const auto corners = texels(border / 3U);
             const auto [first, last] = std::minmax({corners(1, border % 3U), corners(1, end_of(border))});
             return first - limit <= middle && last + limit >= middle;

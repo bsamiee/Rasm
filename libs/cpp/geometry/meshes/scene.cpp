@@ -1,6 +1,5 @@
 #include "scene.h"
 
-#include <ankerl/unordered_dense.h>
 #include <embree4/rtcore.h>
 #include <oneapi/tbb/parallel_sort.h>
 
@@ -45,6 +44,13 @@ struct Rows {
     std::span<const packed_float2> coordinates;
     std::span<const std::uint32_t> slots;
     std::span<const std::uint32_t> parts;
+};
+
+struct Vertex_place {
+    std::array<std::uint32_t, 3> bits;
+    std::uint32_t vertex;
+
+    auto operator<=>(const Vertex_place&) const = default;
 };
 
 struct Half_edge {
@@ -119,28 +125,39 @@ auto part_names(const Shape& shape, const Rows& rows, std::span<const std::uint3
     }) | std::ranges::to<std::vector>();
 }
 
+auto weld(Shape& shape, std::span<const packed_float3> positions) -> std::vector<std::uint32_t> {
+    std::vector<Vertex_place> places(positions.size());
+    each(positions.size(), sites_per_task, {}, [&](std::size_t vertex) {
+        const auto bits = [](float lane) static { return std::bit_cast<std::uint32_t>(lane + 0.0F); };
+        const auto position = positions[vertex];
+        places[vertex] = {.bits = {bits(position.x), bits(position.y), bits(position.z)}, .vertex = static_cast<std::uint32_t>(vertex)};
+    });
+    oneapi::tbb::parallel_sort(places);
+    std::vector<std::uint32_t> held(positions.size());
+    std::ranges::for_each(places | std::views::chunk_by([](const Vertex_place& a, const Vertex_place& b) static { return a.bits == b.bits; }),
+        [&](const auto& joined) { std::ranges::for_each(joined, [&](const Vertex_place& place) { held[place.vertex] = joined.front().vertex; }); });
+    std::ranges::for_each(std::views::indices(static_cast<std::uint32_t>(held.size())), [&](std::uint32_t vertex) {
+        const bool first = held[vertex] == vertex;
+        held[vertex] = first ? static_cast<std::uint32_t>(shape.vertices.size()) : held[held[vertex]];
+        shape.vertices.append_range(std::views::single(vertex) | std::views::take(first ? 1 : 0));
+    });
+    return held;
+}
+
 auto fill(Shape& shape, const Rows& rows, const mesh_frame& frame) -> void {
     const Eigen::Matrix3f linear = matrix_of(frame);
     const Eigen::Matrix3f covariant = linear.inverse().transpose();
     const Eigen::Vector3f origin = vector_of(frame.origin);
     shape.outward = std::copysign(1.0F, linear.determinant());
-    ankerl::unordered_dense::map<std::array<std::uint32_t, 3>, std::uint32_t> places;
-    places.reserve(rows.positions.size());
-    const auto welded = rows.positions | std::views::transform([&](packed_float3 position) {
-        const std::array key{std::bit_cast<std::uint32_t>(position.x + 0.0F), std::bit_cast<std::uint32_t>(position.y + 0.0F), std::bit_cast<std::uint32_t>(position.z + 0.0F)};
-        return places.try_emplace(key, static_cast<std::uint32_t>(places.size())).first->second;
-    }) | std::ranges::to<std::vector>();
-    shape.points.reserve(places.size() + 1UZ);
-    shape.points.resize(places.size());
+    const auto welded = weld(shape, rows.positions);
+    shape.points.reserve(shape.vertices.size() + 1UZ);
+    shape.points.resize(shape.vertices.size());
     std::ranges::for_each(std::views::zip(welded, rows.positions), [&](const auto& entry) {
         const auto& [point, position] = entry;
         shape.points[point] = linear * vector_of(position) + origin;
     });
     shape.bounds = std::ranges::fold_left(shape.points, Eigen::AlignedBox3f{}, [](Eigen::AlignedBox3f box, const Eigen::Vector3f& point) static { return box.extend(point); });
     shape.points.push_back(Eigen::Vector3f::Zero());
-    shape.vertices.resize(places.size());
-    std::ranges::for_each(std::views::zip(welded, std::views::indices(static_cast<std::uint32_t>(welded.size()))) | std::views::reverse,
-        [&](const auto& entry) { shape.vertices[std::get<0>(entry)] = std::get<1>(entry); });
     shape.triangles = std::views::indices(rows.triangles.size() / 3UZ) | std::views::transform([&](std::size_t triangle) {
         const auto corners = rows.triangles.subspan(3UZ * triangle).first<3>();
         return std::array{welded[corners[0]], welded[corners[1]], welded[corners[2]]};
