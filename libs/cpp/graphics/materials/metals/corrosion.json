@@ -451,7 +451,7 @@
         "black_sulfide": { "synonyms": ["liver of sulfur", "sulfide patina", "blackened copper", "liver of sulfur copper"], "system": "sulfide", "climate": "indoor", "age": 3.0 },
         "white_rust": { "synonyms": ["wet storage stain"], "system": "zinc", "climate": "marine", "age": 1.0 },
         "spangle_white_rust": {
-            "synonyms": ["white rusted steel", "white-rusted galvanized steel", "wet storage stain on galvanized steel"],
+            "synonyms": ["white rusted steel", "white-rusted zinc", "white rust on zinc"],
             "source": "It starts along the borders of the crystals. Ages are estimates",
             "base": "white_rust",
             "age": {

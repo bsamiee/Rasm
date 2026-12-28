@@ -77,7 +77,8 @@ typedef struct material_word {
 } material_word;
 
 typedef struct material_search_match_list {
-    const material_search_match* _Nullable matches MEANING("Best first. Of one score, bodies stand before what is laid over them, then entries of the caller before the listing");
+    const material_search_match* _Nullable matches MEANING("Best first. Of one score, bodies stand before what is laid over them, one for the finish or wear it usually carries too, then finished "
+                                                           "things before a bare stage, then entries of the caller before the listing");
     size_t count;
     const material_word* _Nullable words MEANING("One for each run of the text between white space. A word nothing answers stays out of every score");
     size_t word_count;
