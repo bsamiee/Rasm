@@ -123,6 +123,9 @@ public sealed unsafe class MaterialRaster : IDisposable {
     [Description("The design as it is formed now")]
     public MaterialDesign Design => _session.Program.Design;
 
+    [Description("What belongs to the surface alone, as it is formed now")]
+    public MaterialInstance Instance => _session.Instance;
+
     private MaterialRaster(MaterialSession session, Atom<Option<Unfinished>> unfinished, PixelExtent extent, MapPlacement placement)
         => (_session, _unfinished, Extent, Placement) = (session, unfinished, extent, placement);
 
@@ -172,17 +175,20 @@ public sealed unsafe class MaterialRaster : IDisposable {
 
     // --- [EDITING]
 
-    [Description("Goes on with an edited design, and forms again what lies after the first stage that changed. Pictures both designs show are kept")]
-    public IO<Unit> Edit(MaterialDesign design) => _session.InTurn(Edited(design));
+    [Description("Goes on with an edited design, or with strokes or walls of the surface's own, and forms again what lies after the first stage that changed. Pictures both designs show are kept")]
+    public IO<Unit> Edit(MaterialDesign design, Option<MaterialInstance> instance = default) => _session.InTurn(Edited(design, instance));
 
-    private IO<Unit> Edited(MaterialDesign design)
-        => from changed in _session.Edited(design, static (address, program, instance, error) => MaterialLibrary.Table->bake_edit((material_bake*)address, program, instance, error))
+    private IO<Unit> Edited(MaterialDesign design, Option<MaterialInstance> instance)
+        => from changed in _session.Edited(design, instance, static (address, program, owner, error) => MaterialLibrary.Table->bake_edit((material_bake*)address, program, owner, error))
            from left in IO.lift(() => changed ? Abandoned(_unfinished) : unit)
            select left;
 
-    [Description("Forms an edited design, or answers none where a newer one was asked for while this one waited. A design being formed always finishes, so a control that keeps moving keeps showing")]
-    public IO<Option<MaterialPlanes>> Follow(MaterialDesign design, params Seq<material_property> properties)
-        => _session.Newest(Edited(design).Bind(_ => Pictured(Asked(properties), 1u, None)));
+    [Description("""
+        Forms an edited design, all stored properties where none is named, or answers none where a newer edit was asked for while this one waited.
+        The one being formed always finishes, so a control that keeps moving keeps showing
+        """)]
+    public IO<Option<MaterialPlanes>> Follow(MaterialDesign design, Seq<material_property> properties = default, Option<MaterialInstance> instance = default)
+        => _session.Newest(Edited(design, instance).Bind(_ => Pictured(Asked(properties), 1u, None)));
 
     // --- [FORMING]
 
@@ -293,14 +299,17 @@ public sealed unsafe class MaterialRaster : IDisposable {
                                        from targets in Leased(pictures, size, renderer.Textures.Mapped)
                                        from written in Written(new MaterialWindow { Planes = targets.Map(static target => target.Plane).Strict(), First = region.Location },
                                            Part(progress, region), targets.Map(static target => target.Lease))
-                                       select targets.Map(target => MaterialProgram.Read(target.Lease.Texture, size, target.Plane.Lanes.Count, new PixelContent.Values(), region.Location, Extent)).Strict())
+                                       select targets.Map(target => MaterialProgram.Read(
+                                           target.Lease.Texture, size, target.Plane.Lanes.Count, new PixelContent.Values(), region.Location, Extent)).Strict())
                 .Bracket()));
     }
 
     [Description("Writes properties to one EXR, all of them where none is named, holding one band of rows at a time. A placement replaces that of the domain, for a tile laid at another width")]
     public IO<Unit> Archive(Stream stream, Seq<material_property> properties = default, Option<MapPlacement> placement = default, Option<IProgress<double>> progress = default)
-        => from asked in IO.lift(() => properties.IsEmpty
-               ? MaterialMeasure.Stored + toSeq(MaterialListing.Current.Channels).Filter(static channel => channel.Derived).Map(static channel => channel.Property) : properties)
+        => from asked in IO.lift(() => (properties, toSeq(MaterialListing.Current.Channels)) switch {
+            ( { IsEmpty: true }, var channels) => MaterialMeasure.Stored + channels.Filter(static channel => channel.Derived).Map(static channel => channel.Property),
+            _ => properties,
+        })
            from measure in Measure(asked, Part(progress, 0d, MeasureShare))
            let stored = measure.Varying.IsEmpty ? measure.Properties.Take(1).Strict() : measure.Varying
            from saved in MaterialExr.Write(stream, placement.IfNone(Placement), measure.Constants,

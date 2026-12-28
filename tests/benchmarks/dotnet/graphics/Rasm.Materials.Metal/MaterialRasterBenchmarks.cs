@@ -30,7 +30,8 @@ public class MaterialRasterBenchmarks {
         PixelExtent size = PixelExtent.Validated(PictureSide, PictureSide).ThrowIfFail();
         PixelFrame picture = new PixelFrame(default, size, size, new PixelContent.Values(), static _ => { })
             .Sampled(new PixelContent.Values(), static index => new Vector4((float)(index % PictureSide) / (PictureSide - 1)));
-        MaterialField ramp = MaterialField.Of("ramp", new field_picture { sampling = field_sampling.linear }, slots: [MaterialSlot.Picture(static (ref field_picture field) => ref field.picture, picture)]);
+        MaterialField ramp = MaterialField.Of("ramp", new field_picture { sampling = field_sampling.linear },
+            slots: [MaterialSlot.Picture(static (ref field_picture field) => ref field.picture, picture)]);
         MaterialSurface surface = MaterialSurface.Of(new material_texture { color = Vector128.Create(0.5f, 0.25f, 0.125f, 1f), ior = 1.5f },
                 MaterialSlot.Follow(static (ref material_texture stage) => ref stage.roughness, ramp, (0d, 0.25f), (1d, 0.75f)))
             .Then(new material_displacement { height = Below }).Then(new material_displacement()).Named("cover");

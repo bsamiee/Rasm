@@ -98,7 +98,7 @@ public sealed class MaterialProgramTests : IDisposable {
         using MaterialRaster raster = await program.Raster(s_panel).RunAsync(token);
         Seq<MaterialDesign> edits = Seq(0.5f, 0.625f, 0.75f).Map(roughness => Even(s_authored with { roughness = roughness })).Strict();
 
-        Option<MaterialPlanes>[] shown = await Task.WhenAll(edits.Map(design => raster.Follow(design, material_property.specular_roughness).RunAsync(token).AsTask()));
+        Option<MaterialPlanes>[] shown = await Task.WhenAll(edits.Map(design => raster.Follow(design, [material_property.specular_roughness]).RunAsync(token).AsTask()));
 
         Assert.Equal([Some(0.5f), None, Some(0.75f)], shown.Select(static planes => planes.Map(static held => held.Measure.Constants.Texel.surface.roughness)));
         Assert.Equal(edits[2], raster.Design);
