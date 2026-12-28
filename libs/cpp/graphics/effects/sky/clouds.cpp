@@ -442,7 +442,7 @@ auto drawable(const Cloud_sky& sky, const Cloud_roles& roles, const scheduling_r
             within("clouds.lamps.profile", lamp.profile.handle, 0.0, 0.0, row),
             within("clouds.lamps.mask_count", lamp.mask_count, 0.0, 0.0, row));
     };
-    return every(within("clouds.count", clouds.count, 0.0, effect_cloud_most_decks), within_limits(clouds))
+    return every(within("clouds.count", clouds.count, 0.0, effect_cloud_most_decks), within("clouds.lamp_count", clouds.lamp_count, 0.0, effect_cloud_most_lamps), within_limits(clouds))
         .and_then([&] { return each_row(data::outcomes::borrowed(clouds.lamps, clouds.lamp_count), bare); })
         .and_then([&] { return each_row(sky.decks(), [&](const effect_cloud_deck&, std::uint32_t row) { return shaped(sky, row).and_then([&] { return supplied(sky, roles, request, row); }); }); });
 }

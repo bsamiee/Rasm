@@ -244,7 +244,7 @@ typedef struct SUBJECT(form) effect_cloud_drawing {
     const metal_light* _Nullable lamps
         MEANING("Lamps within the clouds or beside them, in the axes and values of the picture, as effect_lightning_lamps_read gives those of a strike. They have no pictures and no masks");
     uint32_t count SUPPLIED("Decks given, up to effect_cloud_most_decks");
-    uint32_t lamp_count PARAMETER(parameter_unit_one, 0, effect_cloud_most_lamps, "Lamps given. Each costs as much as another sun");
+    uint32_t lamp_count SUPPLIED("Lamps given, up to effect_cloud_most_lamps. Each costs as much as another sun");
     float reach PARAMETER(parameter_unit_meter, 0.0F, 1.0e7F, "Farthest distance drawn, 0 for as far as the highest deck stands over the horizon") USUAL(20000.0F, 300000.0F);
     uint32_t samples PARAMETER(parameter_unit_one, 1, effect_cloud_most_steps, "Steps along a ray of the view") USUAL(32, 128) SUBJECT(quality);
     uint32_t octaves PARAMETER(parameter_unit_one, 0, 8, "Stages over which scattered light spreads. 0 keeps light scattered once") USUAL(2, 5) SUBJECT(quality);
