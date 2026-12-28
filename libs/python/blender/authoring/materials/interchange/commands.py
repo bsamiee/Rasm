@@ -1,15 +1,24 @@
-"""Commands that open MaterialX documents on an object and write its material as one."""
+"""Commands that open MaterialX documents on an object, write its material as one, and render the outputs of one."""
 
-from typing import Annotated, Final
+from collections.abc import Iterable
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from typing import Annotated, Final, override
 
 import bpy
 
 from rasm.addons.operators.files import OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
-from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.rna.conditions import ACTIVE_OBJECT, Condition
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.materials.interchange import materials
 from rasm.records.faults import Outcome, present
+from rasm.textures.materials.profiles import Delivery
+from rasm.textures.materialx.documents import read_document
+from rasm.textures.materialx.rendering import bake_outputs, chart_outputs
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -22,6 +31,36 @@ class MaterialDefinition(bpy.types.PropertyGroup):
     """Material to open of a document that holds several."""
 
     material_path: Annotated[str, bpy.props.StringProperty(name="Material", description="Material name or path, blank for a single material", options={"SKIP_SAVE"})]
+
+
+class ChartOutputs(bpy.types.PropertyGroup):
+    """What to render of a MaterialX graph, and over which part of its UV chart."""
+
+    document: Annotated[
+        str,
+        bpy.props.StringProperty(
+            name="Document", description="MaterialX file of any program, by its path or by its name beside the picture. Blank renders the material of the active object", options={"SKIP_SAVE"}
+        ),
+    ]
+    outputs: Annotated[
+        str,
+        bpy.props.StringProperty(name="Outputs", description="Names with commas between, of outputs or of shader inputs such as base_color. Blank renders all that is linked", options={"SKIP_SAVE"}),
+    ]
+    size: Annotated[tuple[int, int], bpy.props.IntVectorProperty(name="Size", description="Columns and rows", size=2, min=1, soft_min=256, soft_max=8192, max=16384, default=(2048, 2048))]
+    tile: Annotated[int, bpy.props.IntProperty(name="UV Tile", description="UDIM number, 1001 for coordinates from 0 to 1", min=1001, max=1999, default=1001, options={"SKIP_SAVE"})]
+
+
+class OnMetal(Condition, frozen=True, kw_only=True):
+    """Machine that renders MaterialX graphs."""
+
+    @override
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
+        return sys.platform == "darwin"
+
+    @property
+    @override
+    def message(self) -> str:
+        return "Metal, so MaterialX graphs render on a Mac"
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -43,6 +82,45 @@ def export_materialx(call: Call) -> Outcome[OperatorResult]:
     return written.map(lambda files: Finished(reports=Finished.wrote(files.paths).reports, skipped=files.losses))
 
 
+def _documents(_form: ChartOutputs, context: bpy.types.Context, _text: str, /) -> Iterable[str]:
+    """Lists the documents in the folder the browser shows, which cannot open a second browser."""
+    browser = context.space_data
+    folder = browser.params.directory if isinstance(browser, bpy.types.SpaceFileBrowser) and browser.params is not None else b""
+    return sorted(path.name for path in Path(bpy.path.abspath(folder.decode())).glob(f"*{DOCUMENT}")) if folder else ()
+
+
+@Operator.of(
+    ChartOutputs,
+    condition=OnMetal(),
+    callbacks={"document": {"search": _documents}},
+    invoke=SaveFile[ChartOutputs](extensions=(".exr",)),
+    icon="EXPORT",
+    options=frozenset(),
+    label="Render MaterialX Graph",
+)
+def render_materialx(call: Call[ChartOutputs]) -> Outcome[OperatorResult]:
+    """Renders outputs of a MaterialX graph over a flat UV tile into one EXR file, a layer for each. What follows the shape of the object needs Texture Set, which bakes it."""
+    form, path, receiver = call.properties, call.paths[0], call.context.active_object
+    size, names = (form.size[0], form.size[1]), tuple(name for part in form.outputs.split(",") if (name := part.strip()))
+
+    def rendered(files: Delivery, /) -> Outcome[OperatorResult]:
+        def baked(document: Document, /) -> Outcome[OperatorResult]:
+            corner = (form.tile - 1001) % 10, (form.tile - 1001) // 10
+            return chart_outputs(document, names).bind(
+                lambda found: bake_outputs(document, path, found[0], size=size, origin=corner, tile=form.tile).map(
+                    lambda written: Finished(reports=Finished.wrote((written,)).reports, skipped=(*files.losses, *found[1]))
+                )
+            )
+
+        return bpy_call(files.paths[0], read_document, files.paths[0]).bind(baked)
+
+    if form.document:
+        return rendered(Delivery((path.parent / bpy.path.abspath(form.document),), ()))
+    material = present(receiver or call.context, "active material, and no document is named", None if receiver is None else receiver.active_material)
+    with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        return material.bind(lambda held: materials.write_materialx(call.context, held, Path(folder) / f"material{DOCUMENT}", receiver, texels=max(size))).bind(rendered)
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["export_materialx", "import_materialx"]
+__all__ = ["export_materialx", "import_materialx", "render_materialx"]

@@ -23,7 +23,7 @@ from rasm.materials.designs.definitions import Offered
 from rasm.materials.designs.rows import DesignRows
 from rasm.materials.forming.menus import ProcessMenu
 from rasm.materials.gallery import keep_active_material, material_finder, QUERY
-from rasm.materials.interchange.commands import DOCUMENT, export_materialx, import_materialx
+from rasm.materials.interchange.commands import DOCUMENT, export_materialx, import_materialx, render_materialx
 from rasm.materials.texture_maps.imports import import_texture_set, make_repeating_material
 from rasm.materials.texture_maps.sampling import FIELDS
 from rasm.materials.texture_maps.sets import Textured
@@ -60,6 +60,7 @@ class MaterialRegistration(msgspec.Struct, frozen=True, kw_only=True):
             Button(save_material_design, text="Design..."),
             Button(export_material_textures, text="Texture Set..."),
             Button(export_materialx, text="MaterialX..."),
+            Button(render_materialx, text="MaterialX Graph as Images..."),
             Button(export_material_atlas, text="Baked Planes..."),
         )
         menus = (
