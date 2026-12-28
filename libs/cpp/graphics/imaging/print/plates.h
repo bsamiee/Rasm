@@ -33,6 +33,7 @@ typedef struct Print_plate {
     Print_ink ink;
     Print_screen screen;
     Print_press press MEANING("Unit this plate prints on, its film and its faults");
+    uint32_t run PARAMETER(parameter_unit_one, 0.0F, 31.0F, "Trip of the sheet through the press in which the plate prints. Inks of one trip meet wet, and dry before the next");
     Plate_source source;
     uint32_t channel PARAMETER(parameter_unit_one, 0.0F, 31.0F, "Channel of the artwork the plate prints, four to a plane");
     uint32_t shared PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Plates solved from color that hold one number here print one separation, as a double hit does. 0 for a separation of its own");
@@ -44,7 +45,7 @@ typedef struct Print_plate {
     float stretch PARAMETER(parameter_unit_one, -0.1F, 0.1F, "Growth of the printed picture as a share of the plate's length");
 } Print_plate;
 
-static_assert(sizeof(Print_plate) == sizeof(Print_ink) + sizeof(Print_screen) + sizeof(Print_press) + 48U && alignof(Print_plate) == 4U);
+static_assert(sizeof(Print_plate) == sizeof(Print_ink) + sizeof(Print_screen) + sizeof(Print_press) + 52U && alignof(Print_plate) == 4U);
 
 // --- [SETTER]
 
@@ -100,6 +101,19 @@ static inline Plate_extent plate_extent(const Plate_setter setter) {
 #pragma clang diagnostic pop
 
 #ifdef __METAL_VERSION__
+
+// --- [WET_INK]
+
+struct Wet_ink {
+    uint run = 0U;
+    float open = 1.0F;
+
+    auto beneath(const device Print_plate& plate) const -> float { return plate.run == run ? 1.0F - open : 0.0F; }
+
+    auto taken(const device Print_plate& plate) const -> float { return 1.0F - plate.press.refusal * beneath(plate); }
+
+    auto under(const device Print_plate& plate, const float inked) const -> Wet_ink { return {plate.run, (1.0F - beneath(plate)) * (1.0F - metal::saturate(inked))}; }
+};
 
 // --- [TONES]
 
