@@ -13,8 +13,6 @@ Tags:
     - { Name: lamp_spectrum, EnumKind: CFClosedEnum }
     - { Name: metal_lens_glass, SwiftConformsTo: Swift.Equatable }
     - { Name: metal_grating, SwiftConformsTo: Swift.Equatable }
-    - { Name: metal_distance_field_code, EnumKind: CFClosedEnum }
-    - { Name: metal_field_limit, EnumKind: CFClosedEnum }
     - { Name: metal_noise_basis_code, EnumKind: CFClosedEnum }
     - { Name: metal_fractal_code, EnumKind: CFClosedEnum }
     - { Name: metal_voronoi_feature_code, EnumKind: CFClosedEnum }
