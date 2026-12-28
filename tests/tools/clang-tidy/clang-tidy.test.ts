@@ -438,7 +438,11 @@ extern "C" {
     {
         rule: 'attribute-ban',
         unit: 'attributes.cpp',
-        source: `[[nodiscard]] auto count() -> int; // diagnostic
+        source: `#include <stdlib.h>
+extern "C" int posix_memalign(void** block, size_t alignment, size_t bytes) noexcept(noexcept(::posix_memalign(block, alignment, bytes))) { return 0; }
+[[gnu::nonnull]] auto consume(int* value) -> void; // diagnostic
+[[gnu::returns_nonnull]] auto provide() -> int*; // diagnostic
+[[nodiscard]] auto count() -> int; // diagnostic
 [[deprecated]] auto legacy() -> void; // diagnostic
 [[gnu::always_inline]] auto inlined() -> int { return 1; } // diagnostic
 auto prioritize(bool ready) {
