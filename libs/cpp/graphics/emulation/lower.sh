@@ -9,7 +9,7 @@ folder=$(cd "$(dirname "$0")" && pwd)
 ! command -v cygpath >/dev/null || folder=$(cygpath -m "${folder}")
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
-compiler=${CXX:-clang++}
+compiler=${SHADER_COMPILER:-clang++}
 metal=("@${folder}/language.rsp")
 placed=(-fPIC)
 runtime=()
