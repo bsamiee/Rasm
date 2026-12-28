@@ -85,7 +85,7 @@ static_assert(sizeof(material_leaks) == 464U);
             },
             [&](const Climb held_up) { return held_up.up < faded * length; });
         const float2 waves = parting * width * metal::abs(direction.yx) + length * metal::abs(direction);
-        const auto streamed = [&] { return exp(Ground_noise::over(at, waves, growth_hurst, seed, held.period.length)[0] * clustering - 0.5F * clustering * clustering); };
+        const auto streamed = [&] { return exp(ground_noise(at, held.period.length, waves, growth_hurst, seed).without_unresolved_variance() * clustering - 0.5F * clustering * clustering); };
         return climbed.load * strength * (clustering > 0.0F ? streamed() : Dual<2>(1.0F));
     };
     return strength.value > 0.0F ? traced() : Dual<2>();
@@ -93,18 +93,24 @@ static_assert(sizeof(material_leaks) == 464U);
 
 [[gnu::always_inline]] inline auto material_run::operator()(const Front_ground ground, const Surface_state held, const Dual<2> years, const float retention) const -> Dual<2> {
     constexpr float faded = 3.0F;
-    constexpr int columns = 3;
     const Dual<2> exposure = (years * ground.rate).without_unresolved_variance();
-    const float2 direction = bearing(fall);
+    const float2 pulled = along_gravity(held.surroundings.facing.xy, bearing(fall));
+    const float2 direction = safe_div(pulled, float2(metal::length(pulled)), bearing(fall));
     const auto& runoff = held.surroundings.runoff;
     const auto course = Dual_vector<2, 2>{{{runoff[0].field() + held.surroundings.water * direction.x, runoff[1].field() + held.surroundings.water * direction.y}}};
     const Dual<2> flow = ::length(course);
     const auto& field = ground.field;
-    const auto heading = metal::transpose(rotation(field.axis)) * Dual_vector<2, 2>::made([&](const int axis) { return safe_div(course[axis], flow, direction[axis]); });
-    const auto rate = field.counted() * heading;
-    const int lane = int(metal::abs(rate[1].value) > metal::abs(rate[0].value));
-    const Dual<2> row_pitch = 1.0F / abs(rate[lane]);
-    const float2 step = rate.value() * row_pitch.value;
+    const metal::float3x3 raster = surface_axes(held.site);
+    const metal::float2x2 toward((raster[0] * field.axes).xy, (raster[1] * field.axes).xy);
+    const auto heading = toward * Dual_vector<2, 2>::made([&](const int axis) { return safe_div(course[axis], flow, direction[axis]); });
+    const float3 forward = field.cells(field.axes[0]);
+    const float3 sideways = field.cells(field.axes[1]);
+    const float3 rate = forward * heading[0].value + sideways * heading[1].value;
+    const int lane = highest_lane(metal::abs(rate));
+    const int3 beside = lane == 0 ? int3(0, 1, 0) : int3(1, 0, 0);
+    const int3 behind = lane == 2 ? int3(0, 1, 0) : int3(0, 0, 1);
+    const Dual<2> row_pitch = 1.0F / abs(heading[0] * forward[lane] + heading[1] * sideways[lane]);
+    const float3 step = rate * row_pitch.value;
     const float mean_speed = field.sites.speed * field.sites.speed_moment(1.0F);
     const float started = ground.started();
     const float longest = length * metal::sqrt(safe_div(field.sites.speed * metal::exp2(field.sites.speed_spread), mean_speed, 1.0F));
@@ -125,14 +131,13 @@ static_assert(sizeof(material_leaks) == 464U);
         const float size = metal::ldexp(1.0F, -int(generation));
         const Dual<2> mean = average_load(size * mean_speed);
         const Dual<2> visible = frequency_clamp(pixel / size);
-        const float2 place = field.place(int(generation));
+        const float3 place = field.place(int(generation));
         const auto resolved = [&] {
             const Dual<2> outline = ground.strayed(int(generation));
             return fold(rows, mean * exp(-(float(rows.count) - 2.0F) * row_pitch / length), [&](const uint row, const Dual<2> summed) {
-                const int2 center = int2(metal::floor(place - (float(row) - 1.0F) * step));
-                const auto beside = [&](const int column) -> Dual<2> {
-                    const int across = column - columns / 2;
-                    const Colony spring = ground.colony(int3(center + int2(lane == 1 ? across : 0, lane == 1 ? 0 : across), int(generation)));
+                const int3 center = field.corner(place - (float(row) - 1.0F) * step);
+                const auto joined = [&](const uint column, const Dual<2> sum) -> Dual<2> {
+                    const Colony spring = ground.colony(int4(center + beside * (int(column % 3U) - 1) + (field.flat ? int3(0) : behind * (int(column / 3U) - 1)), int(generation)));
                     const float scale = size * metal::sqrt(safe_div(spring.pace, size * mean_speed, 1.0F));
                     const Dual<2> drain = spring.outlet + abs(heading[0]) * (float(heading[0].value > 0.0F) - spring.outlet);
                     const Dual<2> along = field.along - spring.origin.x;
@@ -144,9 +149,9 @@ static_assert(sizeof(material_leaks) == 464U);
                     const Dual<2> aside = y * heading[0] - x * heading[1];
                     const Dual<2> since = drainage_age(spring.pace) - spring.wait;
                     const Dual<2> strength = filling > 0.0F ? saturating_growth(max(since, 0.0F), filling) / filling : shape_coverage(-since);
-                    return strength * below(down, aside, scale);
+                    return sum + strength * below(down, aside, scale) * spring.near;
                 };
-                return summed + beside(0) + beside(1) + beside(2);
+                return fold(Steps<9U>(field.flat ? 3U : 9U), summed, joined);
             });
         };
         return whole + (visible.value > 0.0F ? mix(mean, resolved(), visible) : mean);

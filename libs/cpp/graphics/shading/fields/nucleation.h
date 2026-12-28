@@ -16,10 +16,6 @@
 
 enum { nucleation_generations = 8 };
 
-#ifdef __METAL_VERSION__
-constexpr constant float nucleation_never = 0x1p60F;
-#endif
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct nucleation_sites {
@@ -89,6 +85,7 @@ struct Colony {
     float pace;
     float2 cut;
     float outlet;
+    float near MEANING("Share of it this face takes, 0 where it never starts and less than 1 where its site lies over a third of a cell above or below a bent face");
 };
 
 struct Nucleation {
@@ -99,14 +96,30 @@ struct Nucleation {
     float2 axis;
     float2 cell;
     Repeating_lattice lattice;
+    bool flat MEANING("Sites stand in the plane of the material. On a bent body they fill it, one to each cube, and those beside the face count");
+    metal::float3x3 axes MEANING("Along the drift, across it and out of the face");
+    float3 point;
     Dual<2> along;
     Dual<2> across;
 
-    static auto laid(const nucleation_sites sites, const uint seed, const float2 drift, const float scoring, const float2 period) -> Nucleation;
+    static auto laid(const nucleation_sites sites, const uint seed, const float2 drift, const float scoring, const float2 period, const bool flat) -> Nucleation {
+        const float carried = metal::length(drift);
+        const float carry = safe_div(carried, sites.speed);
+        const float stretch = flat ? metal::sqrt(1.0F + carry) : 1.0F;
+        const float2 axis = safe_div(drift, float2(carried), float2(1.0F, 0.0F));
+        const float2 cell = sites.spacing * float2(stretch, 1.0F / stretch);
+        const metal::float2x2 turned = rotation(axis);
+        const auto lattice = repeating(metal::float2x2(turned[0] * cell.x, turned[1] * cell.y), period);
+        return {sites, seed, scoring, carry, axis, cell, lattice, flat, metal::float3x3(1.0F), float3(0.0F), {}, {}};
+    }
 
     auto counted() const -> metal::float2x2 { return lattice.inverse * rotation(axis); }
 
-    auto place(const int size) const -> float2 { return metal::ldexp(counted() * float2(along.value, across.value), int2(size)); }
+    auto cells(const float3 way) const -> float3 { return float3(lattice.inverse * way.xy, flat ? 0.0F : way.z / sites.spacing); }
+
+    auto place(const int size) const -> float3 { return metal::ldexp(cells(point), int3(size)); }
+
+    auto corner(const float3 place) const -> int3 { return metal::select(int3(metal::floor(place)), int3(0), bool3(false, false, flat)); }
 
     auto away(const Dual<2> x, const Dual<2> y, const int size) const -> Dual<2> { return max(length(counted() * Dual_vector<2, 2>{{{x, y}}}) * metal::ldexp(1.0F, size), FLT_EPSILON); }
 
@@ -115,22 +128,22 @@ struct Nucleation {
         return max(length(gradient(cells[0])), length(gradient(cells[1])));
     }
 
-    auto named(const int3 site) const -> int3 { return int3(lattice.wrapped(site.xy, site.z), site.z); }
+    auto named(const int4 site) const -> int4 { return int4(lattice.wrapped(site.xy, site.w), site.zw); }
 
-    auto rank(const int3 site) const -> float { return unit_draws(int4(named(site), 2), seed).w; }
-
-    auto standing(const Colony colony) const -> float2 { return rotation(axis) * colony.origin; }
-
-    auto colony(const int3 site) const -> Colony {
-        const int3 name = named(site);
-        const float4 draws = unit_draws(int4(name, 0), seed);
-        const float3 scar = scoring > 0.0F ? unit_draws(int4(name, 1), seed).xyz : float3(0.0F);
+    auto colony(const int4 site) const -> Colony {
+        const int4 name = named(site);
+        const float4 draws = unit_draws(name, seed);
+        const float3 scar = scoring > 0.0F ? unit_draws(name, seed + 1U).xyz : float3(0.0F);
+        const float side = metal::ldexp(sites.spacing, -site.w);
+        const float3 stands(lattice.cell * metal::ldexp(float2(site.xy) + draws.xy, int2(-site.w)), flat ? 0.0F : (float(site.z) + unit_draws(name, seed + 2U).z) * side);
+        const float3 own = stands * axes;
         return {
-            (lattice.cell * metal::ldexp(float2(site.xy) + draws.xy, int2(-site.z))) * rotation(axis),
+            own.xy,
             -sites.delay * metal::log(draws.z),
-            sites.speed * metal::ldexp(metal::exp2(sites.speed_spread * (2.0F * draws.w - 1.0F)), -site.z),
-            scar.xy * metal::ldexp(scoring * cell.x, -site.z - 1),
-            scar.z
+            sites.speed * metal::ldexp(metal::exp2(sites.speed_spread * (2.0F * draws.w - 1.0F)), -site.w),
+            scar.xy * metal::ldexp(scoring * cell.x, -site.w - 1),
+            scar.z,
+            flat ? 1.0F : 1.0F - metal::smoothstep(0.35F, 0.65F, metal::abs(metal::dot(point, axes[2]) - own.z) / side)
         };
     }
 
@@ -157,24 +170,14 @@ static inline auto drift_adjusted_distance(const Dual<2> along, const Dual<2> ac
 
 // --- [PROPAGATION]
 
-inline auto Nucleation::laid(const nucleation_sites sites, const uint seed, const float2 drift, const float scoring, const float2 period) -> Nucleation {
-    const float carried = metal::length(drift);
-    const float carry = safe_div(carried, sites.speed);
-    const float stretch = metal::sqrt(1.0F + carry);
-    const float2 axis = safe_div(drift, float2(carried), float2(1.0F, 0.0F));
-    const float2 cell = sites.spacing * float2(stretch, 1.0F / stretch);
-    const metal::float2x2 turned = rotation(axis);
-    return {sites, seed, scoring, carry, axis, cell, repeating(metal::float2x2(turned[0] * cell.x, turned[1] * cell.y), period), {}, {}};
-}
-
 template <typename Colonies, typename Strays>
 inline auto Nucleation::front(const Dual<2> dose, const Dual<2> rate, const Colonies colonies, const Strays strays, const float kept, const Front_entry entry) const -> Front {
     struct Nearest_arrivals {
         float2 arrival;
-        int3 winner;
-        int3 second;
+        int4 winner;
+        int4 second;
         float depth;
-        int3 deepest;
+        int4 deepest;
     };
 
     struct Front_arrival {
@@ -204,43 +207,47 @@ inline auto Nucleation::front(const Dual<2> dose, const Dual<2> rate, const Colo
         const Dual<2> pixel = footprint();
         const auto resolved = [&](const int generation) { return frequency_clamp(pixel * metal::ldexp(1.0F, generation)); };
 
-        const auto runner = [&](const int3 site, const Dual<2> outline) -> Front_arrival {
-            const float2 support = site.z == 0 ? float2(1.0F, 1.5F) : float2(0.5F, 1.0F);
-            const Colony colony = colonies(site);
+        const auto runner = [&](const int size, const Colony colony, const Dual<2> outline) -> Front_arrival {
+            const float2 support = size == 0 ? float2(1.0F, 1.5F) : float2(0.5F, 1.0F);
             const Dual<2> beside = along - colony.origin.x;
             const Dual<2> x = beside - min(max(beside, -colony.cut.x), colony.cut.y);
             const Dual<2> y = across - colony.origin.y;
-            const Front_outline rim(away(beside, y, site.z), outline);
-            const Dual<2> closed = 1.0F - shape_coverage(rim.away - 0.5F * (support.x + support.y), support.y - support.x) * resolved(site.z);
+            const Front_outline rim(away(beside, y, size), outline);
+            const Dual<2> closed = 1.0F - shape_coverage(rim.away - 0.5F * (support.x + support.y), support.y - support.x) * (resolved(size) * colony.near);
             const Dual<2> path = max(drift_adjusted_distance(x, y, carry), FLT_EPSILON * sites.spacing);
             const Dual<2> bent = rim.distance(path);
             const Dual<2> arrival = bent * (1.0F / colony.pace) + colony.wait;
             return {arrival + closed * (arrival + exposure), x, y, bent, colony.pace, colony.wait};
         };
-        const Nearest_arrivals race = fold(sizes, Nearest_arrivals{float2(INFINITY), int3(0), int3(0), -INFINITY, int3(0)}, [&](const uint generation, const Nearest_arrivals before) {
+        const auto again = [&](const int4 site) { return runner(site.w, colonies(site), strays(site.w)); };
+        const Nearest_arrivals race = fold(sizes, Nearest_arrivals{float2(INFINITY), int4(0), int4(0), -INFINITY, int4(0)}, [&](const uint generation, const Nearest_arrivals before) {
             const int size = int(generation);
             const int span = size == 0 ? 4 : 3;
             const Dual<2> outline = strays(size);
-            const int2 base = int2(metal::floor(place(size) - 0.5F * float(size == 0))) - 1;
-            return fold(Steps<16U>(uint(span * span)), before, [&](const uint index, const Nearest_arrivals best) {
-                const int3 site(base + int2(int(index) % span, int(index) / span), size);
-                const Front_arrival found = runner(site, outline);
-                const float arrival = found.arrival.value;
-                const float depth = found.depth(exposure).value;
-                const auto ranked = arrival < best.arrival.x
-                                        ? with<&Nearest_arrivals::arrival, &Nearest_arrivals::winner, &Nearest_arrivals::second>(best, float2(arrival, best.arrival.x), site, best.winner)
-                                    : arrival < best.arrival.y ? with<&Nearest_arrivals::arrival, &Nearest_arrivals::second>(best, float2(best.arrival.x, arrival), site)
-                                                               : best;
-                return depth > best.depth ? with<&Nearest_arrivals::depth, &Nearest_arrivals::deepest>(ranked, depth, site) : ranked;
+            const int3 base = corner(place(size) - 0.5F * float(size == 0) - 1.0F);
+            return fold(Steps<64U>(uint(span * span * (flat ? 1 : span))), before, [&](const uint index, const Nearest_arrivals best) {
+                const int4 site(base + int3(int(index) % span, int(index) / span % span, int(index) / (span * span)), size);
+                const Colony colony = colonies(site);
+                const auto ranked = [&] {
+                    const Front_arrival found = runner(size, colony, outline);
+                    const float arrival = found.arrival.value;
+                    const float depth = found.depth(exposure).value;
+                    const auto raced = arrival < best.arrival.x
+                                           ? with<&Nearest_arrivals::arrival, &Nearest_arrivals::winner, &Nearest_arrivals::second>(best, float2(arrival, best.arrival.x), site, best.winner)
+                                       : arrival < best.arrival.y ? with<&Nearest_arrivals::arrival, &Nearest_arrivals::second>(best, float2(best.arrival.x, arrival), site)
+                                                                  : best;
+                    return depth > best.depth ? with<&Nearest_arrivals::depth, &Nearest_arrivals::deepest>(raced, depth, site) : raced;
+                };
+                return colony.near > 0.0F ? ranked() : best;
             });
         });
-        const Front_arrival point = runner(race.winner, strays(race.winner.z));
+        const Front_arrival point = again(race.winner);
         const bool from_entry = entry.open && entry.arrival.value < point.arrival.value;
         const Front_arrival first = from_entry ? Front_arrival{entry.arrival, {}, {}, entry.path, sites.speed, entry.wait} : point;
-        const Front_arrival deepest = metal::all(race.deepest == race.winner) ? point : runner(race.deepest, strays(race.deepest.z));
+        const Front_arrival deepest = metal::all(race.deepest == race.winner) ? point : again(race.deepest);
         const Dual<2> interior = deepest.depth(exposure);
         const Dual<2> depth = entry.open ? max(interior, (exposure - entry.arrival) * sites.speed) : interior;
-        const Dual<2> following = from_entry ? point.arrival : runner(race.second, strays(race.second.z)).arrival;
+        const Dual<2> following = from_entry ? point.arrival : again(race.second).arrival;
         const Dual<2> second = entry.open && !from_entry ? min(entry.arrival, following) : following;
 
         const Dual<2> lost = fold(sizes, Dual<2>(), [&](const uint generation, const Dual<2> sum) { return sum + (1.0F - resolved(int(generation))); });
@@ -289,7 +296,7 @@ inline auto Nucleation::front(const Dual<2> dose, const Dual<2> rate, const Colo
         const bool nearer = reached.value >= spotted.value;
         const Dual<2> seen = nearer ? 1.0F - smaller : smaller;
         const Dual<2> unresolved = nearer ? smaller : 1.0F - smaller;
-        const uint4 words = hashed(int4(named(race.winner), 1), seed);
+        const uint4 words = hashed(named(race.winner), seed + 3U);
         const float4 draws = unit_draws(words) - 0.5F;
         return {
             (passed * seen + mean.age * unresolved) / rate,
@@ -300,7 +307,7 @@ inline auto Nucleation::front(const Dual<2> dose, const Dual<2> rate, const Colo
             rotation(axis) * Dual_vector<2, 2>{{{first.along, first.across}}},
             {0.5F + draws.x * seen, 0.5F + draws.y * seen, 0.5F + draws.z * seen.value, 0.5F + draws.w * seen.value},
             words.x,
-            metal::ldexp(sites.spacing, -race.winner.z),
+            metal::ldexp(sites.spacing, -race.winner.w),
             metal::mix(mean.age.value, exposure.value - first.wait, seen.value) / rate.value
         };
     };

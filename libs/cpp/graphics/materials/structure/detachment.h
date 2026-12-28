@@ -131,9 +131,8 @@ inline auto material_blisters::operator()(const Surface_location at, const uint 
     constexpr float narrowest = 0.5F;
     const Dual<2> pixel = at.pixel();
     const auto ragged = [&] {
-        const auto places = unit_fields(at, radius, brownian, branch(seed, 1U));
-        const Dual<2> jagged = places[0] + pixel.mapped(0.0F, places.field.blur_rate.x * places.scale);
-        return saturate(mouth * (1.0F + jagged / farthest_deviation));
+        const auto places = self_affine_fields(at, radius, brownian, 1.0F, branch(seed, 1U));
+        return saturate(mouth * (1.0F + places[0] / farthest_deviation));
     };
     const Dual<2> opened = mouth * burst > 0.0F ? ragged() : Dual<2>();
     const float slope = rise / radius;
