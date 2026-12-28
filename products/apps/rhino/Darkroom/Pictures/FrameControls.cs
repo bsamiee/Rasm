@@ -8,7 +8,7 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Render;
-using Rasm.RhinoCommon.UI.StockDialogs;
+using Rasm.RhinoCommon.UI;
 using Rhino;
 using Rhino.UI;
 

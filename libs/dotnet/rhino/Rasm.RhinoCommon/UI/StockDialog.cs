@@ -27,7 +27,13 @@ using Wacton.Unicolour;
 using static Rhino.UI.Dialogs;
 using static Rhino.UI.EtoExtensions;
 
-namespace Rasm.RhinoCommon.UI.StockDialogs;
+namespace Rasm.RhinoCommon.UI;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public sealed record Picked<T>(T Value, string Name) where T : notnull {
+    public override string ToString() => Name;
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -5,7 +5,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Settings;
-using Rasm.RhinoCommon.UI.StockDialogs;
+using Rasm.RhinoCommon.UI;
 using Rasm.Storage.Files;
 using Rhino;
 
