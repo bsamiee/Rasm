@@ -391,6 +391,9 @@ auto Sampler::begin(const Request& wanted) -> std::expected<void, Failure> {
     std::ranges::for_each(std::views::indices(ask(wanted.output.measures()) ? 1 : 0), [this](int) { relief_.plan(surveys, itself(surveys.held.size())); });
     largest_ = std::max(largest_, extent.width * extent.height);
     const auto side = stages.fitting_side(tile_share * budget_, closing_parts);
+    const bool identifying =
+        std::ranges::any_of(wanted.output.planes, [](const Plane& plane) static { return std::ranges::contains(plane.channels(), material_property_stage, &material_delivery_lane::property); });
+    std::ranges::for_each(std::views::indices(std::exchange(stages.identifying, identifying) != identifying ? 1 : 0), [this](int) { stages.drop(0U); });
     const auto rows = wanted.output.read();
     const bool alike = std::exchange(read_, rows) == rows && side == stages.side;
     std::ranges::for_each(std::views::indices(side != stages.side ? 1 : 0), [this, side](int) { stages.resize(side); });

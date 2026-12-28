@@ -56,7 +56,7 @@ typedef struct material_region {
     imaging_relief_domain measured MEANING("Domain of those maps, which can end before the wall does");
     float spanned MEANING("Meters of relief the surface is formed without, by steps as wide as half of it, 0 for the steps of a texel");
     uint32_t solid MEANING("1 where positions state an object, which has no flat whole");
-    uint32_t reserved;
+    uint32_t node MEANING("Surface number to record at a sampled point, 0 when the caller needs no stage");
 } material_region;
 
 #ifdef __METAL_VERSION__

@@ -66,6 +66,7 @@ struct Stages {
     bool bare MEANING("Forms it for the search of a cut, which reads nothing measured of its relief"){};
     bool pricing MEANING("States passes alone, without room for what they write"){};
     bool sampling{};
+    bool identifying{};
 
     // --- [PLANS]
 

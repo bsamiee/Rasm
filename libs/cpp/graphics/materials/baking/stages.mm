@@ -280,7 +280,9 @@ struct Stages::Tile_run {
         std::ranges::for_each(stages.evaluations.needed(step.node), [&](std::size_t evaluation) { evaluate(step, ground, evaluation); });
         const auto& name = stages.program->surfaces.nodes[step.node].stage;
         const bool varied = !stages.evaluations.plan().stages[step.node].controls.empty();
-        auto pass = Recorder::pass(stage_kernel(step.work == Forming_work::loss ? lost_kernel(name) : name, varied, stages.losing, stages.program->absent[step.node]), tile, {}, buffers, region());
+        auto settings = region();
+        settings.node = stages.identifying && stages.keeping ? static_cast<std::uint32_t>(step.node + 1U) : 0U;
+        auto pass = Recorder::pass(stage_kernel(step.work == Forming_work::loss ? lost_kernel(name) : name, varied, stages.losing, stages.program->absent[step.node]), tile, {}, buffers, settings);
         stages.evaluations.bind(pass, step.node);
         pass.workload = work_of(step, stages.workloads[step.node]);
         return pass;

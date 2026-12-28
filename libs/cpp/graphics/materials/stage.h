@@ -356,6 +356,7 @@ struct Surface_state {
     float lying MEANING("Share of a texel the layer over its bed lies on, below 1 where a thaw bared the rest") = 1.0F;
     graphics::shading::Soaked_face soaked MEANING("What the face shows once that liquid fills its pores"){};
     float local_visibility = 1.0F;
+    uint formed_by = 0U;
     graphics::shading::Flakes flakes MEANING("Facets of the face that flash on their own, fine and coarse"){};
     uint element;
     uint part;

@@ -346,6 +346,16 @@ template <bool Loses, typename Stage, auto... Part>
             }
         };
         const bool sets_overburden = formed_following<Part...>(controls, state[index], form);
+        const auto identify = [&] {
+            constexpr uint rows = sizeof(shading_surface_properties) / sizeof(float4);
+            const auto& before = *reinterpret_cast<const thread metal::array<float4, rows>*>(&held.surface);
+            const auto& after = *reinterpret_cast<const device metal::array<float4, rows>*>(&state[index].surface);
+            const bool changed = fold(Steps<rows>(), held.constituent != state[index].constituent, [&](const uint row, const bool different) {
+                return different || metal::any(metal::abs(before[row] - after[row]) > 0.0F);
+            });
+            state[index].formed_by = changed ? region.node : held.formed_by;
+        };
+        region.node != 0U && Stage::surfaces == 1U ? identify() : void();
         Loses || sets_overburden ? void() : bury(ground, bed, held.surroundings.loose, state[index]);
         material_has_losses ? past().settle(stock, ground, held.stock, state[index]) : void();
     };

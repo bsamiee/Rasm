@@ -153,7 +153,8 @@
     SEEN(drop_slope, 188U, 2, (0.0F, 0.0F), front, float2(held.drop_slope), TRANSFORM(gradient) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Slope of liquid on the far face of the cavity")) \
     SEEN(front_glass, 190U, 1, (0.0F), front, held.front_glass, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Thickness of the pane before the cavity")) \
     SEEN(drop_index, 191U, 1, (1.0F), front, held.drop_index, PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of liquid on the far face of the cavity")) \
-    SEEN(open_pores, 192U, 1, (0.0F), area, held.opened().value, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face open to a filler, excluding fine cells"))
+    SEEN(open_pores, 192U, 1, (0.0F), area, held.opened().value, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face open to a filler, excluding fine cells")) \
+    SEEN(stage, 193U, 1, (0.0F), front, named(held.formed_by), TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 16777215.0F, "Node of the last visible material at a sampled point, counting from 1, 0 for none or outside point sampling"))
 
 #define MATERIAL_DERIVED(DERIVED) \
     DERIVED(color, 256U, 4, material_property_base, (material_property_base, material_property_conductor, material_property_conductor_weight, material_property_haze, material_property_haze_within, material_property_geometry_opacity), float4(sent_back(), held(material_property_geometry_opacity).x), COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the body and the metal together, linear Rec.709, and opacity")) \
@@ -191,7 +192,7 @@ typedef enum material_transform : uint32_t {
 typedef struct material_texel {
     shading_surface_properties surface;
     MATERIAL_PROPERTIES(TEXEL_ROW, TEXEL_ROW, TEXEL_ROW)
-    float reserved[3];
+    float reserved[2];
 } material_texel;
 
 typedef struct material_highlight {
@@ -244,7 +245,9 @@ static_assert(sizeof(material_survey) == sizeof(material_texel) + 16U && __built
 // --- [PROPERTIES]
 
 #ifdef __cplusplus
-static inline bool material_property_is_identity(const uint32_t property) { return property >= material_property_element && property <= material_property_part; }
+static inline bool material_property_is_identity(const uint32_t property) {
+    return (property >= material_property_element && property <= material_property_part) || property == material_property_stage;
+}
 
 static inline bool material_property_is_measured(const uint32_t property) {
     return property == material_property_sky || property == material_property_visibility || property == material_property_convexity;
