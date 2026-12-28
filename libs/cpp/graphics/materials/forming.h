@@ -214,6 +214,10 @@ struct Material_host {
     }
 };
 
+template <typename Pages>
+Material_host(const thread Surface_state&, const device material_held_surface*, constant Material_region&, Field_textures, Bake_pixel, Pages, constant Material_supply*, field_reach)
+    -> Material_host<Pages>;
+
 struct Carried_relief {
     Dual<2> height;
     Dual<2> coat;
@@ -369,7 +373,7 @@ template <typename... Type>
     const auto past = [&] { return Stage_history{history, texel.index}; };
     const auto run = [&]() __attribute__((always_inline)) {
         const Surface_state held = material_has_losses ? past().given(before[texel.index]) : before[texel.index];
-        const Material_host<decltype(pages)> host{held, surfaces, region, Field_textures::behind(chain, size_of(region)), texel, pages, supplies, reach};
+        const Material_host host{held, surfaces, region, Field_textures::behind(chain, size_of(region)), texel, pages, supplies, reach};
         fields_taken(chain, Field_types<Type...>{}, Field_site(host.places().site), host, [&](const uint index, const Field_sample found) {
             const uint samples = reach == field_reach_surface ? 1U : region.stride * region.stride;
             after[index * samples + texel.index] = host.once() ? Field_sample(found.value) : found;
