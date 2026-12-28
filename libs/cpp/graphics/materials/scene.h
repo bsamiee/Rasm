@@ -65,8 +65,8 @@ typedef struct SUBJECT(light) material_surroundings {
     void* _Nullable panorama MEANING("Equirectangular scene in linear light");
     void* _Nullable radiance MEANING("Weighted octahedral map with all levels in place of the panorama");
     shading_light_studio backdrop MEANING("Surroundings without a map");
-    packed_quaternion turn MEANING("Rotation from the scene to the map");
-    packed_float3 gain MEANING("Factor on the radiance");
+    packed_quaternion turn PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rotation from the scene to the map");
+    packed_float3 gain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the radiance") USUAL(0.0F, 4.0F);
     uint32_t enabled MEANING("0 takes the surroundings of the lighting");
 } material_surroundings;
 
