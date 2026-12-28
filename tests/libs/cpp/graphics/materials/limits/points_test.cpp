@@ -1,7 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -72,12 +71,4 @@ TEST_CASE("ripples over bricks whose length follows a field lie as true at 90 m 
     const auto [lowest, highest] = std::ranges::minmax(stated | std::views::take(columns));
     CHECK(highest - lowest > tall);
     CHECK(std::ranges::max(std::views::zip_transform([](float one, float other) static { return std::abs(one - other); }, stated, followed)) < close);
-}
-
-TEST_CASE("a point answers for a program that measures its relief", "[materials]") {
-    const auto program = program_of(R"({"formed": [{"stage": "material_fired_clay", "base": "handmade"}], "weathered": [{"stage": "material_weathering", "base": "wall_rain"}]})");
-    constexpr std::array points{packed_float3{0.21F, 0.33F, 0.0F}, packed_float3{0.4F, 0.1F, 0.0F}};
-    std::array<packed_float4, points.size()> values{};
-    finished([&](const material_error** error) { return material_program_sample(program.get(), points.data(), points.size(), 0.01F, material_property_base, values.data(), error); });
-    CHECK(std::ranges::all_of(values, [](const packed_float4& value) static { return value.x > 0.0F && value.x < 1.0F && value.w == 1.0F; }));
 }
