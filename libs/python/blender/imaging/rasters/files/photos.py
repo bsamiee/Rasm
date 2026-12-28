@@ -91,10 +91,7 @@ def _heif(photo: pathlib.Path) -> tuple[NDArray[numpy.uint16], bytes, bytes]:
 
 
 def _attributes(exif: bytes) -> Iterator[tuple[str, OpenImageIO.TypeDesc, object]]:
-    """Reads the camera and exposure fields of an EXIF block or a TIFF-based raw file under OpenImageIO's names, none where a photograph holds neither.
-
-    The sensitivity takes the name EXIF gives it past 65535, as OpenImageIO writes a TIFF without the common one.
-    """
+    """Reads the camera and exposure fields of an EXIF block or a TIFF-based raw file under the names OpenImageIO writes to a TIFF, none where a photograph holds neither."""
     block = Image.Exif()
     try:
         block.load(exif)

@@ -1,7 +1,6 @@
 """Statistics of a surface patch that tell two patches of one substance from a patch of another, where no pixel of one belongs to a pixel of the other."""
 
 from collections.abc import Iterable, Mapping, Sequence
-from enum import StrEnum
 from itertools import accumulate, combinations, pairwise, product, starmap
 import math
 from typing import Final, Self
@@ -11,6 +10,7 @@ from numpy.typing import NDArray
 from scipy.ndimage import convolve1d
 
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, xyz_to_oklab
+from rasm.records.enums import FieldEnum
 from rasm.records.structs import ArrayRecord
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -27,7 +27,7 @@ _TINY: Final = float(numpy.finfo(numpy.float64).tiny)
 type Plane = NDArray[numpy.float64]
 
 
-class Measure(StrEnum):
+class Measure(FieldEnum):
     """One difference between two patches, with the value 95 of 100 map sets stay below against a second patch of their own at 1024 texels."""
 
     PALETTE = "palette", 0.032
@@ -44,12 +44,6 @@ class Measure(StrEnum):
     RELIEF_FOLLOWS_COLOR = "relief follows color", 0.14
 
     limit: float
-
-    def __new__(cls, title: str, limit: float) -> Self:
-        """Builds a measure named by its title that holds its limit."""
-        member = str.__new__(cls, title)
-        member._value_, member.limit = title, limit
-        return member
 
 
 class Channel(ArrayRecord, frozen=True, kw_only=True, eq=False):
