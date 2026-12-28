@@ -167,8 +167,8 @@ public enum FluidQuantity {
     [Description("Mass share of the gas that can still burn")] Fuel = (int)simulation_quantity.fuel,
     [Description("Kilograms of smoke, dust or dye in a cubic meter")] Smoke = (int)simulation_quantity.smoke,
     [Description("Mass share of the gas that has burned")] Products = (int)simulation_quantity.products,
-    [Description("Kilograms of fuel burned in a cubic meter each second")] Burning = (int)simulation_quantity.burning,
-    [Description("Watts of burning in a cubic meter")] Heat = (int)simulation_quantity.heat,
+    [Description("Kilograms of fuel burned in a cubic meter each second, for a flow whose fuel burns or that tracks it")] Burning = (int)simulation_quantity.burning,
+    [Description("Watts of burning in a cubic meter, for a flow whose fuel burns or that tracks it")] Heat = (int)simulation_quantity.heat,
     [Description("Color of the smoke, for a flow that has dyed or tracked it")] Color = (int)simulation_quantity.color,
     [Description("Mean seconds since the smoke was given, for a flow that has tracked it")] Age = (int)simulation_quantity.age,
     [Description("Share of each cell no wall fills, for a flow that has had something standing in it")] Openness = (int)simulation_quantity.openness,
@@ -212,7 +212,7 @@ public sealed record FluidScene {
 
     public Seq<SimulationBody> Bodies { get; init; }
 
-    [Description("Kept to be read though no source needs it: color, age, vorticity, divergence or motion")]
+    [Description("Kept to be read though nothing in the scene needs it: burning, heat, color, age, vorticity, divergence or motion. A flow goes on keeping what it has once kept")]
     public Seq<FluidQuantity> Tracked { get; init; }
 
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer) {
