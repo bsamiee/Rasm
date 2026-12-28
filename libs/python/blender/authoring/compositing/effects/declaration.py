@@ -80,7 +80,7 @@ class ResultOverBase(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Stage(msgspec.Struct, frozen=True, kw_only=True):
-    """Captured scene-linear picture, camera geometry and evaluated inputs of an effect in one view.
+    """Captured scene-linear picture and camera geometry of an effect in one view.
 
     `name` is the name of its scene effect, with the key of the effect after it in a layer stack, and `namespace` the owner of its groups.
     `kept` holds what effects carry from one frame of the render to the next, each under keys of its own.
@@ -88,7 +88,6 @@ class Stage(msgspec.Struct, frozen=True, kw_only=True):
 
     namespace: str
     name: str
-    values: Mapping[Identifier, Value | EditorSettings]
     config: PyOpenColorIO.Config
     image: OpenImageIO.ImageBuf
     rasters: tuple[Raster, Raster]
