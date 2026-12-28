@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -15,64 +16,77 @@ namespace Rasm.RhinoCommon.Widgets.Interaction;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record StripRow(double Height, double Gap, Seq<StripTile> Tiles) {
+[Description("One row of choices. Each is as wide as its words and its picture need, and a row too long for the room goes on in the next line")]
+public sealed record StripRow(params Seq<StripTile> Tiles) {
+    [Description("Ink of a line over the row")]
     public Option<WidgetStyle> Divider { get; init; }
+
+    [Description("Makes every tile as wide as the widest")]
     public bool Uniform { get; init; }
 
-    public double Width => (Uniform ? Widest * Tiles.Count : Tiles.Sum(static tile => tile.Width)) + Gap * int.Max(0, Tiles.Count - 1);
+    internal Seq<StripLine> Laid(SolvedTheme theme, double room) {
+        (double pad, double gap) = (theme.Points(Gap.Cell), theme.Points(Gap.Row));
+        Seq<(StripTile Tile, SKRect Letters)> words = Tiles.Map(tile => (Tile: tile, Letters: tile.Label.Measure(theme, tile.Style).Bounds)).Strict();
+        double text = words.Map(static word => (double)word.Letters.Width).Max(0d);
+        double line = double.Max(theme.Control, words.Map(static word => (double)word.Letters.Height).Max(0d) + 2d * gap);
+        Seq<StripArtwork> art = Tiles.Choose(static tile => tile.Artwork).Strict();
+        return art.IsEmpty
+            ? Wrapped(line, gap, room, words.Map(word => (word.Tile, Uniform ? text + 2d * pad : word.Letters.Width + (word.Tile.IsPlain ? 0d : 2d * pad))).Strict())
+            : Illustrated(new Vector2d(art.Map(static one => one.Size.X).Max(0d), art.Map(static one => one.Size.Y).Max(0d)));
 
-    private double Widest => Tiles.Map(static tile => tile.Width).Max(0d);
+        Seq<StripLine> Illustrated(Vector2d size) {
+            double height = double.Max(line, size.Y) + 2d * gap;
+            double stackedHeight = size.Y + gap + line + 2d * gap;
+            double stacked = 2d * pad + double.Max(text, size.X);
+            double inline = 2d * pad + text + gap + size.X;
+            bool vertical = inline > room || Depth(stacked, stackedHeight) < Depth(inline, height);
+            return Wrapped(vertical ? stackedHeight : height, gap, room, Tiles.Map(tile => (tile with {
+                Artwork = tile.Artwork.Map(held => held with { Axis = vertical ? PhysicalAxis.Vertical : PhysicalAxis.Horizontal, Gap = gap, Inset = new Vector2d(pad, gap) }),
+            }, vertical ? stacked : inline)).Strict());
 
-    internal Seq<StripRow> Wrapped(double room) {
-        double limit = Uniform ? double.Min(room, Widest) : room;
-        StripRow line = this with { Tiles = [], Uniform = false };
-        return Tiles.Fold((Lines: Seq<StripRow>(), Line: line, End: 0d), (held, tile) => {
-            StripTile cell = tile with { Width = Uniform ? limit : double.Min(limit, tile.Width) };
-            double end = held.End + cell.Width;
-            return end <= room ? (held.Lines, held.Line with { Tiles = held.Line.Tiles.Add(cell) }, end + Gap)
-                : (held.Lines.Add(held.Line), line with { Divider = None, Tiles = [cell] }, cell.Width + Gap);
+            double Depth(double width, double tall) => (tall + gap) * double.Ceiling(Tiles.Count / double.Max(1d, double.Floor((room + gap) / (width + gap)))) - gap;
+        }
+    }
+
+    private Seq<StripLine> Wrapped(double height, double gap, double room, Seq<(StripTile Tile, double Width)> cells)
+        => cells.Fold((Lines: Seq<StripLine>(), Line: new StripLine(height, gap, Divider, []), End: 0d), (held, cell) => {
+            (StripTile Tile, double Width) placed = (cell.Tile, double.Min(room, cell.Width));
+            double end = held.End + placed.Width;
+            return end <= room ? (held.Lines, held.Line with { Cells = held.Line.Cells.Add(placed) }, end + gap)
+                : (held.Lines.Add(held.Line), new StripLine(height, gap, None, [placed]), placed.Width + gap);
         }) switch {
-            (_, { Tiles.IsEmpty: true }, _) => [],
+            (_, { Cells.IsEmpty: true }, _) => [],
             (var lines, var last, _) => lines.Add(last),
         };
-    }
-
-    public static StripRow Illustrated(double room, Vector2d inset, double gap, double lineHeight, Seq<(StripTile Tile, StripArtwork Artwork)> items) {
-        double text = items.Map(static item => item.Tile.Width).Max(0d);
-        double artWidth = items.Map(static item => item.Artwork.Size.X).Max(0d);
-        double artHeight = items.Map(static item => item.Artwork.Size.Y).Max(0d);
-        double height = double.Max(lineHeight, artHeight) + 2d * inset.Y;
-        double stackedHeight = artHeight + gap + lineHeight + 2d * inset.Y;
-        double stacked = 2d * inset.X + double.Max(text, artWidth);
-        double inline = 2d * inset.X + text + gap + artWidth;
-        bool vertical = inline > room || Depth(stacked, stackedHeight) < Depth(inline, height);
-        return new(vertical ? stackedHeight : height, gap, items.Map(item => item.Tile with {
-            Width = vertical ? stacked : inline,
-            Artwork = Some(item.Artwork with {
-                Axis = vertical ? PhysicalAxis.Vertical : PhysicalAxis.Horizontal,
-                Gap = gap,
-                Inset = inset,
-            }),
-        }).Strict());
-
-        double Depth(double width, double tall) => (tall + gap) * double.Ceiling(items.Count / double.Max(1d, double.Floor((room + gap) / (width + gap)))) - gap;
-    }
 }
 
-public sealed record StripTile(double Width, Readout Label) {
+internal sealed record StripLine(double Height, double Gap, Option<WidgetStyle> Divider, Seq<(StripTile Tile, double Width)> Cells) {
+    internal double Width => Cells.Sum(static cell => cell.Width) + Gap * int.Max(0, Cells.Count - 1);
+}
+
+public sealed record StripTile(Readout Label) {
     public PartInput Input { get; init; } = new PartInput.Passive();
     public Option<Readout> Help { get; init; }
-    public Option<Readout> Caption { get; init; }
+
+    [Description("What the foot of the strip says while the tile is lit, the fullest first. The first that fits is written")]
+    public Seq<Readout> Captions { get; init; }
     public WidgetStyle Style { get; init; } = WidgetStyle.Empty;
     public Option<Key> Key { get; init; }
     public Func<Scalar, Widget> Preview { get; init; } = static _ => Widget.Empty;
     public Option<StripArtwork> Artwork { get; init; }
     public Option<double> UnderlineInset { get; init; }
     public Option<WidgetPaint> Highlight { get; init; }
+
+    [Description("Words between choices, which take no more room than their letters")]
+    internal bool IsPlain => Key.IsNone && Input is PartInput.Passive;
 }
 
-public sealed record StripArtwork(PhysicalAxis Axis, Vector2d Size, Vector2d Inset, double Gap, Func<Vector2d, Vector2d, Seq<Primitive>> Draw) {
+[Description("A picture beside or above the words of a tile, wherever a row of them comes out shorter, drawn from its middle and the size it is given")]
+public sealed record StripArtwork(Vector2d Size, Func<Vector2d, Vector2d, Seq<Primitive>> Draw) {
     public WidgetStyle Style { get; init; } = WidgetStyle.Empty;
+    internal PhysicalAxis Axis { get; init; } = PhysicalAxis.Horizontal;
+    internal Vector2d Inset { get; init; }
+    internal double Gap { get; init; }
 
     internal (Vector2d Label, double Width, Seq<Primitive> Art) Placed(Vector2d center, Vector2d room, Vector2d letters) {
         Vector2d inner = new(double.Max(0d, room.X - 2d * Inset.X), double.Max(0d, room.Y - 2d * Inset.Y));
@@ -89,29 +103,37 @@ public sealed record StripArtwork(PhysicalAxis Axis, Vector2d Size, Vector2d Ins
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ViewportStrip {
-    public static Fin<Widget> Draw(CalloutViewport viewport, SolvedTheme theme, (Point3d Anchor, Point2d Client, Seq<Point3d> Avoid) placement,
-        (Readout Text, WidgetStyle Style) resting, Vector2d extent, Vector2d padding, Vector2d clearance,
-        WidgetStyle style, StateEdit dismiss, Bound<int> scroll, SKRect trigger = default, params Seq<StripRow> rows) {
+    [Description("Rows of choices on a plate beside a place, over a foot that says what is lit. Rows the room has no place for are paged. Clearance is what the plate keeps free around the place, in points")]
+    public static Widget Draw(CalloutViewport viewport, SolvedTheme theme, (Point3d Anchor, Point2d Client, Seq<Point3d> Avoid) placement,
+        (Seq<Readout> Text, WidgetStyle Style) resting, Vector2d clearance, WidgetStyle style, StateEdit dismiss, Bound<int> scroll, SKRect trigger = default, params Seq<StripRow> rows) {
         Point3d at = placement.Anchor;
         Point2d origin = placement.Client;
+        double gap = theme.Points(Gap.Row);
+        Vector2d padding = new(theme.Points(Gap.Cell), gap);
         Box2d port = viewport.Room(origin);
         Box2d room = new(new Interval(port.X.T0 + padding.X, port.X.T1 - padding.X), new Interval(port.Y.T0 + padding.Y, port.Y.T1 - padding.Y));
         Box2d tab = trigger.IsEmpty ? default : viewport.Local(origin, trigger);
-        double frame = extent.Y + 2d * padding.Y;
-        double minimum = frame + rows.Filter(static row => !row.Tiles.IsEmpty).Map(static row => row.Height).Max(0d);
-        double gap = theme.Points(Gap.Row);
+        SKRect foot = Worded(resting.Text, room.X.Length - 4d * padding.X).Measure(theme, resting.Style).Bounds;
+        double footer = foot.Height + 2d * gap;
+        double frame = footer + 2d * padding.Y;
         double above = room.Y.T1 - double.Max(0d, tab.Y.T1) - gap;
         double below = double.Min(0d, tab.Y.T0) - room.Y.T0 - gap;
         double side = double.Max(double.Min(0d, tab.X.T0) - room.X.T0, room.X.T1 - double.Max(0d, tab.X.T1)) - gap;
-        double width = double.Min(extent.X, double.Max(above, below) >= minimum ? room.X.Length : double.Min(room.X.Length, side));
+        Seq<StripLine> whole = Laid(room.X.Length - 2d * padding.X);
+        double minimum = frame + whole.Map(static line => line.Height).Max(0d);
+        double width = double.Min(double.Max(foot.Width + 2d * padding.X, whole.Map(static line => line.Width).Max(0d)) + 2d * padding.X,
+            double.Max(above, below) >= minimum ? room.X.Length : double.Min(room.X.Length, side));
         double inside = width - 2d * padding.X;
-        return Fault.Unless(rows.ForAll(static row => row.Height is > 0d and < double.PositiveInfinity && row.Gap is >= 0d and < double.PositiveInfinity
-                    && row.Tiles.ForAll(static tile => tile.Width is > 0d and < double.PositiveInfinity)),
-                RhinoReason.OutOfRange, rows)
-            .Map(_ => inside > 0d && room.Y.Length >= minimum ? rows.Bind(row => row.Wrapped(inside)).Strict() : Seq<StripRow>())
-            .Map(lines => lines.IsEmpty ? Widget.Empty : Placed(lines));
+        Seq<StripLine> laid = inside > 0d && room.Y.Length >= minimum ? Laid(inside) : [];
+        return laid.IsEmpty ? Widget.Empty : Placed(laid);
 
-        Widget Placed(Seq<StripRow> lines) {
+        Seq<StripLine> Laid(double wide) => rows.Bind(row => row.Laid(theme, wide)).Strict();
+
+        Readout Worded(Seq<Readout> texts, double wide)
+            => texts.Find(text => text.Measure(theme, resting.Style).Bounds.Width <= wide)
+                .IfNone(() => texts.Last.Map(text => Fitted(text, theme, resting.Style, wide)).IfNone(new Readout()));
+
+        Widget Placed(Seq<StripLine> lines) {
             Seq<double> offsets = lines.Scan(0d, static (top, line) => top + line.Height + line.Gap).Strict();
             double full = offsets[lines.Count - 1] + lines[^1].Height;
             double desired = double.Min(full + frame, room.Y.Length);
@@ -134,7 +156,7 @@ public static class ViewportStrip {
             }
         }
 
-        Widget Drawn(Box2d footprint, Vector2d center, Seq<StripRow> lines, Seq<double> offsets, double full) {
+        Widget Drawn(Box2d footprint, Vector2d center, Seq<StripLine> lines, Seq<double> offsets, double full) {
             Box2d box = footprint.Shifted(center);
             double height = footprint.Y.Length;
             int last = offsets.Take(lines.Count - 1).TakeWhile(y => full - y + frame > height).Count;
@@ -144,16 +166,16 @@ public static class ViewportStrip {
                 row => Some(last - int.Clamp(row, 0, last)), (_, offset) => last - offset) with {
                 Domain = new Domain<int>.Measured(Scale.Count.Within(0d, last)),
             });
-            Seq<(StripRow Line, double Top)> shown = lines.Zip(offsets, static (line, y) => (Line: line, Y: y)).Skip(current)
+            Seq<(StripLine Line, double Top)> shown = lines.Zip(offsets, static (line, y) => (Line: line, Y: y)).Skip(current)
                 .TakeWhile(row => row.Y - skip + row.Line.Height + frame <= height)
                 .Map(row => (row.Line, box.Y.T1 - padding.Y - (row.Y - skip))).Strict();
             Seq<(StripTile Choice, Handle Placed, Scalar Weight, Scalar Active)> choices = shown.Bind(row => {
                 double y = row.Top - row.Line.Height / 2d;
-                Seq<double> starts = row.Line.Tiles.Scan(center.X - row.Line.Width / 2d, (x, tile) => x + tile.Width + row.Line.Gap);
-                return row.Line.Tiles.Zip(starts, (tile, x) => {
-                    (Handle handle, Scalar weight) = Tile(at, new Vector2d(x + tile.Width / 2d, y), row.Line.Height, tile, theme, wheel);
+                Seq<double> starts = row.Line.Cells.Scan(center.X - row.Line.Width / 2d, (x, cell) => x + cell.Width + row.Line.Gap);
+                return row.Line.Cells.Zip(starts, (cell, x) => {
+                    (Handle handle, Scalar weight) = Tile(at, new Vector2d(x + cell.Width / 2d, y), new Vector2d(cell.Width, row.Line.Height), cell.Tile, theme, wheel);
                     Scalar active = handle.Grip.In(WidgetStyleState.Focused).Max(handle.Grip.In(WidgetStyleState.Hover));
-                    return (tile, handle, weight, active);
+                    return (cell.Tile, handle, weight, active);
                 });
             }).Strict();
             WidgetPart background = WidgetPart.Plate(at, center, new Vector2d(width, height));
@@ -161,19 +183,18 @@ public static class ViewportStrip {
                 new WidgetPart(new Primitive.Path(new Point3d(box.X.T0, row.Top, 0d), new Point3d(box.X.T1, row.Top, 0d))) {
                     Role = WidgetRole.Line, Frame = background.Frame, Style = ink with { Reveal = WidgetReveal.Always, OccludedOpacity = 1d },
                 }));
-            double footer = box.Y.T0 + padding.Y + extent.Y / 2d;
-            double toggle = last is 0 ? 0d : double.Min(extent.Y, inside / 4d);
+            double middle = box.Y.T0 + padding.Y + footer / 2d;
+            double toggle = last is 0 ? 0d : double.Min(footer, inside / 4d);
             Widget pages = last is 0 ? Widget.Empty :
                 Page(-1, "↑", LocalText.Of("Previous rows").Local) + Page(1, "↓", LocalText.Of("Next rows").Local);
             double available = inside - 2d * toggle;
-            Readout Caption(Readout text) => Fitted(text, theme, resting.Style, available);
             Scalar idle = choices.Fold((Scalar)1d, static (rest, row) => rest - row.Active).Max(0d);
-            Readout caption = choices.Fold(Caption(resting.Text).Shown(idle), (said, row) =>
-                said + Caption((row.Choice.Caption || row.Choice.Help).IfNone(row.Choice.Label)).Shown(row.Active));
+            Readout caption = choices.Fold(Worded(resting.Text, available).Shown(idle), (said, row) =>
+                said + Worded(row.Choice.Captions.IsEmpty ? [row.Choice.Help.IfNone(row.Choice.Label)] : row.Choice.Captions, available).Shown(row.Active));
             Widget strip = new Widget((background with { Style = background.Style.Combine(style), Scroll = wheel, Click = Some(dismiss) }).Cons(dividers)) {
                 Menus = [(viewport.Id, viewport.ClientBounds(origin, box), trigger, dismiss)],
             } + Monoid.combine(choices.Map(static tile => (Widget)tile.Placed)) + pages
-                + new WidgetPart(new Primitive.Label(caption, new Point3d(center.X, footer, 0d))) {
+                + new WidgetPart(new Primitive.Label(caption, new Point3d(center.X, middle, 0d))) {
                     Role = WidgetRole.Content, Frame = background.Frame, Style = resting.Style,
                 };
             return strip.MapParts(static part => part with { IsMenu = true })
@@ -182,14 +203,14 @@ public static class ViewportStrip {
             Widget Page(int direction, Readout label, Readout help) {
                 int next = current + direction;
                 bool enabled = scroll.Settable && next >= 0 && next <= last;
-                StripTile button = new(toggle, label) {
+                StripTile button = new(label) {
                     Key = new Key.Ordinal(direction < 0 ? 0u : 1u).Under(scroll.Key),
                     Input = enabled ? new PartInput.Press(new StateEdit((_, _) =>
                         scroll.Edited(new Edit<int>(EditPhase.Commit, row => int.Clamp(int.Clamp(row, 0, last) + direction, 0, last))))) : new PartInput.Passive(),
                     Help = help,
                     Style = enabled ? resting.Style : resting.Style with { Opacity = Some<Scalar>(0.45d) },
                 };
-                return Tile(at, new Vector2d(center.X + direction * (inside - toggle) / 2d, footer), extent.Y, button, theme, wheel).Placed;
+                return Tile(at, new Vector2d(center.X + direction * (inside - toggle) / 2d, middle), new Vector2d(toggle, footer), button, theme, wheel).Placed;
             }
         }
     }
@@ -209,8 +230,7 @@ public static class ViewportStrip {
         }
     }
 
-    private static (Handle Placed, Scalar Weight) Tile(Point3d at, Vector2d center, double height, StripTile member, SolvedTheme theme, Option<Bound> scroll) {
-        Vector2d size = new(member.Width, height);
+    private static (Handle Placed, Scalar Weight) Tile(Point3d at, Vector2d center, Vector2d size, StripTile member, SolvedTheme theme, Option<Bound> scroll) {
         WidgetPart plate = WidgetPart.Plate(at, center, size);
         WidgetStyle style = member.Style;
         (Vector2d label, double width, Seq<Primitive> art) = member.Artwork.Map(artwork => {
@@ -218,7 +238,7 @@ public static class ViewportStrip {
             return artwork.Placed(center, size, new Vector2d(letters.Width, letters.Height));
         }).IfNone((center, size.X, Seq<Primitive>()));
         Readout title = Fitted(member.Label, theme, style, width);
-        Option<Readout> help = member.Help || member.Caption || Conversions.Present(!ReferenceEquals(title, member.Label), member.Label);
+        Option<Readout> help = member.Help || member.Captions.Head || Conversions.Present(!ReferenceEquals(title, member.Label), member.Label);
         WidgetStyle surface = plate.Style.Combine(style);
         WidgetStyle backing = new() { Fill = style.Fill || Some(WidgetPaint.Transparent) };
         WidgetPart tile = plate with {
@@ -243,7 +263,7 @@ public static class ViewportStrip {
             => new(primitives) { Frame = tile.Frame, Role = WidgetRole.Content, Group = Some(tile), Style = ink };
 
         Option<WidgetPart> highlight = member.Highlight.Map(ink => {
-            Scalar top = bottom + height * (weight > 0d).Choose(weight, 1d);
+            Scalar top = bottom + size.Y * (weight > 0d).Choose(weight, 1d);
             return Content(new WidgetStyle { Fill = Some(ink), Width = Some<Scalar>(0d), Opacity = style.Opacity },
                 Primitive.Path.Rectangle(new ScalarPoint(center.X - size.X / 2d, bottom, 0d), new ScalarPoint(center.X + size.X / 2d, top, 0d))).While(weight > 0d);
         });
