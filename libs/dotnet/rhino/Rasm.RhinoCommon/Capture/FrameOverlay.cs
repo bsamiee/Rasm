@@ -2,7 +2,7 @@ using System.Drawing;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;

@@ -7,6 +7,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;

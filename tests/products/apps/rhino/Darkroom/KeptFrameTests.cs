@@ -5,7 +5,7 @@ using Darkroom.Pictures;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using Rasm.Imaging.Effects;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;

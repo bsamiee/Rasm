@@ -139,7 +139,7 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
     private IO<ExrLayer<PixelFrame>> Rendered(ExrLayer<PixelPass> layer, PixelFrame registered)
         => (layer.Pixels is PixelPass.Image
                 ? IO.pure(registered)
-                : PassEncoder.Rendered(layer.Pixels, registered.Size).Map(rendered => new PixelFrame(registered.Origin, registered.Size, registered.Extent,
+                : MetalRenderer.Rendered(layer.Pixels, registered.Size).Map(rendered => new PixelFrame(registered.Origin, registered.Size, registered.Extent,
                     rendered.Content.Encoded(new ColorEncoding(Working, new Transfer.Linear())), block => rendered.Block.CopyTo(block))))
             .Map(frame => new ExrLayer<PixelFrame>(layer.Name, frame, layer.Channels));
 

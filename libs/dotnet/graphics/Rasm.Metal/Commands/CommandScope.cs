@@ -8,7 +8,9 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Passes;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.Traversals;
 using TinyEXR;
 
@@ -18,7 +20,7 @@ namespace Rasm.Metal.Commands;
 
 internal sealed class CommandScope {
     private readonly Option<FrameTextures> _frame;
-    private readonly PassGraph _graph;
+    private readonly PictureGraph _graph;
     private readonly string _operation;
     private readonly int _stages;
     private readonly Option<IProgress<double>> _progress;
@@ -31,13 +33,13 @@ internal sealed class CommandScope {
     private Option<IO<Unit>> _publishing;
     private List<MPSImage> _images = [];
 
-    internal PassEncoder Encoder { get; }
+    internal MetalRenderer Renderer { get; }
 
     internal CommandStream Stream { get; }
 
     internal CommandScope(
-        PassEncoder encoder, CommandStream buffer, Option<FrameTextures> frame, PassGraph graph, string operation, int stages, Activity? span, Option<IProgress<double>> progress) {
-        Encoder = encoder;
+        MetalRenderer renderer, CommandStream buffer, Option<FrameTextures> frame, PictureGraph graph, string operation, int stages, Activity? span, Option<IProgress<double>> progress) {
+        Renderer = renderer;
         Stream = buffer;
         _frame = frame;
         _graph = graph;
@@ -45,7 +47,7 @@ internal sealed class CommandScope {
         _stages = stages;
         _progress = progress;
         _span = span;
-        _signal = progress.IsSome ? encoder.Device.CreateSharedEvent() : null;
+        _signal = progress.IsSome ? renderer.Device.CreateSharedEvent() : null;
     }
 
     // --- [IMAGES]
@@ -106,7 +108,7 @@ internal sealed class CommandScope {
 
     internal IO<MPSImage> Encoded(Seq<Node> nodes, PixelPass root)
         => IO.lift(() => _graph.Digest(root).Map(digest => ignore(_published = _frame
-                .Filter(textures => textures.Region.IsNone && !nodes.Exists(node => node.Inputs.Exists(input => input == digest)) && textures.Writable(Encoder.Device))
+                .Filter(textures => textures.Region.IsNone && !nodes.Exists(node => node.Inputs.Exists(input => input == digest)) && textures.Writable(Renderer.Device))
                 .Map(textures => (digest, textures.Write)))))
             .Bind(_ => nodes.Index().IterM(entry => Encoded(entry.Item, entry.Index).Map(static _ => unit)))
             .Bind(_ => Image(root));
@@ -136,8 +138,8 @@ internal sealed class CommandScope {
             (double gpuStart, double scheduleStart) = stream.FirstTimes.IfNone((timing.GpuStart, timing.ScheduleStart));
             double gpu = double.Max(timing.GpuEnd - gpuStart, 0d);
             double schedule = double.Max(timing.ScheduleEnd - scheduleStart, 0d);
-            PassEncoder.RecordMetrics(gpu, schedule, outcome.IsSucc, _operation);
-            _ = active?.SetTag("metal.device", Encoder.Device.Name).SetTag("metal.stages", _stages).SetTag("metal.gpu.duration_s", gpu)
+            MetalRenderer.RecordMetrics(gpu, schedule, outcome.IsSucc, _operation);
+            _ = active?.SetTag("metal.device", Renderer.Device.Name).SetTag("metal.stages", _stages).SetTag("metal.gpu.duration_s", gpu)
                 .SetTag("metal.schedule.duration_s", schedule);
             ignore(outcome.IfFail(error => active.Failed(error)));
         });
@@ -175,7 +177,7 @@ internal sealed class CommandScope {
 
     internal IO<MPSImage> Produced(Node node, TensorImage shape, Func<MPSImage, IO<Unit>> encode)
         => node.Key.Match(
-            Some: key => IO.lift(() => Encoder.Textures.Persistent(shape.Extent, shape.Channels, node.Work.Target).Map(texture => Stream.Resources.Made(key, texture, node.Ancestors, node.Stamps))).Bind(Wrap),
+            Some: key => IO.lift(() => Renderer.Textures.Persistent(shape.Extent, shape.Channels, node.Work.Target).Map(texture => Stream.Resources.Made(key, texture, node.Ancestors, node.Stamps))).Bind(Wrap),
             None: () => node.Readers > 0
                 ? Temporary(shape.Extent, node.Readers, shape.Channels).Map<MPSImage>(static image => image)
                 : IO.lift(() => Stream.Resources.Texture(shape.Extent, shape.Channels, node.Work.Target)).Bind(Wrap))
@@ -232,12 +234,12 @@ internal sealed class CommandScope {
 
     private IO<IMTLTexture> Uploaded(Node node, ImageSource source)
         => Content(node.Key.IfNone(TextureKey.Pass(node.Digest)), source switch {
-            ImageSource.Frame held => IO.lift(() => Encoder.Textures.Uploaded(held.Data)),
-            ImageSource.File file => ImageDecoding.Read(file.Path, file.Layer).Bind(decoded => IO.lift(Encoder.Textures.Uploaded(decoded.As(file.Content
+            ImageSource.Frame held => IO.lift(() => Renderer.Textures.Uploaded(held.Data)),
+            ImageSource.File file => ImageDecoding.Read(file.Path, file.Layer).Bind(decoded => IO.lift(Renderer.Textures.Uploaded(decoded.As(file.Content
                 .IfNone(decoded.Content))))),
         });
 
-    internal IO<MPSImage> Table(PixelTable table) => Table(table, TexturePool.Digest(table), Encoder.Textures.Uploaded);
+    internal IO<MPSImage> Table(PixelTable table) => Table(table, TexturePool.Digest(table), Renderer.Textures.Uploaded);
 
     private IO<MPSImage> Table<T>(T table, UInt128 digest, Func<T, Fin<IMTLTexture>> uploaded) => Content(new TextureKey(typeof(T), digest), IO.lift(() => uploaded(table))).Bind(Wrap);
 
@@ -246,8 +248,8 @@ internal sealed class CommandScope {
             PixelPass pass => Image(pass),
             MPSImage image => IO.pure(image),
             Fin<PixelTable> table => IO.lift(table).Bind(Table),
-            Lut3D lattice => Table(lattice, TexturePool.Digest(lattice), Encoder.Textures.Uploaded),
-            Lut1D curve => Table(curve, TexturePool.Digest(curve), Encoder.Textures.Uploaded),
+            Lut3D lattice => Table(lattice, TexturePool.Digest(lattice), Renderer.Textures.Uploaded),
+            Lut1D curve => Table(curve, TexturePool.Digest(curve), Renderer.Textures.Uploaded),
         };
 
     // --- [ENCODING]
@@ -277,7 +279,7 @@ internal sealed class CommandScope {
         MPSImageEdgeMode edge, TParameters parameters, Func<IMTLDevice, TParameters, T> create, MPSImage source, MPSImage destination, PixelExtent? window = null)
         where T : MPSUnaryImageKernel where TParameters : notnull {
         long taps = window is null ? 1L : (long)window.Width * window.Height;
-        return Tiled(typeof(T).Name, destination, taps).Map(regions => Encoder.MpsKernels.Encode(Stream.Settled(), edge, parameters, create, source, destination, regions, taps));
+        return Tiled(typeof(T).Name, destination, taps).Map(regions => Renderer.MpsKernels.Encode(Stream.Settled(), edge, parameters, create, source, destination, regions, taps));
     }
 
     internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, long taps = 1L)

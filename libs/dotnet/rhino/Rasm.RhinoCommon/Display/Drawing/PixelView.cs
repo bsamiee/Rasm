@@ -3,7 +3,7 @@ using System.Drawing.Imaging;
 using System.Runtime.Versioning;
 using Metal;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Documents;
 using SkiaSharp;
 

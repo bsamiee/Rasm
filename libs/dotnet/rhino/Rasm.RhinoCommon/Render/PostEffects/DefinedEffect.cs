@@ -139,7 +139,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
            from target in use(IO.lift(() => Pipelines.Texture(write)))
            from guides in Guides(pipeline, standards, static (opened, _) => use(IO.lift(() => Pipelines.Texture(opened))))
            from buffer in Scopes.Acquired(gpu(state, frame, new(source, target, guides, custom, fills)))
-           from completed in buffer.Traverse(static held => PassEncoder.Completed(held).Uninterrupted).As()
+           from completed in buffer.Traverse(static held => MetalRenderer.Completed(held).Uninterrupted).As()
            select buffer.IsSome;
 
     private static IO<HashMap<Guid, T>> Guides<TChannel, T>(PostEffectPipeline pipeline, Seq<TChannel> channels, Func<PostEffectChannel, TChannel, IO<T>> read)

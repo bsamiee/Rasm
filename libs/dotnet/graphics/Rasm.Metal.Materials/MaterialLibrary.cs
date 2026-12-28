@@ -6,7 +6,7 @@ using Metal;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Materials;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Materials;
@@ -155,20 +155,20 @@ public sealed unsafe class MaterialLibrary : MetalHandle {
     public IO<MaterialMaps> Baked(
         MaterialSource material, Option<UnitsNet.Length> width = default, int texels = 2048, Seq<material_property> channels = default,
         Option<MaterialAtlas> atlas = default, Func<MaterialBaking, MaterialBaking>? adjusted = null, Func<MaterialImage, IO<PixelFrame>>? opened = null)
-        => Baking(material, texels, width, atlas, adjusted, opened, (encoder, program, extent, baking) =>
-            program.Read(encoder, extent, baking, channels.IsEmpty ? material_texel.Stored.Map(static channel => channel.Property) : channels));
+        => Baking(material, texels, width, atlas, adjusted, opened, (renderer, program, extent, baking) =>
+            program.Read(renderer, extent, baking, channels.IsEmpty ? material_texel.Stored.Map(static channel => channel.Property) : channels));
 
     private IO<T> Baking<T>(MaterialSource material, int texels, Option<UnitsNet.Length> width, Option<MaterialAtlas> atlas,
         Func<MaterialBaking, MaterialBaking>? adjusted, Func<MaterialImage, IO<PixelFrame>>? opened,
-        Func<PassEncoder, MaterialProgram, PixelExtent, MaterialBaking, IO<T>> render)
-        => WithProgram(material, opened, (encoder, program) => IO.lift(atlas.Match(
+        Func<MetalRenderer, MaterialProgram, PixelExtent, MaterialBaking, IO<T>> render)
+        => WithProgram(material, opened, (renderer, program) => IO.lift(atlas.Match(
                 Some: static held => PixelExtent.Validated((int)held.Positions.Width, (int)held.Positions.Height), None: () => PixelExtent.Validated(texels, texels)))
-            .Bind(extent => render(encoder, program, extent, (adjusted ?? identity)(program.Baking(extent, width, atlas)))));
+            .Bind(extent => render(renderer, program, extent, (adjusted ?? identity)(program.Baking(extent, width, atlas)))));
 
-    private IO<T> WithProgram<T>(MaterialSource material, Func<MaterialImage, IO<PixelFrame>>? opened, Func<PassEncoder, MaterialProgram, IO<T>> render)
-        => (from encoder in PassEncoder.For(Device)
-            from program in use(MaterialProgram.Compiled(this, encoder.Textures, material, opened))
-            from result in render(encoder, program)
+    private IO<T> WithProgram<T>(MaterialSource material, Func<MaterialImage, IO<PixelFrame>>? opened, Func<MetalRenderer, MaterialProgram, IO<T>> render)
+        => (from renderer in MetalRenderer.For(Device)
+            from program in use(MaterialProgram.Compiled(this, renderer.Textures, material, opened))
+            from result in render(renderer, program)
             select result).Bracket();
 
     public IO<PixelFrame> Pictured(MaterialSource material, int pixels, Option<material_sheet> sheet = default, Func<MaterialImage, IO<PixelFrame>>? opened = null)
@@ -177,9 +177,9 @@ public sealed unsafe class MaterialLibrary : MetalHandle {
 
     public IO<T> Pictured<T>(MaterialSource material, int pixels, Func<TextureLease, Fin<T>> display, Option<material_sheet> sheet = default,
         Func<MaterialImage, IO<PixelFrame>>? opened = null)
-        => WithProgram(material, opened, (encoder, program) =>
+        => WithProgram(material, opened, (renderer, program) =>
             from extent in IO.lift(PixelExtent.Validated(pixels * int.PopCount((int)sheet.Map(static held => held.views).IfNone(material_view_flags.whole)), pixels))
-            from target in use(IO.lift(() => encoder.Textures.Mapped(MaterialProgram.Shape(extent, 4))))
+            from target in use(IO.lift(() => renderer.Textures.Mapped(MaterialProgram.Shape(extent, 4))))
             from drawn in program.Pictured(target, sheet)
             from picture in IO.lift(() => display(target))
             select picture);

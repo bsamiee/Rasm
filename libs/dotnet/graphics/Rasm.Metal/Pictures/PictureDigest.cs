@@ -10,11 +10,11 @@ using CommunityToolkit.HighPerformance;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 
-namespace Rasm.Metal.Passes;
+namespace Rasm.Metal.Pictures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record StructuralHash(PixelPass Self, Func<PixelPass, Fin<UInt128>> Pass, Func<ImageSource, Fin<UInt128>> Content) {
+internal sealed record PictureDigest(PixelPass Self, Func<PixelPass, Fin<UInt128>> Pass, Func<ImageSource, Fin<UInt128>> Content) {
     private sealed class Shape(Type type) {
         internal UInt128 Key { get; } = new XxHash128().Text(type.AssemblyQualifiedName ?? type.Name).GetCurrentHashAsUInt128();
         internal Seq<FieldInfo> Fields { get; } = Hierarchy(type).Bind(static level =>

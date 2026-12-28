@@ -5,6 +5,7 @@ using CommunityToolkit.HighPerformance.Buffers;
 using Foundation;
 using Metal;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Pipelines;

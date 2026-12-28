@@ -3,7 +3,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Passes;
+using Rasm.Metal.Pictures;
 using static Rasm.Metal.Pipelines.KernelPrograms;
 
 namespace Rasm.Metal.Pipelines;

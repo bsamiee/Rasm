@@ -8,6 +8,7 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Passes;
 
@@ -133,7 +134,7 @@ internal static class Sorting {
             int count = int.Max(2, (int)BitOperations.RoundUpToPowerOf2((uint)extent.Width));
             int levels = BitOperations.Log2((uint)count);
             nuint storage = (nuint)(count * Unsafe.SizeOf<ulong>());
-            IMTLDevice device = scope.Encoder.Device;
+            IMTLDevice device = scope.Renderer.Device;
             IO<Unit> Rows(MPSImage keys, Option<(int Index, bool Descending)> channel = default)
                 => storage <= device.MaxThreadgroupMemoryLength
                     ? scope.Dispatch(Parameters.Of(channel.Map(static key => key.Descending ? -1 - key.Index : 1 + key.Index).IfNone(0)).Called("sort_rows") with {

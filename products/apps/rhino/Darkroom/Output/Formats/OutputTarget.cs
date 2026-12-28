@@ -269,6 +269,6 @@ internal closed partial record OutputTarget {
         => from bounds in IO.lift(window.Traverse(static region => PixelExtent.Validated(region.Width, region.Height)).As())
            let cropped = window.Filter(region => region != new Rectangle(System.Drawing.Point.Empty, new Size(pixels.Extent.Width, pixels.Extent.Height)))
                .Fold(pass, static (source, region) => new PixelPass.Filtered(source, new ImageFilter.Crop(region)))
-           from rendered in PassEncoder.Rendered(cropped, pixels with { Extent = bounds.IfNone(pixels.Extent) })
+           from rendered in MetalRenderer.Rendered(cropped, pixels with { Extent = bounds.IfNone(pixels.Extent) })
            select rendered.As(rendered.Content.Encoded(Some(encoding)));
 }

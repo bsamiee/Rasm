@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using static Rasm.Metal.Pipelines.KernelPrograms;
 

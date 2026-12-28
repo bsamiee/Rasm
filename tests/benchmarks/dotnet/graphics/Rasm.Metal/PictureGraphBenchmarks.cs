@@ -7,14 +7,14 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
-using Rasm.Metal.Passes;
+using Rasm.Metal.Pictures;
 
 namespace Rasm.Metal.Benchmarks;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Metal", "PassGraph")]
-public class PassGraphBenchmarks {
+[BenchmarkCategory("Metal", "PictureGraph")]
+public class PictureGraphBenchmarks {
     private PixelPass? _pass;
     private Seq<PixelPass.Measured> _readings;
     private HashMap<UInt128, UInt128> _contents;
@@ -29,7 +29,7 @@ public class PassGraphBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         (_pass, _readings) = RetainsIntermediates ? RetainedLook(Stages) : (FusedChain(Stages), []);
-        PassGraph probe = Lower(_pass);
+        PictureGraph probe = Lower(_pass);
         Seq<(Node Node, bool Required)> identified = probe.Identified();
         DigestValidator.Require(nameof(Compile), identified.Count is 1 && identified[0].Required == RetainsIntermediates);
         _contents = HashMap((identified[0].Node.Digest, (UInt128)DeterministicLcg.DefaultSeed));
@@ -51,10 +51,10 @@ public class PassGraphBenchmarks {
             nameof(Compile), _expectedDigest, DigestValidator.HashSpan([.. compiled.Map(static node => node.Digest)]));
     }
 
-    private PassGraph Lower(PixelPass root) => PassGraph.Lowered(root, _readings, static source => throw new InvalidOperationException(source.ToString())).ThrowIfFail();
+    private PictureGraph Lower(PixelPass root) => PictureGraph.Lowered(root, _readings, static source => throw new InvalidOperationException(source.ToString())).ThrowIfFail();
 
     private Seq<Node> Compiled() {
-        PassGraph graph = Lower(DigestValidator.Required(_pass));
+        PictureGraph graph = Lower(DigestValidator.Required(_pass));
         _ = graph.Identified();
         return graph.Compiled(_contents, static _ => None);
     }

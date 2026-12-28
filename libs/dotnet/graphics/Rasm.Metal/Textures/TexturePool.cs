@@ -12,10 +12,10 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
-using Rasm.Metal.Passes;
+using Rasm.Metal.Pictures;
 using TinyEXR;
 
-namespace Rasm.Metal.Pipelines;
+namespace Rasm.Metal.Textures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

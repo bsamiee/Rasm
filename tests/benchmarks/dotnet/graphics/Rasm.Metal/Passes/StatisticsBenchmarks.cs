@@ -6,6 +6,7 @@ using Metal;
 using Rasm.Benchmarking;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Frames;
 using Rasm.Testing;
 
 namespace Rasm.Metal.Benchmarks.Passes;

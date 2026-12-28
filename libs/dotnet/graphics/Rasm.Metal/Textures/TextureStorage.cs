@@ -4,11 +4,11 @@ using ObjCRuntime;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 
-namespace Rasm.Metal.Pipelines;
+namespace Rasm.Metal.Textures;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class MetalTextures {
+public static class TextureStorage {
     extension(IMTLTexture texture) {
         public bool Supports(IMTLDevice device, MTLTextureUsage required, MTLTextureType type = MTLTextureType.k2D)
             => texture.Supports(device.Handle, required, type);

@@ -3,9 +3,10 @@ using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
 
-namespace Rasm.Metal.Passes;
+namespace Rasm.Metal.Pictures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,7 +23,7 @@ internal closed record Work {
     public sealed record Kernel(KernelDispatch Dispatch, Seq<PixelPass> Textures = default, Seq<PixelTable> Tables = default, Option<PixelExtent> Extent = default) : Work;
 
     public sealed record Render(
-        Func<StructuralHash, Fin<(XxHash128 Digest, Seq<UInt128> Edges)>> Digest,
+        Func<PictureDigest, Fin<(XxHash128 Digest, Seq<UInt128> Edges)>> Digest,
         Func<CommandScope, Node, IO<MPSImage>> Encode,
         bool Stable = true, bool CacheOutput = true, bool Retain = false) : Work;
 

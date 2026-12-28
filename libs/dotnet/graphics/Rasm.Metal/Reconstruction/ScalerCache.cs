@@ -13,9 +13,12 @@ using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Denoising;
 using Rasm.Metal.Passes;
+using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 
-namespace Rasm.Metal.Pipelines;
+namespace Rasm.Metal.Reconstruction;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -224,7 +227,7 @@ internal static class Upscaling {
            select encoded;
 
     private static IO<Unit> Spatial(CommandScope scope, IMTLTexture source, MPSImage destination, PixelExtent input, PixelExtent output, UpscaleColorMode mode)
-        => (from held in IO.lift(() => scope.Encoder.Scalers.Spatial(new SpatialKey(input, output, source.PixelFormat, destination.PixelFormat, mode.Code()))
+        => (from held in IO.lift(() => scope.Renderer.Scalers.Spatial(new SpatialKey(input, output, source.PixelFormat, destination.PixelFormat, mode.Code()))
                 .Map(scope.Stream.Resources.Hold))
             let scaler = held.Value.Scaler
             from encoded in Scaled(
@@ -235,7 +238,7 @@ internal static class Upscaling {
 
     private static IO<Unit> Temporal(CommandScope scope, IMTLTexture source, MPSImage destination, PixelExtent input, PixelExtent output, TemporalInputs inputs)
         => (from tracked in Tracked(scope, source, destination, input, output, inputs)
-            from held in IO.lift(() => scope.Encoder.Scalers.Temporal(inputs.History, tracked.Key).Map(scope.Stream.Resources.Hold))
+            from held in IO.lift(() => scope.Renderer.Scalers.Temporal(inputs.History, tracked.Key).Map(scope.Stream.Resources.Hold))
             let scaler = held.Value.Scaler
             from encoded in Scaled(scope, held.Value, destination, output, (scaler.OutputTextureUsage, texture => scaler.OutputTexture = texture), [
                 (Some(source), scaler.ColorTextureUsage, texture => scaler.ColorTexture = texture),
@@ -262,7 +265,7 @@ internal static class Upscaling {
             from hit in MatchedGuide(scope, guides.SpecularHitDistance, input)
             from strength in MatchedGuide(scope, guides.DenoiseStrength, input)
             from transparency in MatchedGuide(scope, guides.TransparencyOverlay, input)
-            from held in IO.lift(() => scope.Encoder.Scalers.TemporalDenoised(inputs.History, new TemporalDenoisedKey(
+            from held in IO.lift(() => scope.Renderer.Scalers.TemporalDenoised(inputs.History, new TemporalDenoisedKey(
                 tracked.Key, diffuse.PixelFormat, specular.PixelFormat, normal.PixelFormat, roughness.PixelFormat,
                 hit.Map(static texture => texture.PixelFormat), strength.Map(static texture => texture.PixelFormat), transparency.Map(static texture => texture.PixelFormat)))
                 .Map(scope.Stream.Resources.Hold))
@@ -295,7 +298,7 @@ internal static class Upscaling {
             from motion in MatchedGuide(scope, pass.Frame.Motion, input)
             from previous in MatchedGuide(scope, pass.Previous, output)
             from overlay in MatchedGuide(scope, pass.Overlay.Map(static shown => shown.Picture), output)
-            from held in IO.lift(() => scope.Encoder.Scalers.Interpolated(pass.Frame.History, new InterpolationKey(
+            from held in IO.lift(() => scope.Renderer.Scalers.Interpolated(pass.Frame.History, new InterpolationKey(
                 input, output, source.PixelFormat, depth.Texture.PixelFormat, motion.PixelFormat, destination.PixelFormat, overlay.Map(static texture => texture.PixelFormat)))
                 .Map(scope.Stream.Resources.Hold))
             let scaler = held.Value.Scaler
@@ -320,7 +323,7 @@ internal static class Upscaling {
             from depth in MatchedGuide(scope, pass.Depth, extent)
             from motion in MatchedGuide(scope, pass.Motion, extent)
             from normal in MatchedGuide(scope, pass.Normal, extent)
-            from held in IO.lift(() => scope.Encoder.Scalers.Accumulated(pass.History, extent).Map(scope.Stream.Resources.Hold))
+            from held in IO.lift(() => scope.Renderer.Scalers.Accumulated(pass.History, extent).Map(scope.Stream.Resources.Hold))
             let frames = held.Value.Scaler
             let kernel = Parameters.Of(new History_parameters {
                 accumulation = new metal_accumulation {
@@ -362,9 +365,9 @@ internal static class Upscaling {
         where T : IDisposable {
         IMTLTexture target = destination.Texture;
         Seq<IMTLTexture> read = toSeq(inputs).Bind(static input => input.Texture.ToSeq()).Strict();
-        return from supported in IO.lift(() => toSeq(inputs).Traverse(input => input.Texture.Map(texture => Fault.Unless(texture.Supports(scope.Encoder.Device, input.Usage),
+        return from supported in IO.lift(() => toSeq(inputs).Traverse(input => input.Texture.Map(texture => Fault.Unless(texture.Supports(scope.Renderer.Device, input.Usage),
                    ImagingReason.Unsupported, (texture.Label, texture.TextureType, texture.StorageMode, texture.Usage, Required: input.Usage))).IfNone(unit)).As())
-               from valid in IO.lift(Fault.Unless(target.Supports(scope.Encoder.Device, MTLTextureUsage.Unknown), ImagingReason.Unsupported, target.Label))
+               from valid in IO.lift(Fault.Unless(target.Supports(scope.Renderer.Device, MTLTextureUsage.Unknown), ImagingReason.Unsupported, target.Label))
                from encoded in target.StorageMode is MTLStorageMode.Private && target.Usage.HasFlag(output.Usage) && !read.Exists(texture => texture.SharesStorage(target))
                    ? IO.lift(() => Encoded(target))
                    : from scratch in scope.Rented(() => new() {
@@ -404,7 +407,7 @@ internal static class Upscaling {
         => exposure.TraverseM(pass =>
             from image in scope.Image(pass)
             let source = image.Texture
-            from valid in IO.lift(Fault.Unless(source.Supports(scope.Encoder.Device, MTLTextureUsage.ShaderRead), ImagingReason.Unsupported, source.Label))
+            from valid in IO.lift(Fault.Unless(source.Supports(scope.Renderer.Device, MTLTextureUsage.ShaderRead), ImagingReason.Unsupported, source.Label))
             from half in source is { Width: 1, Height: 1, PixelFormat: MTLPixelFormat.R16Float }
                 ? IO.pure(source)
                 : from texture in scope.Rented(static () => new() {

@@ -16,7 +16,7 @@ using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using Rasm.Metal;
 using Rasm.Metal.Frames;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -43,11 +43,11 @@ public readonly union FramePicture(EffectChain, RenderChannel, GradedFrame);
 
 [SupportedOSPlatform("macos")]
 public sealed class GradedFrame : IDisposable, IRenderedFrame {
-    private sealed class Exposure(EnvIO scope, PassEncoder encoder, FrameSource source, double far, long generation, TextureLease rgba,
+    private sealed class Exposure(EnvIO scope, MetalRenderer renderer, FrameSource source, double far, long generation, TextureLease rgba,
         Seq<(GuideRole Role, PixelFrame Frame, TextureLease Texture)> textures) : IDisposable {
         private readonly TextureLease _rgba = rgba;
-        private readonly IMTLTexture _light = rgba.Reading(encoder.Queue);
-        private readonly FrozenDictionary<GuideRole, IMTLTexture> _planes = textures.ToFrozenDictionary(static row => row.Role, row => row.Texture.Reading(encoder.Queue));
+        private readonly IMTLTexture _light = rgba.Reading(renderer.Queue);
+        private readonly FrozenDictionary<GuideRole, IMTLTexture> _planes = textures.ToFrozenDictionary(static row => row.Role, row => row.Texture.Reading(renderer.Queue));
         private readonly FrozenDictionary<GuideRole, UInt128> _digests = textures.ToFrozenDictionary(static row => row.Role, static row => TexturePool.Digest(row.Frame));
 
         internal Scoped<EnvIO> Resources { get; } = new(scope);
@@ -63,15 +63,15 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
         private bool Holds(GuideRole role, PixelFrame frame) => _digests.TryGetValue(role, out UInt128 digest) && digest == TexturePool.Digest(frame);
 
-        internal static IO<Exposure> Open(PassEncoder encoder, FrameSource source, double far, Option<Exposure> prior = default) {
+        internal static IO<Exposure> Open(MetalRenderer renderer, FrameSource source, double far, Option<Exposure> prior = default) {
             IO<TextureLease> Leased(PixelFrame frame, Option<TextureLease> held)
-                => use(IO.lift(() => held.Bind(static lease => lease.Retain()).Map(Fin.Succ).IfNone(() => encoder.Textures.Leased(frame))));
+                => use(IO.lift(() => held.Bind(static lease => lease.Retain()).Map(Fin.Succ).IfNone(() => renderer.Textures.Leased(frame))));
 
             return Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope => (
                 from rgba in Leased(source.Light, prior.Filter(held => source.Digest == held.Source.Digest).Map(static held => held._rgba))
                 from textures in source.Guides.MapM(row => Leased(row.Frame, prior.Filter(held => held.Holds(row.Role, row.Frame)).Map(held => held.Guides[row.Role].Texture))
                     .Map(texture => (row.Role, row.Frame, texture)))
-                select new Exposure(scope, encoder, source, far, prior.Map(static held => held.Generation + 1).IfNone(0L), rgba, textures)).Scoped(Some(scope)));
+                select new Exposure(scope, renderer, source, far, prior.Map(static held => held.Generation + 1).IfNone(0L), rgba, textures)).Scoped(Some(scope)));
         }
 
         private static (float Least, float Most) RangeOf(PixelFrame frame, bool depth, double far)
@@ -89,7 +89,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     public static int KeptPixelBytes { get; } = CaptureChannels.Sum(static channel => channel.PixelBytes);
 
     private readonly StackRun _run;
-    private readonly PassEncoder _encoder;
+    private readonly MetalRenderer _renderer;
     private readonly EnvIO _scope;
     private readonly CancellationToken _closed;
     private readonly Lock _gate = new();
@@ -101,10 +101,10 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private Exposure _current;
     private int _disposed;
 
-    private GradedFrame(StackRun run, CameraView camera, Option<DocumentStamp> stamp, Option<Option<PixelFrame>> clean, EnvIO scope, PassEncoder encoder, Exposure current) {
+    private GradedFrame(StackRun run, CameraView camera, Option<DocumentStamp> stamp, Option<Option<PixelFrame>> clean, EnvIO scope, MetalRenderer renderer, Exposure current) {
         Camera = camera with { Pixels = current.Source.Light.Window.Size };
         _run = run with { Camera = Some(Camera) };
-        (_scope, _closed, _encoder, Stamp, _current) = (scope, scope.Token, encoder, stamp, current);
+        (_scope, _closed, _renderer, Stamp, _current) = (scope, scope.Token, renderer, stamp, current);
         _clean = new(() => run.Rendering || run.SourceDenoise.IsNone
             ? Task.FromResult(Option<PixelFrame>.None)
             : clean.Match(Some: Task.FromResult, None: () => Denoised(Source).RunAsync(_closed).AsTask()), joinableTaskFactory: null);
@@ -188,9 +188,9 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
             .Bind(blended => Made(_run, Camera, blended, stamp));
 
     private static IO<GradedFrame> Made(StackRun run, CameraView camera, FrameSource source, Option<DocumentStamp> stamp, Option<Option<PixelFrame>> clean = default)
-        => PassEncoder.Default.Bind(encoder => Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
-               Scopes.Transfer(Exposure.Open(encoder, source, camera.Window.Far), held =>
-                   IO.lift(() => new GradedFrame(run, camera, stamp, clean, scope, encoder, held)))));
+        => MetalRenderer.Default.Bind(renderer => Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
+               Scopes.Transfer(Exposure.Open(renderer, source, camera.Window.Far), held =>
+                   IO.lift(() => new GradedFrame(run, camera, stamp, clean, scope, renderer, held)))));
 
     private IO<T> Stable<T>(Func<Exposure, IO<T>> read)
         => IO.lift(() => {
@@ -204,7 +204,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         => Stable(prior =>
             from source in Captured(session, _run)
             from valid in IO.lift(Fault.Unless(source.Light.Size == prior.Source.Light.Size, RhinoReason.Unavailable, source.Light.Size))
-            from changed in when(!prior.Matches(source), Exposure.Open(_encoder, source, Camera.Window.Far, Some(prior))
+            from changed in when(!prior.Matches(source), Exposure.Open(_renderer, source, Camera.Window.Far, Some(prior))
                 .Bind(next => IO.lift(() => {
                     Exposure retired;
                     lock (_gate)
@@ -360,14 +360,14 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                 Some: area => IO.lift(Cropped(source, area)
                     .Map(extent => StackRun.Scaled(new PixelPass.Filtered(root, new ImageFilter.Crop(area)), extent, size, Sampling.Lanczos))),
                 None: () => IO.pure(StackRun.Scaled(root, source, size, Sampling.Lanczos)))
-            .Bind(pass => Scopes.Transfer(IO.lift(() => _encoder.Textures.Leased(new TextureShape(size, format,
+            .Bind(pass => Scopes.Transfer(IO.lift(() => _renderer.Textures.Leased(new TextureShape(size, format,
                 MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget))), target =>
                 Encoded(frame, pass, target, measurements).Map(measured => (Picture: target, Measured: measured))));
 
     private IO<HashMap<PixelPass.Measured, MeasuredValue>> Encoded(Exposure frame, PixelPass pass, TextureLease target, Seq<PixelPass.Measured> measurements)
-        => (from buffer in use(_encoder.Encode(pass, frame.Into(target.Reading(_encoder.Queue)), readings: measurements))
-            from completed in PassEncoder.Completed(buffer).Uninterrupted
-            from measured in IO.lift(() => PassEncoder.Measured(buffer))
+        => (from buffer in use(_renderer.Encode(pass, frame.Into(target.Reading(_renderer.Queue)), readings: measurements))
+            from completed in MetalRenderer.Completed(buffer).Uninterrupted
+            from measured in IO.lift(() => MetalRenderer.Measured(buffer))
             select measured).Bracket();
 
     // --- [GRAPHS]
@@ -393,7 +393,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
            }
            from result in IO.lift(denoise.Pass(new PixelPass.Frame(), context))
            from filtered in result.Bind(static effect => effect is EffectResult.Picture picture ? Some(picture.Pass) : None)
-               .Traverse(pass => PassEncoder.Rendered(pass, source.Pixels(Extent)).Map(frame => frame.As(frame.Content.Encoded(source.Light.Content.Encoding)))).As()
+               .Traverse(pass => MetalRenderer.Rendered(pass, source.Pixels(Extent)).Map(frame => frame.As(frame.Content.Encoded(source.Light.Content.Encoding)))).As()
            select filtered;
 
     private IO<PixelPass> Pictured(Exposure frame, FramePicture picture, PixelExtent size, Option<ColorEncoding> output = default)

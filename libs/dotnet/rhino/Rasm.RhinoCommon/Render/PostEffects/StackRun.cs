@@ -168,8 +168,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                select buffer;
 
         IO<Option<IMTLCommandBuffer>> EncodedGraph(EffectGraph graph, Seq<GuideRole> held)
-            => from encoder in PassEncoder.For(channels.Write.Device)
-               from buffer in encoder.Encode(frame.Position.Left(graph),
+            => from renderer in MetalRenderer.For(channels.Write.Device)
+               from buffer in renderer.Encode(frame.Position.Left(graph),
                    new FrameTextures(channels.Read, channels.Write, held.ToFrozenDictionary(static role => role, role => channels.Guides[role.Channel.Id])) {
                        Region = Conversions.Present(frame.Region.Size != frame.Extent, frame.Region),
                    },
@@ -178,7 +178,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     }
 
     public IO<PixelFrame> Rendered(IRenderedFrame frame, Option<PixelExtent> size = default)
-        => Prepared(frame, size).Bind(static prepared => PassEncoder.Rendered(prepared.Graph.Root, prepared.Pixels));
+        => Prepared(frame, size).Bind(static prepared => MetalRenderer.Rendered(prepared.Graph.Root, prepared.Pixels));
 
     public IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(IRenderedFrame frame, Option<PixelExtent> size = default)
         => OperatingSystem.IsMacOS() && frame is GradedFrame kept ? kept.Prepared(this, size) :

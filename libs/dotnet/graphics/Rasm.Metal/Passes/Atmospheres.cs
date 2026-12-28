@@ -4,6 +4,7 @@ using Rasm.Imaging.Effects.Atmosphere;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 
 namespace Rasm.Metal.Passes;

@@ -1,7 +1,7 @@
 using Metal;
 using Rasm.Imaging.Pixels;
 
-namespace Rasm.Metal.Pipelines;
+namespace Rasm.Metal.Textures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

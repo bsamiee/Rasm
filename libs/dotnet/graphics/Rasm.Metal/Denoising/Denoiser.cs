@@ -5,8 +5,10 @@ using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 
-namespace Rasm.Metal.Pipelines;
+namespace Rasm.Metal.Denoising;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -161,7 +163,7 @@ internal static unsafe class Denoiser {
                     .Filter(static transfer => transfer.RequiresCopy)
                     .Iter(copy => blit.CopyFromTexture(copy.Texture, 0, 0, default, size, copy.Buffer, copy.Offset, copy.RowBytes, 0)))
                 from committed in IO.lift(scope.Stream.CommitAndContinue)
-                from submitted in IO.lift(() => scope.Encoder.Oidn.Executed(scope.Stream, new metal_denoise_request {
+                from submitted in IO.lift(() => scope.Renderer.Oidn.Executed(scope.Stream, new metal_denoise_request {
                     image = main.Plane,
                     output = output.Plane,
                     albedo = albedo.Map(static transfer => transfer.Plane).IfNone(default(metal_denoise_plane)),

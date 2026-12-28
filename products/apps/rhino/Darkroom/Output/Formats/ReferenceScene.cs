@@ -35,7 +35,7 @@ file static class Gel {
 
 internal sealed record ReferenceChoice(ReferencePreset Preset, Option<ReferenceDistribution> Distribution = default, [property: Range(0, int.MaxValue)] int Seed = 0) {
     internal IO<PixelFrame> Rendered(PixelExtent extent)
-        => PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.ReferenceScene(
+        => MetalRenderer.Rendered(new PixelPass.Generated(extent, new ProceduralField.ReferenceScene(
                 Distribution.Map(distribution => distribution.Rolled(Seed)).IfNone(Preset.Lighting), Seed)), extent)
             .Map(static frame => frame.As(frame.Content.Encoded(ColorMetadata.LinearSrgb.Encoding)));
 

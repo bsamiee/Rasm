@@ -7,7 +7,8 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Frames;
+using Rasm.Metal.Textures;
 using Rasm.Testing;
 using Xunit;
 
@@ -15,14 +16,14 @@ namespace Rasm.Metal.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class PassGraphAndFusionTests(TestHost host) {
+public sealed class PictureGraphTests(TestHost host) {
     [Fact]
     public void ACompositeReportsTheRangeFaultOfItsProceduralChild() {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
         PixelPass invalid = new PixelPass.Generated(extent, new ProceduralField.Noise(NoiseSource.Default, Matrix3x2.Identity, double.NaN, default));
         PixelPass composited = BlendingMode.Add.Composite(new PixelPass.Frame(), invalid, 1f, []);
 
-        Expect.FailedReason(PassEncoder.Rendered(composited, extent).RunSafe(), ImagingReason.Range);
+        Expect.FailedReason(MetalRenderer.Rendered(composited, extent).RunSafe(), ImagingReason.Range);
     }
 
     [Fact]
@@ -33,7 +34,7 @@ public sealed class PassGraphAndFusionTests(TestHost host) {
             new Displacement.Turbulence(NoiseSource.Default, Vector2.One, double.NaN, default), Vector2.Zero, Sampling.Nearest, (WrapMode.Clamp, WrapMode.Clamp)));
         PixelPass composited = BlendingMode.Add.Composite(frame, invalid, 1f, []);
 
-        Expect.FailedReason(PassEncoder.Rendered(composited, extent).RunSafe(), ImagingReason.Range);
+        Expect.FailedReason(MetalRenderer.Rendered(composited, extent).RunSafe(), ImagingReason.Range);
     }
 
     [Fact]
@@ -48,7 +49,7 @@ public sealed class PassGraphAndFusionTests(TestHost host) {
         PixelPass graded = new PixelPass.Point(source, new ColorTransform.Exponent(ExponentStyle.BasicFwd, new(2f), Vector3.Zero));
         PixelPass pass = new PixelPass.Positional(graded, new PositionalOperation.Unpremultiply());
 
-        PixelFrame rendered = PassEncoder.Rendered(pass, extent).Run();
+        PixelFrame rendered = MetalRenderer.Rendered(pass, extent).Run();
 
         Expect.Close([new Vector4(4f, 0.25f, 0.0625f, 0f), new Vector4(0.25f, 1f, 0.0625f, 0.5f),
             new Vector4(0.25f, 0.0625f, 1f, 0.25f), new Vector4(0.0625f, 0.25f, 0.5625f, 1f)],
@@ -66,7 +67,7 @@ public sealed class PassGraphAndFusionTests(TestHost host) {
         };
         PixelPass pass = new PixelPass.Guide(GuideRole.Albedo).Exposed(1f);
 
-        PixelFrame rendered = PassEncoder.Rendered(pass, supplied).Run();
+        PixelFrame rendered = MetalRenderer.Rendered(pass, supplied).Run();
 
         Expect.Close([new Vector4(0.5f, 1f, 0.25f, 1f), new Vector4(0.25f, 0f, 2f, 1f)], [.. rendered.View.Span], 1e-5f);
     }
@@ -79,7 +80,7 @@ public sealed class PassGraphAndFusionTests(TestHost host) {
             Guides = HashMap((GuideRole.Normal, pixels)),
         };
 
-        Expect.FailedReason(PassEncoder.Rendered(new PixelPass.Guide(GuideRole.Albedo), supplied).RunSafe(), MetalReason.Missing);
+        Expect.FailedReason(MetalRenderer.Rendered(new PixelPass.Guide(GuideRole.Albedo), supplied).RunSafe(), MetalReason.Missing);
     }
 
     [Fact]
@@ -88,7 +89,7 @@ public sealed class PassGraphAndFusionTests(TestHost host) {
         PixelExtent actual = PixelExtent.Validated(3, 2).ThrowIfFail();
         Vector4[] texels = PixelSamples.Create(actual.Width, actual.Height, static sample => new Vector4(sample.X, sample.Y, 1f, 1f));
 
-        Expect.FailedReason(PassEncoder.Rendered(TextureSamples.Pass(texels, actual), declared).RunSafe(), MetalReason.Mismatch);
+        Expect.FailedReason(MetalRenderer.Rendered(TextureSamples.Pass(texels, actual), declared).RunSafe(), MetalReason.Mismatch);
     }
 
     [Fact]
@@ -100,19 +101,19 @@ public sealed class PassGraphAndFusionTests(TestHost host) {
             PixelSamples.Fill(extent.Width, extent.Height, new Vector4(0.125f, 0.75f, 0.5f, 1f)));
         PixelPass pass = new PixelPass.Denoised(new PixelPass.Frame(), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
         PixelPass reference = new PixelPass.Denoised(PixelPass.Of(replacement), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
-        Vector4[] detached = [.. PassEncoder.Rendered(reference, extent).Run().View.Span];
+        Vector4[] detached = [.. MetalRenderer.Rendered(reference, extent).Run().View.Span];
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, first);
         using IMTLTexture output = TextureSamples.Texture(host.Device, extent, new Vector4[first.Length]);
-        PassEncoder encoder = PassEncoder.For(host.Device).Run();
+        MetalRenderer renderer = MetalRenderer.For(host.Device).Run();
         FrameTextures supplied = new(input, output, []);
-        using MPSCommandBuffer before = encoder.Encode(pass, supplied).Run();
+        using MPSCommandBuffer before = renderer.Encode(pass, supplied).Run();
         before.Commit();
         before.WaitUntilCompleted();
         int center = extent.Height / 2 * extent.Width + extent.Width / 2;
         Assert.True(Vector3.Distance(TextureSamples.Read(output)[center].AsVector3(), detached[center].AsVector3()) > 0.125f);
 
         _ = TexturePool.Written(input, replacement).ThrowIfFail();
-        using MPSCommandBuffer after = encoder.Encode(pass, supplied).Run();
+        using MPSCommandBuffer after = renderer.Encode(pass, supplied).Run();
         after.Commit();
         after.WaitUntilCompleted();
 

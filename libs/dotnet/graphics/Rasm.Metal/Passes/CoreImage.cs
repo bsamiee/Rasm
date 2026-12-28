@@ -15,6 +15,7 @@ using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
@@ -197,7 +198,7 @@ internal static class CoreImageRendering {
 
     private static IO<Unit> Render(CommandScope scope, CIImage image, MPSImage destination, string operation, long units, bool flipped)
         => from extent in destination.Colored
-           from context in IO.lift(scope.Encoder.Context.Value)
+           from context in IO.lift(scope.Renderer.Context.Value)
            from counted in IO.lift(() => scope.Stream.Settled().Spent(operation, units))
            let root = scope.Stream.RootCommandBuffer
            from target in use(() => new CIRenderDestination(destination.Texture, root) {

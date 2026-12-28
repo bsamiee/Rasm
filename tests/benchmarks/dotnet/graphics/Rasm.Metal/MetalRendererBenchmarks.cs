@@ -6,6 +6,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
+using Rasm.Metal.Frames;
 
 namespace Rasm.Metal.Benchmarks;
 
@@ -20,8 +21,8 @@ public enum LookExecution {
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("PassEncoder")]
-public class PassEncoderBenchmarks : FramePassBenchmarks {
+[BenchmarkCategory("MetalRenderer")]
+public class MetalRendererBenchmarks : FramePassBenchmarks {
     private static readonly Seq<ColorTransform> s_lookPrefix = [
         Exposure(0.35f),
         (GradingPrimary.Neutral(GradingStyle.Linear) with { Contrast = GradingRgbm.Unit with { Master = 1.15f }, Saturation = 1.08f })

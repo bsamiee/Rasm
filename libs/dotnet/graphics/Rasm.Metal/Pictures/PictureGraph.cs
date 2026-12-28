@@ -10,10 +10,15 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Warping;
+using Rasm.Metal.Denoising;
+using Rasm.Metal.Frames;
+using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Reconstruction;
+using Rasm.Metal.Textures;
 using TinyEXR;
 
-namespace Rasm.Metal.Passes;
+namespace Rasm.Metal.Pictures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,7 +28,7 @@ internal sealed record Node(
     internal bool Constant => Bound.Exists(static bound => bound.IsEmpty);
 }
 
-internal sealed class PassGraph {
+internal sealed class PictureGraph {
     private readonly Func<ImageSource, Fin<UInt128>> _content;
     private readonly Option<FramePixels> _supplied;
     private LanguageExt.HashSet<UInt128> _outputs;
@@ -32,12 +37,12 @@ internal sealed class PassGraph {
     private readonly OrderedDictionary<UInt128, Node> _lowered = [];
     private ImmutableHashSet<UInt128> _retained = [];
 
-    private PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<FramePixels> supplied) => (_content, _supplied) = (content, supplied);
+    private PictureGraph(Func<ImageSource, Fin<UInt128>> content, Option<FramePixels> supplied) => (_content, _supplied) = (content, supplied);
 
     // --- [DIGESTS]
 
-    internal static Fin<PassGraph> Lowered(PixelPass root, Seq<PixelPass.Measured> readings, Func<ImageSource, Fin<UInt128>> content, Option<FramePixels> supplied = default) {
-        PassGraph graph = new(content, supplied);
+    internal static Fin<PictureGraph> Lowered(PixelPass root, Seq<PixelPass.Measured> readings, Func<ImageSource, Fin<UInt128>> content, Option<FramePixels> supplied = default) {
+        PictureGraph graph = new(content, supplied);
         return root.Cons(readings.Map<PixelPass>(static reading => reading)).Traverse(graph.Digest).As().Map(outputs => {
             graph._outputs = toHashSet(outputs);
             return graph;
@@ -65,7 +70,7 @@ internal sealed class PassGraph {
                     return Next.Loop<Walk, UInt128>(walk with { Stack = walk.Stack.Tail });
                 }),
                 [(var pass, false), ..] => Next.Loop<Walk, UInt128>(walk with {
-                    Stack = Optical(pass).Match(Some: static convolved => Seq(convolved.Input), None: () => StructuralHash.Inputs(pass))
+                    Stack = Optical(pass).Match(Some: static convolved => Seq(convolved.Input), None: () => PictureDigest.Inputs(pass))
                         .Map(static input => (Pass: input, Expanded: false)) + (Pass: pass, Expanded: true).Cons(walk.Stack.Tail),
                     Seen = walk.Seen.Add(pass),
                 }),
@@ -96,8 +101,8 @@ internal sealed class PassGraph {
                 layers.Drawn.FoldM((Digest: new XxHash128().Integer(3).Integer(backdrop).Integer(layers.Drawn.Count), Edges: Seq(backdrop)),
                     (held, drawn) => HashDispatch(held, drawn.Blend).Bind(written => HashPass(written, drawn.Layer))).As()),
             Work.Kernel kernel => HashKernel(kernel),
-            Work.Render render => render.Digest(new StructuralHash(self, Digest, _content)),
-            Work.Supplied or Work.Data or Work.Cached => new StructuralHash(self, Digest, _content).Appended((new XxHash128(), []), work),
+            Work.Render render => render.Digest(new PictureDigest(self, Digest, _content)),
+            Work.Supplied or Work.Data or Work.Cached => new PictureDigest(self, Digest, _content).Appended((new XxHash128(), []), work),
         };
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashKernel(Work.Kernel kernel) {
@@ -109,7 +114,7 @@ internal sealed class PassGraph {
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashDispatch((XxHash128 Digest, Seq<UInt128> Edges) held, KernelDispatch dispatch)
         => dispatch.Parameters.Bindings.FoldM(
-            (Digest: held.Digest.Integer(StructuralHash.s_library(dispatch.Library)).Text(dispatch.Function).Bytes(dispatch.Parameters.Bytes.Span).Bytes(dispatch.Companion.Span)
+            (Digest: held.Digest.Integer(PictureDigest.s_library(dispatch.Library)).Text(dispatch.Function).Bytes(dispatch.Parameters.Bytes.Span).Bytes(dispatch.Companion.Span)
                 .Sequence(dispatch.Constants, static (written, constant) => written.Integer(constant.Index).Integer(constant.Value))
                 .Integer(dispatch.WorkUnits).Flag(dispatch.SupportsRegions).Flag(dispatch.Vertical).Flag(dispatch.WritesLayers).Integer(dispatch.Block.Width).Integer(dispatch.Block.Height)
                 .Optional(dispatch.Collective, static (digest, group) => digest.Integer(group.Size.Width).Integer(group.Size.Height).Integer(group.Size.Depth).Flag(group.Exact))

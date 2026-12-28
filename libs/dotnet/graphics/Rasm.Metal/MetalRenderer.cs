@@ -13,14 +13,18 @@ using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Effects;
 using Rasm.Imaging.Materials;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Denoising;
+using Rasm.Metal.Frames;
 using Rasm.Metal.Passes;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Reconstruction;
+using Rasm.Metal.Textures;
 using Rasm.Traversals;
 using TinyEXR;
 
@@ -28,45 +32,17 @@ namespace Rasm.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record FrameTextures(IMTLTexture Read, IMTLTexture Write, FrozenDictionary<GuideRole, IMTLTexture> Guides) {
-    public Option<UInt128> Content { get; init; }
-    public Option<Rectangle> Region { get; init; }
-    public GpuPace Pace { get; init; } = GpuPace.Default;
-    public FrozenDictionary<GuideRole, UInt128> GuideContents { get; init; } = FrozenDictionary<GuideRole, UInt128>.Empty;
-
-    internal bool Writable(IMTLDevice device)
-        => (Write.Drawn ? Write.Supports(device, MTLTextureUsage.RenderTarget)
-                : Write.Supports(device, MTLTextureUsage.ShaderWrite) && CommandStream.PresentationFormat(Write.PixelFormat))
-            && !Guides.Values.AsIterable().Exists(guide => guide.SharesStorage(Write)) && !Read.SharesStorage(Write);
-
-    internal Option<(IMTLTexture Texture, Option<UInt128> Stamp)> Bound(Work.Supplied work)
-        => work.Role.Match(
-            Some: role => Optional(Guides.GetValueOrDefault(role)).Map(texture =>
-                (texture, GuideContents.TryGetValue(role, out UInt128 digest) ? Some(digest) : Option<UInt128>.None)),
-            None: () => Some((Read, Content)));
-}
-
-public sealed record FramePixels(PixelExtent Extent) {
-    public Option<PixelFrame> Frame { get; init; }
-    public HashMap<GuideRole, PixelFrame> Guides { get; init; }
-    public GpuPace Pace { get; init; } = GpuPace.Default;
-
-    public static implicit operator FramePixels(PixelExtent extent) => new(extent);
-
-    public static implicit operator FramePixels(PixelFrame frame) => new(frame.Extent) { Frame = frame };
-}
-
-public sealed class PassEncoder : IDisposable {
+public sealed class MetalRenderer : IDisposable {
     public const string InstrumentationName = "Rasm.Metal";
 
-    private static readonly string? s_instrumentationVersion = typeof(PassEncoder).Assembly.GetName().Version?.ToString();
+    private static readonly string? s_instrumentationVersion = typeof(MetalRenderer).Assembly.GetName().Version?.ToString();
     private static readonly ActivitySource s_activities = new(InstrumentationName, s_instrumentationVersion);
     private static readonly Meter s_metrics = new(InstrumentationName, s_instrumentationVersion);
     private static readonly Histogram<double> s_gpuDuration = s_metrics.CreateHistogram<double>("metal.gpu.duration", "s");
     private static readonly Histogram<double> s_scheduleDuration = s_metrics.CreateHistogram<double>("metal.schedule.duration", "s");
     private static readonly Counter<long> s_gpuFailures = s_metrics.CreateCounter<long>("metal.gpu.failures");
 
-    private static readonly Dictionary<ulong, PassEncoder> s_encoders = [];
+    private static readonly Dictionary<ulong, MetalRenderer> s_renderers = [];
     private static readonly Lock s_gate = new();
 
     private bool _disposed;
@@ -83,7 +59,7 @@ public sealed class PassEncoder : IDisposable {
     internal HeldResource<CIContext> Context { get; }
     internal OidnDevice Oidn { get; }
 
-    private PassEncoder(IMTLDevice device, IMTLCommandQueue queue) {
+    private MetalRenderer(IMTLDevice device, IMTLCommandQueue queue) {
         Device = device;
         Queue = queue;
         Paced = new PacedQueue(queue);
@@ -98,17 +74,17 @@ public sealed class PassEncoder : IDisposable {
 
     // --- [DEVICES]
 
-    public static IO<PassEncoder> Default
+    public static IO<MetalRenderer> Default
         => IO.lift(static () => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(MetalReason.Missing, nameof(MTLDevice.SystemDefault)))).Bind(For);
 
-    public static IO<PassEncoder> For(IMTLDevice device) => IO.lift(() => Shared(device));
+    public static IO<MetalRenderer> For(IMTLDevice device) => IO.lift(() => Shared(device));
 
-    private static Fin<PassEncoder> Shared(IMTLDevice device) {
+    private static Fin<MetalRenderer> Shared(IMTLDevice device) {
         lock (s_gate) {
             ulong id = device.RegistryId;
-            return s_encoders.TryGetValue(id, out PassEncoder? held)
+            return s_renderers.TryGetValue(id, out MetalRenderer? held)
                 ? held
-                : Optional(device.CreateCommandQueue()).Map(queue => s_encoders[id] = new PassEncoder(device, queue)).ToFin(Fault.Of(MetalReason.Refused, device.Name));
+                : Optional(device.CreateCommandQueue()).Map(queue => s_renderers[id] = new MetalRenderer(device, queue)).ToFin(Fault.Of(MetalReason.Refused, device.Name));
         }
     }
 
@@ -136,7 +112,7 @@ public sealed class PassEncoder : IDisposable {
 
     private Fin<Unit> Retained() {
         lock (s_gate)
-            return _disposed ? Error.New(new ObjectDisposedException(nameof(PassEncoder))) : ignore(Interlocked.Increment(ref _active));
+            return _disposed ? Error.New(new ObjectDisposedException(nameof(MetalRenderer))) : ignore(Interlocked.Increment(ref _active));
     }
 
     private Fin<CommandStream> Started(GpuPace pace) {
@@ -149,7 +125,7 @@ public sealed class PassEncoder : IDisposable {
 
     private IO<IMTLTexture> Encoded(
         CommandStream buffer, Option<FrameTextures> frame, PixelPass pass, Option<IProgress<double>> progress, Option<FramePixels> supplied, Seq<PixelPass.Measured> readings)
-        => from graph in IO.lift(() => PassGraph.Lowered(pass, readings, Contents, supplied))
+        => from graph in IO.lift(() => PictureGraph.Lowered(pass, readings, Contents, supplied))
            let identified = frame.IsSome ? graph.Identified() : []
            let bound = identified.Choose(entry =>
                from textures in frame
@@ -228,11 +204,11 @@ public sealed class PassEncoder : IDisposable {
     // --- [READ_BACKS]
 
     public static IO<PixelFrame> Rendered(PixelPass pass, FramePixels frame)
-        => Default.Bind(encoder => encoder.ReadBack(pass, frame))
+        => Default.Bind(renderer => renderer.ReadBack(pass, frame))
             .Bind(read => IO.lift(Fault.Unless(read.Extent == frame.Extent, MetalReason.Mismatch, (read.Extent, frame.Extent)).Map(_ => read)));
 
     public static IO<MeasuredValue> Measure(PixelPass pass, Measurement measurement)
-        => Default.Bind(encoder => encoder.Measured(new PixelPass.Measured(pass, measurement)));
+        => Default.Bind(renderer => renderer.Measured(new PixelPass.Measured(pass, measurement)));
 
     private IO<MeasuredValue> Measured(PixelPass.Measured reading)
         => Read(reading, None, [reading], static (_, _) => IO.pure(unit),
@@ -241,7 +217,7 @@ public sealed class PassEncoder : IDisposable {
     public static IO<ColorTransform> Bake(LutSpace space, int size, Func<PixelPass, PixelPass> chain, Gamut working, ColorEncoding target)
         => from nodes in IO.lift(Nodes(size))
            from extent in IO.lift(TexturePool.Folded(nodes))
-           from encoder in Default
+           from renderer in Default
            let linear = new ColorEncoding(working, new Transfer.Linear())
            let cube = Computed(extent, nodes, index => {
                (int blue, int plane) = int.DivRem(index, size * size);
@@ -249,9 +225,9 @@ public sealed class PassEncoder : IDisposable {
                return new Vector4(red, green, blue, size - 1) / (size - 1);
            })
            let lattice = new PixelPass.Point(cube, ColorTransform.Of([space.Back, space.Encoding.To(linear)]))
-           from read in encoder.ReadBack(new PixelPass.Point(chain(lattice), linear.To(target)))
+           from read in renderer.ReadBack(new PixelPass.Point(chain(lattice), linear.To(target)))
            from table in IO.lift(Lut3D.From(size, Samples(read, nodes), Vector3.Zero, Vector3.One))
-           from shaper in space.Into.Steps.IsEmpty ? IO.pure(Seq<ColorTransform>()) : encoder.Shaper(space).Map(static curve => Seq(curve))
+           from shaper in space.Into.Steps.IsEmpty ? IO.pure(Seq<ColorTransform>()) : renderer.Shaper(space).Map(static curve => Seq(curve))
            select ColorTransform.Of(shaper.Add(new ColorTransform.Cube(table, LutInterpolation.Tetrahedral)));
 
     private static Fin<int> Nodes(int size)
@@ -284,7 +260,7 @@ public sealed class PassEncoder : IDisposable {
     public static IO<TextureLease> Mapped(TextureLease source)
         => IO.lift(() => source.Retain().ToFin(Fault.Of(MetalReason.Missing, source.Shape))).Bind(static held =>
             held.Texture is { Buffer.StorageMode: MTLStorageMode.Shared } ? IO.pure(held)
-            : use(() => held).Bind(copy => For(copy.Texture.Device).Bind(encoder => encoder.Staged(copy))).Bracket());
+            : use(() => held).Bind(copy => For(copy.Texture.Device).Bind(renderer => renderer.Staged(copy))).Bracket());
 
     private IO<TextureLease> Staged(TextureLease source)
         => IO.lift(Retained).Using(_ => IO.lift(() => Textures.Mapped(source.Shape with { Usage = MTLTextureUsage.ShaderRead }))
@@ -441,11 +417,11 @@ public sealed class PassEncoder : IDisposable {
 
     // --- [CLEANUP]
 
-    internal static void DisposeCached(IMTLDevice device) => Cached(device.RegistryId).Iter(static encoder => encoder.Dispose());
+    internal static void DisposeCached(IMTLDevice device) => Cached(device.RegistryId).Iter(static renderer => renderer.Dispose());
 
-    private static Option<PassEncoder> Cached(ulong id) {
+    private static Option<MetalRenderer> Cached(ulong id) {
         lock (s_gate)
-            return Optional(s_encoders.GetValueOrDefault(id));
+            return Optional(s_renderers.GetValueOrDefault(id));
     }
 
     private Unit ReleaseStream() => Interlocked.Decrement(ref _active) is 0 ? DisposeResources() : unit;
@@ -456,37 +432,15 @@ public sealed class PassEncoder : IDisposable {
             .Map(static resource => Try.lift(resource.Dispose).Run()).Strict().Traverse(identity).As().Map(static _ => unit).ThrowIfFail();
     }
 
-    private Option<PassEncoder> Retired() {
+    private Option<MetalRenderer> Retired() {
         lock (s_gate) {
-            Option<PassEncoder> open = _disposed ? None : Some(this);
+            Option<MetalRenderer> open = _disposed ? None : Some(this);
             _disposed = true;
-            ICollection<KeyValuePair<ulong, PassEncoder>> held = s_encoders;
+            ICollection<KeyValuePair<ulong, MetalRenderer>> held = s_renderers;
             held.Remove(new(Device.RegistryId, this));
             return open;
         }
     }
 
-    public void Dispose() => Retired().Iter(static encoder => encoder.ReleaseStream());
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Baking {
-    extension(EffectLut lut) {
-        public IO<ColorTransform> Baked(EffectGraph graph) => PassEncoder.Bake(lut.Space(graph.Start.Working), lut.Size, graph.Colored, graph.Start.Working, lut.Target);
-    }
-
-    extension(PixelFrame picture) {
-        public IO<PixelFrame> With(params Seq<IEffect> effects)
-            => picture.With(new EffectContext(picture.Extent, picture.Content.Encoding.IfNone(ColorEncoding.Srgb).Gamut, DisplayDevice.Srgb), effects);
-
-        public IO<PixelFrame> With(EffectContext context, params Seq<IEffect> effects)
-            => from placed in IO.lift(effects.Map(static (effect, index) => (Effect: effect, Id: new Guid(index + 1, 0, 0, new byte[8]))).Traverse(static row
-                   => row.Effect.Placed(EffectCatalog.Standard, row.Id).ToFin(Fault.Of(ImagingReason.Missing, row.Effect.GetType()))).As())
-               from chain in IO.lift(EffectChain.Validated(placed))
-               let stated = picture.Content.Encoding.IfNone(ColorEncoding.Srgb)
-               from graph in chain.Graph(new PixelPass.Point(PixelPass.Of(picture), stated.To(context.Encoding)), context, EffectFiles.Create())
-               from drawn in PassEncoder.Rendered(new PixelPass.Point(graph.Root, graph.Context.Encoding.To(stated)), picture)
-               select drawn.As(drawn.Content.Encoded(Some(stated)));
-    }
+    public void Dispose() => Retired().Iter(static renderer => renderer.ReleaseStream());
 }
