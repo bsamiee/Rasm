@@ -203,7 +203,7 @@ struct Ranking {
     auto met(const float order, const uint visit) const -> Ranking { return {entered(orders, order, order), entered(visits, order, visit)}; }
 };
 
-#elifdef __cplusplus
+#elif defined(__cplusplus)
 
 #include <algorithm>
 #include <concepts>
