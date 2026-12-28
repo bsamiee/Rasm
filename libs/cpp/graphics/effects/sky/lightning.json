@@ -2,7 +2,7 @@
     "effect_lightning_channel": {
         "cloud_to_ground": {
             "synonyms": ["thunderbolt"],
-            "source": "Width of a channel without the glare of the lens, mean of 224 frames (Orville and others 1974). Forks, bends and the speed of the leader are estimated",
+            "source": "Mean width over the first 1.6 ms of one stroke, corrected for overexposure (Orville and others 1974). Forks, bends and the speed of the leader are estimated",
             "width": 0.065,
             "unevenness": 0.22,
             "taper": 0.48,
@@ -17,7 +17,7 @@
     },
     "effect_lightning_flash": {
         "storm": {
-            "source": "Later strokes at 0.33 of the energy of the first (Quick and Krider 2013), a pulse 158 µs wide (Guo and Krider 1982). The leader and the current that goes on are estimated from currents of 100 to 200 A against 30 kA (Dwyer and Uman 2014). The pause is the geometric mean of 199 intervals in 46 flashes (https://www.researchgate.net/publication/257328321). The forks have no figure",
+            "source": "Later strokes down the same channel at 0.33 of the energy of the first, medians of 1.2 and 3.6 MJ (Quick and Krider 2013). The decay is chosen between two measured widths of such pulses, a mean of 158 µs in 23 (Guo and Krider 1982) and a median of 283 µs in 101 (Quick and Krider 2013). The leader and the current that goes on are estimated from currents of 100 to 200 A against 30 kA (Dwyer and Uman 2014). The pause is the geometric mean of 199 intervals in 46 flashes (https://www.researchgate.net/publication/257328321). The forks have no figure",
             "strokes": 4,
             "pause": 0.057,
             "variety": 0.5,
