@@ -7,7 +7,6 @@ from typing import Final
 import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
-from rasm.editors.drawing.handlers import Signal
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.dialogs import Popup, Suppressible
@@ -23,13 +22,14 @@ from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.settings.preferences import LogPreferences
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
+from rasm.editors.drawing.overlays import RedrawSignal
 from rasm.editors.elements.panels import section_popovers
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import realized, RowContent, RowDraw
 from rasm.editors.layout.sections import field_rows, Section
-from rasm.editors.screens.areas import Located
+from rasm.editors.screens.areas import EditorArea
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.names import label
@@ -68,7 +68,7 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
 
     preferences: tuple[Preference[bpy.types.PropertyGroup], ...] = ()
     sections: tuple[Section, ...] = ()
-    changed: Signal = msgspec.field(default_factory=Signal)
+    changed: RedrawSignal = msgspec.field(default_factory=RedrawSignal)
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
@@ -198,7 +198,7 @@ def clear_settings(identity: Identity, stores: tuple[Attachment, ...]) -> Operat
 @Operator.of(Empty, icon=Some("PREFERENCES"), options=frozenset())
 def show_preferences(call: Call[Empty]) -> Outcome[Answer]:
     """Open the calling extension's preferences in Blender."""
-    return Located.current(call.context).bind(lambda located: located.run(bpy.ops.preferences.addon_show, {"module": call.identity.package})).map(lambda _: Done())
+    return EditorArea.current(call.context).bind(lambda located: located.run(bpy.ops.preferences.addon_show, {"module": call.identity.package})).map(lambda _: Done())
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

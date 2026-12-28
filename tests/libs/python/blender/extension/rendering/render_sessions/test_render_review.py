@@ -102,7 +102,7 @@ def test_render_history_deduplicates_identical_renders_and_isolates_selected(reg
     """Reuse identical render bytes while distinguishing stable metadata and changed pixels."""
     history = RenderHistory()
     active = registered((PreferencesPage(), history))
-    linear = ocio_config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
+    linear = ocio_config.getCanonicalName(PyOpenColorIO.ROLE_SCENE_LINEAR)
     view = DisplayView(display=ocio_config.getDefaultDisplay(), view=ocio_config.getDefaultView(ocio_config.getDefaultDisplay()))
 
     snap = Snapshot.of(bpy.types.Scene, {("frame_current",): 1})
@@ -146,7 +146,7 @@ def test_charting_and_chart_calibration_recover_synthetic_matrix_and_clear_stale
     editing = ChartEditing(horizontal="ARROW_LEFTRIGHT", vertical="ARROW_LEFTRIGHT")
     calibration = ChartCalibration(charts=editing)
     active = registered((charting, editing, calibration))
-    linear = ocio_config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
+    linear = ocio_config.getCanonicalName(PyOpenColorIO.ROLE_SCENE_LINEAR)
 
     chart = PublishedChart.COLORCHECKER_CLASSIC
     placement = Charting.centered(chart, 1.5)
@@ -169,7 +169,7 @@ def test_charting_and_chart_calibration_recover_synthetic_matrix_and_clear_stale
     cal = settled(calibration.calibrations.read(active, scene))
     cal.source = src_img
     cal.target = Aim.REFERENCE.name
-    cal.space = ocio_config.getColorSpace(PyOpenColorIO.ROLE_INTERCHANGE_SCENE).getName()
+    cal.space = ocio_config.getCanonicalName(PyOpenColorIO.ROLE_INTERCHANGE_SCENE)
     cal.normalized = False
     cal.gain = True
 

@@ -12,7 +12,6 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
-from rasm.editors.resources.icons import Icon
 
 from rasm.addons.commands.operators import Command, polled
 from rasm.addons.commands.placements import idname, Placement, PopupKind, PopupTarget
@@ -25,6 +24,7 @@ from rasm.datablocks.rna.structs import bpy_type, BpyStruct, rna_definition
 from rasm.datablocks.rna.values import Scalar
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.elements.panels import Panel, PanelCopy
+from rasm.editors.icons import Icon
 from rasm.editors.layout.buttons import Opens, operator_button, operator_context, OperatorButton
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.presets import Captured, Listing

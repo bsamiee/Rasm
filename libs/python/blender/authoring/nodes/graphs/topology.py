@@ -31,7 +31,7 @@ RESULT: Final[Identifier] = "result"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type GraphTree = bpy.types.CompositorNodeTree | bpy.types.GeometryNodeTree | bpy.types.ShaderNodeTree
+type GraphTree = bpy.types.NodeTree
 type Members = Mapping[str | RnaPath, Value] | Mapping[RnaPath, Value] | Mapping[str, Value]
 
 
@@ -107,6 +107,8 @@ class Node(Membered, frozen=True, kw_only=True):
     outputs: Mapping[str | int, Value] = MappingProxyType({})
     content: Option[NodeGroup | NodeSettings] = NOTHING
     parent: Identifier | None = None
+    derived: bool = False
+    """Whether the key comes from what the node holds, so an edit gives the same step another key."""
 
 
 class Graph(Membered, frozen=True, kw_only=True, dict=True):

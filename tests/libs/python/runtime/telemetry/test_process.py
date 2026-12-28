@@ -1,4 +1,4 @@
-"""One process instrumented by `telemetry.process.instrumented`: its log file and levels, the state it restores, the trace context and exceptions it reads, the records it exports, the files it prunes, and its bounded release."""
+"""A program under `instrument_process`: its log file and levels, the state it restores, the trace context and exceptions it reads, what it exports and where, the files it prunes, and its bounded shutdown."""
 
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager, ExitStack
@@ -19,6 +19,7 @@ from expression.collections import seq
 import msgspec
 from opentelemetry import baggage, trace
 from opentelemetry.logs import SeverityNumber
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 from opentelemetry.sdk.logs import LogRecordProcessor
 from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 from opentelemetry.sdk.trace import SpanProcessor
@@ -27,8 +28,9 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 import pytest
 import structlog
 
-from rasm.telemetry.process import instrumented
+from rasm.telemetry.process import instrument_process
 from rasm.telemetry.settings import LogSettings
+from rasm.testing.hosting import Answer, Hosted
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -38,17 +40,16 @@ pytestmark = pytest.mark.usefixtures("quiet_telemetry", "log_settings")
 
 
 class Scope(Protocol):
-    """Process scope of the test's folder, each option the `instrumented` argument of its name."""
+    """Process scope of the test's folder, each option the `instrument_process` argument of its name."""
 
     def __call__(
         self,
         *,
         settings: LogSettings = ...,
-        scopes: Sequence[str] = ...,
+        packages: Sequence[str] = ...,
         span_processors: Sequence[SpanProcessor] = ...,
         log_record_processors: Sequence[LogRecordProcessor] = ...,
-        system_metrics: bool = ...,
-        release: timedelta = ...,
+        shutdown_timeout: timedelta = ...,
     ) -> AbstractContextManager[Callable[[LogSettings], None]]:
         """Returns the scope over the options given, every other option its fixture default."""
         ...
@@ -84,30 +85,31 @@ class _Stuck(SpanProcessor):
 @pytest.fixture
 def scope(tmp_path: Path, log_settings: LogSettings) -> Scope:
     """Bind the test folder and fixture defaults to process instrumentation."""
-    return functools.partial(instrumented, tmp_path, service="suite", version="1.2.3", settings=log_settings, scopes=())
+    return functools.partial(instrument_process, tmp_path, service="suite", version="1.2.3", settings=log_settings)
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_entries_and_records_pass_the_levels_their_loggers_take(scope: Scope, tmp_path: Path) -> None:
-    """Loggers under `scopes` pass the settings' level, a logger the filter names its own, and every other logger `WARNING`, structlog entries and stdlib records alike, into `<service>.log`."""
-    with scope(settings=LogSettings(level="info", filter="httpx=debug"), scopes=("suite",)):
+    """Loggers of the service and of `packages` pass the settings' level, a logger the filter names its own, and every other logger `WARNING`, structured entries and standard library records alike, into `<service>.log`."""
+    with scope(settings=LogSettings(level="info", filter="httpx=debug"), packages=("library",)):
         structlog.get_logger("suite.part").info("own info")
+        logging.getLogger("library.part").info("package info")
         logging.getLogger("httpx").debug("filtered debug")
         logging.getLogger("anyio").info("other info")
         logging.getLogger("anyio").warning("other warning")
-    assert _bodies(tmp_path) == [("suite.part", "own info"), ("httpx", "filtered debug"), ("anyio", "other warning")]
+    assert _bodies(tmp_path) == [("suite.part", "own info"), ("library.part", "package info"), ("httpx", "filtered debug"), ("anyio", "other warning")]
 
 
 def test_the_yielded_call_applies_other_settings_and_exit_restores_levels(scope: Scope, tmp_path: Path, request: pytest.FixtureRequest) -> None:
-    """The call the scope yields moves the scope loggers to another settings record's level, and exit gives each logger the level it held before entry."""
+    """The call the scope yields moves the loggers to another settings record's level, and exit gives each logger the level it held before entry."""
     held = logging.getLogger("suite.reloaded")
     request.addfinalizer(functools.partial(held.setLevel, held.level))
     held.setLevel(logging.CRITICAL)
-    with scope(settings=LogSettings(level="warning"), scopes=("suite.reloaded",)) as reload:
+    with scope(settings=LogSettings(level="warning"), packages=("suite.reloaded",)) as apply:
         held.info("before")
-        reload(LogSettings(level="info"))
+        apply(LogSettings(level="info"))
         held.info("after")
     assert (_bodies(tmp_path), held.level) == ([("suite.reloaded", "after")], logging.CRITICAL)
 
@@ -157,7 +159,7 @@ def test_warnings_are_captured_under_py_warnings(scope: Scope, tmp_path: Path) -
 def test_entries_are_exported_and_sdk_diagnostics_are_not(scope: Scope, tmp_path: Path) -> None:
     """Both logging sources export their redacted fields, severity, and trace context. SDK diagnostics reach the log once per call site."""
     exported = InMemoryLogRecordExporter()
-    with scope(scopes=("suite",), log_record_processors=(SimpleLogRecordProcessor(exported),)), trace.get_tracer("suite").start_as_current_span("render") as span:
+    with scope(log_record_processors=(SimpleLogRecordProcessor(exported),)), trace.get_tracer("suite").start_as_current_span("render") as span:
         structlog.get_logger("suite.part").warning("frame late", frame=12, password=secrets.token_urlsafe(), **{"otel.event.name": "frame.delayed"})
         logging.getLogger("suite.part").log(logging.WARNING + 2, "schedule adjusted")
         diagnostic = logging.getLogger("opentelemetry.sdk.trace")
@@ -171,6 +173,20 @@ def test_entries_are_exported_and_sdk_diagnostics_are_not(scope: Scope, tmp_path
     assert (record.trace_id, record.span_id) == (span.get_span_context().trace_id, span.get_span_context().span_id)
     assert (standard.log_record.body, standard.log_record.severity_number) == ("schedule adjusted", SeverityNumber.WARN3)
     assert _bodies(tmp_path) == [("suite.part", "frame late"), ("suite.part", "schedule adjusted"), ("opentelemetry.sdk.trace", "exporter down")]
+
+
+@pytest.mark.parametrize("variable,address", [("OTEL_EXPORTER_OTLP_ENDPOINT", "{base}"), ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "{base}/v1/traces")])
+def test_an_endpoint_alone_exports_spans(scope: Scope, hosted: Hosted, monkeypatch: pytest.MonkeyPatch, variable: str, address: str) -> None:
+    """A stated OTLP endpoint receives each span on leaving, with no variable naming an exporter."""
+    base, received = hosted(lambda _: Answer())
+    monkeypatch.delenv("OTEL_TRACES_EXPORTER")
+    monkeypatch.setenv(variable, address.format(base=base))
+    with scope(shutdown_timeout=timedelta(seconds=5)), trace.get_tracer("suite").start_as_current_span("render"):
+        pass
+    (request,) = received
+    envelope = ExportTraceServiceRequest.FromString(request.body)
+    assert request.path == "/v1/traces"
+    assert [span.name for resource in envelope.resource_spans for held in resource.scope_spans for span in held.spans] == ["render"]
 
 
 def test_otel_sdk_disabled_leaves_providers_recording_and_exporting_nothing(scope: Scope, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -187,16 +203,16 @@ def test_unwritable_log_folder_raises_oserror(tmp_path: Path) -> None:
     """Passing a sink under a non-directory file raises `OSError` at scope entry."""
     blocker = tmp_path / "occupied"
     blocker.write_text("file", encoding="utf-8")
-    with pytest.raises(OSError, match="occupied"), instrumented(blocker / "logs", service="suite", version="1.2.3", settings=LogSettings(), scopes=()):
+    with pytest.raises(OSError, match="occupied"), instrument_process(blocker / "logs", service="suite"):
         pass
 
 
-def test_exit_bounds_wait_for_a_stuck_flush_to_release(scope: Scope) -> None:
+def test_exit_waits_no_longer_than_the_timeout_for_a_stuck_export(scope: Scope) -> None:
     """A span processor whose shutdown blocks is entered on exit, yet exit returns before that shutdown unblocks."""
     stuck = _Stuck()
     with ExitStack() as cleanup:
         cleanup.callback(stuck.released.set)
-        with scope(span_processors=(stuck,), release=timedelta(milliseconds=40)):
+        with scope(span_processors=(stuck,), shutdown_timeout=timedelta(milliseconds=40)):
             pass
         assert stuck.started.is_set()
         assert not stuck.finished.is_set()
@@ -212,11 +228,10 @@ def test_locked_crash_log_and_dump_survive_peer_process_without_sigsegv(tmp_path
         from pathlib import Path
         import sys
 
-        from rasm.telemetry.process import instrumented
-        from rasm.telemetry.settings import LogSettings
+        from rasm.telemetry.process import instrument_process
 
         root = Path(sys.argv[1])
-        with instrumented(root, service="suite", version="1.2.3", settings=LogSettings(), scopes=()):
+        with instrument_process(root, service="suite"):
             print(flush=True)
             if sys.stdin.readline():
                 with (root / f"suite.{os.getpid()}.crash.log").open("r+b") as held:

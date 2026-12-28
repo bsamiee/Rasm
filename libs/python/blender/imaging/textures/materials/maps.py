@@ -13,6 +13,7 @@ from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 from scipy.ndimage import distance_transform_edt
 
@@ -28,6 +29,7 @@ from rasm.textures.materials.listing import Channel, Listing, packaged_listing, 
 COVERAGE: Final = "coverage"
 _PITCH: Final = "material:texel-meters"
 _CHART: Final = "material:uv_map"
+_EDGE: Final = "material:edge-meters"
 _UNIFORM: Final = "material:texel"
 _PROPERTIES: Final = "material:properties"
 _WIRED: Final = frozenset({"conductor", "edge_tint", "scattering", "dispersion", "conductor_weight", "anisotropy", "coat_anisotropy", "coat_thickness"})
@@ -71,6 +73,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
 
     - `pitch`: Meters between texels
     - `uv_map`: UV layer the texels follow, `None` for a tile that repeats
+    - `edge`: Longest mesh edge in meters the relief needs to show in the outline, `None` to leave relief to shading
     - `limits`: Least and most of each lane by property, `(2, lanes)`, over the surface these texels are a window of
     """
 
@@ -80,6 +83,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
     metadata: Mapping[str, str] = MappingProxyType({})
     pitch: float | None = None
     uv_map: str | None = None
+    edge: float | None = None
     limits: Mapping[str, Plane] = MappingProxyType({})
 
     @property
@@ -146,7 +150,26 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         """Takes planes one after the other and keeps one texel of every property that is the same everywhere."""
         held = {name: (plane.shape[:2], plane if numpy.ptp(plane, axis=(0, 1)).any() else plane[:1, :1].copy()) for name, plane in values}
         rows, columns = numpy.broadcast_shapes((1, 1), *(extent for extent, _ in held.values()))
-        return cls(listing, {name: plane for name, (_, plane) in held.items()}, (rows, columns), metadata, pitch, uv_map, limits)
+        return cls(listing, {name: plane for name, (_, plane) in held.items()}, (rows, columns), metadata, pitch, uv_map, limits=limits)
+
+    @classmethod
+    def composed(cls, parts: Iterable[tuple[NDArray[numpy.bool_], Self]], /) -> Self:
+        """Takes each texel from the part whose mask holds it, over parts of one listing and raster. The first part gives the texels no mask holds."""
+        masks, held = zip(*parts, strict=True)
+        first: Self = held[0]
+        rows, columns = first.extent
+
+        def laid(name: str, /) -> Plane:
+            planes = tuple(part[name] for part in held)
+            whole = numpy.broadcast_to(planes[0], (rows, columns, planes[0].shape[-1])).copy()
+            for mask, plane in zip(masks, planes, strict=True):
+                numpy.copyto(whole, plane, where=mask[..., None])
+            return whole
+
+        names = dict.fromkeys(chain.from_iterable(part.values for part in held))
+        return msgspec.structs.replace(
+            first, values=cls.of(first.listing, ((name, laid(name)) for name in names if not first.listing.channels[name].derived or all(name in part.values for part in held))).values
+        )
 
     def window(self, window: Window, /) -> Self:
         """Cuts every varying property to one window, keeping the limits of the whole."""
@@ -264,9 +287,9 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
                 return Error(Fault.of(Reason.OUTSIDE, path, strangers, member=_UNIFORM)) if strangers else Ok({name: numpy.array([[lanes]], numpy.float32) for name, lanes in uniform.items()})
 
             def built(whole: dict[str, Plane], read: tuple[Plane, ...], /) -> Self:
-                pitch, chart = texts.get(_PITCH), texts.get(_CHART)
+                pitch, edge = (float(text) if (text := texts.get(name)) else None for name in (_PITCH, _EDGE))
                 planes = chain(whole.items(), zip((name for name, _ in layers), read, strict=True))
-                return cls.of(schema, planes, metadata=metadata, pitch=float(pitch) if pitch else None, uv_map=chart or None)
+                return msgspec.structs.replace(cls.of(schema, planes, metadata=metadata, pitch=pitch, uv_map=texts.get(_CHART) or None), edge=edge)
 
             uniform = (
                 catch(msgspec.json.Decoder(dict[str, tuple[float, ...]]).decode, exception=msgspec.DecodeError)(file.parts[0].get_string_attribute(_UNIFORM, "{}"))
@@ -275,7 +298,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             )
             picks = tuple(tuple((layer.part, layer.qualified(lane)) for lane in _lanes(schema.channels[name])) for name, layer in layers)
             texts = {name: value for name, value in file.metadata().items() if name.startswith("material:") and isinstance(value, str)}
-            metadata = {name: value for name, value in texts.items() if name not in {_PITCH, _CHART, _UNIFORM, _PROPERTIES}}
+            metadata = {name: value for name, value in texts.items() if name not in {_PITCH, _CHART, _EDGE, _UNIFORM, _PROPERTIES}}
             return combined(uniform, file.display_planes(picks) if window is None else _windowed(file, picks, window)).map(built)
 
         def schema(file: Multilayer, /) -> Outcome[Listing]:
@@ -300,7 +323,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
     def attributes(self, layers: Container[str] = (), /, *, metadata: Mapping[str, str] = MappingProxyType({})) -> dict[str, str]:
         """Physical metadata and the constant stored properties omitted from image layers."""
         uniform = {name: plane[0, 0].tolist() for name, plane in self._planes.items() if name not in layers and plane.shape[:2] == (1, 1) and not self.listing.channels[name].derived}
-        placed = {_PITCH: "" if self.pitch is None else str(self.pitch), _CHART: self.uv_map or ""}
+        placed = {_PITCH: "" if self.pitch is None else str(self.pitch), _CHART: self.uv_map or "", _EDGE: "" if self.edge is None else str(self.edge)}
         return {**self.metadata, **metadata, **{name: text for name, text in placed.items() if text}, _UNIFORM: msgspec.json.encode(uniform).decode()}
 
     def written(self, path: Path, /, *, metadata: Mapping[str, str] = MappingProxyType({})) -> Outcome[Path]:

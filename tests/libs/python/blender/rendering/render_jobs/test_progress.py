@@ -9,10 +9,10 @@ from expression import NOTHING, Some
 import msgspec
 
 from rasm.records.faults import Reason
-from rasm.records.files import RecordFile
 from rasm.records.hashes import content_hash
+from rasm.render_jobs.queues.files import QueueFiles
 from rasm.render_jobs.queues.inventory import Frames, Job, RenderQueue
-from rasm.render_jobs.queues.progress import Ending, Forecast, FrameTime, Liveness, observed, Progress, PROGRESS_DECODER
+from rasm.render_jobs.queues.progress import Ending, Forecast, FrameTime, Liveness, observed, Progress
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -88,10 +88,11 @@ def test_progress_forecast_drops_warmup_frame_scales_unmeasured_jobs_and_handles
 
 def test_observed_reads_absent_valid_and_corrupt_progress_files(tmp_path: Path) -> None:
     """`observed` returns NOTHING when absent, progress with UTC mtime when valid, and INVALID on corrupt JSON."""
-    path = tmp_path / "run.progress.json"
-    assert settled(observed(path)) == NOTHING
     progress = Progress(queue=content_hash(RenderQueue, "obs"))
-    settled(RecordFile(path=path, decoder=PROGRESS_DECODER).written(progress))
+    file = QueueFiles(folder=tmp_path).progress(progress.queue.hex())
+    path = file.path
+    assert settled(observed(path)) == NOTHING
+    settled(file.written(progress))
     (loaded, mtime) = settled(observed(path)).to_list()[0]
     assert loaded == progress
     assert mtime.tzinfo is UTC

@@ -10,7 +10,6 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
-from rasm.editors.drawing.handlers import Overlay, Signal
 from rasm.image_data.color.views import viewed
 from rasm.image_data.sources.files import loaded
 from rasm.image_data.sources.tags import Tag
@@ -29,6 +28,7 @@ from rasm.datablocks.rna.conditions import Condition, Equals, Present
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import written
+from rasm.editors.drawing.overlays import Overlay, RedrawSignal
 from rasm.editors.elements.menus import Append
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.controls import Property
@@ -73,7 +73,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     retention: Option[Callable[[Identity], Outcome[Retention]]] = NOTHING
     preview: PreviewScene = PreviewScene()
-    signal: Signal = msgspec.field(default_factory=Signal)
+    signal: RedrawSignal = msgspec.field(default_factory=RedrawSignal)
     key: ClassVar[Identifier] = NODE_PREVIEWS.key
     condition: ClassVar[Condition] = NODE_EDITOR
 
@@ -228,7 +228,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return Ok(None) if scene.session_uid in INTERMEDIATES[identity] else edited()
 
         thumbnails = NodeThumbnails(identity=identity)
-        overlay = Overlay(area=NODE_EDITORS, read=thumbnails.read, drawn=thumbnails.drawn, draw_type="POST_VIEW", refreshes=(self.signal,))
+        overlay = Overlay(area=NODE_EDITORS, read=thumbnails.read, draw=thumbnails.drawn, draw_type="POST_VIEW", triggers=(self.signal,))
         keymap = Keymap(
             keymap="Node Editor",
             bindings=((Chord(type="P", ctrl=1, alt=1), Placement(self.toggle)), (Chord(type="Z", ctrl=1, alt=1), Placement(self.enlarge)), (Chord(type="R", ctrl=1, alt=1), Placement(self.refresh))),

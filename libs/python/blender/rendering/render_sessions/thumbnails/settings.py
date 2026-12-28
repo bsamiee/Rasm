@@ -5,16 +5,15 @@ import math
 from typing import Annotated, Final
 
 import bpy
-from expression import Some
 import msgspec
-from rasm.editors.drawing.rectangles import Rect
-from rasm.editors.resources.theme import Metrics, Spacing
 
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.editors.elements.preferences import Preference
+from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import AreaQuery
+from rasm.editors.theme import Metrics, Spacing
 from rasm.render_sessions.previews.lighting import Ambient, PreviewLighting, Studio
 from rasm.render_sessions.previews.rig import PreviewMesh
 from rasm.render_sessions.thumbnails.targets import PreviewScope
@@ -24,7 +23,7 @@ from rasm.render_sessions.thumbnails.targets import PreviewScope
 SURFACES: Final = enum_items(item for item in Descriptor.of(bpy.types.Material, ("preview_render_type",), bpy.types.EnumProperty).prop.enum_items if item.identifier in PreviewMesh.__members__)
 DEFAULT_LIGHTING: Final = PreviewLighting()
 NODE_EDITOR: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(bpy.types.GeometryNodeTree.__name__,))
-NODE_EDITORS: Final = AreaQuery(space=bpy.types.SpaceNodeEditor, shows=Some(NODE_EDITOR))
+NODE_EDITORS: Final = AreaQuery(space=bpy.types.SpaceNodeEditor, shows=NODE_EDITOR)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

@@ -15,7 +15,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.resources.textures import ensure_gpu
+from rasm.editors.drawing.textures import ensure_gpu
 from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import NonNegative

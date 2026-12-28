@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from functools import partial
 from types import MappingProxyType
-from typing import Final, Literal, overload
+from typing import Final, overload
 
 import bpy
 from expression import Error, Ok, Option, option, Some
@@ -13,7 +13,7 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import embedded_ids
 from rasm.datablocks.rna.structs import rna_definition, struct_at
 from rasm.datablocks.rna.writes import written
-from rasm.records.faults import accumulated, converted_value, Fault, Outcome, Reason, typed
+from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -128,15 +128,9 @@ def emptied[T: bpy.types.ID](holder: T) -> Outcome[T]:
 
 
 def new_group[T: bpy.types.NodeTree](kind: type[T], name: str, /) -> Outcome[T]:
-    """Creates empty node group of a tree class, `refused` fault for a class the host refuses."""
-    refused = partial(Fault.of, BlenderReason.REFUSED, bpy.data.node_groups)
-    identifier = rna_definition(kind).identifier
-    return (
-        converted_value(identifier, Literal["GeometryNodeTree", "CompositorNodeTree", "ShaderNodeTree", "TextureNodeTree"], bpy.data.node_groups)
-        .map_error(lambda _: refused(identifier))
-        .bind(lambda tree_type: catch(bpy.data.node_groups.new, exception=TypeError)(name, tree_type).map_error(refused))
-        .bind(partial(typed, kind, name))
-    )
+    """Creates an empty node group of a built-in or registered tree class, `refused` fault for a class Blender does not know."""
+    made = catch(bpy.data.node_groups.new, exception=TypeError)(name, rna_definition(kind).identifier)  # ty: ignore[invalid-argument-type]
+    return made.map_error(partial(Fault.of, BlenderReason.REFUSED, bpy.data.node_groups)).bind(partial(typed, kind, name))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

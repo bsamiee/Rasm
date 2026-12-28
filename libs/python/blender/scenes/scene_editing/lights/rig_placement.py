@@ -14,7 +14,7 @@ from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.evaluation.transforms import frame_delta
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
-from rasm.editors.screens.areas import AreaQuery, Located
+from rasm.editors.screens.areas import AreaQuery, EditorArea
 from rasm.records.faults import combined, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Positive
 from rasm.scene_editing.objects.geometry import bound_corners
@@ -86,7 +86,7 @@ def rig_frame(
             case RigFocus.BOUNDS:
                 return Ok(Vector(bounds.mean(axis=0).tolist()))
 
-    def oriented(found: Located, /) -> Outcome[Matrix]:
+    def oriented(found: EditorArea, /) -> Outcome[Matrix]:
         match found.area.spaces.active:
             case bpy.types.SpaceView3D(region_3d=bpy.types.RegionView3D(view_rotation=rotation)):
                 return Ok(rotation.to_matrix())
@@ -112,7 +112,7 @@ def rig_frame(
                     .default_with(
                         lambda: (
                             context_member(context, bpy.types.WindowManager)
-                            .bind(lambda manager: AreaQuery(space=bpy.types.SpaceView3D).first(window for window in manager.windows if window.view_layer == layer))
+                            .bind(lambda manager: AreaQuery(space=bpy.types.SpaceView3D).largest(window for window in manager.windows if window.view_layer == layer))
                             .bind(oriented)
                         )
                     )

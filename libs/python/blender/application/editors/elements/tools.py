@@ -13,8 +13,6 @@ from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
-from rasm.editors.drawing.handlers import DrawCallback, Overlay
-from rasm.editors.resources.icons import Icons
 
 from rasm.addons.commands.operators import Command, Operator, Pick
 from rasm.addons.commands.placements import idname, Placement
@@ -25,7 +23,9 @@ from rasm.addons.registration.declarations import acquired_rows, Acquisitions
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import OperatorFunction
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
+from rasm.editors.drawing.overlays import DrawCallback, Overlay
 from rasm.editors.elements.gizmos.groups import GizmoGroup
+from rasm.editors.icons import icon_folder
 from rasm.editors.layout.rows import realized, RowContent, RowDraw
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
@@ -107,7 +107,7 @@ class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
 
         match tool.icon:
             case Path() as packaged:
-                folder = Icons.folder(identity)
+                folder = icon_folder(identity)
                 icon = (
                     Ok(folder / packaged)
                     .filter_with(lambda file: file.suffix == ".dat" and file.is_file(), lambda _: Fault.of(Reason.ABSENT, folder, member=packaged))

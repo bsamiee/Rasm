@@ -1,6 +1,6 @@
-"""Settings of one program's log: the levels its loggers pass, and the rotation and retention of its file, each field read from its argument, else from the variable `LOG_<FIELD>`, else its default."""
+"""Settings of a log: the levels its loggers pass, and the rotation and retention of its file."""
 
-__lazy_modules__ = ("concurrent_log_handler", "logging", "msgspec", "opentelemetry.logs", "structlog.stdlib", "structlog.typing", f"{__package__}.entries")
+__lazy_modules__ = ("concurrent_log_handler", "logging", "msgspec", "structlog.stdlib", "structlog.typing", f"{__package__}.logs")
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -12,28 +12,34 @@ from typing import TextIO
 
 from concurrent_log_handler import ConcurrentTimedRotatingFileHandler
 import msgspec
-from opentelemetry.logs import Logger
-from structlog.stdlib import NAME_TO_LEVEL
+from structlog.stdlib import BoundLogger, NAME_TO_LEVEL
 from structlog.typing import Processor
 
-from rasm.telemetry.entries import formatter
+from rasm.telemetry.logs import formatter
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 def _variable[T](name: str, /, *, default: T) -> Callable[[], T]:
     key = f"LOG_{name.upper()}"
-    return lambda: msgspec.convert(text, type(default), strict=False) if (text := os.environ.get(key)) is not None else default
+
+    def read() -> T:
+        text = os.environ.get(key, "")
+        try:
+            return msgspec.convert(text, type(default), strict=False) if text else default
+        except msgspec.ValidationError as error:
+            raise ValueError(f"{key} holds {text!r}. {error}") from error
+
+    return read
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LogSettings:
-    """Settings of one program's log, each field read from its argument, else from the variable `LOG_<FIELD>`, else its default.
+    """Settings of a log, each field read from its argument, else from the variable `LOG_<FIELD>`, else its default.
 
-    Level names are structlog's, read in any case with surrounding space ignored, and a name no stdlib level holds reads as `NOTSET`.
+    Level names are structlog's, in any case and with space around them. A name it does not know leaves the default level in place, or a named logger as it is.
     `filter` holds comma-separated `<logger>=<level>` pairs, the grammar every runtime's `LOG_FILTER` reads, so one value serves a process tree.
-    File handlers require a positive size and count and an age of at least one second.
-    Each field's description is its metadata `doc`.
+    Files rotate by a positive size and count and an age of at least one second.
     """
 
     level: str = field(default_factory=_variable("level", default="info"), metadata={"doc": "Least severe entry the program's own loggers pass."})
@@ -46,27 +52,22 @@ class LogSettings:
     files: int = field(default_factory=_variable("files", default=7), metadata={"doc": "Rotated files kept of the log file, and crash logs of exited processes holding a dump, one or more."})
     gzip: bool = field(default_factory=_variable("gzip", default=False), metadata={"doc": "Whether each rotated log file is compressed."})
 
-    @property
-    def severity(self) -> int:
-        """Stdlib level of `level`."""
-        return _level(self.level) or logging.NOTSET
+    def levels(self, *names: str) -> dict[str, int]:
+        """Level of each logger: `level` for the names given, and over it what `filter` states for any logger."""
+        level = _level(self.level)
+        return dict.fromkeys(names, logging.INFO if level is None else level) | {name: chosen for name, _, chosen in _filtered(self.filter) if chosen is not None}
 
-    @property
-    def overrides(self) -> dict[str, int]:
-        """Stdlib level of each logger `filter` names."""
-        return {scope: level or logging.NOTSET for scope, _, level in _levels(self.filter)}
+    def warn_unknown(self, log: BoundLogger, /) -> None:
+        """Logs one warning for each level name nobody knows, with the names accepted."""
+        named = (("level", self.level, _level(self.level)), *(("filter", f"{name}={text}", level) for name, text, level in _filtered(self.filter)))
+        for setting, value, level in named:
+            if level is None:
+                log.warning("Log level unknown", setting=setting, value=value, accepted=" ".join(NAME_TO_LEVEL))
 
-    @property
-    def unrecognized(self) -> tuple[tuple[str, str, str], ...]:
-        """Setting, value, and accepted values of each level name no stdlib level holds."""
-        accepted = " ".join(NAME_TO_LEVEL)
-        named = (("level", self.level, _level(self.level)), *(("filter", f"{scope}={name}", level) for scope, name, level in _levels(self.filter)))
-        return tuple((setting, value, accepted) for setting, value, level in named if level is None)
+    def handler(self, sink: Path | TextIO, /, *added: Processor, service: str, version: str = "") -> logging.Handler:
+        """Returns the handler writing each entry and each standard library record as one JSON line.
 
-    def handler(self, sink: Path | TextIO, /, *added: Processor, service: str, version: str, export: Callable[[logging.LogRecord], Logger | None] | None = None) -> logging.Handler:
-        """Returns the stdlib handler writing each record it receives as one JSON line, a structlog entry and a `logging` record alike, appended to a path it rotates under the settings or written to a stream.
-
-        Lines hold what `formatter` renders, and every process appending to a path rotates it under the lock file `.__<name>.lock` beside it, `<name>` the path's name without a `.log` suffix, each rotated file named by its UTC time and the newest `files` kept.
+        Processes appending to one path rotate it under a lock file beside it, name each rotated file by its UTC time, and keep the newest `files`.
         The path's folder is created, a refusal raising `OSError`.
 
         Args:
@@ -74,7 +75,6 @@ class LogSettings:
             added: Processors reading each entry after its timestamp, code location, and redaction, before its fields nest under `attributes`.
             service: Service name of every line, the program or plug-in.
             version: Service version of every line.
-            export: Logger receiving the normalized entry when the record is exported.
 
         Raises:
             ValueError: A file rotation setting below its bound.
@@ -90,7 +90,7 @@ class LogSettings:
                 )
             case _:
                 handler = logging.StreamHandler(sink)
-        handler.setFormatter(formatter(*added, service=service, version=version, export=export))
+        handler.setFormatter(formatter(*added, service=service, version=version))
         return handler
 
 
@@ -101,8 +101,8 @@ def _level(name: str, /) -> int | None:
     return NAME_TO_LEVEL.get(name.strip().lower())
 
 
-def _levels(text: str, /) -> Iterator[tuple[str, str, int | None]]:
-    return ((scope.strip(), name, _level(name)) for scope, _, name in (pair.partition("=") for pair in text.split(",") if pair.strip()))
+def _filtered(text: str, /) -> Iterator[tuple[str, str, int | None]]:
+    return ((name.strip(), level, _level(level)) for name, _, level in (pair.partition("=") for pair in text.split(",") if pair.strip()))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

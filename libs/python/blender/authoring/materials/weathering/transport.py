@@ -7,7 +7,7 @@ from typing import Annotated
 import bpy
 import msgspec.structs
 
-from rasm.materials.weathering.events import Crossing, Exposed, Fate, Load, Packet, Stock, Stored, ZERO
+from rasm.materials.weathering.events import Contents, Crossing, Exposed, Fate, Load, Packet, Stored, ZERO
 from rasm.nodes.expressions.choices import compare, switched
 from rasm.nodes.expressions.regions import mapped, repeat_zone
 from rasm.nodes.expressions.terms import clamped, Expr, float_to_int, integer_math, math, positive, Scalar, Term, vector, xyz
@@ -76,13 +76,6 @@ class Solute(msgspec.Struct, frozen=True, kw_only=True):
     dissolution_rate: Annotated[Scalar, msgspec.Meta(description="Redissolution rate of wetted surface crystals in inverse seconds.")] = 1.0
 
 
-class Moment(msgspec.Struct, frozen=True):
-    """Geometry at a time in seconds."""
-
-    geometry: Expr
-    time: Expr
-
-
 class Face(msgspec.Struct, frozen=True, kw_only=True):
     """Face in meters, with the pressure gravity puts on a film of unit depth and the ease it moves with."""
 
@@ -120,7 +113,7 @@ class March(msgspec.Struct, frozen=True, kw_only=True):
     """Mesh with the stock of its faces and the outflow of its edges, and the packets released so far."""
 
     mesh: Expr
-    stock: Stock
+    stock: Contents
     outflow: Outflow
     packets: Expr
 
@@ -128,20 +121,19 @@ class March(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def simulate(geometry: Expr, advance: Callable[[Moment, Expr], Expr], /, *, start_time: Scalar = 0.0) -> Expr:
+def simulate(geometry: Expr, advance: Callable[[Expr, Expr, Expr], Expr], /, *, start_time: Scalar = 0.0) -> Expr:
     """Cache a transport advance over Blender's frame intervals.
 
-    The callback takes the previous mesh with its time, and Blender's Delta
-    Time in seconds. Pass those into transport as initial_geometry,
-    start_time and the wet or dry interval. Evaluate supply
+    The callback takes the previous mesh, its time and Blender's Delta Time, both in seconds. Pass
+    those into transport as initial_geometry, start_time and the wet or dry interval. Evaluate supply
     and first-contact events on the current pose in the callback. The mesh
     must retain face order, or the callback must remap the carried fields.
 
     Returns:
         Geometry at the current simulation time with the updated transport state.
     """
-    start = Moment(geometry=geometry, time=math("ADD", start_time, 0.0))
-    return simulation_zone(start, lambda elapsed, held: Moment(geometry=advance(held, elapsed), time=held.time + elapsed)).geometry
+    start = {"geometry": geometry, "time": math("ADD", start_time, 0.0)}
+    return simulation_zone(start, lambda elapsed, held: {"geometry": advance(held["geometry"], held["time"], elapsed), "time": held["time"] + elapsed})["geometry"]
 
 
 @grouped(kind=bpy.types.GeometryNodeTree, members={"is_modifier": True})
@@ -277,7 +269,7 @@ def transport(
         film = positive(remaining - fill - contact_time * positive(exposure.evaporation))
         in_solution = math("MINIMUM", solution - to_pores, film * solute.solubility)
         velocity = face_sum(vector("SCALE", way.lever, crossing.net(given.water))) / (face.area * math("MAXIMUM", depth, remaining))
-        left = Stock(
+        left = Contents(
             film=film,
             pore_water=absorbed + fill,
             dissolved=in_solution,
@@ -317,7 +309,7 @@ def transport(
     pore_water, pore_solute = prior.pore_water * stretch, prior.pore_solute * stretch
     kept = math("MINIMUM", pore_water, pores.pore_capacity)
     kept_solute = pore_solute * (kept / pore_water)
-    initial = Stock(
+    initial = Contents(
         film=prior.film * stretch + (pore_water - kept),
         pore_water=kept,
         dissolved=prior.dissolved * stretch + (pore_solute - kept_solute),
@@ -333,4 +325,4 @@ def transport(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Exposure", "Flow", "Moment", "Pores", "Solute", "Wetting", "simulate", "transport"]
+__all__ = ["Exposure", "Flow", "Pores", "Solute", "Wetting", "simulate", "transport"]

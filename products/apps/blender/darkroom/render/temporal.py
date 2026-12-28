@@ -39,7 +39,3 @@ def reconstructed(settings: TemporalDenoise, center: temporal.TemporalFrame, pre
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 temporal_denoise: Final = FollowUp(key="temporal_denoise", form=TemporalDenoise, blended=reconstructed)
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["temporal_denoise"]

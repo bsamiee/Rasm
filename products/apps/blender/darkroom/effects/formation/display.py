@@ -1,4 +1,4 @@
-"""Display formation from scene-linear light and BT.2390 peak mapping in PQ."""
+"""Display views as an effect, and pictures fitted to the peak of an HDR display."""
 
 from collections.abc import Callable
 from functools import partial
@@ -21,15 +21,13 @@ from rasm.compositing.color.transforms import convert_to_display, eetf
 from rasm.compositing.effects.entries import Named
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.holds import Holds
-from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import views
-from rasm.nodes.expressions.terms import Expr
-from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.ports import Fixed, Socket
+from rasm.nodes.expressions.terms import Expr, Input
+from rasm.nodes.interfaces.ports import Fixed
 from rasm.rasters.analysis.metering import pq_peak
 from rasm.rasters.color.colorimetry import ST2084_CONSTANTS
 from rasm.rasters.color.processors import color_space, converted, pq
@@ -37,37 +35,36 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import unassociated
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.fields import Unit
 from rasm.render_sessions.editors.viewers import READ
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-SOURCE_PEAK: Final = Socket(
-    key="source_peak", kind=bpy.types.NodeSocketFloat, description="Source channel peak in cd/m²", min_value=0.0, max_value=ST2084_CONSTANTS.peak, default_value=ST2084_CONSTANTS.peak
-)
-TARGET_PEAK: Final = Socket(key="target_peak", kind=bpy.types.NodeSocketFloat, description="Display peak in cd/m²", min_value=0.0, max_value=ST2084_CONSTANTS.peak, default_value=1000.0)
-DISPLAY_BLACK: Final = Socket(key="display_black", kind=bpy.types.NodeSocketFloatFactor, description="Share of fitted peak luminance, inverse of display contrast ratio")
-KNEE_OFFSET: Final = Socket(key="knee_offset", kind=bpy.types.NodeSocketFloat, description="Offset from fitted peak down to knee, 0.5 in BT.2390", min_value=0.5, max_value=2.0, default_value=0.5)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Formation(CompositorRecord, frozen=True, kw_only=True):
-    """Applies the selected display view to scene-linear color."""
+type Nits = Annotated[float, msgspec.Meta(ge=0.0, le=ST2084_CONSTANTS.peak, extra={"unit": "cd/m2"})]
+
+
+class ViewTransform(CompositorRecord, frozen=True, kw_only=True):
+    """Forms the picture for a display through one of its views."""
 
     display_view: Annotated[DisplayView, Fixed]
 
     @override
-    def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        return Ok(convert_to_display(shell.color, self.display_view, key=Some(DISPLAY_NODE)))
+    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+        return Ok(convert_to_display(inputs.color, self.display_view, key=Some(DISPLAY_NODE)))
 
 
-class PeakMapping(CompositorRecord, frozen=True, kw_only=True):
-    """Per-channel PQ peak compression with Hermite roll-off and black lift."""
+class HDRPeakMapping(CompositorRecord, frozen=True, kw_only=True):
+    """Fits a PQ picture to a display's own peak and black, as BT.2390 describes."""
+
+    source_peak: Annotated[Input[Nits], msgspec.Meta(description="Brightest channel of the picture")] = ST2084_CONSTANTS.peak
+    target_peak: Annotated[Input[Nits], msgspec.Meta(description="Peak of the display", extra={"usual": (100.0, 4000.0)})] = 1000.0
+    display_black: Annotated[Input[Unit], msgspec.Meta(description="Black of the display as a share of its peak")] = 0.0
+    knee_offset: Annotated[Input[float], msgspec.Meta(ge=0.5, le=2.0, description="Where the roll-off starts below the peak, 0.5 in BT.2390")] = 0.5
 
     @override
-    def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Maps formed PQ codes through the BT.2390 EETF over live peak, black, and knee inputs."""
-        return Ok(eetf(shell.color, source=shell.input(SOURCE_PEAK), target=shell.input(TARGET_PEAK), black=shell.input(DISPLAY_BLACK), knee=shell.input(KNEE_OFFSET)))
+    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+        return Ok(eetf(inputs.color, source=self.source_peak, target=self.target_peak, black=self.display_black, knee=self.knee_offset))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -92,12 +89,12 @@ def store_followed(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.
 
 def displays(identity: Identity, scene: bpy.types.Scene) -> tuple[tuple[bpy.types.SceneCompositorEffect, bpy.types.CompositorNodeConvertToDisplay], ...]:
     """Returns the scene's formation entries in stack order, each with the Convert to Display node its group owns."""
-    return display_nodes(identity, scene, entries=formation.entries(identity, scene))
+    return display_nodes(identity, scene, entries=view_transform.entries(identity, scene))
 
 
 def formed_view(identity: Identity, scene: bpy.types.Scene) -> Outcome[Option[DisplayView]]:
     """Returns the earliest formation entry's view, Nothing without one."""
-    return formation.current(identity, scene).map(lambda found: found.map(lambda record: record.display_view))
+    return view_transform.current(identity, scene).map(lambda found: found.map(lambda record: record.display_view))
 
 
 def current_view(identity: Identity, scene: bpy.types.Scene) -> Outcome[DisplayView]:
@@ -127,30 +124,30 @@ def encoding(identity: Identity, scene: bpy.types.Scene, config: PyOpenColorIO.C
 
 
 def revise_view(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, change: Callable[[DisplayView], DisplayView]) -> Outcome[bool]:
-    return formation.revised(identity, scene, entry, lambda record: Ok(msgspec.structs.replace(record, display_view=change(record.display_view))))
+    return view_transform.revised(identity, scene, entry, lambda record: Ok(msgspec.structs.replace(record, display_view=change(record.display_view))))
 
 
 def reformed(identity: Identity, scene: bpy.types.Scene, change: Callable[[DisplayView], DisplayView], unformed_write: Callable[[], Outcome[bool]]) -> Outcome[bool]:
     """Writes a changed view into the earliest formation entry, else the scene view settings, answering whether either changed."""
-    return option.of_optional(next(formation.entries(identity, scene), None)).map(lambda entry: revise_view(identity, scene, entry, change)).default_with(unformed_write)
+    return option.of_optional(next(view_transform.entries(identity, scene), None)).map(lambda entry: revise_view(identity, scene, entry, change)).default_with(unformed_write)
 
 
 # --- [COMMANDS]
 
 
-def measure_peak(identity: Identity, _scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
-    """Measure the source peak from the entry's captured PQ samples."""
+def measure_peak(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
+    """Measure the brightest channel of the PQ picture entering the effect."""
     plane = file.rgba()
     return (
         color_space(PyOpenColorIO.GetCurrentConfig(), file.colorspace)
         .filter_with(pq, lambda _space: Fault.of(Reason.OUTSIDE, entry, file.colorspace, member="PQ input colorspace"))
         .map(lambda _: pq_peak(unassociated(plane)[..., :3], plane[..., 3] > 0.0))
-        .bind(lambda peak: peak.map(lambda value: entered(identity, entry, {SOURCE_PEAK.key: value})).default_value(Ok(False)))
+        .bind(lambda peak: peak.map(lambda nits: peak_mapping.revised(identity, scene, entry, lambda held: Ok(msgspec.structs.replace(held, source_peak=nits)))).default_value(Ok(False)))
     )
 
 
-def encode_formation(call: Call[Named]) -> Outcome[Answer]:
-    """Select encoding-only formation after tone curve."""
+def use_display_encoding_only(call: Call[Named]) -> Outcome[Answer]:
+    """Encode for the display with no look or tone curve of its own, for a picture a tone mapper has already formed."""
 
     def selected(scene: bpy.types.Scene, found: tuple[DisplayView, PyOpenColorIO.Processor]) -> Outcome[Answer]:
         target, _ = found
@@ -159,7 +156,7 @@ def encode_formation(call: Call[Named]) -> Outcome[Answer]:
             applied = view_snapshot(target).apply(scene)
             return applied.outcome.map(lambda _: bool(applied.written))
 
-        return reformed(call.identity, scene, lambda _view: target, apply_scene).map(lambda changed: Done() if changed else Unchanged(reason=f"Formation encodes through {target.view}"))
+        return reformed(call.identity, scene, lambda _view: target, apply_scene).map(lambda changed: Done() if changed else Unchanged(reason=f"The picture is already encoded through {target.view}"))
 
     return context_member(call.context, bpy.types.Scene).bind(lambda scene: encoding(call.identity, scene, PyOpenColorIO.GetCurrentConfig()).bind(partial(selected, scene)))
 
@@ -167,31 +164,29 @@ def encode_formation(call: Call[Named]) -> Outcome[Answer]:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
-def composed_formation() -> CompositorEffect[Formation]:
+def followed_view() -> CompositorEffect[ViewTransform]:
     """Binds display following to the entry selector of the same effect."""
     effect = CompositorEffect(
-        Formation,
+        ViewTransform,
         mix=Mix.REPLACE,
         pointwise=True,
         synonyms=("display", "formation", "view transform", "agx", "aces", "filmic", "srgb", "p3", "hdr", "ocio", "output"),
-        source=lambda scene: Formation(display_view=viewed(scene)),
+        source=lambda scene: ViewTransform(display_view=viewed(scene)),
         holds=Holds(scene=unformed),
     )
-    return msgspec.structs.replace(effect, registers=(Operator(form=Named, run=encode_formation), DisplayFollowing(entries=effect.entries, on_match=store_followed)))
+    return msgspec.structs.replace(effect, registers=(Operator(form=Named, run=use_display_encoding_only), DisplayFollowing(entries=effect.entries, on_match=store_followed)))
 
 
-formation: Final = composed_formation()
+view_transform: Final = followed_view()
 peak_mapping: Final = CompositorEffect(
-    PeakMapping,
-    interface=Interface(inputs=(SOURCE_PEAK, TARGET_PEAK, DISPLAY_BLACK, KNEE_OFFSET)),
+    HDRPeakMapping,
     mix=Mix.STRAIGHT,
     pointwise=True,
     synonyms=("peak mapping", "hdr", "pq", "nits", "bt2390", "eetf", "rolloff", "highlights", "clip"),
-    main=TARGET_PEAK.key,
-    usual=(100.0, 4000.0),
+    main=("target_peak",),
     registers=(READ.measuring(measure_peak, native=True),),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Formation", "current_view", "displayed_frame", "displays", "encoding", "formation", "formed_view", "peak_mapping", "reformed"]
+__all__ = ["HDRPeakMapping", "ViewTransform", "current_view", "displayed_frame", "displays", "encoding", "formed_view", "peak_mapping", "reformed", "view_transform"]

@@ -17,15 +17,13 @@ import gpu
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from rasm.editors.drawing.controls import Control, RoundedRect
-from rasm.editors.drawing.fonts import Align, FontStyle
-from rasm.editors.drawing.rectangles import HitMap, Rect
-from rasm.editors.resources.theme import CLEAR, display_color
 
-from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.images.views import framed
-from rasm.editors.resources.textures import uploaded
-from rasm.editors.screens.areas import AreaRef, Located
+from rasm.editors.drawing.canvas import Canvas, RoundedRect, Widget
+from rasm.editors.drawing.textures import uploaded
+from rasm.editors.image_editor.viewers import image_rect
+from rasm.editors.rectangles import HitMap, Rect
+from rasm.editors.screens.areas import AreaRef, EditorArea
+from rasm.editors.theme import CLEAR, display_color
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.scene_editing.viewport.capture import camera_frame
 
@@ -89,13 +87,13 @@ class SliceLayout(msgspec.Struct, frozen=True, kw_only=True):
 class SliceComparison[K: Hashable]:
     """One modal slice comparison over an area's main region."""
 
-    __slots__ = ("at", "chosen", "focus", "motion", "page", "pages", "pointed", "pointer", "presentation", "region_address", "scene", "selection", "space", "target", "textures", "tokens", "view")
+    __slots__ = ("at", "chosen", "focus", "motion", "page", "pages", "pointed", "pointer", "presentation", "region", "scene", "selection", "space", "target", "textures", "tokens", "view")
 
-    def __init__(self, at: Located, target: AreaRef, view: SliceLayout, /) -> None:
+    def __init__(self, at: EditorArea, target: AreaRef, view: SliceLayout, /) -> None:
         """Start the comparison in the selected region with its current scene and view."""
         self.at = at
         self.target = target
-        self.region_address = at.region.map(bpy.types.Region.as_pointer).to_optional()
+        self.region = at.region_ref
         self.scene = at.window.scene
         self.space = at.area.spaces.active
         self.selection = selected_image(self.space)
@@ -123,12 +121,12 @@ class SliceComparison[K: Hashable]:
 
     def redraw(self) -> None:
         """Tags the originating area while its editor remains in the window."""
-        for at in Located.resolve(self.target).to_list():
+        for at in self.target.resolve().to_list():
             at.area.tag_redraw()
 
-    def live(self) -> Option[Located]:
+    def live(self) -> Option[EditorArea]:
         """Finds the retained window region, including the originating quadrant of a 3D View."""
-        return Located.resolve(self.target, region_address=self.region_address)
+        return self.region.bind(AreaRef.resolve)
 
     @property
     def visible(self) -> tuple[SlicePicture[K], ...]:
@@ -187,7 +185,7 @@ class SliceComparison[K: Hashable]:
         """Returns the displayed image or 3D camera frame rectangle in region pixels."""
         match canvas.space, canvas.region.data:
             case bpy.types.SpaceImageEditor(), _:
-                return framed(canvas.region)
+                return image_rect(canvas.region)
             case bpy.types.SpaceView3D() as space, bpy.types.RegionView3D(view_perspective="CAMERA") as view:
                 return camera_frame(self.scene, canvas.region, view, canvas.extent, space=space).default_value(canvas.extent)
             case _:
@@ -281,36 +279,35 @@ class SliceComparison[K: Hashable]:
         clips = partition(bounds, weights)
         metrics, theme = canvas.metrics, canvas.theme
         ui = metrics.theme.user_interface
-        style = FontStyle(size=metrics.styles.widget, align=Align.CENTER)
         unit = float(metrics.unit)
         margin = metrics.margin
         accent = display_color(ui.gizmo_hi)
         tooltip, tool = ui.wcol_tooltip, ui.wcol_tool
         caption_fill, ink = display_color(tooltip.inner), display_color(tooltip.text)
 
-        frames: list[RoundedRect | Control] = []
+        frames: list[RoundedRect | Widget] = []
         targets: list[tuple[Rect, SlicePicture[K] | StripControl | None]] = list(zip(clips, visible, strict=True))
 
         def plated(row: tuple[gpu.types.GPUTexture, Rect]) -> None:
             texture, clip = row
-            canvas.clipped(clip, partial(Canvas.picture, texture, frame, blend="ALPHA_PREMULT"))
+            canvas.clipped(clip, partial(canvas.image, texture, frame))
 
         def captioned(row: tuple[int, tuple[SlicePicture[K], Rect]]) -> None:
             index, (picture, clip) = row
             width = max(0.0, clip.width - 2.0 * margin)
-            canvas.clipped(clip, partial(canvas.label, picture.label, (clip.center[0], clip.y + margin), ink, style, width=width))
+            canvas.clipped(clip, partial(canvas.text, picture.label, (clip.center[0], clip.y + margin), color=ink, anchor=(0.5, 0.0), width=width))
             if index in {self.focus, self.pointed}:
                 frames.append(RoundedRect(rect=clip, fill=CLEAR, edge=accent if self.focus == index else display_color(ui.gizmo_primary), radius=0.0, edge_width=2.0 if self.focus == index else 1.0))
             badge_text = bpy.app.translations.pgettext_iface("Pinned") if picture.pinned else str(index + 1)
-            badge_w = max(unit, canvas.measured(badge_text, style)[0] + 1.5 * margin)
+            badge_w = max(unit, canvas.text_size(badge_text)[0] + 1.5 * margin)
             badge_h = unit * 0.85
             if clip.width >= badge_w + margin and clip.height >= badge_h + 2.0 * margin:
                 badge = Rect(x=clip.x + margin, y=clip.top - margin - badge_h, width=badge_w, height=badge_h)
-                frames.append(Control(rect=badge, text=badge_text, role=tooltip, selected=self.focus == index, hovered=self.pointed == index))
+                frames.append(Widget(rect=badge, text=badge_text, role=tooltip, selected=self.focus == index, hovered=self.pointed == index))
 
         def control(rect: Rect, label: str, target: StripControl | None) -> None:
             hovered = target is not None and self.pointer is not None and canvas.extent.contains(*self.pointer) and rect.contains(*self.pointer)
-            frames.append(Control(rect=rect, text=label, role=tooltip if target is None else tool, hovered=hovered))
+            frames.append(Widget(rect=rect, text=label, role=tooltip if target is None else tool, hovered=hovered))
             targets.append((rect, target))
 
         if clips:
@@ -321,7 +318,7 @@ class SliceComparison[K: Hashable]:
             canvas.gradient(band, caption_fill, CLEAR)
             seq.iter(captioned)(enumerate(zip(visible, clips, strict=True)))
         else:
-            canvas.label(bpy.app.translations.pgettext_iface("Preparing comparison"), canvas.extent.center, theme.text_hi, style)
+            canvas.text(bpy.app.translations.pgettext_iface("Preparing comparison"), canvas.extent.center, color=theme.text_hi, anchor=(0.5, 0.0))
 
         closed = Rect(x=canvas.extent.right - margin - unit, y=canvas.extent.top - margin - unit, width=unit, height=unit)
         control(closed, "\N{MULTIPLICATION SIGN}", StripControl.CLOSE)
@@ -332,14 +329,14 @@ class SliceComparison[K: Hashable]:
             counter_text = f"{self.page + 1} / {total_pages}"
             gap = margin * 0.5
             slots = ((next_text, unit, 2.0 * margin), (counter_text, 2.0 * unit, 1.5 * margin), (prev_text, unit, 2.0 * margin))
-            widths = tuple(max(minimum, canvas.measured(text, style)[0] + padding) for text, minimum, padding in slots)
+            widths = tuple(max(minimum, canvas.text_size(text)[0] + padding) for text, minimum, padding in slots)
             offsets = accumulate(width + gap for width in widths)
-            next_rect, counter_rect, prev_rect = (closed.located(closed.x - offset, closed.y, width, unit) for offset, width in zip(offsets, widths, strict=True))
+            next_rect, counter_rect, prev_rect = (Rect(closed.x - offset, closed.y, width, unit) for offset, width in zip(offsets, widths, strict=True))
             control(prev_rect, prev_text, StripControl.PREVIOUS)
             control(counter_rect, counter_text, None)
             control(next_rect, next_text, StripControl.NEXT)
 
-        canvas.clipped(canvas.extent, partial(canvas.frames, frames))
+        canvas.clipped(canvas.extent, partial(canvas.boxes, *frames))
         self.presentation = HitMap(clip=canvas.extent, targets=tuple(targets))
 
 

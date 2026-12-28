@@ -6,7 +6,6 @@ from typing import Literal
 import bpy
 from expression import Ok, Option, Some
 import mathutils
-from rasm.editors.resources.theme import display_color
 
 from rasm.addons.commands.placements import Placement
 from rasm.datablocks.errors import BlenderReason
@@ -15,6 +14,7 @@ from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import assign
 from rasm.editors.elements.gizmos.groups import Gizmo, OperatorSlots
 from rasm.editors.elements.gizmos.targets import TargetHandler
+from rasm.editors.theme import display_color
 from rasm.records.faults import accumulated, Fault, Outcome
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

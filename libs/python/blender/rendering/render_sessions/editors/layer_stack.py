@@ -12,8 +12,6 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Block, seq
 import msgspec
 import PyOpenColorIO
-from rasm.editors.resources.icons import Icons
-from rasm.editors.resources.theme import CLEAR
 from rasm.image_data.color.views import viewed
 
 from rasm.addons.commands.operators import Command
@@ -40,6 +38,7 @@ from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id
 from rasm.datablocks.rna.writes import written
 from rasm.editors.elements.menus import Dropdown, Menu, Submenus
 from rasm.editors.elements.panels import Panel
+from rasm.editors.icons import icon_value
 from rasm.editors.layout.buttons import Opens, operator_button, OperatorButton
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.galleries import Gallery
@@ -48,6 +47,7 @@ from rasm.editors.layout.members import Member
 from rasm.editors.layout.presets import Listing
 from rasm.editors.layout.rows import Layout, realized, RowContent, RowDraw
 from rasm.editors.layout.sections import Section
+from rasm.editors.theme import CLEAR
 from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.ownership import owned
@@ -162,7 +162,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                         UNPICKED,
                         "None",
                         "Head stack as it stands, no preset written over it",
-                        Icons.value(identity, Some("X")).default_value(NOTHING).map(lambda value: value(CLEAR)).default_value(0),
+                        icon_value(identity, Some("X")).default_value(NOTHING).map(lambda value: value(CLEAR)).default_value(0),
                         0,
                     ),
                 ),

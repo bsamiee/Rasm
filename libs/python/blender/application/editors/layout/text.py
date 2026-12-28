@@ -6,11 +6,11 @@ from functools import partial
 import bpy
 from expression import NOTHING, Option
 from expression.collections import seq
-from rasm.editors.resources.icons import Icons, IconValue
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Declaration
 from rasm.datablocks.rna.structs import BpyStruct
+from rasm.editors.icons import icon_value, IconValue
 from rasm.editors.layout.controls import icon_keywords, Iconed
 from rasm.editors.layout.members import bound, LocatedMembers, Member
 from rasm.editors.layout.rows import ConditionalRow, FUNCTIONS, Keywords, RowDraw
@@ -27,7 +27,7 @@ class Label(Iconed, frozen=True, kw_only=True):
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
         """Resolves the icon once, returning the draw reading live text each redraw."""
-        return Icons.value(identity, self.icon).map(lambda value: partial(self.shown, value))
+        return icon_value(identity, self.icon).map(lambda value: partial(self.shown, value))
 
     def shown(self, icon: Option[IconValue], layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws each text, the stated keywords the drawing function takes kept, its icon tinted in the region's text."""
@@ -83,7 +83,7 @@ class Link(Iconed, frozen=True, kw_only=True):
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
         """Resolves optional icon once."""
-        return Icons.value(identity, self.icon).map(lambda value: partial(self.shown, value))
+        return icon_value(identity, self.icon).map(lambda value: partial(self.shown, value))
 
     def shown(self, icon: Option[IconValue], layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws the clickable URL link, filtering keywords to target parameters."""

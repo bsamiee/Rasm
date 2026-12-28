@@ -1,7 +1,7 @@
 """Scoped extension logs, OTLP spans, and command instrumentation."""
 
 from collections.abc import Callable, Generator
-from contextlib import AbstractContextManager, closing, contextmanager, ExitStack
+from contextlib import AbstractContextManager, contextmanager, ExitStack
 from functools import partial, wraps
 import logging
 from pathlib import Path
@@ -13,19 +13,18 @@ import bpy
 from expression import NOTHING, Ok, Option
 from expression.extra.result import catch
 from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
-from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
-from opentelemetry.trace import Status, StatusCode
-from rasm.telemetry.entries import logger, unhandled
-from rasm.telemetry.export import ManualSpanProcessor, provider
-from rasm.telemetry.otlp import Collector
 
 from rasm.addons.registration.acquisitions import EventListeners
 from rasm.datablocks.errors import report
-from rasm.records.faults import Fault, Faults, Outcome, Reason
-from rasm.telemetry.process import instrumented
+from rasm.records.faults import Fault, Outcome, Reason
+from rasm.telemetry.logs import logger
+from rasm.telemetry.package import instrument_package
+from rasm.telemetry.process import instrument_process
 from rasm.telemetry.settings import LogSettings
+from rasm.telemetry.spans import record_result
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -40,7 +39,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
         self.logs, self._service, self._version = folder / "logs", extension, version
         self._scope, self._resources, self._events = ExitStack(), ExitStack(), events or EventListeners()
         self.logger, self.settings, self.tracer = logger(package), LogSettings(), trace.get_tracer(package)
-        self._configuration: tuple[LogSettings, Option[Collector], bool] | None = None
+        self._configuration: tuple[LogSettings, Option[tuple[str | None, float]], bool] | None = None
         self._export: TracerProvider | None = None
         self._logged: set[str] = set()
         self._lock = Lock()
@@ -80,29 +79,34 @@ class Telemetry(AbstractContextManager["Telemetry"]):
     def __exit__(self, *_: object) -> None:
         self._scope.close()
 
-    def _opened(self, configuration: tuple[LogSettings, Option[Collector], bool], /) -> None:
+    def _opened(self, configuration: tuple[LogSettings, Option[tuple[str | None, float]], bool], /) -> None:
         settings, collector, _ = configuration
-        package = self.logger.name
-        with ExitStack() as stack:
-            handler = stack.enter_context(closing(settings.handler(self.path, service=self._service, version=self._version)))
-            held = provider(self._service, self._version, *(ManualSpanProcessor(target.exporter(), allowed=lambda: bpy.app.online_access) for target in collector.to_list()))
-            stack.callback(held.shutdown)
-            stack.callback(held.force_flush)
-            self._closed()
-            stack.callback(self.logger.setLevel, self.logger.level)
-            self.logger.setLevel(settings.severity)
-            self.logger.addHandler(handler)
-            stack.callback(self.logger.removeHandler, handler)
-            stack.enter_context(unhandled(self.logger, package))
-            self.tracer, self._export = held.get_tracer(package), held
-            self.settings, self._configuration = settings, configuration
-            self._resources.push(stack.pop_all())
+        package, previous = self.logger.name, self._configuration
+        self._closed()
+        try:
+            held = self._resources.enter_context(
+                instrument_package(
+                    package,
+                    self.logs,
+                    service=self._service,
+                    version=self._version,
+                    settings=settings,
+                    exporter=collector.starmap(_exporter).to_optional(),
+                    export_allowed=lambda: bpy.app.online_access,
+                )
+            )
+        except OSError:
+            if previous is not None and previous != configuration:
+                self._opened(previous)
+            raise
+        self.tracer, self._export = held.get_tracer(package), held
+        self.settings, self._configuration = settings, configuration
 
     def _closed(self) -> None:
         self._export, self._configuration = None, None
         self._resources.close()
 
-    def configured(self, settings: LogSettings, collector: Option[Collector], /) -> Outcome[None]:
+    def configured(self, settings: LogSettings, collector: Option[tuple[str | None, float]], /) -> Outcome[None]:
         """Reopens the log and span provider when their active inputs change."""
         online = bpy.app.online_access
         configuration = (settings, collector.filter(lambda _: online), online)
@@ -120,13 +124,13 @@ class Telemetry(AbstractContextManager["Telemetry"]):
                 return
             self._closed()
             collector = previous[1] if previous is not None else NOTHING
-            with instrumented(
+            with instrument_process(
                 self.logs,
                 service=command,
                 version=self._version,
                 settings=self.settings,
-                scopes=(self.logger.name,),
-                span_processors=tuple(BatchSpanProcessor(target.exporter()) for target in collector.to_list()),
+                packages=(self.logger.name,),
+                span_processors=tuple(map(BatchSpanProcessor, collector.starmap(_exporter).to_list())),
             ):
                 self.tracer = trace.get_tracer(self.logger.name)
                 yield
@@ -142,14 +146,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
     def spanned[T](self, name: str, operation: Callable[[], Outcome[T]], /) -> Outcome[T]:
         """Runs work in a span and records the first failure."""
         with self.tracer.start_as_current_span(name) as span:
-
-            def failed(faults: Faults, /) -> Faults:
-                first = faults[0]
-                span.set_status(Status(StatusCode.ERROR, first.message))
-                span.set_attribute(ERROR_TYPE, first.reason.name)
-                return faults
-
-            return operation().map_error(failed)
+            return record_result(span, operation())
 
     def logged(self, faults: tuple[Fault, ...], /) -> None:
         """Logs one occurrence of each fault per loaded file."""
@@ -184,6 +181,13 @@ class Telemetry(AbstractContextManager["Telemetry"]):
             return self.settled(callback(*args, **kwargs))
 
         return translated
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _exporter(endpoint: str | None, timeout: float) -> OTLPSpanExporter:
+    return OTLPSpanExporter(endpoint=endpoint, timeout=timeout)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

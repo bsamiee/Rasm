@@ -11,11 +11,11 @@ from expression import NOTHING, Option, Some
 import mathutils
 from mathutils.geometry import intersect_point_line_segment, intersect_point_tri_2d
 import msgspec
-from rasm.editors.resources.theme import Metrics
 
 from rasm.addons.input.gestures import Press, Travel
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
+from rasm.editors.theme import Metrics
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
 
