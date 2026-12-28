@@ -60,6 +60,7 @@ auto turned(const effect_transition& transition, const scheduling_request& reque
     const auto whole = window.z <= 0.0F;
     auto prisms = transition.prisms;
     prisms.extent = {static_cast<float>(request.width) * (whole ? 1.0F : window.z), static_cast<float>(request.height) * (whole ? 1.0F : window.w)};
+    prisms.count = effect_transition_counted(prisms.count, prisms.extent);
     return prisms;
 }
 
@@ -96,11 +97,12 @@ auto sheet(const effect_transition& transition, const scheduling_request& reques
 
 // --- [PLAN]
 
-auto delayed(Plan& plan, const effect_transition& transition, const Reads& reads) -> Resource {
+auto delayed(Plan& plan, const effect_transition& transition, const scheduling_request& request, const Reads& reads) -> Resource {
     const auto& timing = transition.scene.timing;
+    const auto prisms = turned(transition, request);
     const auto counted = [](float count) static { return static_cast<std::uint32_t>(std::clamp(count, 1.0F, static_cast<float>(effect_transition_limit_prisms))); };
     return timing.stagger > 0.0F && timing.progress > 0.0F && timing.progress < 1.0F
-               ? plan.run({.function = "effect_prism_delays"}, plane(scheduling_format_r32_float, counted(transition.prisms.count.x), counted(transition.prisms.count.y)), reads)
+               ? plan.run({.function = "effect_prism_delays"}, plane(scheduling_format_r32_float, counted(prisms.count.x), counted(prisms.count.y)), reads)
                : Resource::none;
 }
 
@@ -118,7 +120,7 @@ auto planned(const effect_transition& transition, const scheduling_request& requ
         const auto grouped = [&] {
             const auto lanes = std::uint32_t{effect_transition_limit_lanes};
             const auto block = lanes / std::bit_ceil(std::min(taps<effect_transition_prisms>(transition.scene), lanes));
-            reads.resources.push_back(delayed(plan, transition, reads));
+            reads.resources.push_back(delayed(plan, transition, request, reads));
             return scheduling_pass{.grid = {(request.width + block - 1U) / block, request.height, 1U}, .unit = scheduling_unit_groups, .group = {lanes, 1U, 1U}, .cut = scheduling_axis_flags_all};
         };
         auto pass = transition.geometry == effect_transition_geometry_prisms ? grouped() : scheduling_pass{};
