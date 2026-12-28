@@ -1325,7 +1325,7 @@ template <bool Pores, typename Finish, typename... Around>
 // --- [MINERAL_COMPOSITION]
 
 inline auto Aggregate_sample::textured(const material_roughness& face) const -> Dual<2> {
-    return share.value > 0.0F && face.active() ? face.fields(stock, element, 0.0F, origin)[0] * face.amplitude : Dual<2>();
+    return share.value > 0.0F ? face(stock.shifted(origin), element) : Dual<2>();
 }
 
 inline auto material_particle_kind::lying(const float3 host, const float place) const -> material_constituent {
@@ -1364,7 +1364,6 @@ inline auto material_aggregate::mineral(const uint element, const float halvings
 }
 
 [[gnu::always_inline]] inline auto material_aggregate::surface(const Aggregate_sample& found, const material_particle_kind& stone, const float3 host) const -> Particle_mineral {
-    constexpr material_roughness pattern{.wavelength = 1.0F, .hurst = 0.7F, .ductility = 0.6F};
     constexpr float2 plates(0.6F, 1.4F);
     const uint4 words = pcg(uint4(found.element, 5U, 6U, 7U));
     const float4 draw = unit_draws(words);
@@ -1372,10 +1371,10 @@ inline auto material_aggregate::mineral(const uint element, const float halvings
     const float2 standard = normal_quantile(own.xy);
     const auto figured = [&] {
         const float3 frequency = 1.0F / (stone.pitch * float3(metal::max(stone.stretch, 1.0F), 1.0F, 1.0F));
-        const auto field = pattern.fields(found.stock * frequency, words.y, 0.0F, found.origin * frequency);
+        const auto field = [&](const uint lane) { return rough(found.stock.shifted(found.origin) * frequency, 1.0F, 0.7F, branch(words.y, lane)); };
         const float width = stone.veining * draw.y;
-        const Dual<2> vein = width > 0.0F ? outline_coverage(field[0], 2.0F * width * max(1.0F + field[2], 0.0F)) : Dual<2>();
-        return max(saturate(2.0F * stone.clouding * draw.z + metal::sqrt(stone.clouding * (1.0F - stone.clouding)) * field[1]), vein);
+        const Dual<2> vein = width > 0.0F ? outline_coverage(field(0U), 2.0F * width * max(1.0F + field(2U), 0.0F)) : Dual<2>();
+        return max(saturate(2.0F * stone.clouding * draw.z + metal::sqrt(stone.clouding * (1.0F - stone.clouding)) * field(1U)), vein);
     };
     const Dual<2> share = stone.pitch > 0.0F ? figured() : Dual<2>();
     const material_constituent drawn = mixed<Mixing::intimate>(stone.lying(host, own.z), stone.figure, share.value).toned(float3(lognormal(stone.variety, normal_quantile(draw.w))));

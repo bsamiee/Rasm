@@ -4,8 +4,11 @@ public import Foundation
 internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
+@unsafe @preconcurrency internal import Metal
 internal import QuartzCore
+internal import Rendering
 public import SwiftUI
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -255,6 +258,159 @@ private nonisolated struct AnimatedSurfaceEffect<Value: VectorArithmetic & Senda
     @MainActor func body(content: Content) -> some View { content.surfaceEffect(effect(animatableData), drivers: drivers, isEnabled: isEnabled) }
 }
 
+@Animatable struct InlineEffects: ViewModifier {
+    var interaction: SurfaceInteraction
+    let isEnabled: Bool
+    let slots: Int
+    let resolve: (SurfaceInteraction) -> [ResolvedEffectPass]
+
+    func body(content: Content) -> some View {
+        let steps = resolve(interaction).compactMap { pass -> InlineSteps.Step? in
+            switch pass.pass {
+            case .inline(let draw): .init(draw: isEnabled && pass.isEnabled ? draw : nil, frame: pass.frame)
+            case .surface: nil
+            }
+        }
+        let empty = InlineSteps.Step(draw: nil, frame: EffectFrame(size: .zero))
+        content.modifier(InlinePassModifier(steps: InlineSteps(steps + repeatElement(empty, count: max(0, slots - steps.count))), index: 0))
+    }
+}
+
+struct EffectSurfaces: View {
+    let placement: EffectPass.Placement
+    let chain: EffectChain
+    let isEnabled: Bool
+    let context: EffectContext
+    let clock: SurfaceEffectClock
+    let budget: EffectBudget
+    let origin: CGPoint
+    let isTicking: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !(isTicking && chain.resolvesOverTime))) { _ in
+            layers(in: isTicking && chain.resolvesOverTime ? context.withTime(clock.time(at: CACurrentMediaTime())) : context)
+        }
+    }
+
+    private func layers(in context: EffectContext) -> some View {
+        let layers = chain.resolvedPasses(context: context, budget: budget).compactMap { pass in
+            switch pass.pass {
+            case .surface(placement, let configuration, let cadence, let pipelines, let limit, let encode):
+                Optional(
+                    (
+                        id: pass.id, configuration: configuration, cadence: pass.isClocked && !isTicking && cadence == .display ? EffectPass.Cadence.demand : cadence, pipelines: pipelines,
+                        limit: limit, encode: encode, enabled: isEnabled && pass.isEnabled
+                    ))
+            case .inline, .surface: nil
+            }
+        }
+        return ZStack {
+            ForEach(layers, id: \.id) { layer in
+                let surface = ProceduralSurface(
+                    id: layer.id, chain: chain, configuration: layer.configuration, cadence: layer.cadence, pipelines: layer.pipelines, context: context, clock: clock, origin: origin,
+                    encode: layer.encode
+                ).environment(\.showsSurfaces, layer.enabled).opacity(layer.enabled ? layer.limit?.mix ?? 1 : 0)
+                switch layer.limit?.coverage {
+                case nil: surface
+                case let coverage?:
+                    surface.mask {
+                        ZStack {
+                            Rectangle().opacity(layer.limit?.least ?? 0)
+                            Rectangle().visualEffect { [context] view, proxy in view.surfaceEffect(coverage, in: proxy, context: context) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct ProceduralSurfaceState: Equatable, Sendable {
+    let passID: ResolvedEffectPass.ID
+    let chain: EffectChain
+    let content: EffectContext.ContentIdentity
+    let interaction: SurfaceInteraction
+    let origin: CGPoint
+    let staticTime: Double?
+}
+
+private struct ProceduralSurface: View {
+    let id: ResolvedEffectPass.ID
+    let chain: EffectChain
+    let configuration: MetalSurfaceConfiguration
+    let cadence: EffectPass.Cadence
+    let pipelines: Set<EffectLibrary.Pipeline>
+    let context: EffectContext
+    let clock: SurfaceEffectClock
+    let origin: CGPoint
+    let encode: @MainActor @Sendable (EffectTextures, EffectFrame, inout PassGraph) throws(RenderingError) -> Void
+
+    var body: some View {
+        let liveClock = clock.isRunning && cadence == .display
+        let state = ProceduralSurfaceState(passID: id, chain: chain, content: context.contentIdentity, interaction: context.interaction, origin: origin, staticTime: liveClock ? nil : context.time)
+        let program: MetalSurfaceProgram<ProceduralSurfaceState> = .main(
+            .session { graph, drawable, _, time, surfaceState, live, budget, session throws(RenderingError) in
+                let renderedTime = liveClock ? clock.time(at: live.frameTiming?.presentationTimestamp ?? time) : (surfaceState.staticTime ?? live.time)
+                let rendered = context.withTime(renderedTime, destination: live.destination, frameTiming: live.frameTiming, pixelLength: live.pixelLength, headroom: live.headroom)
+                try encode(
+                    EffectTextures(destination: drawable.texture, session: session),
+                    EffectFrame(bounds: CGRect(origin: surfaceState.origin, size: rendered.size(of: drawable.texture)), context: rendered, budget: budget), &graph)
+            })
+        MetalSurface(MetalSurfaceContent(state: state, program: program, cadence: cadence), configuration: configuration, pipelines: pipelines)
+    }
+}
+
+private final class InlineSteps: Sendable {
+    struct Step: Sendable {
+        let draw: (@Sendable (EffectFrame) -> InlinePass)?
+        let frame: EffectFrame
+    }
+
+    let steps: [Step]
+    private let drawn = Mutex<(bounds: CGRect, passes: [InlinePass])?>(nil)
+
+    init(_ steps: [Step]) { self.steps = steps }
+
+    func pass(_ index: Int, over bounds: CGRect) -> InlinePass {
+        switch drawn.withLock(\.self) {
+        case let held? where held.bounds == bounds: return held.passes[index]
+        case .some, nil:
+            let passes = passes(over: bounds)
+            drawn.withLock { held in held = (bounds, passes) }
+            return passes[index]
+        }
+    }
+
+    private func passes(over bounds: CGRect) -> [InlinePass] {
+        let first: (pass: InlinePass, canvas: CGRect) = (.disabled, bounds)
+        return steps.reductions(first) { last, step in
+            var frame = step.frame
+            (frame.bounds, frame.canvas) = (bounds, last.canvas)
+            let pass = step.draw?(frame) ?? .disabled
+            return (pass, last.canvas.union(bounds.insetBy(dx: -pass.spread.width, dy: -pass.spread.height)))
+        }.dropFirst().map(\.pass)
+    }
+}
+
+private struct InlinePassModifier: ViewModifier {
+    @Environment(\.sceneLighting?.space) private var space
+    let steps: InlineSteps
+    let index: Int
+
+    func body(content: Content) -> some View {
+        switch index {
+        case steps.steps.count...: content
+        case 0: drawn(content.compositingGroup())
+        default: drawn(content)
+        }
+    }
+
+    private func drawn(_ content: some View) -> some View {
+        content.visualEffect { [steps, index, space] view, proxy in view.applying(steps.pass(index, over: proxy.bounds(lit: space)), isEnabled: steps.steps[index].draw != nil) }.modifier(
+            Self(steps: steps, index: index + 1))
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues {
@@ -330,6 +486,19 @@ extension View {
 }
 
 extension VisualEffect {
+    func applying(_ pass: InlinePass, isEnabled: Bool) -> some VisualEffect {
+        let configuration = pass.configuration
+        let (shader, reach, usage) = configuration ?? (EffectDraw.plain, .zero, .colorEffect)
+        let radius: CGFloat =
+            switch pass {
+            case .gaussianBlur(let radius) where isEnabled: radius
+            case .gaussianBlur, .color, .distortion, .layer, .unsupported: 0
+            }
+        return colorEffect(shader, isEnabled: isEnabled && usage == .colorEffect && configuration != nil).distortionEffect(
+            shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .distortionEffect
+        ).layerEffect(shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .layerEffect).blur(radius: radius)
+    }
+
     public func surfaceEffect(_ effect: some InlineSurfaceEffect, in proxy: GeometryProxy, context: EffectContext = .idle, budget: EffectBudget = .full, isEnabled: Bool = true) -> some VisualEffect {
         let active = isEnabled && effect.isEnabled(context: context, budget: budget)
         return applying(active ? effect.settled(in: context).inlinePass(in: EffectFrame(size: proxy.size, context: context, budget: budget)) : .disabled, isEnabled: active)

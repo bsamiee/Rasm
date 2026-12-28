@@ -138,7 +138,7 @@ inline auto material_lapping::wound(const Surface_location at, const Pattern_per
 // --- [SHEETING]
 
 static inline auto stacked_index(const float ior, const float sheets) -> float {
-    const float face = normal_reflectance(ior);
+    const float face = surface_index_reflect(ior);
     const float returned = metal::sqrt(sheets * face / (1.0F + (sheets - 1.0F) * face));
     return (1.0F + returned) / (1.0F - returned);
 }

@@ -105,11 +105,6 @@ static inline auto surface_color(const thread metal_surface_properties& surface)
     return float3(surface_color(packed_float4(surface.base), packed_float4(surface.conductor), surface.conductor_weight, packed_float4(surface.haze), surface.haze_within));
 }
 
-static inline auto normal_reflectance(const float index) -> float {
-    const float amplitude = (index - 1.0F) / (index + 1.0F);
-    return amplitude * amplitude;
-}
-
 template <typename T>
 static inline auto roughness_variance(const T roughness) -> T {
     return roughness * roughness * (roughness * roughness);
@@ -124,10 +119,7 @@ static inline auto mixed_roughness(const float first, const float second, const 
     return variance_roughness(metal::mix(roughness_variance(first), roughness_variance(second), share));
 }
 
-static inline auto slope_moment(const float anisotropy, const float angle) -> float2 {
-    const float narrowing = (1.0F - anisotropy) * (1.0F - anisotropy);
-    return (1.0F - narrowing) / (1.0F + narrowing) * bearing(2.0F * angle);
-}
+static inline auto slope_moment(const float anisotropy, const float angle) -> float2 { return surface_anisotropy_stretch(anisotropy) * bearing(2.0F * angle); }
 
 static inline auto dielectric_surface(const float3 color = metal_surface_properties_dielectric.base.rgb, const float roughness = metal_surface_properties_dielectric.roughness)
     -> metal_surface_properties {
@@ -187,7 +179,7 @@ struct Highlight {
         const auto glowing = carrying([&](const thread metal_surface_properties& at) { return dielectric(at) * at.fluorescence.a; });
 
         const auto reflectance = [](const thread metal_surface_properties& at) {
-            return metal::mix(at.specular.rgb * (at.specular.a * normal_reflectance(at.ior)), at.conductor.rgb * at.conductor_weight, at.conductor.a);
+            return metal::mix(at.specular.rgb * (at.specular.a * surface_index_reflect(at.ior)), at.conductor.rgb * at.conductor_weight, at.conductor.a);
         };
         const auto strength = [](const float3 color) { return metal::dot(color, float3(1.0F / 3.0F)); };
         const auto colored = carrying([&](const thread metal_surface_properties& at) { return dielectric(at) * at.base.a * metal::max(strength(at.base.rgb), 0.0F); });
@@ -250,7 +242,7 @@ struct Highlight {
         const auto extinction = [](const thread metal_surface_properties& at) { return -metal::log(metal::max(at.transmission.rgb, FLT_MIN)) / at.transmission_depth; };
         const bool absorbing = metal::min(first.transmission_depth, second.transmission_depth) > 0.0F;
         const float3 cleared = absorbing ? metal::exp(-depth * clear.mean(extinction(first), extinction(second))) : clear.mean(first.transmission.rgb, second.transmission.rgb);
-        const auto facing = [](const thread metal_surface_properties& at) { return metal::copysign(normal_reflectance(at.ior), at.ior - 1.0F); };
+        const auto facing = [](const thread metal_surface_properties& at) { return metal::copysign(surface_index_reflect(at.ior), at.ior - 1.0F); };
         const float turned = interface.mean(facing(first), facing(second));
         const float amplitude = metal::copysign(metal::sqrt(metal::abs(turned)), turned);
         const auto joined_band = [&] {

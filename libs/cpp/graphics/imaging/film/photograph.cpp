@@ -216,6 +216,13 @@ auto showing_of(const Film_photograph& photograph, bool burns) -> std::optional<
     return gate_of(photograph.showing).transform([&](const Film_gate& gate) { return imaging_film_gate_stopped(gate, stop, photograph.gauge.rate, photograph.seconds); });
 }
 
+auto open_gate(Film_gate gate) -> Film_gate {
+    constexpr auto beyond_every_frame = 1.0e+3F;
+    gate.opening = beyond_every_frame;
+    gate.flicker = 0.0F;
+    return gate;
+}
+
 auto seen_through(const Film_gate& gate) -> std::vector<Reach> {
     const auto& frame = gate.marking.frame;
     const auto moved = imaging_film_gate_reach(gate);
@@ -340,12 +347,14 @@ auto photographed(const Film_photograph& photograph, const scheduling_request& r
     const auto passed = as_role(film_role_transmitted, image);
     const auto transmitted = burning ? burned(plan, *burning, passed, {.film = dyes, .table = table}, 0U)
                                      : plan.run({.function = "imaging_film_transmission"}, passed, {.resources = {dyes, table}, .records = {Record{last.frame}}, .reach = {Reach{}}});
-    const auto shown = passed_through(plan, showing_of(photograph, burning.has_value()), photograph.showing.wear, last.frame, marks, image, transmitted);
+    const auto showing = showing_of(photograph, burning.has_value());
+    const auto shown = passed_through(plan, showing, photograph.showing.wear, last.frame, marks, image, transmitted);
+    const auto followed = passed_through(plan, showing.transform(open_gate), {}, last.frame, {.drawings = Resource::none, .guide = Resource::none}, image, taken);
     const auto projected = plan.run({.function = "imaging_film_projection"}, as_role(film_role_projected, image), {.resources = {shown, table}, .records = {Record{last.frame}}, .reach = {Reach{}}});
     const auto focused = diffused(plan, last, projected, film_spread_code_lens, film_spread_end(process.projection.lens, film_lens_halo_width));
     plan.update({.function = "imaging_film_finish", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
         plan.result(film_role_picture, plan.picture(scheduling_format_any)),
-        {.resources = {focused, scene, table}, .records = {Record{photograph.finish}}, .reach = {Reach{}}},
+        {.resources = {focused, followed, table}, .records = {Record{photograph.finish}}, .reach = {Reach{}}},
         scheduling_access_written);
     return plan;
 }

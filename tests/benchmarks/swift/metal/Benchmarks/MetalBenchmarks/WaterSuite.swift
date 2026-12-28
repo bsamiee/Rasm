@@ -1,7 +1,7 @@
 internal import Effects
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
-internal import simd
+internal import ShadingLayout
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -26,12 +26,14 @@ internal func registerWater() {
     [128, 256].forEach { cells in
         registerMetalWorkload("OceanSurface.encode", tags: ["grid": "\(cells)"]) { resolution async throws(RenderingError) in
             let output = try resolution.output()
-            let sun = simd_normalize(SIMD3<Float>(0.4, 0.35, 0.85))
-            let ocean = OceanSurface(sea: OceanSurface.SeaState(wind: SIMD2(10, 4), fetch: 180_000, depth: 80, resolution: cells, seed: 5), sun: sun)
-            let sky = ClearSky(sun: sun)
             let session = ComputeEffectSession(device: output.device)
+            var sun = metal_light()
+            (sun.shape, sun.angular_radius) = (metal_light_shape_distant, 0.00465)
+            (sun.center, sun.radiance) = (packed_float3(x: 0.4, y: 0.35, z: 0.85), packed_float3(x: 44_000, y: 42_000, z: 39_000))
+            let ocean = OceanSurface(lamps: [sun], resolution: cells)
             return Workload(into: output) { step, graph throws(RenderingError) in
-                try ocean.encode(to: output, at: Double(step) / 60, session: session, into: &graph, sky: sky)
+                try ocean.encode(
+                    EffectTextures(destination: output, session: session), in: EffectFrame(covering: output, context: EffectContext(time: Double(step) / 60)), into: &graph)
             } answer: { _, picture in
                 [Claim("light", picture.light, in: 1e-4...20), Claim("detail against light", picture.detail / picture.light, in: 1e-4...1)]
             }
