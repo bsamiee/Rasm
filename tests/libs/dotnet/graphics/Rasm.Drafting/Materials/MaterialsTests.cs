@@ -28,6 +28,17 @@ public sealed class MaterialsTests {
     }
 
     [Fact]
+    public void AnOpeningInACutWallKeepsItsOutlineAndNoneOfTheFill() {
+        SheetBounds opening = new(UnitsNet.Length.FromMeters(1), UnitsNet.Length.FromMeters(1), UnitsNet.Length.FromMeters(3), UnitsNet.Length.FromMeters(3));
+        DrawingMarks wall = SectionMaterial.DinBrick.Cut(Rectangle(4d, 4d), Style(100), opening.Outline);
+        SheetBounds within = new SheetBounds(UnitsNet.Length.FromMillimeters(10), UnitsNet.Length.FromMillimeters(10), UnitsNet.Length.FromMillimeters(30), UnitsNet.Length.FromMillimeters(30))
+            .Inset(UnitsNet.Length.FromMicrometers(1));
+
+        Assert.Equal((2, 1), (wall.Strokes.Count, wall.Fills.Count));
+        Assert.All(wall.Ruled().Strokes.Skip(2), line => Assert.False(within.Contains((line.Points[0].X + line.Points[^1].X) / 2, (line.Points[0].Y + line.Points[^1].Y) / 2)));
+    }
+
+    [Fact]
     public void AnExistingTreeIsAThinCrownRoundItsTrunkAndAProposedOneAThickCrownRoundAThinCross() {
         DrawingMarks Tree(PlantStatus status) => PlantSymbol.Iso11091.Marks(UnitsNet.Length.FromMeters(6), status, Style(50), UnitsNet.Length.FromMeters(0.4m)).ThrowIfFail();
         (DrawingMarks existing, DrawingMarks proposed) = (Tree(PlantStatus.Existing), Tree(PlantStatus.Proposed));

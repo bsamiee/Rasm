@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using LanguageExt.ClassInstances;
 using Rasm.Drafting;
@@ -60,9 +61,9 @@ public closed record TitleSource {
 
     public Fin<Option<FieldText>> Text(Option<Sheet> sheet)
         => this switch {
-            DocumentText { Stored: var stored } => FieldText.Of(() => $"{TextFields.DocumentText(stored)}").Map(Some),
-            LayoutText { Stored: var stored } => FieldText.Of(() => $"{TextFields.LayoutUserText(stored)}").Map(Some),
-            PageName => FieldText.Of(static () => $"{TextFields.PageName()}").Map(Some),
+            DocumentText { Stored: var stored } => FieldText.Of(() => $"{TextFields.DocumentText(stored)}", missing: "").Map(Some),
+            LayoutText { Stored: var stored } => FieldText.Of(() => $"{TextFields.LayoutUserText(stored)}", missing: "").Map(Some),
+            PageName => FieldText.Of(static () => $"{TextFields.PageName()}", missing: "").Map(Some),
             SheetFact { Read: var read } => sheet.Traverse(page => FieldText.Of(() => $"{read(page)}")).As(),
         };
 }
@@ -114,11 +115,21 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
     // --- [TITLES]
 
     public IO<Unit> Title(RhinoDoc doc, RhinoPageView page, DraftingConvention convention, HashMap<TitleField, string> entries)
-        => (from local in IO.lift(() => Fault.Unless(Conversions.Serial(page.Document) == Some(doc.RuntimeSerialNumber), RhinoReason.Mismatched, page.RuntimeSerialNumber))
-            from block in IO.lift(TitleBlock.Validated(toSeq(Sources.Filter(static source => source.Key.IsSome).Keys), convention.Revisions, entries))
-            from written in Stored(doc, page, toSeq(entries.Keys).Choose(field =>
-                Sources.Find(field).Map(source => (source, block.Values.Find(field).Map(static value => VisualOrder.Of(value, CultureInfo.InvariantCulture))))))
+        => IO.lift(TitleBlock.Validated(toSeq(Sources.Filter(static source => source.Key.IsSome).Keys), convention.Revisions, entries))
+            .Bind(block => Kept(doc, page, block, toSeq(entries.Keys))).OnMainThread;
+
+    [Description("The title block of a sheet on its page, in text that follows the page: its values are written there, and what Title or Write changes later shows in it. A field of the block without a value shows what the page holds, and one without a source here keeps the text of the block")]
+    public IO<Unit> Draw(RhinoDoc doc, RhinoPageView page, Sheet sheet, TitleBlock block, MarkStyle style, Option<TitleBlockForm> form = default)
+        => (from written in Kept(doc, page, block, toSeq(block.Values.Keys))
+            from fields in IO.lift(toSeq(Sources.AsIterable()).Traverse(entry => entry.Value.Text(Some(sheet)).Map(text => text.Map(held => (entry.Key, held)))).As())
+            from drawn in Layouts.Draw(doc, sheet.TitleBlock(block, form, blanks: true),
+                style with { Key = $"{style.Key} {nameof(TitleBlock)}", Fields = toHashMap(fields.Somes()) }, Some(page))
             select unit).OnMainThread;
+
+    private IO<Unit> Kept(RhinoDoc doc, RhinoPageView page, TitleBlock block, Seq<TitleField> fields)
+        => IO.lift(() => Fault.Unless(Conversions.Serial(page.Document) == Some(doc.RuntimeSerialNumber), RhinoReason.Mismatched, page.RuntimeSerialNumber))
+            >> Stored(doc, page, fields.Choose(field =>
+                Sources.Find(field).Map(source => (source, block.Text(field).Map(static value => VisualOrder.Of(value, CultureInfo.InvariantCulture))))));
 
     public IO<Seq<(TextFields.InstanceAttributeField Attribute, Option<TitleField> Field)>> Fields(InstanceDefinition block)
         => from attributes in block.AttributeFields

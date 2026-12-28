@@ -1,9 +1,11 @@
 using System.Drawing;
 using Rasm.Drafting;
+using Rasm.Drafting.Naming;
 using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Display.Capture;
 using Rasm.RhinoCommon.Display.Pages;
+using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -48,6 +50,28 @@ public sealed class PageTests(Fixtures fixtures) {
         Assert.Equal([nameof(PageTests)], pages);
         Assert.Equal(297d, width, 1e-9);
         Assert.Equal(0, blocks);
+    }
+
+    [Fact]
+    public async Task ATitleWrittenAfterItsBlockWasDrawnShowsInTheBlock() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Sheet sheet = new(SheetSize.A3, SheetOrientation.Landscape);
+        SheetNumbers numbers = new(NamingStandard.Ncs, HashMap<TitleField, TitleSource>((TitleField.Title, new TitleSource.LayoutText("title"))));
+        TitleBlock block = TitleBlock.Validated([TitleField.Title], RevisionScheme.Iso7200, HashMap((TitleField.Title, "Plan"))).ThrowIfFail();
+        IO<string> shown =
+            from placed in IO.lift(() => Assert.Single(doc.Objects.OfType<InstanceObject>()))
+            let member = Assert.Single(placed.InstanceDefinition.GetObjects().OfType<TextObject>())
+            from text in FieldText.Format(doc, member.AnnotationGeometry.PlainTextWithFields, member, placed, placed)
+            select text;
+        (string first, string second) = await RhinoHost.RunAsync((
+            from page in Page(doc, 420d, 297d)
+            from drawn in numbers.Draw(doc, page, sheet, block, new MarkStyle(doc.Layers.CurrentLayer.Id, doc.DimStyles.Current.Id))
+            from before in shown
+            from titled in numbers.Title(doc, page, sheet.Convention, HashMap((TitleField.Title, "Section")))
+            from after in shown
+            select (before, after)).Bracket().OnMainThread);
+
+        Assert.Equal(("Plan", "Section"), (first, second));
     }
 
     // --- [DETAILS]

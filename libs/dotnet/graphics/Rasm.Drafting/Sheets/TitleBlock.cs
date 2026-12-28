@@ -203,17 +203,18 @@ public sealed record TitleBlockForm {
 
     // --- [MARKS]
 
-    internal DrawingMarks Marks(TitleBlock block, StyleMetrics style) {
+    internal DrawingMarks Marks(TitleBlock block, StyleMetrics style, bool blanks) {
         StrokeStyle thin = style.Lines.Narrow;
         return new(
             ((StrokeStyle)style.Lines.Wide, new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, Width, Height).Outline).Cons(Cells.Map(cell => (thin, cell.Area.Outline))),
             Cells.Bind(cell => {
-                Seq<(Option<string> Caption, Option<string> Text)> rows = cell.Fields.Map(field => (Caption: Captions.Find(field), Text: block.Text(field)))
+                Seq<(TitleField Field, Option<string> Caption, Option<string> Text)> rows = cell.Fields
+                    .Map(field => (Field: field, Caption: Captions.Find(field), Text: block.Text(field) || (blanks && block.Fields.Exists(field.Equals) ? Some("") : None)))
                     .Filter(static row => row.Caption.IsSome || row.Text.IsSome).Strict();
                 UnitsNet.Length pitch = cell.Area.Height / int.Max(1, rows.Count);
-                return rows.Map((row, index) => (row.Caption, row.Text, Top: cell.Area.Top - pitch * index)).Bind(row =>
+                return rows.Map((row, index) => (row.Field, row.Caption, row.Text, Top: cell.Area.Top - pitch * index)).Bind(row =>
                     row.Caption.Map(caption => style.Written(caption, cell.Area, row.Top - pitch / 5, UnitMath.Min(style.Height * 0.7m, pitch / 4))).ToSeq()
-                    + row.Text.Map(text => style.Written(text, cell.Area, row.Top - pitch * (row.Caption.IsSome ? 0.65m : 0.5m), UnitMath.Min(style.Height, pitch / 2))).ToSeq());
+                    + row.Text.Map(text => style.Written(text, cell.Area, row.Top - pitch * (row.Caption.IsSome ? 0.65m : 0.5m), UnitMath.Min(style.Height, pitch / 2)) with { Field = row.Field }).ToSeq());
             }));
     }
 }

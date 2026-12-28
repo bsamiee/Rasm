@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Text.RegularExpressions;
@@ -55,11 +56,12 @@ public sealed partial record FieldText {
 
     // --- [WRITING]
 
-    public static Fin<FieldText> Of(Expression<Func<FormattableString>> text)
+    [Description("Text with its fields as Rhino reads them. A field that finds nothing shows #### on the page, or a text of your own")]
+    public static Fin<FieldText> Of(Expression<Func<FormattableString>> text, Option<string> missing = default)
         => from written in text.Body is MethodCallExpression { Arguments: [ConstantExpression { Value: string format }, var values] } && !Padding.IsMatch(format)
                ? Fin.Succ((Format: format, Holes: values is NewArrayExpression array ? toSeq(array.Expressions) : Seq<Expression>()))
                : Fault.Of(RhinoReason.Unsupported, text.ToString())
-           from holes in written.Holes.Traverse(Held).As()
+           from holes in written.Holes.Traverse(hole => Held(hole, missing)).As()
            select new FieldText(Ordered(string.Format(CultureInfo.InvariantCulture, written.Format, [.. holes])));
 
     public static IO<FieldText> Follow(RhinoDoc doc, string key, Func<RhinoDoc, Option<string>> read, Option<HostEvent<Unit>> changed = default) {
@@ -75,10 +77,10 @@ public sealed partial record FieldText {
                select text;
     }
 
-    private static Fin<Hole> Held(Expression node) {
+    private static Fin<Hole> Held(Expression node, Option<string> missing) {
         Expression hole = node is UnaryExpression { NodeType: ExpressionType.Convert, Operand: var operand } && node.Type == typeof(object) ? operand : node;
         return FieldCalls.In(hole)
-            ? Formulated(hole).Map(formula => new Hole(format =>
+            ? Formulated(hole).Map(formula => missing.Map(shown => $"""([found for found in [{formula}] if found not in (u"####",u"#####")]+[{Quoted(shown)}])[0]""").IfNone(formula)).Map(formula => new Hole(format =>
                 $"{Mark}%<{(format is null || hole.Type == typeof(string) ? formula : $"({formula}).ToString({Quoted(format)})")}>%{Mark}"))
             : Value(hole).Map(value => new Hole(format => Conversions.Unset(value.Map(held => held switch {
                 FieldText field => $"{Mark}{field.Formula}{Mark}",

@@ -169,6 +169,6 @@ public sealed record RevisionTableForm {
         return new(
             cells.Map(cell => (thin, cell.Area.Outline)),
             cells.Choose(cell => cell.Text.Filter(static text => text.Length > 0).Map(text => cell.Anchor is LabelAnchor.Center
-                ? (Text: text, At: cell.Area.Center, Height: height, cell.Anchor) : style.Written(text, cell.Area, cell.Area.Center.Y, height))));
+                ? new DrawingLabel(text, cell.Area.Center, height, cell.Anchor) : style.Written(text, cell.Area, cell.Area.Center.Y, height))));
     }
 }

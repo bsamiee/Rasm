@@ -80,7 +80,7 @@ internal static class ArchDrawing {
                    from sheet in Seq(SheetOrientation.Landscape, SheetOrientation.Portrait).Map(way => new Sheet(size, way, practice))
                        .Find(sheet => box.Width <= sheet.DrawingSpace.Width && box.Height + 4 * style.TitleHeight <= sheet.DrawingSpace.Height)
                    let space = sheet.DrawingSpace
-                   select (Sheet: sheet, Marks: marks.Moved(space.Center.X - box.Center.X, space.Center.Y - box.Center.Y) + new DrawingMarks(Labels: [(
+                   select (Sheet: sheet, Marks: marks.Moved(space.Center.X - box.Center.X, space.Center.Y - box.Center.Y) + new DrawingMarks(Labels: [new(
                        LocalText.Of("Scale {0}", practice.Scales.Notation(scale).IfNone(scale.ToString)).Local,
                        (space.Right - style.TitleHeight, space.Bottom + style.TitleHeight), style.TitleHeight, LabelAnchor.Right)]));
         }).Head.ToFin(Fault.Of(ArchReason.SheetSmall, scale));
@@ -117,7 +117,7 @@ internal static class ArchDrawing {
                 .. marks.Filter(static mark => !mark.Minor).Bind(Guides),
                 .. centers.Bind(static center => Sides(center.At)).Bind(at => Seq(
                     Line(LineRole.Dimension, [at - letter, at + letter]), Line(LineRole.Dimension, [at - letter * Complex.ImaginaryOne, at + letter * Complex.ImaginaryOne]))),
-            ], centers.Map((center, index) => Sides(center.At).Map(at => (Numbered(index), Placed(at + new Complex(letter, turn * letter)), style.Height, LabelAnchor.Left))).Flatten())
+            ], centers.Map((center, index) => Sides(center.At).Map(at => new DrawingLabel(Numbered(index), Placed(at + new Complex(letter, turn * letter)), style.Height, LabelAnchor.Left))).Flatten())
             + Joined(strokes.Filter(static stroke => stroke.Enclosing || !stroke.FrontEnds.IsEmpty).Map(stroke => {
                 Complex middle = stroke.Arc.At(0.5d);
                 return style.Radius(Placed(stroke.CenterInReach ? stroke.Arc.Center : middle + 0.4d * (stroke.Arc.Center - middle) / stroke.Arc.Radius), Placed(middle), $"R {Said(stroke.Arc.Radius)}");
@@ -153,8 +153,8 @@ internal static class ArchDrawing {
             return beds.Last.Map(last => new DrawingMarks(
                 Line(LineRole.Dimension, [new(rod, arch.Floor), new(rod, last)]).Cons(arch.Floor.Cons(beds).Map(at => Line(LineRole.Dimension, [new(rod - letter, at), new(rod, at)]))),
                 beds.Fold(Seq<double>(), (named, at) => named.Last.ForAll(before => at - before >= 1.4d * letter) ? named.Add(at) : named)
-                    .Map(at => (Said(at - arch.Floor), Placed(new(rod - 1.5d * letter, at)), style.Height, LabelAnchor.Right))
-                    .Add((LocalText.Of("Heights of the beds").Local, Placed(new(rod, last + 2d * letter)), style.Height, LabelAnchor.Right)))).IfNone(new DrawingMarks());
+                    .Map(at => new DrawingLabel(Said(at - arch.Floor), Placed(new(rod - 1.5d * letter, at)), style.Height, LabelAnchor.Right))
+                    .Add(new(LocalText.Of("Heights of the beds").Local, Placed(new(rod, last + 2d * letter)), style.Height, LabelAnchor.Right)))).IfNone(new DrawingMarks());
         }
 
         DrawingMarks Described(SheetBounds box) {
@@ -164,8 +164,8 @@ internal static class ArchDrawing {
                 + (centers.IsEmpty ? [] : Seq("Center", "Radius", "From the middle", "Above the feet").Map(static heading => LocalText.Of(heading).Local)
                     .Cons(centers.Map((center, index) => Seq(Numbered(index), center.Named, Said(double.Abs(center.At.Real)), Said(center.At.Imaginary)))));
             UnitsNet.Length under = box.Bottom - 2 * style.TitleHeight;
-            return new(Labels: (ArchState.Titled(arch.Shape), (box.Left, under), style.TitleHeight, LabelAnchor.Left).Cons(rows.Map((row, line) => row.Zip(Seq(0, 7, 16, 28))
-                .Map(cell => (cell.First, (box.Left + cell.Second * style.Height, under - style.TitleHeight - (line + 1) * style.BaselineSpacing), style.Height, LabelAnchor.Left))).Flatten()));
+            return new(Labels: new DrawingLabel(ArchState.Titled(arch.Shape), (box.Left, under), style.TitleHeight, LabelAnchor.Left).Cons(rows.Map((row, line) => row.Zip(Seq(0, 7, 16, 28))
+                .Map(cell => new DrawingLabel(cell.First, (box.Left + cell.Second * style.Height, under - style.TitleHeight - (line + 1) * style.BaselineSpacing), style.Height, LabelAnchor.Left))).Flatten()));
         }
     }
 

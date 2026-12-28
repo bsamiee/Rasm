@@ -5,6 +5,7 @@ using Rasm.Drafting;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
 using Rasm.Drafting.Sheets;
+using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -38,6 +39,9 @@ public sealed partial class LayoutName {
 public sealed record MarkStyle(ComponentRef<Layer> Layer, ComponentRef<DimensionStyle> Lettering) {
     [Description("Marks drawn again under a key take the place of those drawn under it before")]
     public string Key { get; init; } = "sheet-frame";
+
+    [Description("Fields of the page that stand for those of a title block, in place of the text its marks carry. SheetNumbers.Draw fills them in")]
+    public HashMap<TitleField, FieldText> Fields { get; init; }
 }
 
 public sealed record LayoutSheet(LayoutName Name, Sheet Sheet, Option<string> Description, Option<MarkStyle> Frame, Option<string> Printer);
@@ -186,10 +190,11 @@ public static class Layouts {
             from layer in style.Layer.Find(doc.Layers)
             from lettering in style.Lettering.Find(doc.DimStyles)
             let space = page.IsSome ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace
-            let name = $"{style.Key} {ContentKeys.Of(style.Key, stream => Hashed(stream.Integer(layer.Index).Id(lettering.Id), marks)).Id:N}"
+            let shown = Worded(marks, page.IsSome ? style.Fields : [])
+            let name = $"{style.Key} {ContentKeys.Of(style.Key, stream => Hashed(stream.Integer(layer.Index).Id(lettering.Id), shown)).Id:N}"
             from definition in Definitions.Find(doc, name).Bind(found => found.Match(
                 Some: static held => IO.pure(held.Id),
-                None: () => Shapes(doc, marks, page.IsSome, layer, lettering)
+                None: () => Shapes(doc, shown, page.IsSome, layer, lettering)
                     .Bind(members => Definitions.Add(doc, new DefinitionMetadata(name) { Description = style.Key }, Point3d.Origin, members)))).Bracket()
             from present in new ObjectTarget.Lookup(objects => {
                 ObjectEnumeratorSettings settings = new() { SpaceFilter = space, HiddenObjects = true, LockedObjects = true };
@@ -215,11 +220,17 @@ public static class Layouts {
                 graph.Removable(candidates, rewritten: []).IterM(id => Definitions.Remove(doc, id, Prune.Delete)))).As()
             select unit);
 
+    private static DrawingMarks Worded(DrawingMarks marks, HashMap<TitleField, FieldText> fields)
+        => marks with {
+            Labels = marks.Labels.Choose(label => (label.Field.Bind(fields.Find).Map(static field => field.Formula)
+                || Conversions.Present(label.Text).Map(static text => VisualOrder.Of(text, CultureInfo.InvariantCulture))).Map(text => label with { Text = text })).Strict(),
+        };
+
     private static XxHash128 Hashed(XxHash128 stream, DrawingMarks marks)
         => stream.Rows(marks.Strokes, static (held, stroke) => Outlined(
                 held.Text(stroke.Style.Type.Key).Integer(stroke.Style.Rounded ? 1 : 0).Number(Millimeters(stroke.Style.Width.Width)).Number(Ink(stroke.Style)), stroke.Points))
             .Rows(marks.Labels, static (held, label) => Outlined(held.Text(label.Text).Number(Millimeters(label.Height)).Integer((int)label.Anchor), [label.At]))
-            .Rows(marks.Fills, static (held, area) => Outlined(Hashed(held, area.Fill), area.Outline));
+            .Rows(marks.Fills, static (held, area) => Hashed(held, area.Fill).Rows(area.Outlines, Outlined));
 
     private static XxHash128 Hashed(XxHash128 stream, HatchFill fill)
         => fill switch {
@@ -239,9 +250,9 @@ public static class Layouts {
 
     private static IO<Seq<GeometryPair>> Shapes(RhinoDoc doc, DrawingMarks marks, bool onPage, Layer layer, DimensionStyle lettering) {
         (LengthUnit units, double tolerance) = onPage ? (doc.PageUnits, doc.PageAbsoluteTolerance) : (doc.ModelUnits, doc.ModelAbsoluteTolerance);
-        return from fills in marks.Fills.MapM(area => Filled(area.Fill, area.Outline))
+        return from fills in marks.Fills.MapM(area => Filled(area.Fill, area.Outlines))
                from strokes in marks.Strokes.MapM(stroke => Stroked(stroke.Style, stroke.Points))
-               from labels in marks.Labels.MapM(label => Lettered(label.Text, label.At, label.Height, label.Anchor))
+               from labels in marks.Labels.MapM(Lettered)
                select fills.Flatten() + strokes + labels;
 
         IO<GeometryPair> Stroked(StrokeStyle style, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> points)
@@ -251,13 +262,13 @@ public static class Layouts {
                from worn in Dressed(Ink(style), stroked.Add(Step.Set(static (ObjectAttributes held) => held.LinetypePatternScale, fitted.IfNone(1d))))
                select new GeometryPair(curve, Some(worn));
 
-        IO<Seq<GeometryPair>> Filled(HatchFill fill, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> outline)
-            => from boundary in Drawn(outline)
+        IO<Seq<GeometryPair>> Filled(HatchFill fill, Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> outlines)
+            => from boundaries in outlines.MapM(Drawn)
                from pattern in fill is HatchFill.Tinted
                    ? use(static () => HatchPattern.Defaults.Solid).Bind(solid => HatchPatterns.FromDefaults(doc, solid.Name)).Bracket()
                    : IO.lift(HatchPatterns.Standard($"{nameof(Hatch)} {ContentKeys.Of(nameof(Hatch), stream => Hashed(stream, fill)).Id:N}", fill).ToFin(Fault.Of(RhinoReason.Unsupported, fill)))
                        .Bind(row => HatchPatterns.Table.Put(doc, row.Key, row.Edits)).Map(static row => row.Index)
-               from hatches in Scopes.Acquired(Calls.Many(() => Hatch.Create(boundary, pattern, 0d, 1d, tolerance)))
+               from hatches in Scopes.Acquired(Calls.Many(() => Hatch.Create(boundaries, pattern, 0d, 1d, tolerance)))
                from worn in fill switch {
                    HatchFill.Lined { Pen: var pen } => pen.Traverse(width => Linetypes.Worn(doc, width)).As().Bind(held => Dressed(1d, held.IfNone([]))),
                    HatchFill.Tinted { Screening: var screening } => Dressed(screening.DecimalFractions.ToDouble(), []),
@@ -265,16 +276,16 @@ public static class Layouts {
                }
                select hatches.Map(hatch => new GeometryPair(hatch, Some(worn)));
 
-        IO<GeometryPair> Lettered(string text, (UnitsNet.Length X, UnitsNet.Length Y) at, UnitsNet.Length height, LabelAnchor anchor)
-            => from entity in use(Calls.Of(() => TextEntity.Create(VisualOrder.Of(text, CultureInfo.InvariantCulture), Plane.WorldXY with { Origin = Placed(at) }, lettering,
+        IO<GeometryPair> Lettered(DrawingLabel label)
+            => from entity in use(Calls.Of(() => TextEntity.Create(label.Text, Plane.WorldXY with { Origin = Placed(label.At) }, lettering,
                    wrapped: false, rectWidth: 0, rotationRadians: 0)))
                from written in EditStage.InPlace<TextEntity>().Apply(entity, [
-                   Step.Set(static (TextEntity held) => held.Justification, anchor switch {
+                   Step.Set(static (TextEntity held) => held.Justification, label.Anchor switch {
                        LabelAnchor.Center => TextJustification.MiddleCenter,
                        LabelAnchor.Left => TextJustification.MiddleLeft,
                        LabelAnchor.Right => TextJustification.MiddleRight,
                    }),
-                   Step.Set(static (TextEntity held) => held.TextHeight, Quantities.As(height, units)),
+                   Step.Set(static (TextEntity held) => held.TextHeight, Quantities.As(label.Height, units)),
                    Step.Set(static (TextEntity held) => held.DimensionScale, 1d)])
                from worn in Dressed(1d, [])
                select new GeometryPair(entity, Some(worn));

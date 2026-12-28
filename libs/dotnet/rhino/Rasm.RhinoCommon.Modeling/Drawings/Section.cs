@@ -1,7 +1,13 @@
 using System.Collections.Generic;
+using System.ComponentModel;
+using Rasm.Drafting.Annotation;
+using Rasm.Drafting.Linework;
+using Rasm.Drafting.Materials;
+using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
+using Rhino;
 using Rhino.DocObjects;
 using Rhino.Geometry.Intersect;
 
@@ -39,6 +45,46 @@ public sealed record SectionProfile(int Subject, string Name, Seq<Curve> Curves,
 public sealed record SectionCut(Station Station, Seq<SectionProfile> Profiles, Seq<(SectionView View, HiddenLineShapes Lines)> Background) {
     public Transform ToDrawing(Option<Point3d> anchor = default)
         => Transform.PlaneToPlane(Station.Frame with { Origin = Station.Frame.ClosestPoint(anchor.IfNone(Station.Frame.Origin)) }, Plane.WorldXY);
+
+    // --- [PAPER]
+
+    [Description("This section on paper, about its station or an anchor of your own. A cut area takes the fill and outline of its material and keeps its holes open. Without a material it has the outline of a cut alone. What lies behind takes the pen of its distance from the cut. The points of a cloud have no mark")]
+    public IO<DrawingMarks> Marks(
+        StyleMetrics style, LengthUnit units, Tolerances tolerances, Func<SectionProfile, Option<SectionMaterial>> material,
+        SectionView view = SectionView.Direct, Option<Point3d> anchor = default) {
+        Transform placed = ToDrawing(anchor);
+        double chord = Quantities.As(style.Scale.ToModel(style.Lines.Fine.Width), units) / 2d;
+        return (from behind in Background.Filter(row => row.View == view).Bind(static row => row.Lines.Lines).Choose(Penned).MapM(Drawn)
+                from cuts in Profiles.MapM(Profiled)
+                select cuts.Fold(new DrawingMarks(behind), static (held, next) => held + next)).Bracket();
+
+        Option<(Curve Curve, StrokeStyle Pen)> Penned(HiddenLine line)
+            => line.Kind.Map(kind => (line.Curve, kind switch {
+                LineKind.Cut => style.Lines.Stroke(LineRole.Cut),
+                LineKind.Hidden => style.Lines.Stroke(LineRole.Hidden),
+                LineKind.Tangent => style.Lines.Stroke(LineRole.Tangent),
+                LineKind.Profile or LineKind.Edge or LineKind.Curve => style.Outline(Quantities.From(line.Behind.Map(static span => double.Max(0d, span.T0)).IfNone(0d), units)),
+            }));
+
+        IO<(StrokeStyle Style, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points)> Drawn((Curve Curve, StrokeStyle Pen) row)
+            => Traced(row.Curve).Map(points => (row.Pen, points.Map(at => (style.Scale.ToPaper(at.X), style.Scale.ToPaper(at.Y))).Strict()));
+
+        IO<DrawingMarks> Profiled(SectionProfile profile) {
+            Option<SectionMaterial> filling = material(profile);
+            (Seq<Curve> loops, Seq<Curve> lines) = profile.Curves.Partition(curve => filling.IsSome && curve.IsClosed);
+            return from strokes in lines.Map(curve => (curve, style.Lines.Stroke(LineRole.Cut))).MapM(Drawn)
+                   from caps in loops.IsEmpty ? IO.pure(Seq<Brep>()) : Scopes.Acquired(Calls.Many(() => Brep.CreatePlanarBreps(loops, tolerances.Absolute)))
+                   from areas in caps.MapM(Ringed)
+                   select areas.Bind(rings => filling.Map(held => held.Cut(rings[0], style, rings.Tail)).ToSeq()).Fold(new DrawingMarks(strokes), static (held, next) => held + next);
+        }
+
+        IO<Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>>> Ringed(Brep cap)
+            => toSeq(cap.Loops.OrderBy(static loop => loop.LoopType is not BrepLoopType.Outer)).MapM(loop => Scopes.Acquired(Calls.Of(loop.To3dCurve)).Bind(Traced));
+
+        IO<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> Traced(Curve curve)
+            => (curve.TryGetPolyline(out Polyline exact) ? IO.pure(exact) : Scopes.Acquired(Calls.Of(() => curve.ToPolyline(chord, 0d, 0d, 0d))).Map(static made => made.ToPolyline()))
+                .Map(line => toSeq(line).Map(point => placed * point).Map(at => (Quantities.From(at.X, units), Quantities.From(at.Y, units))).Strict());
+    }
 }
 
 public sealed record SectionShapes : Shapes {

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Solids;
@@ -116,6 +117,9 @@ public sealed record HiddenLine(Curve Curve, int Subject, string Name, int Paren
     public Option<double> Seam { get; init; }
 
     public bool Projecting { get; init; }
+
+    [Description("How far this line lies behind the plane it is drawn on, from its nearest point to its farthest. A line in front is negative, and one drawn on no plane has none")]
+    public Option<Interval> Behind { get; init; }
 
     public Option<LineKind> Kind
         => (Visibility, Silhouette, Wire, SceneSilhouette) switch {
@@ -239,7 +243,7 @@ public sealed record HiddenLineShapes : Shapes<Curve> {
                     Seq<double> cuts = curve.Cuts(Areas.Filter(area => Meets(area, box)).Bind(static area => Seq(
                         new Plane(area.Min, Vector3d.XAxis), new Plane(area.Min, Vector3d.YAxis), new Plane(area.Max, Vector3d.XAxis), new Plane(area.Max, Vector3d.YAxis))), tolerance);
                     Seq<(HiddenLine Line, Interval Span)> redrawn = toSeq(own).Map(row => (row.Line with { Parent = parent }, row.Span)).Strict();
-                    Seq<(HiddenLine Line, Interval Span)> standing = before.Filter(static row => row.Crossed).Map(row => (row.Line with { Curve = curve }, row.Line.Curve.Domain)).Strict();
+                    Seq<(HiddenLine Line, Interval Span)> standing = before.Filter(static row => row.Crossed).Map(row => (row.Line with { Curve = curve, Behind = None }, row.Line.Curve.Domain)).Strict();
                     return curve.Laid(redrawn + standing, cuts, tolerance, at => Holds(curve.PointAt(at)) ? redrawn : standing);
                 });
             }).Strict();
@@ -354,8 +358,9 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
             from lines in runs.MapM(run =>
                 from active in token.Active
                 from copy in Scopes.Acquired(Cut(conditions.Tolerances, run))
+                let behind = Onto.Map(plane => copy.GetBoundingBox(Transform.PlaneToPlane(plane, Plane.WorldXY) * undo)).Map(static box => new Interval(-box.Max.Z, -box.Min.Z))
                 from moved in unless(placement.IsIdentity, Calls.Accepted(() => copy.Transform(placement))).As()
-                select run[0].Line with { Curve = copy }).Scoped(Some(outer))
+                select run[0].Line with { Curve = copy, Behind = behind }).Scoped(Some(outer))
             from finished in token.Active
             select new HiddenLineShapes(this with { View = view }, subjects.Map(static row => (row.Content, row.Box)).Strict(), seen, lines, points)).Bracket()).BracketFail();
 

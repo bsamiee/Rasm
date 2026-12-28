@@ -131,14 +131,14 @@ public sealed record PlantSymbol {
         (StrokeStyle rim, StrokeStyle limb, StrokeStyle stem) = (status.Stroke(style, status.Crown), status.Stroke(style, LineWeight.Narrow), status.Stroke(style, status.Stem));
         UnitsNet.Length across = trunk.Filter(_ => StemMeasured && !status.Crossed).IfNone(crown * StemShare);
         bool solid = StemSolid || (!status.Crossed && across < stem.Width.MinimumGap + stem.Width.Width);
-        return SectionMaterial.Filled(tint.Map(fill => fill.At(style.Scale, style.Lines.Stroke(LineRole.Hatching).Width)), rim, Sized(rims[0], crown), style) + new DrawingMarks(
+        return SectionMaterial.Filled(tint.Map(fill => fill.At(style.Scale, style.Lines.Stroke(LineRole.Hatching).Width)), rim, [Sized(rims[0], crown)], style) + new DrawingMarks(
             rims.Tail.Map(line => (Style: rim, Points: Sized(line, crown))) + limbs.Map(line => (Style: limb, Points: Sized(line, crown)))
                 + ((solid, status.Crossed) switch {
                     (true, _) => [],
                     (false, true) => Cross,
                     (false, false) => [Circle],
                 }).Map(line => (Style: stem, Points: Sized(line, across))),
-            Fills: solid ? [(HatchFill.Tinted.Solid, Sized(Circle, across))] : []);
+            Fills: solid ? [(HatchFill.Tinted.Solid, [Sized(Circle, across)])] : []);
     }
 
     private static Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Sized(Seq<(double X, double Y)> figure, UnitsNet.Length diameter)

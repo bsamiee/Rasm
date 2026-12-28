@@ -138,23 +138,29 @@ public enum LabelAnchor {
     Right,
 }
 
-[Description("What a host draws, in lengths on paper. A fill is a tint or a hatch. A key names what the marks show, each with a sample on a legend's swatch")]
+[Description("Text in the order it is read, placed by the middle of its height")]
+public sealed record DrawingLabel(string Text, (UnitsNet.Length X, UnitsNet.Length Y) At, UnitsNet.Length Height, LabelAnchor Anchor) {
+    [Description("The field of a title block whose value this is, for a host that keeps the value itself")]
+    public Option<TitleField> Field { get; init; }
+}
+
+[Description("What a host draws, in lengths on paper. A fill is a tint or a hatch over closed outlines, where one inside another is a hole. A key names what the marks show, each with a sample on a legend's swatch")]
 public sealed record DrawingMarks(
     Seq<(StrokeStyle Style, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points)> Strokes = default,
-    Seq<(string Text, (UnitsNet.Length X, UnitsNet.Length Y) At, UnitsNet.Length Height, LabelAnchor Anchor)> Labels = default,
-    Seq<(HatchFill Fill, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Outline)> Fills = default,
+    Seq<DrawingLabel> Labels = default,
+    Seq<(HatchFill Fill, Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> Outlines)> Fills = default,
     Seq<(string Name, DrawingMarks Sample)> Key = default) {
     [Description("The same marks with each hatch as strokes, for a canvas that draws lines, text and tints alone")]
     public DrawingMarks Ruled() => this with {
         Strokes = Strokes + Fills.Bind(static area => area.Fill is HatchFill.Lined { Pen: var pen } lined
-            ? lined.Lines(area.Outline).Map(line => (
+            ? lined.Lines(area.Outlines).Map(line => (
                 Style: new StrokeStyle(LineType.Continuous, pen.IfNone(LineWidth.Width025)) { Rounded = line[0] == line[^1] }, Points: line)) : []),
         Fills = Fills.Filter(static area => area.Fill is not HatchFill.Lined),
     };
 
     [Description("The least box around lines, fills and text, a letter taken as seven tenths of its height. None where there is nothing")]
     public Option<SheetBounds> Bounds
-        => (Strokes.Bind(static stroke => stroke.Points) + Fills.Bind(static area => area.Outline) + Labels.Bind(static label => {
+        => (Strokes.Bind(static stroke => stroke.Points) + Fills.Bind(static area => area.Outlines.Flatten()) + Labels.Bind(static label => {
             UnitsNet.Length width = label.Height * label.Text.Length * 0.7m;
             UnitsNet.Length left = label.At.X - label.Anchor switch { LabelAnchor.Left => UnitsNet.Length.Zero, LabelAnchor.Center => width / 2, LabelAnchor.Right => width };
             return Seq((X: left, Y: label.At.Y - label.Height / 2), (X: left + width, Y: label.At.Y + label.Height / 2));
@@ -169,8 +175,8 @@ public sealed record DrawingMarks(
 
     private DrawingMarks Placed(Func<(UnitsNet.Length X, UnitsNet.Length Y), (UnitsNet.Length X, UnitsNet.Length Y)> place, Func<UnitsNet.Length, UnitsNet.Length> size) => this with {
         Strokes = Strokes.Map(stroke => (stroke.Style, stroke.Points.Map(place).Strict())).Strict(),
-        Labels = Labels.Map(label => (label.Text, place(label.At), size(label.Height), label.Anchor)).Strict(),
-        Fills = Fills.Map(area => (area.Fill, area.Outline.Map(place).Strict())).Strict(),
+        Labels = Labels.Map(label => label with { At = place(label.At), Height = size(label.Height) }).Strict(),
+        Fills = Fills.Map(area => (area.Fill, area.Outlines.Map(line => line.Map(place).Strict()).Strict())).Strict(),
     };
 
     public static DrawingMarks operator +(DrawingMarks left, DrawingMarks right)

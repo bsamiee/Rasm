@@ -208,9 +208,9 @@ public closed record HatchFill {
 
     // --- [LINES]
 
-    [Description("Lines of this fill cut to a closed outline, dots as lines of no length. A figure runs along the longest side of the outline and ends at it. A tint has none")]
-    public Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> Lines(Seq<(UnitsNet.Length X, UnitsNet.Length Y)> outline) {
-        Seq<(Complex From, Complex To)> sides = Sides(outline);
+    [Description("Lines of this fill cut to closed outlines, dots as lines of no length. An outline within another is a hole. A figure runs along the longest side and ends at the edge. A tint has none")]
+    public Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> Lines(params Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> outlines) {
+        Seq<(Complex From, Complex To)> sides = outlines.Bind(Sides).Strict();
         Seq<Seq<Complex>> lines = this switch {
             _ when sides.IsEmpty => [],
             Tinted => [],

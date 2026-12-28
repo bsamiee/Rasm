@@ -42,27 +42,29 @@ public sealed record SectionMaterial {
             : (fill, style.Lines.Stroke(fill.IsSome ? LineRole.HatchedCut : LineRole.Cut), UnitsNet.Length.Zero);
     }
 
-    [Description("The area of a wall or layer cut by the section, from its closed outline in the model")]
-    public DrawingMarks Cut(Seq<(UnitsNet.Length X, UnitsNet.Length Y)> outline, StyleMetrics style) {
-        Seq<(Complex From, Complex To)> sides = HatchFill.Sides(outline);
-        double half = sides.Sum(static side => Complex.Abs(side.To - side.From)) / 2d;
-        double area = double.Abs(sides.Sum(static side => side.From.Real * side.To.Imaginary - side.From.Imaginary * side.To.Real)) / 2d;
+    [Description("The area of a wall or layer cut by the section, from its closed outline in the model and those of the holes in it")]
+    public DrawingMarks Cut(Seq<(UnitsNet.Length X, UnitsNet.Length Y)> outline, StyleMetrics style, params Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> holes) {
+        Seq<(double Around, double Within)> lines = outline.Cons(holes).Map(HatchFill.Sides).Map(static sides => (
+            sides.Sum(static side => Complex.Abs(side.To - side.From)),
+            double.Abs(sides.Sum(static side => side.From.Real * side.To.Imaginary - side.From.Imaginary * side.To.Real)) / 2d)).Strict();
+        double half = lines.Sum(static line => line.Around) / 2d;
+        double area = 2d * lines[0].Within - lines.Sum(static line => line.Within);
         UnitsNet.Length thickness = UnitsNet.Length.FromMillimeters((half - double.Sqrt(double.Max(0d, half * half - 4d * area))) / 2d);
         (Option<HatchFill> fill, StrokeStyle edge, _) = Poche(style, thickness);
-        return Filled(fill, edge, outline.Map(at => (style.Scale.ToPaper(at.X), style.Scale.ToPaper(at.Y))).Strict(), style) with { Key = [Key(style)] };
+        return Filled(fill, edge, outline.Cons(holes).Map(line => line.Map(at => (style.Scale.ToPaper(at.X), style.Scale.ToPaper(at.Y))).Strict()).Strict(), style) with { Key = [Key(style)] };
     }
 
     [Description("Name of this material with its sample for a legend, as a cut area states it. Without a fill at the scale it shows the finest")]
     public (string Name, DrawingMarks Sample) Key(StyleMetrics style) {
         (Option<HatchFill> fill, StrokeStyle edge, _) = Poche(style);
-        return (Name, Filled(fill || Fills.Last.Map(row => row.Fill.At(style.Scale, style.Lines.Stroke(LineRole.Hatching).Width)), edge, style.Swatch.Outline, style));
+        return (Name, Filled(fill || Fills.Last.Map(row => row.Fill.At(style.Scale, style.Lines.Stroke(LineRole.Hatching).Width)), edge, [style.Swatch.Outline], style));
     }
 
-    internal static DrawingMarks Filled(Option<HatchFill> fill, StrokeStyle edge, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> outline, StyleMetrics style)
+    internal static DrawingMarks Filled(Option<HatchFill> fill, StrokeStyle edge, Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> outlines, StyleMetrics style)
         => new(
-            (Style: edge, Points: outline).Cons(fill.Filter(static held => held is HatchFill.Spanning).ToSeq().Bind(figure => figure.Lines(outline))
-                .Map(line => (Style: style.Lines.Stroke(LineRole.Hatching), Points: line))),
-            Fills: fill.Filter(static held => held is not HatchFill.Spanning).Map(held => (held, outline)).ToSeq());
+            outlines.Map(line => (Style: edge, Points: line)) + fill.Filter(static held => held is HatchFill.Spanning).ToSeq().Bind(figure => figure.Lines(outlines))
+                .Map(line => (Style: style.Lines.Stroke(LineRole.Hatching), Points: line)),
+            Fills: fill.Filter(static held => held is not HatchFill.Spanning).Map(held => (held, outlines)).ToSeq());
 
     // --- [PATTERNS]
 

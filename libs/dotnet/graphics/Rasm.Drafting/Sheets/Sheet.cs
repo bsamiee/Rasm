@@ -91,9 +91,9 @@ public sealed record Sheet {
         }
     }
 
-    [Description("The title block of the practice in the lower right corner, or of a form of your own")]
-    public DrawingMarks TitleBlock(TitleBlock block, Option<TitleBlockForm> form = default)
-        => (form || Convention.TitleBlocks.Map(forms => forms.At(Size))).Map(held => held.Marks(block, At(DrawingScale.Full)).Moved(DrawingSpace.Right - held.Width, DrawingSpace.Bottom))
+    [Description("The title block of the practice in the lower right corner, or of a form of your own. With blanks, a field of the block without a value has its place and an empty label too, for whoever fills it in later")]
+    public DrawingMarks TitleBlock(TitleBlock block, Option<TitleBlockForm> form = default, bool blanks = false)
+        => (form || Convention.TitleBlocks.Map(forms => forms.At(Size))).Map(held => held.Marks(block, At(DrawingScale.Full), blanks).Moved(DrawingSpace.Right - held.Width, DrawingSpace.Bottom))
             .IfNone(static () => new DrawingMarks());
 
     public DrawingMarks RevisionTable(Seq<RevisionEntry> revisions, RevisionTableForm form)
@@ -114,6 +114,6 @@ public sealed record Sheet {
                     return (Style: (StrokeStyle)mark.Line, Points: Seq(at(middle, edge.Band.Outer), at(middle, edge.Band.Inner < edge.Band.Outer ? edge.Band.Inner - reach : edge.Band.Inner + reach)));
                 })),
             bands.Bind(band => Spans(divisions, span).Map((zone, index) =>
-                (label(band.Grid, index), at((zone.Near + zone.Far) / 2, (band.Inner + band.Outer) / 2), band.Grid.TextHeight, LabelAnchor.Center))));
+                new DrawingLabel(label(band.Grid, index), at((zone.Near + zone.Far) / 2, (band.Inner + band.Outer) / 2), band.Grid.TextHeight, LabelAnchor.Center))));
     }
 }

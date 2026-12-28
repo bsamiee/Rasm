@@ -114,10 +114,10 @@ public sealed record StyleMetrics {
 
     // --- [MARKS]
 
-    internal (string Text, (UnitsNet.Length X, UnitsNet.Length Y) At, UnitsNet.Length Height, LabelAnchor Anchor) Written(string text, SheetBounds area, UnitsNet.Length y, UnitsNet.Length height)
+    internal DrawingLabel Written(string text, SheetBounds area, UnitsNet.Length y, UnitsNet.Length height)
         => new Bidi(text, CultureInfo.InvariantCulture).ParagraphDirection(0) is TextDirection.RightToLeft
-            ? (text, (area.Right - LineThickness * 4, y), height, LabelAnchor.Right)
-            : (text, (area.Left + LineThickness * 4, y), height, LabelAnchor.Left);
+            ? new(text, (area.Right - LineThickness * 4, y), height, LabelAnchor.Right)
+            : new(text, (area.Left + LineThickness * 4, y), height, LabelAnchor.Left);
 
     public SheetBounds Swatch => new(UnitsNet.Length.Zero, UnitsNet.Length.Zero, BaselineSpacing * 4, BaselineSpacing * 2);
 
@@ -125,7 +125,7 @@ public sealed record StyleMetrics {
     public DrawingMarks Legend(Seq<(string Name, DrawingMarks Sample)> key)
         => toSeq(key.DistinctBy(static entry => entry.Name, StringComparer.Ordinal)).Map((entry, index) => (entry.Name, entry.Sample, Bottom: BaselineSpacing * 3 * -index - Swatch.Height))
             .Fold(new DrawingMarks(), (rows, row) => rows + row.Sample.Moved(UnitsNet.Length.Zero, row.Bottom) with { Key = [] }
-                + new DrawingMarks(Labels: [(row.Name, (Swatch.Right + Height, row.Bottom + Swatch.Center.Y), Height, LabelAnchor.Left)]));
+                + new DrawingMarks(Labels: [new(row.Name, (Swatch.Right + Height, row.Bottom + Swatch.Center.Y), Height, LabelAnchor.Left)]));
 
     [Description("A bar as long as divisions of 1, 2 or 5 in a unit fit into a length on paper, or of a division you state")]
     public Fin<DrawingMarks> ScaleBar(UnitsNet.Length paperLength, LengthUnit unit, int divisions = 5, Option<UnitsNet.Length> division = default)
@@ -139,11 +139,11 @@ public sealed record StyleMetrics {
                 (UnitsNet.Length step, UnitsNet.Length height) = (Scale.ToPaper(each), Height / 2);
                 return new DrawingMarks(
                     [(Lines.Stroke(LineRole.Dimension), new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, step * divisions, height).Outline)],
-                    toSeq(Enumerable.Range(0, divisions + 1)).Map(at => (
+                    toSeq(Enumerable.Range(0, divisions + 1)).Map(at => new DrawingLabel(
                         string.Create(CultureInfo.InvariantCulture, $"{(each * at).Value}") + (at == divisions ? $" {UnitsNet.Length.GetAbbreviation(each.Unit, CultureInfo.InvariantCulture)}" : ""),
                         (step * at, height + Height), Height, LabelAnchor.Center)),
-                    toSeq(Enumerable.Range(0, divisions)).Filter(int.IsEvenInteger).Map<(HatchFill, Seq<(UnitsNet.Length X, UnitsNet.Length Y)>)>(at => (
-                        HatchFill.Tinted.Solid, new SheetBounds(step * at, UnitsNet.Length.Zero, step * (at + 1), height).Outline)));
+                    toSeq(Enumerable.Range(0, divisions)).Filter(int.IsEvenInteger).Map<(HatchFill, Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>>)>(at => (
+                        HatchFill.Tinted.Solid, [new SheetBounds(step * at, UnitsNet.Length.Zero, step * (at + 1), height).Outline])));
             }).As();
 
     [Description("A dimension between two points on paper, its line at a distance to the left of the way from the first to the second. Its text stands level, over a line that lies and beside one that climbs")]
@@ -175,7 +175,7 @@ public sealed record StyleMetrics {
         double gap = Dimensions.TextGap.Millimeters.ToDouble();
         bool lies = double.Abs(away.Imaginary) >= double.Abs(away.Real);
         Complex at = (from + to) / 2d + (lies ? away * double.Sign(away.Imaginary) * (Height.Millimeters.ToDouble() / 2d + gap) : away * 2d * gap);
-        return new([Stroked(from, to)], [(text, OnPaper(at), Height, lies ? LabelAnchor.Center : away.Real < 0d ? LabelAnchor.Right : LabelAnchor.Left)]);
+        return new([Stroked(from, to)], [new(text, OnPaper(at), Height, lies ? LabelAnchor.Center : away.Real < 0d ? LabelAnchor.Right : LabelAnchor.Left)]);
     }
 
     private DrawingMarks Ended(Terminator end, Complex at, Complex inward) {
@@ -185,7 +185,7 @@ public sealed record StyleMetrics {
             TerminatorShape.Path path => (path.Vertices.Map(vertex => at + size * new Complex(vertex.Along, vertex.Across)), path.Filled),
         };
         Seq<(UnitsNet.Length X, UnitsNet.Length Y)> drawn = outline.Map(OnPaper).Strict();
-        return filled ? new(Fills: [(HatchFill.Tinted.Solid, drawn[0] == drawn[^1] ? drawn : drawn.Add(drawn[0]))]) : new([(Lines.Stroke(LineRole.Dimension), drawn)]);
+        return filled ? new(Fills: [(HatchFill.Tinted.Solid, [drawn[0] == drawn[^1] ? drawn : drawn.Add(drawn[0])])]) : new([(Lines.Stroke(LineRole.Dimension), drawn)]);
     }
 
     private (StrokeStyle, Seq<(UnitsNet.Length X, UnitsNet.Length Y)>) Stroked(Complex from, Complex to) => (Lines.Stroke(LineRole.Dimension), [OnPaper(from), OnPaper(to)]);
