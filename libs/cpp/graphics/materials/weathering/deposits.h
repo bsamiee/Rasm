@@ -116,11 +116,10 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_fingerprints {
     float disorder PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn from that direction");
     float slide PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ridges smeared by a sliding finger");
     float core PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Distance of a loop's core from the middle of a print, over half its size") USUAL(0.05F, 0.2F);
-    float stem PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Longest straight ridge inside a loop") USUAL(0.002F, 0.008F);
+    float stem PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Longest straight ridge inside a loop. Short of the ridges below, it closes into a whorl") USUAL(0.002F, 0.015F);
     float slant PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Lean of a loop's legs toward the side it opens to");
-    float arch PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Bow of the ridges under the loop, over the width of a print");
-    float arched PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Place along the print up to which those ridges run, over half its length");
-    float looped PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Place from which the loop alone runs");
+    float arch PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Bow of the ridges under the loop, over the width of a print");
+    float arched PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Place along the print where the loop meets those ridges, over half its length");
     float margin PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius over which contact fades at the outline");
     float strain PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Deviation of a ridge from its line where skin stretches") USUAL(0.0F, 0.0005F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of the pressure across a print and between prints");
@@ -324,7 +323,10 @@ inline auto material_wiping::swept(const Surface_state& held) const -> Dual<2> {
 // --- [FINGERPRINTS]
 
 [[gnu::always_inline]] inline auto material_fingerprints::operator()(const Surface_state held) const -> Surface_state {
+    constexpr float rounded = 4.0F;
     const float2 half_size = 0.5F * float2(extent);
+    const float2 foot(0.0F, arched * half_size.y);
+    const float bow = 2.0F * arch * extent.x / metal::length_squared(float2(half_size.x, arch * extent.x));
     const float pixel = held.site.footprint();
     const float4 skin = lanes_of<4, float>([&](const int lane) { return rough(held.site, patch_wavelength * extent.x, brownian, branch(branch(seed, 1U), uint(lane))).value; });
     const float shown = frequency_clamp(2.0F * pixel / ridge) * (1.0F - slide * normal_survival(skin.z));
@@ -333,11 +335,13 @@ inline auto material_wiping::swept(const Surface_state& held) const -> Dual<2> {
         const float2 at = place.radius * float2(finger[1].value, finger[0].value) + strain * skin.xy;
         const float2 spot = at / half_size;
         const float hand = metal::copysign(1.0F, place.draw.y - 0.5F);
-        const float2 hung = at - core * half_size * float2(hand, 1.0F);
-        const float straight = 0.5F * stem * place.draw.z;
-        const float loops = metal::length(float2(hung.x + hand * metal::tan(slant) * metal::max(-hung.y, 0.0F), metal::max(metal::abs(hung.y + straight) - straight, 0.0F)));
-        const float arches = half_size.y - half_size.x * (spot.y + arch * spot.x * spot.x);
-        const float phase = metal::mix(arches, loops, smootherstep(arched, looped, spot.y)) / ridge;
+        const float2 center = core * half_size * float2(hand, 1.0F);
+        const float2 end = center - stem * place.draw.z * float2(hand * metal::sin(slant), metal::cos(slant));
+        const auto looped = [&](const float2 from) __attribute__((always_inline)) { return metal::sqrt(segment_distance_squared(from.x, from.y, center, end)); };
+        const float2 below = at - foot;
+        const float bent = bow * metal::length_squared(below) + 2.0F * below.y;
+        const float arches = looped(foot) + bent / (1.0F + metal::sqrt(metal::max(1.0F + bow * bent, 0.0F)));
+        const float phase = smooth_minimum(arches, looped(at), rounded * ridge) / ridge;
         const float pressure = metal::saturate(1.0F - unevenness * (2.0F * place.draw.w - skin.w)) * smootherstep(0.0F, margin, 1.0F - metal::length(spot));
         return metal::max(over, pressure * metal::saturate(0.5F + shown * (metal::cos(math_tau * phase) + unevenness * skin.z)));
     };
