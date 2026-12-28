@@ -159,7 +159,7 @@ internal static class ProofImages {
             let mode = display is DisplayMapping.Color color ? color with { Exposure = exposure } : display
             from pass in mode.Preview(opened, extent)
             from renderer in MetalRenderer.Default
-            from pixels in pass is Picture.Image { Source: Rasm.Imaging.Pixels.ImageSource.Frame direct } ? IO.pure(direct.Data) : renderer.ReadBack(pass)
+            from pixels in pass is Picture.Image { Source: Rasm.Imaging.Pixels.ImageSource.Frame direct } ? IO.pure(direct.Data) : renderer.Rendered(pass)
             from lease in IO.lift(renderer.Textures.Leased(pixels))
             from source in IO.lift(MetalImages.Backed(lease.Texture, lease, s_srgb))
             select source).Bracket();

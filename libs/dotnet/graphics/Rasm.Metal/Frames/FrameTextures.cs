@@ -27,7 +27,12 @@ public readonly union FrameTexture(IMTLTexture, TextureLease) {
 
 public sealed record FrameTextures(FrameTexture Read, FrameTexture Write, FrozenDictionary<GuideRole, FrameTexture> Guides) {
     public Option<Rectangle> Region { get; init; }
-    public GpuPace Pace { get; init; } = GpuPace.Shared;
+
+    [Description("A frame goes ahead of other work. State another pace for a render nobody is watching, such as one that goes to a file")]
+    public GpuPace Pace { get; init; } = GpuPace.Frame;
+
+    [Description("Whether the textures already hold their pictures. One that does not state its content is then read where that finds work kept from an earlier frame")]
+    public bool Settled { get; init; }
 
     [Description("Frames before this one, for steps that gather light or motion over time. Without it those steps start afresh")]
     public Option<TemporalHistory> History { get; init; }

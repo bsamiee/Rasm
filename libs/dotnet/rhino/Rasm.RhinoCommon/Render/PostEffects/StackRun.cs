@@ -16,6 +16,7 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
 using Rasm.Metal;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -163,7 +164,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     // --- [PASSES]
 
     [SupportedOSPlatform("macos")]
-    public IO<Option<IMTLCommandBuffer>> Encoded(EffectFrame frame, EffectChannels<IMTLTexture> channels) {
+    public IO<Option<Submission>> Encoded(EffectFrame frame, EffectChannels<IMTLTexture> channels) {
         StackRun run = this with {
             Document = frame.Document || Document,
             Position = Some(frame.Position),
@@ -172,25 +173,26 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
             Time = frame.Time || Time,
             Rendering = frame.Rendering,
         };
-        return IO.lift(run.Planned).Bind(chain => chain.Runs ? Pictured(chain) : IO.pure(Option<IMTLCommandBuffer>.None));
+        return IO.lift(run.Planned).Bind(chain => chain.Runs ? Pictured(chain) : IO.pure(Option<Submission>.None));
 
-        IO<Option<IMTLCommandBuffer>> Pictured(EffectChain chain)
+        IO<Option<Submission>> Pictured(EffectChain chain)
             => from valid in IO.lift(RenderRegion.Within(frame.Extent, frame.Region))
                from extent in IO.lift(PixelExtent.Validated(frame.Extent.Width, frame.Extent.Height))
                let held = chain.Needs.RequestedGuides.Filter(role => channels.Guides.ContainsKey(role.Channel.Id)).Strict()
                from graph in run.Graph(chain, extent, extent, held, ForegroundMask.Read(channels.Read))
-               from buffer in graph.Steps.IsEmpty ? IO.pure(Option<IMTLCommandBuffer>.None) : EncodedGraph(graph, held)
-               select buffer;
+               from submission in graph.Steps.IsEmpty ? IO.pure(Option<Submission>.None) : Submitted(graph, held)
+               select submission;
 
-        IO<Option<IMTLCommandBuffer>> EncodedGraph(EffectGraph graph, Seq<GuideRole> held)
+        IO<Option<Submission>> Submitted(EffectGraph graph, Seq<GuideRole> held)
             => from renderer in Renderer.Match(Some: IO.pure, None: () => MetalRenderer.For(channels.Write.Device))
                from left in IO.lift(frame.Position.Left(graph))
-               from buffer in renderer.Encode(left,
+               from submission in renderer.Submit(left,
                    new FrameTextures(channels.Read, channels.Write, held.ToFrozenDictionary(static role => role, role => (FrameTexture)channels.Guides[role.Channel.Id])) {
                        Region = Conversions.Present(frame.Region.Size != frame.Extent, frame.Region),
+                       Pace = frame.Rendering ? GpuPace.Shared : GpuPace.Frame, Settled = true,
                    },
-                   Some<IProgress<double>>(frame))
-               select Some<IMTLCommandBuffer>(buffer);
+                   progress: Some<IProgress<double>>(frame))
+               select Some(submission);
     }
 
     public IO<PixelFrame> Rendered(IRenderedFrame frame, Option<PixelExtent> size = default)

@@ -58,7 +58,7 @@ public closed record FieldSource {
     internal IO<IMTLTexture> Bound(MetalRenderer renderer)
         => this switch {
             Volume { Texture: var texture } => IO.lift(Fault.Unless(texture.TextureType is MTLTextureType.k3D, MetalReason.Invalid, texture.TextureType).Map(_ => texture)),
-            Picture { Image: var image } => renderer.ReadBack(image).Bind(frame => IO.lift(() => Uploaded(renderer.Device, frame))),
+            Picture { Image: var image } => renderer.Rendered(image).Bind(frame => IO.lift(() => Uploaded(renderer.Device, frame))),
         };
 
     private static unsafe Fin<IMTLTexture> Uploaded(IMTLDevice device, PixelFrame frame) {

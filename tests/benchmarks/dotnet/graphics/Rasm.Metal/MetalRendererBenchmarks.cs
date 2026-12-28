@@ -1,6 +1,5 @@
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
-using Metal;
 using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
@@ -79,7 +78,7 @@ public class MetalRendererBenchmarks : FramePassBenchmarks {
         };
 
     [Benchmark]
-    public MTLCommandBufferStatus Encode() => SubmitNextFrame();
+    public Unit Encode() => SubmitNextFrame();
 
     private static ColorTransform.Affine Exposure(float stops) => new(Matrix4x4.CreateScale(float.Exp2(stops)));
 

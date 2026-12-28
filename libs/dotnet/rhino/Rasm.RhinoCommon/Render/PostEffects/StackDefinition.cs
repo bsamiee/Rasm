@@ -1,7 +1,6 @@
 using System.Runtime.Versioning;
 using Metal;
 using Rasm.Imaging.Effects;
-using Rasm.Metal;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rhino;
@@ -30,9 +29,9 @@ public sealed record StackDefinition : EffectDefinition<EffectChain> {
         return definition.Gpu.IsSucc ? definition : definition with {
             Gpu = Fin.Succ<Func<EffectChain, EffectFrame, EffectChannels<IMTLTexture>, IO<bool>>>((stack, frame, channels) => (
                 from run in definition.Run(frame.Document, stack)
-                from buffer in Scopes.Acquired(run.Encoded(frame, channels))
-                from completed in buffer.Traverse(static held => MetalRenderer.Completed(held).Uninterrupted).As()
-                select buffer.IsSome).Bracket()),
+                from submission in Scopes.Acquired(run.Encoded(frame, channels))
+                from completed in submission.Traverse(static held => held.Completed.Uninterrupted).As()
+                select submission.IsSome).Bracket()),
         };
     }
 }

@@ -43,10 +43,10 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
     internal static IO<SimulationLibrary> Of(MetalRenderer renderer, Option<SimulationSettings> settings) => Of(renderer, settings.IfNone(SimulationSettings.Default));
 
     private static IO<SimulationLibrary> Of(MetalRenderer renderer, SimulationSettings settings)
-        => IO.lift(() => renderer.Opened(settings, held => Try.lift(() => Opened(held.Device, settings)).Run()
+        => IO.lift(() => renderer.Opened(settings, queue => Try.lift(() => Opened(queue, renderer.Device.Name, settings)).Run()
             .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: error) : error)));
 
-    private static Fin<SimulationLibrary> Opened(IMTLDevice device, SimulationSettings settings) {
+    private static Fin<SimulationLibrary> Opened(IMTL4CommandQueue queue, string device, SimulationSettings settings) {
         using UnmanagedMemoryStream shaders = NativeCall.Shaders(typeof(SimulationLibrary).Assembly);
         using PinnedMemory pins = new();
         scheduling_shaders[] sources = [
@@ -58,8 +58,7 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
         simulation_library* made = null;
         simulation_library** opened = &made;
         return Answered(NativeMethods.simulation_interface_verify(NativeMethods.InterfaceDigest), typeof(NativeMethods), None)
-            .Bind(_ => Optional(device.CreateMTL4CommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)))
-            .Bind(queue => Called(error => NativeMethods.simulation_library_open(Pointer(queue), first, (nuint)sources.Length, archives, opened, error), device.Name))
+            .Bind(_ => Called(error => NativeMethods.simulation_library_open(Pointer(queue), first, (nuint)sources.Length, archives, opened, error), device))
             .Map(_ => new SimulationLibrary(*opened, settings.Pace.Parameters));
     }
 

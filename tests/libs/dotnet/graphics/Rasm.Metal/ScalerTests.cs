@@ -1,7 +1,6 @@
 using System.Numerics;
 using Metal;
 using MetalFX;
-using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
@@ -35,12 +34,9 @@ public sealed class ScalerTests(TestHost host) {
         using IMTLTexture input = TextureSamples.Texture(device, s_low, colors);
         using IMTLTexture output = TextureSamples.Texture(device, s_high, PixelSamples.Create(s_high.Width, s_high.Height, static _ => Vector4.Zero));
         CancellationToken token = TestContext.Current.CancellationToken;
-        MetalRenderer renderer = await MetalRenderer.For(device).RunAsync(token);
         Picture spatial = new Picture.Upscaled(new Picture.Frame(), s_high, new UpscaleMethod.Spatial(UpscaleColorMode.Linear));
 
-        using MPSCommandBuffer command = await renderer.Encode(spatial, new FrameTextures(input, output, [])).RunAsync(token);
-        _ = await MetalRenderer.Completed(command).RunAsync(token);
-        Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
+        _ = await TestHost.Drawn(spatial, new FrameTextures(input, output, [])).RunAsync(token);
         Vector4[] actual = TextureSamples.Read(output);
         Vector4[] interiors = [
             actual[s_high.Width * (s_high.Height / 4) + s_high.Width / 4],

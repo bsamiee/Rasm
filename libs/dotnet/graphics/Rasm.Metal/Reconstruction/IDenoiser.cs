@@ -15,6 +15,6 @@ public sealed record DenoiseRequest(
 }
 
 public interface IDenoiser : IDisposable {
-    [Description("Queues the work behind everything the renderer has committed and returns the wait for its outcome")]
-    public Fin<IO<Unit>> Denoise(DenoiseRequest request);
+    [Description("Cleans the picture on a queue of its own and ends when the GPU has let go of every texture, also when cancelled. Nothing else uses them until then")]
+    public IO<Unit> Denoise(DenoiseRequest request);
 }
