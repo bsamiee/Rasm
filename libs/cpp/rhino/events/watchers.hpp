@@ -137,8 +137,8 @@ protected:
 
     private:
         values::Protected_region region_;
-        const std::shared_ptr<const Watcher> owner_;
         const bool main_;
+        const std::shared_ptr<const Watcher> owner_;
     };
 
     auto interested(rhino_event_flags kind) const noexcept -> bool { return (wanted_.load(std::memory_order_acquire) & kind) != 0U; }

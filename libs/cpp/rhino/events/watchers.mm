@@ -294,7 +294,7 @@ auto Event::encode(rhino_event_flags kind) const -> rhino_event {
 // --- [WATCHER_CALLBACKS]
 
 Watcher::Callback::Callback(const Watcher& owner) noexcept
-    : owner_{owner.weak_from_this().lock()}, main_{values::on_main_thread()} {
+    : main_{values::on_main_thread()}, owner_{owner.weak_from_this().lock()} {
     Queue::instance.enter(main_);
 }
 
