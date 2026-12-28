@@ -1,7 +1,6 @@
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
-using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.Skia.Motion;

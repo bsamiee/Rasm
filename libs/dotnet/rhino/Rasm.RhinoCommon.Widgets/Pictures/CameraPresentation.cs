@@ -131,17 +131,14 @@ internal sealed class CameraPresentation {
     [Description("The frame to draw for a picture now, exact or standing in, and the depths it is draped over. A picture outside the view has no area")]
     internal IO<Option<(CameraFrame Picture, Option<CameraFrame> Depth)>> Answered(CameraPicture picture, DisplayPipeline pipeline, Option<(MetalFrameInfo Facts, nint Device, SKRect Area)> placed)
         => pipeline.Viewport is not { } viewport || placed.Exists(static drawn => drawn.Facts.Auxiliary) ? IO.pure(Option<(CameraFrame, Option<CameraFrame>)>.None)
-            : placed.Filter(_ => Admitted(picture, viewport)).Match(
-                Some: drawn => Drawn(picture, viewport, drawn.Facts, drawn.Device, drawn.Area),
-                None: () => Left(picture, viewport, moved: placed.IsSome).Map(static _ => Option<(CameraFrame, Option<CameraFrame>)>.None));
-
-    private bool Admitted(CameraPicture picture, RhinoViewport viewport)
-        => picture.Projection switch {
+            : placed.Filter(_ => picture.Projection switch {
             PictureProjection.Matched matched => matched.Viewport.ForAll(viewport.Id.Equals)
                 && CameraView.Of(viewport, _document).ToOption().Exists(current => picture.Camera.In(current.Unit).StandsWith(current, _tolerances)),
             PictureProjection.Screen screen => viewport.ParentView is { } view && view.RuntimeSerialNumber == screen.View && view.MainViewport.Id == viewport.Id,
             PictureProjection.Standing or PictureProjection.Worn => true,
-        };
+        }).Match(
+                Some: drawn => Drawn(picture, viewport, drawn.Facts, drawn.Device, drawn.Area),
+                None: () => Left(picture, viewport, moved: placed.IsSome).Map(static _ => Option<(CameraFrame, Option<CameraFrame>)>.None));
 
     [SupportedOSPlatform("macos")]
     private IO<Option<(CameraFrame Picture, Option<CameraFrame> Depth)>> Drawn(CameraPicture picture, RhinoViewport viewport, MetalFrameInfo facts, nint device, SKRect area) {
@@ -157,10 +154,10 @@ internal sealed class CameraPresentation {
                from noted in Noted(picture, id, shown.IsSome ? CameraPicture.Availability.Ready
                    : frames.Find(picture.Frame).Bind(static frame => frame.Result).Exists(static result => result.IsFail) ? CameraPicture.Availability.Failed : CameraPicture.Availability.Loading)
                from sampled in when(!complete && picture.Projection.Flat && viewport.ParentView?.ActiveViewportID == viewport.Id, Sampled((view, _) => view == key.View,
-                   (from visible in shown
+                   from visible in shown
                     where picture.Fills && _pictures.Value.Filter(held => held.Projection.Flat && held.ActiveIn(id)).Count is 1
                     from sample in Sample(viewport, facts, area, visible)
-                    select (key.View, sample)))).As()
+                    select (key.View, sample))).As()
                select shown.Map(visible => (visible.Frame, resident.Depth.Value));
     }
 
@@ -208,7 +205,7 @@ internal sealed class CameraPresentation {
     // --- [LOADING]
 
     private IO<Resident> Begin(SlotKey key, Seq<CameraPicture> batch, Request request)
-        => (from resident in Scopes.Owned(Opened(request))
+        => (from resident in Scopes.Owned(IO.env.Bind(environment => Scopes.Acquired(IO.lift(() => new Resident(request, environment.Resources)), static held => held.DisposeFrames)))
             from attempt in Scopes.Owned(unitIO)
             let page = new Page(resident, attempt)
             from prior in _pages.Exchange(held => held.AddOrUpdate(key, page))
@@ -236,9 +233,6 @@ internal sealed class CameraPresentation {
         IO<Unit> Current(IO<Unit> work)
             => IO.lift(() => _pages.Value.Find(key).Exists(held => ReferenceEquals(held, page))).Bind(current => when(current, work).As());
     }
-
-    private static IO<Resident> Opened(Request request)
-        => IO.env.Bind(environment => Scopes.Acquired(IO.lift(() => new Resident(request, environment.Resources)), static held => held.DisposeFrames));
 
     private static IO<Unit> ReadDepth(Resident resident)
         => resident.Request.Depth.Filter(_ => resident.Depth.Value.IsNone).Map(read =>

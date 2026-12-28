@@ -161,10 +161,6 @@ internal sealed class RenderLoop {
 
     private IO<Unit> Woken => IO.liftAsync(environment => _turns.WaitAsync(environment.Token).ToUnit());
 
-    private IO<Unit> Resumed
-        => _progress.ValueIO.Bind(held => held.PausedAt.IsSome && (held.Locked || !_scene.HasChanges) ? Woken.Map(static _ => false) : IO.pure(value: true))
-            .RepeatUntil(static resumed => resumed).Map(unit);
-
     private IO<Next<PassState, Unit>> Drawn(PassState state, RenderProgress progress)
         => from sized in when(_opening.Window.Size() != progress.Size, IO.lift(() => _opening.Window.SetSize(progress.Size))).As()
            let areas = RenderPass.Areas(progress.Size, Work.Area)
@@ -174,7 +170,8 @@ internal sealed class RenderLoop {
            select Next.Loop<PassState, Unit>(outcome.Whole ? state.Drawn : state);
 
     private IO<Next<(bool Whole, Option<double> Done), (bool Whole, Option<double> Done)>> Filled(RenderPass pass, int restarts, double portion, Option<double> done)
-        => from resumed in Resumed
+        => from resumed in _progress.ValueIO.Bind(held => held.PausedAt.IsSome && (held.Locked || !_scene.HasChanges) ? Woken.Map(static _ => false) : IO.pure(value: true))
+            .RepeatUntil(static resumed => resumed).Map(unit)
            from progress in _progress.ValueIO
            from next in pass.Opens || progress.Restarts == restarts
                ? Painted(pass, portion).Map(share => Next.Loop<(bool, Option<double>), (bool, Option<double>)>((true, from least in done from here in share select double.Min(least, here))))

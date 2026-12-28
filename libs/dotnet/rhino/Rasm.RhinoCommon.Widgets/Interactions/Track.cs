@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Rasm.Editing.Quantities;
-using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Widgets.Drawing;
 

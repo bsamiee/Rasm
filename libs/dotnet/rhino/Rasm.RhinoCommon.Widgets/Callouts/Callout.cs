@@ -235,7 +235,7 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
         double gap = theme.Points(Gap.Row);
         WidgetStyle letters = new WidgetStyle {
             Reveal = WidgetReveal.Always, Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d),
-            Face = textStyle.Family, FontSize = Some<Scalar>(size), Weight = textStyle.Weight.Map(static weight => (Font.FontWeight)((int)weight / 100)),
+            Face = textStyle.Family, FontSize = Some<Scalar>(size), Weight = textStyle.Weight.Map(static weight => (Font.FontWeight)(weight / 100)),
             Slant = textStyle.Italic.Map(static italic => italic ? Font.FontStyle.Italic : Font.FontStyle.Upright),
             Stretch = textStyle.Width.Map(static width => (Font.FontStretch)(int)width), Tracking = textStyle.LetterSpacing.IfNone(0f) + (double)type.Tracking * size,
             Gap = 0d, Inset = Vector2d.Zero,

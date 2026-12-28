@@ -260,7 +260,7 @@ public closed record MaterialTarget {
             }).Strict()
             let pieces = toSeq(change.Placed.DistinctBy(static piece => piece.Path)).Filter(static piece => piece.Object.Attributes.MaterialSource is not ObjectMaterialSource.MaterialFromLayer).Strict()
             let layers = toSeq(change.Layers).Filter(index => doc.Layers[index] is { IsReference: false, RenderMaterialIndex: >= 0 }).Strict()
-            from ground in change.Grounded ? RenderSettingsSource.Read(doc, static settings => settings.GroundPlane, static plane => Fin.Succ(plane.MaterialInstanceId != Guid.Empty)) : IO.pure(false)
+            from ground in change.Grounded ? RenderSettingsSource.Read(doc, static settings => settings.GroundPlane, static plane => Fin.Succ(plane.MaterialInstanceId != Guid.Empty)) : IO.pure(value: false)
             let count = rows.Count + pieces.Count + layers.Count + (ground ? 1 : 0)
             from cleared in unless(count is 0, Commits.Commit(doc, "Clear Material", Cleared(doc, rows, pieces, layers, ground))).As()
             select count).Bracket().OnMainThread;
@@ -283,7 +283,7 @@ public closed record MaterialTarget {
                    .IterM(block => Members(block).Bracket())
                from bared in layers.IterM(index => Layers.Table.Put(doc, index, [LayerSteps.Material(doc, None)]).Map(unit))
                from reset in when(ground, Grounded(doc, Guid.Empty)).As()
-               from freed in before.IterM(row => (members.TryGetValue(row.Owner, out var member)
+               from freed in before.IterM(row => (members.TryGetValue(row.Owner, out (Guid id, InstanceDefinition block, int index) member)
                    ? Calls.Of(() => member.block.Object(member.index))
                    : Instances.Current(doc, row.Owner, row.Part).Map(static piece => piece.Object)).Bind(item => row.MappingChannel
                    .Traverse(channel => TexturePlacement.Cleared(doc, "Clear Material", [item], channel, unusedOnly: true)).As().Map(unit)))

@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Drawing;
-using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Settings;
@@ -11,7 +10,6 @@ using Rasm.RhinoCommon.Widgets.Callouts;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.RhinoCommon.Widgets.Styling;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
 using Rasm.Typography;
@@ -409,7 +407,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             .Scan(default(Placement), (previous, row) => row with {
                 Order = previous.Order + 1,
                 Menu = row.Part.IsMenu ? Backdrop(row.Part) ? Some(row.Part) : previous.Menu : None,
-                Rulers = row.Part.Primitives.Choose(primitive => primitive is Primitive.Ruler ruler && (overlay && ruler.Labeled || stage.ForAll(pass => pass == Layer(row, ruler)))
+                Rulers = row.Part.Primitives.Choose(primitive => primitive is Primitive.Ruler ruler && ((overlay && ruler.Labeled) || stage.ForAll(pass => pass == Layer(row, ruler)))
                     ? Ruled(pipeline, row, ruler, overlay) : None).Strict(),
             }).Tail.Strict();
         Option<ILookup<object, Lettering>> spaced = overlay ? Viewports.Screen(viewport).Map(screen => Spaced(pipeline, viewport, screen, rows)) : None;
@@ -486,10 +484,10 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     private static Unit DrawFaces(DisplayPipeline pipeline, Transform moved, Primitive.Geometry shape, Color color, WidgetStyle style) {
         double opacity = color.A / (double)byte.MaxValue;
         bool tested = !style.Depth.Exists(static depth => depth == WidgetDepth.Overlay);
-        using Rhino.DocObjects.Material material = new() {
+        using Material material = new() {
             DiffuseColor = shape.Texture.IsSome ? Color.White : Color.FromArgb(color.R, color.G, color.B),
             Transparency = 1d - opacity,
-            Shine = shape.Material.Map(static finish => (float)finish.Gloss * Rhino.DocObjects.Material.MaxShine).IfNone(0d),
+            Shine = shape.Material.Map(static finish => (float)finish.Gloss * Material.MaxShine).IfNone(0d),
             DisableLighting = shape.Material.Match(Some: static finish => !finish.Lit, None: () => shape.Texture.IsSome),
         };
         _ = shape.Texture.Exists(material.SetBitmapTexture);
@@ -686,7 +684,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         Seq<(Line Line, RectangleF Box, double Weight)> lines = rows.Bind(row => Covers(screen, model * row.Model, row)).Strict();
         Seq<(Placement Row, Plate Plate)> plates = rows.Bind(row => row.Part.Primitives.Choose(primitive =>
             primitive is Primitive.Path { ScreenRectangle: true } path && (row.Appearance.Fill.Exists(static color => color.A > 0)
-                || row.Appearance.Width > 0f && row.Appearance.Stroke.Exists(static color => color.A > 0))
+                || (row.Appearance.Width > 0f && row.Appearance.Stroke.Exists(static color => color.A > 0)))
                 ? Projected(screen, viewport, model * row.Model, path, row.Appearance, 0f).Map(plate => (row, plate)) : None)).Strict();
         return toSeq(rows.Bind(row => row.Part.Primitives.Bind(primitive => primitive switch {
             Primitive.Label label => Seq(new Caption(label, label.Readout, row.Model * label.At.Value(row.Appearance.Scope),

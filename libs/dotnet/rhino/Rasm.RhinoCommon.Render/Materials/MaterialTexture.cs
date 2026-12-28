@@ -37,7 +37,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
             from files in IO.lift(() => toSeq(new DirectoryInfo(folder.To()).EnumerateFiles()
                 .Where(file => extensions.Contains(file.Extension) && Numbered(Path.GetFileNameWithoutExtension(file.Name)))
                 .OrderBy(static file => file.LastWriteTimeUtc)).Strict()).OffMainThread
-            let over = files.Sum(static file => file.Length) - (room * share)
+            let over = files.Sum(static file => file.Length) - room * share
             from swept in when(over > 0d,
                 from shown in IO.lift(() => (Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: true)).Bind(RenderCheck.Pictures)
                     + pending.Map(static file => file.To())).Map(static path => Path.GetFileName(path)).ToFrozenSet(StringComparer.OrdinalIgnoreCase)).OnMainThread

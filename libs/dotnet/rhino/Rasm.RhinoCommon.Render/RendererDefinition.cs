@@ -185,16 +185,13 @@ file sealed class DefinedEngine<TDefinition> : IDefined<RenderEngine> where TDef
 public static class RenderRegistrations {
     private static readonly ConditionalWeakTable<HostSession, Type> s_following = [];
 
-    public static Registration DefinedEffect<T>() where T : PostEffect, IEffectRegistration => Registration.Effect<T>(T.Prepare() >> Following);
+    public static Registration DefinedEffect<T>() where T : PostEffect, IEffectRegistration => Registration.Effect<T>(T.Prepare() >> IO.lift(static () => Session.Current).Bind(static session => when(s_following.TryAdd(session, typeof(EffectList)), EffectList.Following).As()));
 
     public static Registration Viewport<T>() where T : IDefined<RenderEngine>
         => Registration.Of(static plugIn => IO.lift(static () => T.Definition.Viewport.ToFin(Fault.Of(RhinoReason.Missing, typeof(ViewportMode))))
             .Bind(mode => mode.DrawsObjects && Native.Available
                 ? new NativeViewportMode<T>().Register
                 : Registration.Register(plugIn, Registration.DisplayMode<ViewportRendererInfo<T>>())).Scoped().Map(unit));
-
-    private static IO<Unit> Following
-        => IO.lift(static () => Session.Current).Bind(static session => when(s_following.TryAdd(session, typeof(EffectList)), EffectList.Following).As());
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

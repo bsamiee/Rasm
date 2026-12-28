@@ -2,7 +2,6 @@ using System.Drawing;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Editing;
-using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -61,7 +60,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         (_source, _document, _defined, _cameras, _paintings, _edits) = (source, document, defined, cameras, paintings, edits);
         _adopted = adopted;
         _focus = new WidgetFocus(source.Focus);
-        _control = new(() => new PartControl(this) { BoundToActiveView = ActiveView, DisplayOrder = 1 });
+        _control = new(() => new PartControl(this) { BoundToActiveView = _source.Host is WidgetHost.Overlay overlay && overlay.In.FollowsActive, DisplayOrder = 1 });
         Scope = edits.Scoped(ScalarScope.Resting((part, state) => Stated(None, part, state), () => _modifiers.Value, 1d) with {
             Control = (pane, control, at) => source.Controls.Find((pane, control)).Map(box =>
                 new Point2d(box.Left + box.Width * (float)at.X, box.Top + box.Height * (float)at.Y)).IfNone(Point2d.Unset),
@@ -208,8 +207,6 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private static IO<Unit> Redrawn(Seq<uint> views)
         => IO.lift(() => views.Distinct().Choose(serial => Optional(RhinoView.FromRuntimeSerialNumber(serial)))
             .Iter(static view => view.Redraw())).OnMainThread;
-
-    private bool ActiveView => _source.Host is WidgetHost.Overlay overlay && overlay.In.FollowsActive;
 
     private IO<Unit> Refreshed(Func<object> request)
         => (from token in IO.lift(request)

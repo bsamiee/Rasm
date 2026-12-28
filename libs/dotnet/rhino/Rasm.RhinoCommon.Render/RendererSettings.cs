@@ -78,7 +78,7 @@ public sealed record CyclesSettings {
 
     // --- [SAMPLES]
 
-    [Range(1, int.MaxValue)] [Display(Name = "Antialiasing samples")] public int AaSamples { get; init; } = 32;
+    [Range(1, int.MaxValue)][Display(Name = "Antialiasing samples")] public int AaSamples { get; init; } = 32;
     [Range(1, int.MaxValue)] public int VolumeSamples { get; init; } = 32;
 
     [Description("Stops where the picture has little noise left")]
@@ -150,11 +150,11 @@ public sealed record CyclesPreferences {
     public bool AllowSelectedDeviceOverride { get; init; }
 
     [Description("Pause between two passes in a viewport")]
-    [Range(0, int.MaxValue)] [Unit(DurationUnit.Millisecond)] [Display(Name = "Throttle")] public int ThrottleMs { get; init; } = 100;
+    [Range(0, int.MaxValue)][Unit(DurationUnit.Millisecond)][Display(Name = "Throttle")] public int ThrottleMs { get; init; } = 100;
     public bool StartGpuKernelCompiler { get; init; } = true;
 
     [Description("Side of the part of a picture drawn at once")]
-    [Range(1, int.MaxValue)] [Display(Name = "Tile size")] public int TileX { get; init; } = 128;
+    [Range(1, int.MaxValue)][Display(Name = "Tile size")] public int TileX { get; init; } = 128;
 
     // --- [VIEWPORTS]
 
@@ -185,17 +185,17 @@ public sealed record CyclesPreferences {
     [Range(0d, 1d)] public double JiggleFactor { get; init; } = 0.0001d;
 
     [Description("Lowers the ground plane under what stands on it, in units of the model")]
-    [Range(0d, 1d)] [Display(Name = "Ground plane distance")] public double GpJiggleDistance { get; init; } = 0.0001d;
+    [Range(0d, 1d)][Display(Name = "Ground plane distance")] public double GpJiggleDistance { get; init; } = 0.0001d;
 
     // --- [LENS]
 
     [Description("Blades of the aperture. Below 3 it is round")]
     [Range(0, int.MaxValue)] public int Blades { get; init; }
-    [Range(-360d, 360d)] [Unit(AngleUnit.Degree)] public double BladesRotation { get; init; }
+    [Range(-360d, 360d)][Unit(AngleUnit.Degree)] public double BladesRotation { get; init; }
 
     [Description("Width of a blurred highlight over its height, as an anamorphic lens gives it")]
     [Range(0d, double.MaxValue, MinimumIsExclusive = true)] public double ApertureRatio { get; init; } = 1d;
     [Range(0d, double.MaxValue)] public double ApertureFactor { get; init; } = 0.1d;
-    [Range(0d, double.MaxValue, MinimumIsExclusive = true)] [Unit(UnitsNet.Units.LengthUnit.Millimeter)] public double SensorWidth { get; init; } = 32d;
-    [Range(0d, double.MaxValue, MinimumIsExclusive = true)] [Unit(UnitsNet.Units.LengthUnit.Millimeter)] public double SensorHeight { get; init; } = 18d;
+    [Range(0d, double.MaxValue, MinimumIsExclusive = true)][Unit(UnitsNet.Units.LengthUnit.Millimeter)] public double SensorWidth { get; init; } = 32d;
+    [Range(0d, double.MaxValue, MinimumIsExclusive = true)][Unit(UnitsNet.Units.LengthUnit.Millimeter)] public double SensorHeight { get; init; } = 18d;
 }

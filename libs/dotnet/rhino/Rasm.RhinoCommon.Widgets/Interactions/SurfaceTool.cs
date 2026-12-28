@@ -114,6 +114,6 @@ public sealed record SurfaceTool(Func<FaceHit, bool> Accepts, Func<FaceHit, Held
             _ = released.Iter(work => Submit(mouse, work));
         }
 
-        protected override IO<Unit> Ran(RhinoDoc document, IO<Unit> work) => work;
+        protected override IO<Unit> Ran(RhinoDoc doc, IO<Unit> work) => work;
     }
 }

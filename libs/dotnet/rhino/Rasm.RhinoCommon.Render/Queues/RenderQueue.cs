@@ -6,7 +6,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Events;
-using Rasm.Storage;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
 using Rasm.Storage.Serialization;

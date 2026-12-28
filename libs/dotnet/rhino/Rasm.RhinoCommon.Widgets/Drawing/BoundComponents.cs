@@ -5,7 +5,6 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.PlugIns;
 using Rhino;
 using Wacton.Unicolour;
 
@@ -19,8 +18,8 @@ internal sealed record ComponentRow(Scale Scale, ReadoutFormat Format, Option<do
     internal Interval Finite
         => Range switch {
             { IsValid: true } stated => stated,
-            { T0: var low } when Rhino.RhinoMath.IsValidDouble(low) => new(low, low + 1d),
-            { T1: var high } when Rhino.RhinoMath.IsValidDouble(high) => new(high - 1d, high),
+            { T0: var low } when RhinoMath.IsValidDouble(low) => new(low, low + 1d),
+            { T1: var high } when RhinoMath.IsValidDouble(high) => new(high - 1d, high),
             _ => new(0d, 1d),
         };
 

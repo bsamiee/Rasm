@@ -5,7 +5,6 @@ using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Documents.Views;
@@ -193,9 +192,9 @@ public sealed record LightingView(ViewportTarget Target, string Name, (Guid Id, 
 
 public sealed record PictureLighting {
     private static readonly FrozenSet<Guid> s_noiseRemoval = [
-        new("57baba9e-fc02-40d2-9682-5f61b9049eaa"),
-        new("1ec87a84-f61f-43dc-b331-92d8b81ed468"),
-        new("1ec87a84-f61f-43dc-b330-62d8b82ed438"),
+new Guid(0x57baba9e, 0xfc02, 0x40d2, 0x96, 0x82, 0x5f, 0x61, 0xb9, 0x4, 0x9e, 0xaa) /* 57baba9e-fc02-40d2-9682-5f61b9049eaa */,
+new Guid(0x1ec87a84, 0xf61f, 0x43dc, 0xb3, 0x31, 0x92, 0xd8, 0xb8, 0x1e, 0xd4, 0x68) /* 1ec87a84-f61f-43dc-b331-92d8b81ed468 */,
+new Guid(0x1ec87a84, 0xf61f, 0x43dc, 0xb3, 0x30, 0x62, 0xd8, 0xb8, 0x2e, 0xd4, 0x38) /* 1ec87a84-f61f-43dc-b330-62d8b82ed438 */,
     ];
 
     public Option<LightingView> View { get; init; }

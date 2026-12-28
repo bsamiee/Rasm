@@ -33,7 +33,7 @@ internal sealed class EnginePipeline : RenderPipeline {
 
         private IO<Unit> Ended(RenderWindow window, Fin<Unit> outcome)
             => IO.lift(() => {
-                _endingThread = System.Environment.CurrentManagedThreadId;
+                _endingThread = Environment.CurrentManagedThreadId;
                 try {
                     return Finished(window, outcome.Match(
                         Succ: static _ => rhino_render_session_command.complete,
@@ -50,7 +50,7 @@ internal sealed class EnginePipeline : RenderPipeline {
                     ? RenderWindow.RenderSuccessCode.Failed : RenderWindow.RenderSuccessCode.Completed)).Run();
 
         public override void StopRendering()
-            => ignore(Session.Run(IO.lift(base.StopRendering).Ensuring(unless(_endingThread == System.Environment.CurrentManagedThreadId, Scopes.Clear(_loops)).As())));
+            => ignore(Session.Run(IO.lift(base.StopRendering).Ensuring(unless(_endingThread == Environment.CurrentManagedThreadId, Scopes.Clear(_loops)).As())));
 
         protected override void Dispose(bool isDisposing)
             => ignore(Session.Run(when(isDisposing, IO.lift(StopRendering)).As().Ensuring(IO.lift(() => base.Dispose(isDisposing)))));

@@ -41,7 +41,7 @@ public static class Picker {
     // --- [TABLES]
 
     public static Field<TState, Picked<ComponentRef<T>>> Table<TState, T>(Expression<Func<TState, Picked<ComponentRef<T>>>> member) where TState : notnull where T : ModelComponent
-        => Of(member, Chosen<T>, static picked => picked.Name);
+        => Of(member, Chosen, static picked => picked.Name);
 
     private static IO<Picked<ComponentRef<T>>> Chosen<T>(Bound<Picked<ComponentRef<T>>> value, RhinoDoc doc) where T : ModelComponent
         => ManifestTable.GetModelComponentTypeFromGenericType<T>() switch {

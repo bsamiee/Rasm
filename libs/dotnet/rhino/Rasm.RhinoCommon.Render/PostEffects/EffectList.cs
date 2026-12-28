@@ -117,7 +117,11 @@ public static class EffectList {
             RenderSettingsSource settings =>
                 RenderSettingsSource.Edit(settings, Staged(edits)),
             EtoPostEffectCollapsibleSection host =>
-                SectionModels.Write(host, Provider.PostEffects, _ => edits.IterM(edit => Written(source, host, edit))).OnMainThread,
+                SectionModels.Write(host, Provider.PostEffects, _ => edits.IterM(edit => edit switch {
+            ListEdit.Parameter { Effect: var id, Name: var name, Value: var value } => Running(host, id).Bind(listed => Calls.Accepted(() => listed.SetParam(name, value))),
+            ListEdit.Switched { Effect: var id, On: var on, Shown: var shown } => Running(host, id).Bind(listed => IO.lift(() => ignore((listed.On, listed.Shown) = (on, shown)))),
+            ListEdit.Selected or ListEdit.Ordered or ListEdit.CopiedFrom => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (source, edit))),
+        })).OnMainThread,
             FrameFile => edits.IterM(edit => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (source, edit)))),
         };
 
@@ -199,13 +203,6 @@ public static class EffectList {
     }
 
     // --- [WRITES]
-
-    private static IO<Unit> Written(EffectListSource source, EtoPostEffectCollapsibleSection host, ListEdit edit)
-        => edit switch {
-            ListEdit.Parameter { Effect: var id, Name: var name, Value: var value } => Running(host, id).Bind(listed => Calls.Accepted(() => listed.SetParam(name, value))),
-            ListEdit.Switched { Effect: var id, On: var on, Shown: var shown } => Running(host, id).Bind(listed => IO.lift(() => ignore((listed.On, listed.Shown) = (on, shown)))),
-            ListEdit.Selected or ListEdit.Ordered or ListEdit.CopiedFrom => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (source, edit))),
-        };
 
     private static unsafe IO<Unit> Listed(PostEffectCollection effects, ListEdit.Parameter parameter, CustomPostEffectAttribute effect)
         => IO.lift(() => Conversions.Cast<string>(parameter.Value, parameter.Effect).Bind(text =>
