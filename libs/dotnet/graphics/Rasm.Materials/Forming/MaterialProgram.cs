@@ -19,7 +19,7 @@ internal readonly record struct PictureKey(string Path, bool Color, int Page, Op
 
 internal sealed class DesignTextures(Seq<PictureKey> order, HashMap<PictureKey, SurfaceTexture> textures) : IDisposable {
     [Description("One for each picture of the design, in its order")]
-    internal Seq<SurfaceTexture> Textures => order.Map(key => textures[key]);
+    internal Seq<SurfaceTexture> Textures => order.Choose(textures.Find);
 
     internal static IO<DesignTextures> Of(MaterialDesign design, MaterialLibrary library, Func<MaterialImage, IO<PixelFrame>> opened, params Seq<DesignTextures> known)
         => (from shown in IO.lift(() => design.Images.Map(static image => (Key: PictureKey.Of(image), Image: image)).Strict())
@@ -34,9 +34,9 @@ internal sealed class DesignTextures(Seq<PictureKey> order, HashMap<PictureKey, 
 
     private Option<SurfaceTexture> Texture(PictureKey key) => textures.Find(key).Bind(static texture => texture.Retain());
 
-    internal Unit Detached() => textures.Values.AsIterable().Iter(static texture => ignore(texture.Detached()));
+    internal Unit Detached() => textures.Values.Iter(static texture => ignore(texture.Detached()));
 
-    public void Dispose() => ignore(textures.Values.AsIterable().Iter(static texture => texture.Dispose()));
+    public void Dispose() => ignore(textures.Values.Iter(static texture => texture.Dispose()));
 }
 
 [Description("A design compiled for one library. Any number of domains are formed from it, at once if asked")]
@@ -119,9 +119,7 @@ public sealed unsafe class MaterialProgram : IDisposable {
 
     [Description("Forms properties of a domain into memory at once, all stored ones where none is named")]
     public IO<MaterialMaps> Bake(MaterialDomain domain, Seq<MaterialProperty> properties = default, float memory = 0f, WorkPace? pace = null, Option<IProgress<double>> progress = default)
-        => (from raster in use(Raster(domain, memory, pace))
-            from maps in raster.Maps(properties, progress: progress)
-            select maps).Bracket();
+        => use(Raster(domain, memory, pace)).Bind(raster => raster.Maps(properties, progress: progress)).Bracket();
 
     // --- [SAMPLING]
 
