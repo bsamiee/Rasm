@@ -299,6 +299,12 @@ struct Unit {
     uint key;
     uint part;
     float2 center;
+    float2 solid;
+    float2 along;
+    float projection;
+    bool sawn;
+
+    auto identity() const -> Unit_identity { return {key, key, part, 0U}; }
 };
 
 struct Unit_pair {
@@ -316,6 +322,8 @@ struct Laid_unit {
     float2 period = 0.0F;
     Dual<2> opening = INFINITY;
     Dual<2> wear;
+
+    operator Surface_state() const { return state; }
 
     auto clipped(const Surface_state finished, const float solid = 1.0F) const -> Surface_state {
         return finished.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(finished.surface, finished.surface.opacity * coverage(-opening).value * solid));
@@ -743,6 +751,7 @@ struct Unit_layout {
         const metal::float2x2 framed = metal::transpose(axes);
         const metal::float2x2 turn = rotation(math_tau * metal::floor(pose.facing * float(units.turns)) / float(metal::max(units.turns, 1U)));
         const metal::float2x2 seated = turn * framed;
+        const metal::float2x2 unseated = metal::transpose(seated);
         const Surface_location within = turned_by(seated, local);
         const Surface_location stock{within.point + float3(seated * center, 0.0F) + (pose.slab - 0.5F) * float3(units.cut), within.dx, within.dy};
         const auto bounds = [](const metal::float2x2 frame, const float2 size) { return metal::max(metal::abs(frame[0]) * size.x + metal::abs(frame[1]) * size.y, finest_relief); };
@@ -750,6 +759,8 @@ struct Unit_layout {
         const float2 extent = curved ? metal::max(found.sector, finest_relief) : bounds(framed, found.half_extent);
         const float2 interval(metal::length(axes[0] * units.joint), metal::length(axes[1] * units.joint));
         const float2 taken = metal::saturate(1.0F - (interval + setback) / (2.0F * extent));
+        const float2 growth(metal::dot(metal::abs(axes[0]), pose.growth), metal::dot(metal::abs(axes[1]), pose.growth));
+        const float2 solid = metal::max(extent - 0.5F * (interval + setback) + growth, finest_relief);
         const auto crowned = [&] {
             const Surface_location face = turned_by(framed, local);
             const material_crown warp{.rise = found.distortion.bow, .fullness = 2.0F, .share = 1.0F, .rolls = 1U};
@@ -769,7 +780,11 @@ struct Unit_layout {
             stock,
             metal::max(pose.words.x, 1U),
             found.part,
-            center
+            center,
+            bounds(turn, solid),
+            pose.turned * unseated[0],
+            found.rise,
+            metal::all(found.direction == 0.0F)
         };
     }
 
@@ -1349,6 +1364,28 @@ inline auto material_units::laid(const Surface_state held, const Forming forming
     const Dual<2> bed = held.height + (joined ? mix(unit.face, neighbor.face, toward) : unit.face);
 
     const Unit_damage damage = edge.breaks.lost(pair.first.corner.distance(), unit_coverage(outline), unit.stock, unit.key);
+    const auto upright = [&](const float2 heading) {
+        const float2 turned = rotation(angle) * heading;
+        return float3(turned.x, -turned.y, 0.0F);
+    };
+    const float3 datum(origin.x, -origin.y, 0.0F);
+    const Surface_unit record{
+        .own = unit.identity(),
+        .neighbor = joined ? neighbor.identity() : Unit_identity{},
+        .within = unit.within * float3(1.0F, -1.0F, 1.0F),
+        .half_extent = float3(unit.solid, 0.0F),
+        .center = datum + upright(unit.center),
+        .along = upright(unit.along),
+        .neighbor_center = datum + upright(neighbor.center),
+        .neighbor_half_extent = float3(neighbor.solid, 0.0F),
+        .neighbor_along = upright(neighbor.along),
+        .period = grid.period,
+        .projection = unit.projection,
+        .sawn = uint(unit.sawn),
+        .broken = damage.wear,
+        .break_depth = damage.loss,
+        .opening = opening.aperture
+    };
     return {
         held.with<&Surface_state::stock,
                 &Surface_state::period,
@@ -1359,8 +1396,9 @@ inline auto material_units::laid(const Surface_state held, const Forming forming
                 &Surface_state::element,
                 &Surface_state::part,
                 &Surface_state::wear,
-                &Surface_state::corner>(
-                unit.stock, float2(0.0F), outline, bed, gap, depth, unit.key, unit.part, damage.wear.value, with<&Surface_corner::visibility>(pair.first.corner, joined ? seen : 1.0F))
+                &Surface_state::corner,
+                &Surface_state::unit>(
+                unit.stock, float2(0.0F), outline, bed, gap, depth, unit.key, unit.part, damage.wear.value, with<&Surface_corner::visibility>(pair.first.corner, joined ? seen : 1.0F), record)
             .raised(unit.face + edge.fall(outline, depth) - damage.loss),
         unit.within,
         unit.half_extent,
@@ -1372,6 +1410,10 @@ inline auto material_units::laid(const Surface_state held, const Forming forming
 }
 
 inline auto material_units::laid(const Surface_state held) const -> Laid_unit { return laid(held, Unit_distortion{}); }
+
+static inline auto pierced(const Surface_state unit, const float solid = 1.0F) -> Surface_state {
+    return unit.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(unit.surface, unit.surface.opacity * coverage(-unit.unit.opening).value * solid));
+}
 
 inline auto material_units::operator()(const Surface_state held) const -> Surface_state {
     const Laid_unit unit = laid(held);
