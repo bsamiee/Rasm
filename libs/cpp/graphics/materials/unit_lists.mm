@@ -1003,20 +1003,46 @@ auto joints_of(const Set_units& found, const Layout_record& record, simd_double2
 
 // --- [STARTS]
 
-auto start_of(const Set_units& found, const Unit_count& count, material_landing along, material_landing up) -> material_unit_start {
+auto bounds(const Set_units& found, std::size_t lane) -> Reach {
+    const auto wider = [&](Reach held, const material_set_unit& unit) {
+        const auto extent = extent_of(found, unit, lane);
+        return unit.region == 0U ? Reach{.least = std::min(held.least, extent.least), .most = std::max(held.most, extent.most)} : held;
+    };
+    return std::ranges::fold_left(found.units, Reach{.least = none, .most = -none}, wider);
+}
+
+auto strayed(const Set_units& found, std::span<const material_unit_crossing> beyond) -> packed_float4 {
+    constexpr auto touching = 0x1p-12F;
+    const std::array outer{bounds(found, 0U), bounds(found, 1U)};
+    const auto apart = [&](material_wall_edge edge) {
+        const auto across = edge == material_wall_edge_left || edge == material_wall_edge_right ? 0UZ : 1UZ;
+        const auto line = edge == material_wall_edge_left || edge == material_wall_edge_foot ? outer[across].least : outer[across].most;
+        const auto nearest = [&](float place) {
+            const auto distance = [&](const packed_float2& end) {
+                const auto at = std::bit_cast<std::array<float, 2U>>(end);
+                return std::abs(at[across] - line) <= touching ? std::abs(at[1UZ - across] - place) : none;
+            };
+            return std::ranges::fold_left(
+                found.joints, none, [&](float held, const material_set_joint& joint) { return joint.region == 0U ? std::min({held, distance(joint.from), distance(joint.to)}) : held; });
+        };
+        return std::ranges::fold_left(beyond, 0.0F, [&](float held, const material_unit_crossing& crossing) { return crossing.edge == edge ? std::max(held, nearest(crossing.place)) : held; });
+    };
+    return {apart(material_wall_edge_left), apart(material_wall_edge_right), apart(material_wall_edge_foot), apart(material_wall_edge_head)};
+}
+
+auto start_of(const Set_units& found, const Unit_count& count, material_landing along, material_landing up, std::span<const material_unit_crossing> beyond) -> material_unit_start {
     const auto edges = [&](std::size_t lane) {
         constexpr auto near = 0x1p-12F;
+        const auto [low, high] = bounds(found, lane);
         const auto extents = found.units | std::views::filter([](const material_set_unit& unit) static { return unit.region == 0U; }) | std::views::transform([&](const material_set_unit& unit) {
             return extent_of(found, unit, lane);
         }) | std::ranges::to<std::vector>();
-        const auto low = std::ranges::fold_left(extents | std::views::transform(&Reach::least), none, [](float a, float b) static { return std::min(a, b); });
-        const auto high = std::ranges::fold_left(extents | std::views::transform(&Reach::most), -none, [](float a, float b) static { return std::max(a, b); });
         const auto least = [&](auto touches) {
             auto lengths = extents | std::views::filter(touches) | std::views::transform([](const Reach& extent) static { return extent.most - extent.least; });
             const auto shortest = std::ranges::fold_left(lengths, none, [](float a, float b) static { return std::min(a, b); });
             return std::isfinite(shortest) ? shortest : 0.0F;
         };
-        return std::pair{least([=](const Reach& extent) { return extent.least <= low + near; }), least([=](const Reach& extent) { return extent.most >= high - near; })};
+        return std::pair{least([low = low](const Reach& extent) { return extent.least <= low + near; }), least([high = high](const Reach& extent) { return extent.most >= high - near; })};
     };
     const auto [left, right] = edges(0U);
     const auto [foot, head] = edges(1U);
@@ -1026,7 +1052,8 @@ auto start_of(const Set_units& found, const Unit_count& count, material_landing 
         .ends = {left, right, foot, head},
         .narrowest = count.narrowest,
         .cut = std::ranges::fold_left(count.tallies | std::views::transform(&material_unit_tally::cut), 0U, std::plus{}),
-        .ordered = std::ranges::fold_left(count.orders | std::views::transform(&material_unit_order::count), 0U, std::plus{})
+        .ordered = std::ranges::fold_left(count.orders | std::views::transform(&material_unit_order::count), 0U, std::plus{}),
+        .strayed = strayed(found, beyond)
     };
 }
 
@@ -1190,7 +1217,7 @@ extern "C" auto material_design_starts_read(const material_design* design,
             return data::outcomes::traverse(landings | std::views::transform(beside) | std::views::join, [&](const auto& landing) {
                 const auto [up, along] = landing;
                 return set_out(library, landed(record, along, up), *request, stated ? stated->object : 0U).transform([&](const Set_units& found) {
-                    return start_of(found, counted(found.units, found.corners, record.molded, request->saw), along, up);
+                    return start_of(found, counted(found.units, found.corners, record.molded, request->saw), along, up, data::outcomes::borrowed(request->beyond, request->beyond_count));
                 });
             });
         };

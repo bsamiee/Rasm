@@ -24,6 +24,18 @@ typedef struct material_unit_region {
                                  "head along x and z");
 } material_unit_region;
 
+typedef enum __attribute__((enum_extensibility(closed))) material_wall_edge : uint32_t {
+    material_wall_edge_left,
+    material_wall_edge_right,
+    material_wall_edge_foot,
+    material_wall_edge_head
+} material_wall_edge;
+
+typedef struct material_unit_crossing {
+    float place MEANING("Meters up the wall for its left and right edge and along it for its foot and head, counted as its units are, where a joint of the surface beyond ends");
+    material_wall_edge edge;
+} material_unit_crossing;
+
 typedef struct material_unit_request {
     const material_unit_region* _Nullable regions MEANING("Faces to list, any number. None for the whole face of the object, or for one repeat of the units where they lie on no wall. The middle of a "
                                                           "unit decides the face it belongs to, or the place of a "
@@ -35,6 +47,10 @@ typedef struct material_unit_request {
     material_unit_state state;
     float saw MEANING("Meters a saw cut takes where two pieces come out of one unit");
     uint32_t reserved;
+    const material_unit_crossing* _Nullable beyond
+        MEANING("Joints of the surfaces beside the first region, as its joints that end at an edge are listed. A reading of starts says how far those here lie "
+                "from them");
+    size_t beyond_count;
 } material_unit_request;
 
 typedef struct material_unit_tally {
@@ -106,10 +122,14 @@ typedef struct material_unit_start {
     packed_float2 narrowest MEANING("Least length and least height in meters among all its cut pieces, those at openings included, 0 where nothing is cut");
     uint32_t cut;
     uint32_t ordered MEANING("Whole units to buy, of every lot and size");
+    packed_float4 strayed
+        MEANING("Farthest a joint beyond the left, the right, the foot and the head lies from the nearest joint here that ends at that edge, in meters. 0 where all meet or none was given, "
+                "and infinite where no joint here ends there");
 } material_unit_start;
 
-static_assert(sizeof(material_unit_region) == 36U && sizeof(material_unit_request) == 48U && sizeof(material_unit_tally) == 40U);
-static_assert(sizeof(material_unit_order) == 40U && sizeof(material_unit_list) == 160U && sizeof(material_unit_zone) == 24U && sizeof(material_set_joint) == 48U && sizeof(material_unit_start) == 40U);
+static_assert(sizeof(material_unit_region) == 36U && sizeof(material_unit_request) == 64U && sizeof(material_unit_tally) == 40U);
+static_assert(sizeof(material_unit_order) == 40U && sizeof(material_unit_list) == 160U && sizeof(material_unit_zone) == 24U && sizeof(material_set_joint) == 48U && sizeof(material_unit_start) == 56U
+              && sizeof(material_unit_crossing) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
