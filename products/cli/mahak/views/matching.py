@@ -43,7 +43,7 @@ def matched(frames: Iterable[Frame], /) -> Matching:
         Matching, with both pictures of a pair cut to what they share.
     """
     sides = grouped((frame.side, frame) for frame in frames)
-    made, real = (tuple(grouped((frame.track, frame) for frame in sides.get(side, ())).values()) for side in Side)
+    made, real = (tracks(sides.get(side, ())) for side in Side)
     partners = tuple(
         _partnered(
             made,
@@ -93,6 +93,11 @@ def _partnered(
 # --- [MOMENTS]
 
 
+def tracks(frames: Iterable[Frame], /) -> tuple[tuple[Frame, ...], ...]:
+    """Gathers some frames into stills and clips, the pictures of a clip in the order they are shown."""
+    return tuple(tuple(sorted(track, key=lambda frame: (frame.time or 0.0, frame.index or 0))) for track in grouped((frame.track, frame) for frame in frames).values())
+
+
 def watched[T](pictures: tuple[T, ...], /) -> tuple[T, ...]:
     """Keeps the pictures of a clip a judge looks at: runs of adjacent ones from its start to its end, with one between every two."""
     if len(pictures) < RUNS * (RUN + 1):
@@ -114,9 +119,8 @@ def timed(own: tuple[Frame, ...], other: tuple[Frame, ...], /) -> Iterator[tuple
     def moment(frame: Frame, /) -> float:
         return frame.time * slower if slower is not None and frame.time is not None else float(frame.index or 0)
 
-    last = max(map(moment, own)) + 0.5
-    for frame in watched(tuple(frame for frame in other[::step] if moment(frame) <= last)):
-        near = min(own, key=lambda held: (abs(moment(held) - moment(frame)), abs((held.index or 0) - (frame.index or 0))))
+    for frame in watched(tuple(frame for frame in other[::step] if moment(frame) <= moment(own[-1]) + 0.5)):
+        near = min(own, key=lambda held: abs(moment(held) - moment(frame)))
         if abs(moment(near) - moment(frame)) <= 0.5:
             yield msgspec.structs.replace(near, rate=near.rate if slower is None else slower), frame
 

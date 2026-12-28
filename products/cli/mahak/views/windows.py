@@ -11,7 +11,7 @@ import numpy
 from rasm.mahak.rubric.attributes import CONTESTS
 from rasm.mahak.views.frames import Frame, requested, Scale, Side
 from rasm.mahak.views.lights import Light
-from rasm.mahak.views.matching import crops, watched
+from rasm.mahak.views.matching import crops, tracks, watched
 from rasm.mahak.views.shots import Form, STILL, View
 from rasm.records.mappings import grouped
 from rasm.records.traversal import reachable
@@ -98,18 +98,17 @@ def planned(
             )
             pair = beside(side, bounds, texel, seed, lights=lights) if bounds is not None and texel > 0.0 else ()
         case facing:
-            shown = grouped((frame.track, frame) for frame in facing if frame.view is None or frame.view in chosen)
-            asked = tuple(followed(frame, side, share, lights, pixels or LARGEST) for track in shown.values() for frame, share in _paced(track))
+            shown = tracks(frame for frame in facing if frame.view is None or frame.view in chosen)
+            asked = tuple(followed(frame, side, share, lights, pixels or LARGEST) for track in shown for frame, share in _paced(track))
             pair = ()
-    clips = grouped((frame.track, frame) for frame in asked if frame.channel is not None or frame.light is None or frame.light in lights)
-    return (*pair, *placed(chain.from_iterable(map(watched, clips.values())), seed, bounds=bounds))
+    lit = (frame for frame in asked if frame.channel is not None or frame.light is None or frame.light in lights)
+    return (*pair, *placed(chain.from_iterable(map(watched, tracks(lit))), seed, bounds=bounds))
 
 
 def _paced(track: tuple[Frame, ...], /) -> Iterator[tuple[Frame, float]]:
     """Gives every picture of a clip the share of it that has passed, 0 for a still."""
-    times = tuple(frame.time or 0.0 for frame in track)
-    first, last = min(times), max(times)
-    return ((frame, (time - first) / (last - first) if last > first else 0.0) for frame, time in zip(track, times, strict=True))
+    first, last = (track[at].time or 0.0 for at in (0, -1))
+    return ((frame, ((frame.time or 0.0) - first) / (last - first) if last > first else 0.0) for frame in track)
 
 
 def followed(frame: Frame, side: Side, share: float, lights: frozenset[Light], limit: int, /) -> Frame:

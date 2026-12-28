@@ -1,4 +1,4 @@
-"""The shuffled trials of a comparison: pairs of both sides, the same pairs with sides swapped, two real ones and a degraded one."""
+"""The shuffled trials of a comparison: pairs of both sides, the same pairs with sides swapped, and controls whose answer is known."""
 
 from collections import Counter
 from collections.abc import Iterable, Iterator
@@ -47,14 +47,17 @@ class Pair(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def trials(matched: Iterable[tuple[Frame, Frame]], real: Iterable[Frame], draw: numpy.random.Generator, /, *, most: int, repeats: bool = True) -> tuple[Pair, ...]:
-    """Mixes test pairs, their swaps and controls from `real` pictures, without exposing their roles.
+    """Mixes test pairs, their swaps and controls, without exposing their roles.
+
+    The controls are pairs of `real` pictures, and one reference picture beside its own spoiled copy, on either side
+    in turn, so a judge that answers by the side is sure to miss one of them.
 
     Args:
         matched: Pictures of both sides beside each other, and crops of them.
-        real: Pictures of a real reference the controls are made of, none beside a made one.
+        real: Pictures of a real reference to show beside each other, none beside a made one.
         draw: Random stream of the study.
         most: Test pairs to show at most.
-        repeats: Whether a sample is shown again once every other one was.
+        repeats: Whether a sample is shown again once every other one was, and controls beside them. An anchor takes neither.
 
     Returns:
         Pairs in the order a judge sees them. Test pairs show as many different samples as both sides hold before one comes back, each first in a crop at native size where it has one.
@@ -71,7 +74,7 @@ def trials(matched: Iterable[tuple[Frame, Frame]], real: Iterable[Frame], draw: 
     alike = ((first, second) for first, second in combinations([originals[at] for at in draw.permutation(len(originals))], 2) if _level(first, second))
     controls = (
         *((Role.REFERENCE, first.file, second.file, bool(draw.integers(2)), -1) for first, second in islice(alike, 2)),
-        *((Role.DEGRADED, other.file, other.file, bool(draw.integers(2)), -1) for _, other in chosen[:1] if originals),
+        *((Role.DEGRADED, other.file, other.file, turned, -1) for _, other in chosen[:1] if repeats for turned in (False, True)),
     )
     rows = (*tests, *swaps, *controls)
     order = tuple(rows[at] for at in draw.permutation(len(rows)))
