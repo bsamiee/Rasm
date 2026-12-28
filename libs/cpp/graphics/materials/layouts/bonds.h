@@ -162,6 +162,13 @@ typedef struct material_bond_mark {
 
 ROWS(material_bond_mark);
 
+#ifndef __METAL_VERSION__
+MEANING("Middle of a drawing cell as a fraction of its span, from the left or from the top. A host reads the picture or stroke here once and gives material_bond_mark rows in reading "
+        "order") static inline float material_cell_middle(const uint32_t index, const uint32_t count) {
+    return (STATIC_CAST(float, index) + 0.5F) / STATIC_CAST(float, count);
+}
+#endif
+
 typedef struct SUBJECT(pattern) material_bond_drawing {
     material_bond_letter_rows letters MEANING("Pieces the letters of the drawing stand for");
     material_bond_mark_rows marks MEANING("Places as the drawing is seen, from its top course down and each course from left to right");

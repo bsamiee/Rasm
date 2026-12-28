@@ -1,6 +1,9 @@
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Numerics;
 using Rasm.ClangSharp;
+using Rasm.Editing.Values;
+using Rasm.Geometry.Curves;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
 
@@ -43,10 +46,32 @@ public sealed record LayoutShare(LayoutEntry Lot, double Share, Option<LayoutEnt
     }
 }
 
+[Description("Letters for a bond drawing in reading order. Columns follow the drawing, numbers count from one in its list of letters")]
+public sealed record LayoutMarks(int Columns, int Rows) {
+    [Description("Read the middle of every place in a unit square, from the top left")]
+    public Seq<uint> Sample(Func<Complex, uint> letter) => toSeq(Enumerable.Range(0, Columns * Rows).Select(index =>
+        letter(new Complex(MaterialTypes.material_cell_middle((uint)(index % Columns), (uint)Columns), MaterialTypes.material_cell_middle((uint)(index / Columns), (uint)Rows))))).Strict();
+
+    public Seq<uint> Picture<T>(CellGrid<T> picture, Func<T, uint> letter) where T : notnull
+        => Sample(at => letter(picture.Cells[Pixel(at.Imaginary, picture.Rows) * picture.Columns + Pixel(at.Real, picture.Columns)]));
+
+    [Description("A round stroke in drawing squares, from the top left")]
+    public Seq<uint> Stroke(ArcChain path, double width, uint ink, uint ground)
+        => Sample(at => path.Closest(new Complex(at.Real * Columns, at.Imaginary * Rows)).Exists(hit => hit.Distance <= width / 2d) ? ink : ground);
+
+    public Seq<uint> Filled(ArcPolygon outline, uint ink, uint ground)
+        => Sample(at => outline.Contains(new Complex(at.Real * Columns, at.Imaginary * Rows)) ? ink : ground);
+
+    private static int Pixel(double at, int count) => int.Min((int)(at * count), count - 1);
+}
+
 [Description("What belongs to a surface and not to its design. A bake, a scene and a list of units that take the same one lay the same units")]
 public sealed record MaterialInstance(SurfaceIdentity Identity = default) {
     [Description("Walls on which the units stand as they were set out, each known by the number of its object. One alone serves every object")]
     public Seq<LayoutWall> Walls { get; init; }
+
+    [Description("Letters shared by the bond drawings of this surface. Leave empty to keep the marks of the design")]
+    public Seq<uint> Marks { get; init; }
 
     [Description("Strokes painted on this surface, by the name of the field of the design that reads them. One the design has no such field for shows nowhere")]
     public HashMap<string, Seq<field_waypoint>> Strokes { get; init; }
@@ -61,6 +86,10 @@ public sealed record MaterialInstance(SurfaceIdentity Identity = default) {
         FrozenDictionary<(uint Kind, uint Lot), double> weights = Lots.ToFrozenDictionary(static row => (row.Kind.Map(static kind => kind.Number).IfNone(0u), row.Lot.Number), static row => row.Weight);
         material_unit_object* walls = pins.Of<material_unit_object>(Walls.Map(wall => wall.Parameters(pins)).ToArray());
         material_node[] given = [
+            .. Marks.IsEmpty ? [] : Seq(new material_node {
+                stage = pins.Text(nameof(material_bond_mark)), size = (nuint)(Marks.Count * sizeof(material_bond_mark)),
+                record = pins.Of<material_bond_mark>(Marks.Map(static letter => new material_bond_mark { letter = letter }).ToArray()),
+            }),
             .. (Walls.IsEmpty ? [] : design.Steps).Bind(step => design.Library.Listing.Places(step.Stage)
                 .Filter(static place => place.Parameter is MaterialParameter.Rows { Record: nameof(material_unit_object) } && place.Around.ForAll(static outer => outer.Entry.IsNone))
                 .Map(place => $"{step.Place}.{place.Path}")).Map(place => new material_node {
