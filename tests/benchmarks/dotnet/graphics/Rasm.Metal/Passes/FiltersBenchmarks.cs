@@ -38,9 +38,9 @@ public class FiltersBenchmarks : FramePassBenchmarks {
             FilterRegime.GaussianPyramid => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Gaussian(24d, WrapMode.Clamp)),
             FilterRegime.BloomPyramid => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Bloom(6)),
             FilterRegime.LocalToneSurrounds => new Picture.Filtered(new Picture.Frame(), new ImageFilter.LocalTone([0.1f], Gamut.Acescg) { Lift = new Vector2(1.5f, -2f) }),
-            FilterRegime.BokehGather => Bokeh.Focal(
-                new Picture.Frame(), new BokehShape(Iris.Create(6, 0d, 0.2d, 0d, 1d), 0.05d), Extent,
-                new DistanceField.Box(new Vector2(0.25f, 0.125f), 0.25f), FieldPlacement.Default.Frame(Extent), 0.25f, 2, new VaryingNumber(16f)).ThrowIfFail(),
+            FilterRegime.BokehGather => new Picture.Filtered(new Picture.Frame(), new ImageFilter.BokehGather(new BokehShape(Iris.Create(6, 0d, 0.2d, 0d, 1d), 0.05d),
+                new Picture.Generated(Extent, new ProceduralField.Focus(
+                    new DistanceField.Box(new Vector2(0.25f, 0.125f), 0.25f), FieldPlacement.Default.Frame(Extent), Feather: 0.25f, Power: 2, Cap: 16f)), Smoothing: 0d, Cap: 16d)),
         };
 
     private (int Dark, int Bright) Probes => (Extent.Width / 4, 3 * Extent.Width / 4);
@@ -80,7 +80,7 @@ public class FiltersBenchmarks : FramePassBenchmarks {
         bool Level(int far, int beside) => float.Abs(float.Log2(pixels[beside].Y / pixels[far].Y)) < 0.02f;
 
         bool Step(int sigma) {
-            ImmutableArray<double> kernel = Gaussian.Kernel(sigma).ThrowIfFail();
+            ImmutableArray<double> kernel = ImageFilter.Gaussian.Weights(sigma).ThrowIfFail();
             double tail = kernel.Take(kernel.Length / 2 - sigma).Sum();
             int center = middle + Extent.Width / 2;
             return Crosses(1, 0) && Crosses(Extent.Width, 1);

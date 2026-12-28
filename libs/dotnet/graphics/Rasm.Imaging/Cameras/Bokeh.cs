@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Numerics.Tensors;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
@@ -17,24 +16,15 @@ public sealed record BokehShape(Iris Iris, double Fringe = 0d, float CatEye = 0f
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Bokeh {
-    public static Fin<int> Taps(ImageFilter.BokehGather gather) {
-        Vector4 scale = gather.ChannelScale.IfNone(Vector4.One);
-        return from optics in new BokehShape(gather.Iris, gather.Fringe, gather.CatEye, gather.Swirl, gather.Highlights).Valid
-               from size in Fault.Unless(Vector4.GreaterThanOrEqualAll(scale, Vector4.Zero) && gather.Cap is >= 0d and <= float.MaxValue
-                       && gather.Smoothing is >= 0d and < double.PositiveInfinity, ImagingReason.Range, gather)
-               from span in Gaussian.Taps(gather.Cap * gather.Iris.Reach * TensorPrimitives.Max([scale.X, scale.Y, scale.Z, scale.W]))
-               select span;
-    }
-
-    public static Fin<Picture> Uniform(Picture input, PixelExtent extent, BokehShape shape, VaryingNumber radius, WrapMode border, Option<Vector4> channels = default)
+internal static class Bokeh {
+    internal static Fin<Picture> Uniform(Picture input, PixelExtent extent, BokehShape shape, VaryingNumber radius, WrapMode border, Option<Vector4> channels = default)
         => radius.Coverage.Match(
                 Some: coverage => Varied(coverage, extent, radius.Least, radius.Value),
                 None: () => Picture.Table([new Vector4(new Vector3(radius.Value), 1f)])
                     .Map(Picture (plane) => new Picture.Filtered(plane, new ImageFilter.Scale(extent, Sampling.Linear))))
             .Bind(radii => Gathered(input, shape, radii, radius.Magnitude, gather => gather with { ChannelScale = channels, Border = border }));
 
-    public static Fin<Option<Picture>> Depth(
+    internal static Fin<Option<Picture>> Depth(
         Picture input, Picture depth, BokehShape shape, Camera camera, VaryingNumber radius,
         Option<UnitsNet.Length> focusDistance = default, Option<LensFocus> lens = default, Option<Vector3> focusNormal = default) {
         double reach = radius.Magnitude;
@@ -58,7 +48,7 @@ public static class Bokeh {
                select focus;
     }
 
-    public static Fin<Picture> Focal(
+    internal static Fin<Picture> Focal(
         Picture input, BokehShape shape, PixelExtent extent, DistanceField region, Matrix3x2 frame, float feather, int power, VaryingNumber cap)
         => from falloff in Fault.Unless(feather is > 0f and < float.PositiveInfinity && power > 0, ImagingReason.Range, (feather, power))
            let radius = new Picture.Generated(extent, new ProceduralField.Focus(region, frame, feather, power, cap.Value))
@@ -70,7 +60,7 @@ public static class Bokeh {
         => new(new Picture.Filtered(coverage, new ImageFilter.Scale(extent, Sampling.Linear)).Opaque, new ColorTransform.Range(Some((0f, least * value)), Some((1f, value))));
 
     private static Fin<Picture> Gathered(Picture input, BokehShape shape, Picture radii, double cap, Func<ImageFilter.BokehGather, ImageFilter.BokehGather> varied) {
-        ImageFilter.BokehGather gather = varied(new(shape.Iris, shape.Fringe, radii, 0d, cap, CatEye: shape.CatEye, Swirl: shape.Swirl, Highlights: shape.Highlights));
-        return Taps(gather).Map(Picture (span) => span is 1 || shape.Iris.Obstruction is 1d ? input : new Picture.Filtered(input, gather));
+        ImageFilter.BokehGather gather = varied(new(shape, radii, 0d, cap));
+        return gather.Taps.Map(Picture (span) => span is 1 || shape.Iris.Obstruction is 1d ? input : new Picture.Filtered(input, gather));
     }
 }

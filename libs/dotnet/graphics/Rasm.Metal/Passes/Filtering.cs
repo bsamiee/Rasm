@@ -178,12 +178,12 @@ internal static class Filtering {
         return sigmaX == sigmaY && sigmaX is >= 0.5d and <= 4d && border == WrapMode.Clamp
             ? target.Scope.Encode(MPSImageEdgeMode.Clamp, (float)sigmaX, static (device, sigma) => new MPSImageGaussianBlur(device, sigma),
                 target.Source, target.Destination)
-            : (from support in IO.lift(Gaussian.Taps(4d * sigmaX).Bind(_ => Gaussian.Taps(4d * sigmaY)))
+            : (from support in IO.lift(ImageFilter.TapsWithin(4d * sigmaX).Bind(_ => ImageFilter.TapsWithin(4d * sigmaY)))
                from reduced in Reduced(target, levelX, levelY)
                let coarseX = CoarseSigma(sigmaX, target.Extent.Width, reduced.Extent.Width, levelX)
                let coarseY = CoarseSigma(sigmaY, target.Extent.Height, reduced.Extent.Height, levelY)
-               from row in IO.lift(Gaussian.Kernel(coarseX))
-               from column in coarseY == coarseX ? IO.pure(row) : IO.lift(Gaussian.Kernel(coarseY))
+               from row in IO.lift(ImageFilter.Gaussian.Weights(coarseX))
+               from column in coarseY == coarseX ? IO.pure(row) : IO.lift(ImageFilter.Gaussian.Weights(coarseY))
                from blurred in coarse ? target.Scope.Scratch(reduced.Extent, (int)target.Source.FeatureChannels).Map<MPSImage>(static image => image)
                    : IO.pure(target.Destination)
                from filtered in Separate(new Target(target.Scope, reduced.Image, blurred, reduced.Extent), new ImageFilter.Separable(row, column, border))
@@ -274,7 +274,7 @@ internal static class Filtering {
                 from multiplied in target.Scope.Dispatch("imaging_structure_tensor", tensor, [reduced.Image], 9L)
                 let uniformity = sectors.Uniformity * ratio
                 from smoothed in Blur(new Target(target.Scope, tensor, structure, reduced.Extent), uniformity, uniformity, WrapMode.Clamp)
-                from side in IO.lift(Kuwahara.SectorWidth(radius, sectors.Eccentricity))
+                from side in IO.lift((sectors with { Radius = radius }).Taps)
                 from paint in target.Scope.Scratch(reduced.Extent)
                 from filtered in target.Scope.Dispatch(
                     Parameters.Of(bind => new Kuwahara_sectors_parameters {

@@ -72,15 +72,9 @@ public static partial class ShaderTypes {
             PixelContent.Values => metal_pixel_alpha.opaque,
         };
 
-    internal static Selection_measure Code(this EdgeSource value)
-        => value switch {
-            EdgeSource.Luma => Selection_measure.light,
-            EdgeSource.Color => Selection_measure.mean_light,
-            EdgeSource.Hue => Selection_measure.hue,
-            EdgeSource.Saturation => Selection_measure.saturation,
-            EdgeSource.Value => Selection_measure.peak_light,
-            EdgeSource.Alpha => Selection_measure.coverage,
-        };
+    internal static Selection_measure Code(this EdgeChannel item)
+        => item.Map(luma: Selection_measure.light, color: Selection_measure.mean_light, hue: Selection_measure.hue, saturation: Selection_measure.saturation,
+            value: Selection_measure.peak_light, alpha: Selection_measure.coverage);
 
     // --- [RECORDS]
 

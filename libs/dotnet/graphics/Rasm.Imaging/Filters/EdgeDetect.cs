@@ -44,7 +44,7 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
                 let fill = lines.Fill.Map(context.Encoded)
                 from tone in lines.Toned(input, context, fill, ink, Softening)
                 let strength = Operator == EdgeOperator.Canny && lines.WidthByStrength > 0f
-                    ? Some(EdgeOperator.Sobel.Detected(input, Source.Plane(context.Working), Softening.Pixels(context.Canvas)))
+                    ? Some(EdgeOperator.Sobel.Detected(input, Source, context.Working, Softening.Pixels(context.Canvas)))
                     : None
                 select Some<EffectResult>(new EffectResult.Layer(new Picture.Filtered(
                     Detected(input, context),
@@ -53,7 +53,7 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
         };
 
     private Picture Detected(Picture input, EffectContext context)
-        => Operator.Detected(input, Source.Plane(context.Working), Softening.Pixels(context.Canvas),
+        => Operator.Detected(input, Source, context.Working, Softening.Pixels(context.Canvas),
             new ImageFilter.Canny(LowThreshold, HighThreshold, Softening.Map(size => (float)size.Pixels(context.Canvas)), HysteresisPasses, Perceptual));
 }
 
@@ -80,7 +80,7 @@ public closed record EdgeRendering {
             => ToneStrength is 0f || fill.IsNone ? Option<Picture>.None
                 : Fault.Unless(ToneStrength is >= 0f and <= 1f, ImagingReason.Range, ToneStrength).Map(_ => fill.Map<Picture>(paper => {
                     Picture luminance = new Picture.Positional(new Picture.Point(input.Straight, context.Signal.Decode),
-                        new PositionalOperation.EdgeSource(new EdgeSource.Luma(context.Working)));
+                        new PositionalOperation.EdgeSource(EdgeChannel.Luma, context.Working));
                     Picture bounded = new Picture.Point(luminance, new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f))));
                     double sigma = (ToneSoftening || softening).Pixels(context.Canvas);
                     Picture field = sigma is 0d ? bounded : new Picture.Filtered(bounded, new ImageFilter.Gaussian(sigma, WrapMode.Mirror));
@@ -91,17 +91,4 @@ public closed record EdgeRendering {
                     ]));
                 }));
     }
-}
-
-[SmartEnum<string>]
-public sealed partial class EdgeChannel {
-    public static readonly EdgeChannel Luma = new("luma", static gamut => new EdgeSource.Luma(gamut));
-    public static readonly EdgeChannel Color = new("color", static _ => new EdgeSource.Color());
-    public static readonly EdgeChannel Hue = new("hue", static _ => new EdgeSource.Hue());
-    public static readonly EdgeChannel Saturation = new("saturation", static _ => new EdgeSource.Saturation());
-    public static readonly EdgeChannel Value = new("value", static _ => new EdgeSource.Value());
-    public static readonly EdgeChannel Alpha = new("alpha", static _ => new EdgeSource.Alpha());
-
-    [UseDelegateFromConstructor]
-    public partial EdgeSource Plane(Gamut gamut);
 }

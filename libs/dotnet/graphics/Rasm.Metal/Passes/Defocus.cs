@@ -15,10 +15,10 @@ internal static class Defocus {
     private const double CoarseFootprint = 5d;
 
     internal static IO<Unit> Gather(Target target, ImageFilter.BokehGather gather)
-        => (from support in IO.lift(Bokeh.Taps(gather))
+        => (from support in IO.lift(gather.Taps)
             let aperture = new Defocus_gather {
-                pupil = new Lens_pupil { iris = gather.Iris.Parameters(), axial_color = (float)gather.Fringe, barrel = gather.CatEye, swirl = gather.Swirl },
-                limit = (float)gather.Cap, channel_scale = gather.ChannelScale.IfNone(Vector4.One), highlights = gather.Highlights, border = gather.Border.Code,
+                pupil = new Lens_pupil { iris = gather.Shape.Iris.Parameters(), axial_color = (float)gather.Shape.Fringe, barrel = gather.Shape.CatEye, swirl = gather.Shape.Swirl },
+                limit = (float)gather.Cap, channel_scale = gather.ChannelScale.IfNone(Vector4.One), highlights = gather.Shape.Highlights, border = gather.Border.Code,
             }
             from radius in target.Read(gather.Radius)
             from depth in gather.Depth.Traverse(target.Read).As()
@@ -41,8 +41,8 @@ internal static class Defocus {
         float stretch = 1f / aperture.pupil.iris.squeeze;
         bool turn = aperture.pupil.swirl is not 0f && aperture.pupil.iris.squeeze is not 1f;
         int level = (int)double.Ceiling(double.Log2(1d + double.Min(InternalMetalTypes.defocus_reach_limit, aperture.limit * Reach(aperture))));
-        return (from across in IO.lift(Gaussian.Taps(footprint * (turn ? float.Max(stretch, 1f) : stretch)))
-                from down in IO.lift(Gaussian.Taps(footprint * (turn ? float.Max(stretch, 1f) : 1f)))
+        return (from across in IO.lift(ImageFilter.TapsWithin(footprint * (turn ? float.Max(stretch, 1f) : stretch)))
+                from down in IO.lift(ImageFilter.TapsWithin(footprint * (turn ? float.Max(stretch, 1f) : 1f)))
                 from nearest in Resampling.Reduced(target.Scope, radii, target.Extent, int.Min(level, int.Log2(int.Max(target.Extent.Width, target.Extent.Height))), Pyramid_reduction.least)
                 from gathered in target.Scope.Dispatch(
                     Parameters.Of(bind => aperture with {

@@ -160,7 +160,7 @@ public closed record CoverageSource {
             Light { Channel: var channel, Levels: var levels, Softness: var softness } =>
                 !float.IsFinite(levels.Low) && !float.IsFinite(levels.High)
                     ? Option<Picture>.None
-                    : Some(context.Field(new ProceduralField.LevelKey(context.Decoded(input), channel.Plane(context.Working), levels, softness))),
+                    : Some(context.Field(new ProceduralField.LevelKey(context.Decoded(input), channel, context.Working, levels, softness))),
             Color { Range: var range, FromSource: var fromSource } =>
                 Some(KeyedColor((fromSource ? context.SourceColor : None).IfNone((input, context.Encoding)), range)),
             Peaks { Size: var size, Stops: var stops, Within: var within } =>

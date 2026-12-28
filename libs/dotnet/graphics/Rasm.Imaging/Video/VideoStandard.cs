@@ -19,7 +19,13 @@ public sealed partial class VideoStandard {
     public static Transfer Encoding(EffectContext context) => context.DisplayReferred ? new Transfer.Linear() : context.Display.Encoding.Transfer;
 
     public Fin<Picture> Decomposed(Picture input, EffectContext context, Func<Picture, Fin<Picture>> planes)
-        => Transmitted(input, context, light => VideoSignal.Decomposed(light, Ybr, Encoding(context), planes));
+        => Transmitted(input, context, light => {
+            Configuration signal = new(ybrConfig: Ybr);
+            ColorTransform forward = ColorTransform.Of([Encoding(context).Encode, new ColorTransform.Affine(Gamut.Columns(signal, ColourSpace.Rgb, signal, ColourSpace.Ypbpr))]);
+            return from back in forward.Inverse()
+                   from processed in planes(new Picture.Point(light.Straight, forward))
+                   select light.Recolored(new Picture.Point(processed.Opaque, back));
+        });
 
     internal static Fin<Picture> Transmitted(Picture input, EffectContext context, Func<Picture, Fin<Picture>> codec)
         => context.DisplayReferred ? codec(input) : codec(context.Decoded(input)).Map(coded => context.Encoded(coded));

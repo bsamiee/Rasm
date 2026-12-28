@@ -101,7 +101,7 @@ internal static class ProceduralKernels {
                     },
                     var light => new Selection_key {
                         measure = light, low = Stops(level.Levels.Low), high = Stops(level.Levels.High), softness = level.Softness * 0.75f,
-                        axis = level.Channel is EdgeSource.Luma luma ? luma.Working.Luminance : Vector3.Zero,
+                        axis = level.Channel == EdgeChannel.Luma ? level.Working.Luminance : Vector3.Zero,
                     },
                 }).Map(key => Selected(level.Input, [Parameters.Of(new Selection_term { key = key, share = 1f })])),
             ProceduralField.GeometryKey geometry => Fault.Unless(float.IsFinite(geometry.Low) && float.IsFinite(geometry.High), ImagingReason.Range, (geometry.Low, geometry.High))
