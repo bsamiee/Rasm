@@ -30,7 +30,7 @@ public sealed class UserTextTests {
         await RhinoHost.RunAsync(UserText.Write(file, Edits(("Height", Some("7")), ("Depth", None), ("Width", Some("11"))), KeyName.Validated("Survey").ThrowIfFail()));
 
         Assert.Equal(["Hardware\\Depth=5", "Survey\\Height=7", "Survey\\Width=11"],
-            Enumerable.Range(0, file.Strings.Count).Select(at => $"{file.Strings.GetKey(at)}={file.Strings.GetValue(at)}").Order(StringComparer.Ordinal));
+            Enumerable.Range(0, file.Strings.Count).Select(at => $"{file.Strings.GetKey(at)}={file.Strings.GetValue(at)}").Order(StringComparer.Ordinal), StringComparer.Ordinal);
     }
 
     [Fact]

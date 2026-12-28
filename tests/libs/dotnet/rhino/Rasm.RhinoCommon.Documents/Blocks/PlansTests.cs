@@ -35,7 +35,7 @@ public sealed class PlansTests {
             Plans.Plan(doc, [Block("Canopy", Holding("Ring")), Block("Ring", Holding("Rib")), Block("Rib", Holding("Ring"))])), RhinoReason.Repeated);
         Fault<RhinoReason> knot = await Expect.FailReasonAsync(RhinoHost.Headless(static doc => Plans.Plan(doc, [Block("Knot", Holding("Knot"))])), RhinoReason.Repeated);
 
-        Assert.Equal(["Rib", "Ring"], Assert.IsType<Seq<string>>(ring.Subject).Order(StringComparer.Ordinal));
+        Assert.Equal(["Rib", "Ring"], Assert.IsType<Seq<string>>(ring.Subject).Order(StringComparer.Ordinal), StringComparer.Ordinal);
         Assert.Equal("Knot", Assert.Single(Assert.IsType<Seq<string>>(knot.Subject)));
     }
 

@@ -165,7 +165,7 @@ public sealed class BakeTests(Fixtures fixtures) {
             from observed in IO.lift(() => {
                 RhinoObject member = Assert.Single(Assert.Single(target.InstanceDefinitions.GetList(ignoreDeleted: true)).GetObjects());
                 Assert.Equal("Sill", member.GetRenderMaterial(s_top)?.Name);
-                Assert.Equal(["Clay", "Sill"], target.RenderMaterials.Select(static material => material.Name).Order());
+                Assert.Equal(["Clay", "Sill"], target.RenderMaterials.Select(static material => material.Name).Order(StringComparer.Ordinal), StringComparer.Ordinal);
                 Assert.Equal(["Wall::Low", "Wall::Low", "Wall::High"], baked.Objects.Map(id => target.Layers[Brick(target, id).Attributes.LayerIndex].FullPath));
                 Assert.All(baked.Objects, id => Assert.Equal(("Clay", "stretcher"),
                     (Brick(target, id).RenderMaterial.Name, Brick(target, id).Attributes.GetUserString("Course"))));
