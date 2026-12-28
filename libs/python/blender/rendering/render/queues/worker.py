@@ -17,6 +17,7 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.recovery import settle_edits
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -30,7 +31,7 @@ from rasm.render.files.nodes import file_output_nodes
 from rasm.render.files.written import native_files, node_files, Written
 from rasm.render.queues.plans import scene_of
 from rasm.render.queues.temporal import Blend, reconstructed
-from rasm.render_jobs.queues.jobs import Job, Task
+from rasm.render_jobs.queues.jobs import Task
 from rasm.render_jobs.workers.batches import Batch, receive_batch
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -108,7 +109,13 @@ def work(namespace: str, /, *, renderer: Renderer = NATIVE_RENDERER) -> None:
 def open_batch(delivery: FrameDelivery, batch: Batch, /, *, temporal: Blend | None = None) -> Outcome[Callable[[Task], Outcome[tuple[str, ...]]]]:
     """Returns the render of one task of a job in the scene its file holds, which stays loaded between them."""
     job = batch.job
-    stored = _stored(job)
+    source = batch.producer or job
+
+    def captured(scene: bpy.types.Scene, sample: SceneFrame, index: int) -> None:
+        if delivery.renders is not None:
+            delivery.renders.addon.log.logger.info("Temporal source captured", scene=scene.name, frame=sample.frame, tile=index, engine=scene.render.engine)
+
+    stored = StoredPasses(folder=source.raw_path, tile=source.tile, vectors=(source.scene,) if source.raw_frames else (), captured=captured if source.raw_frames else None)
 
     def opened(scene: bpy.types.Scene, passes: PassSource | None) -> Callable[[Task], Outcome[tuple[str, ...]]]:
         def delivered(task: Task) -> Outcome[tuple[str, ...]]:
@@ -125,7 +132,7 @@ def open_batch(delivery: FrameDelivery, batch: Batch, /, *, temporal: Blend | No
         """Keeps the scene the renderer has read between the tiles of a frame."""
         return accumulated(write(source.render, {"use_persistent_data": True}) for source in rendered_scenes(scene) if job.tile is not None).map(lambda _: scene)
 
-    return combined(settle_edits().bind(lambda _: scene_of(job.scene)).bind(kept), _pass_source(batch, temporal)).map(opened)
+    return combined(settle_edits().bind(lambda _: scene_of(job.scene)).bind(kept), _pass_source(batch, stored, temporal)).map(opened)
 
 
 def _wanted(scene: bpy.types.Scene, call: RenderCall, /, *, own: bool) -> Outcome[RenderCall]:
@@ -146,18 +153,14 @@ def _wanted(scene: bpy.types.Scene, call: RenderCall, /, *, own: bool) -> Outcom
 # --- [PASSES]
 
 
-def _stored(job: Job, /) -> StoredPasses:
-    return StoredPasses(folder=job.raw_path, tile=job.tile, vectors=(job.scene,) if job.raw_frames else ())
-
-
-def _pass_source(batch: Batch, temporal: Blend | None, /) -> Outcome[PassSource | None]:
+def _pass_source(batch: Batch, stored: StoredPasses, temporal: Blend | None, /) -> Outcome[PassSource | None]:
     """Returns where a job's frames read their passes, `None` for a job that renders them."""
     producer = batch.producer
     if producer is None:
-        return Ok(_stored(batch.job).read if batch.job.stores_frames else None)
+        return Ok(stored.read if batch.job.stores_frames else None)
     if temporal is None:
         return Error(Fault.of(Reason.ABSENT, producer.file, member="temporal reconstruction"))
-    return Ok(reconstructed(_stored(producer).read, temporal, scene=producer.scene, frames=producer.frames, camera=producer.camera))
+    return Ok(reconstructed(stored.read, temporal, scene=producer.scene, frames=producer.frames, camera=producer.camera))
 
 
 # --- [WRITING]

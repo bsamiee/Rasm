@@ -100,6 +100,28 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
         """
         return opened(path, lambda image: Ok(cls(path=path, parts=MappingProxyType(dict(headers(image))))))
 
+    @staticmethod
+    def joined_views(path: pathlib.Path, views: Mapping[str, pathlib.Path], /) -> Outcome[pathlib.Path]:
+        """Writes one multipart EXR from a file per view, keeping the channels and sample types of every part."""
+        sources = iter(views.items())
+
+        def collect(parts: tuple[Subimage, ...]) -> Outcome[pathlib.Path]:
+            if (source := next(sources, None)) is None:
+                return emitted(path, parts)
+            view, file = source
+
+            def copied(image: OpenImageIO.ImageInput) -> Outcome[pathlib.Path]:
+                def part(index: int, spec: OpenImageIO.ImageSpec) -> Subimage:
+                    title = spec.get_string_attribute("oiio:subimagename") or spec.get_string_attribute("name") or str(index)
+                    attributes = (("view", view), ("name", f"{title}.{view}"), ("oiio:subimagename", f"{title}.{view}"))
+                    return Subimage(spec=spec, attributes=tuple((key, OpenImageIO.TypeString, value) for key, value in attributes), pixels=partial(_packed, file, image, index))
+
+                return collect((*parts, *itertools.starmap(part, headers(image))))
+
+            return opened(file, copied)
+
+        return collect(())
+
     def metadata(self, part: int = 0) -> Mapping[str, object]:
         """Returns an immutable mapping of header metadata attributes on `part`, empty when `part` is absent."""
         return MappingProxyType({field.name: frozen_metadata_value(field.value) for spec in option.of_optional(self.parts.get(part)).to_list() for field in spec.extra_attribs})
@@ -339,9 +361,6 @@ class _Rewrite(msgspec.Struct, frozen=True):
     def _streamed(self, stage: pathlib.Path, /) -> Outcome[object]:
         """Copies compressed parts as they are, and the rest in bands."""
 
-        def packed(image: OpenImageIO.ImageInput, index: int) -> Outcome[OpenImageIO.ImageInput]:
-            return Ok(image).filter_with(lambda held: held.seek_subimage(index, 0), lambda held: Fault.of(Reason.UNREADABLE, self.path, held.geterror(), member=f"subimage {index}"))
-
         def rows(image: OpenImageIO.ImageInput, index: int, spec: OpenImageIO.ImageSpec) -> Iterator[tuple[int, Outcome[NDArray[PixelSample]]]]:
             bands = _bands(self.path, image, index, spec)
             return ((top + self.shift[1], band.map(lambda runs: runs[0] if len(runs) == 1 else numpy.concatenate(runs, axis=-1, dtype=numpy.float32))) for top, band in bands)
@@ -351,7 +370,11 @@ class _Rewrite(msgspec.Struct, frozen=True):
             held.x, held.y, held.channelnames = spec.x + dx, spec.y + dy, self.channels(names)
             held.full_x, held.full_y, held.full_width, held.full_height = self._window(window)
             changed = (("compression", OpenImageIO.TypeString, self._codec(codec)), ("openexr:lineOrder", OpenImageIO.TypeString, "increasingY"))
-            return Subimage(spec=held, attributes=changed, pixels=lambda: Ok(rows(image, index, spec))) if self._decodes(names, codec) else Subimage(spec=held, pixels=partial(packed, image, index))
+            return (
+                Subimage(spec=held, attributes=changed, pixels=lambda: Ok(rows(image, index, spec)))
+                if self._decodes(names, codec)
+                else Subimage(spec=held, pixels=partial(_packed, self.path, image, index))
+            )
 
         def copied(image: OpenImageIO.ImageInput) -> Outcome[pathlib.Path]:
             parts = tuple(part(image, *held) for held in headers(image))
@@ -386,6 +409,10 @@ class _Rewrite(msgspec.Struct, frozen=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _packed(path: pathlib.Path, image: OpenImageIO.ImageInput, index: int) -> Outcome[OpenImageIO.ImageInput]:
+    return Ok(image).filter_with(lambda held: held.seek_subimage(index, 0), lambda held: Fault.of(Reason.UNREADABLE, path, held.geterror(), member=f"subimage {index}"))
 
 
 def _bands(path: pathlib.Path, image: OpenImageIO.ImageInput, index: int, spec: OpenImageIO.ImageSpec, /) -> Iterator[tuple[int, Outcome[tuple[NDArray[PixelSample], ...]]]]:

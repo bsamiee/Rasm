@@ -95,7 +95,7 @@ class _StagedJob:
         scene, namespace, path = self.staging.scene, self.staging.namespace, directory / f"{sample.frame}_entering.exr"
 
         def read(source: bpy.types.Scene) -> RenderSteps[None]:
-            found = (yield from passes.steps(source, sample.frame)) if isinstance(passes, StoredPasses) else passes(source, sample.frame)
+            found = (yield from passes.steps(source, sample)) if isinstance(passes, StoredPasses) else passes(source, sample.frame)
             return found.map(lambda held: self.passes.update({(sample.frame, source.session_uid): held}))
 
         def selected(targets: tuple[Preparation, ...]) -> Outcome[None]:

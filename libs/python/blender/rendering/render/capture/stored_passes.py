@@ -1,6 +1,6 @@
 """Passes of a scene kept on disk, whole frames or tiles, which a render reads back in place of rendering them again."""
 
-from collections.abc import Collection, Generator, Iterable
+from collections.abc import Callable, Collection, Generator, Iterable
 from contextlib import contextmanager, ExitStack
 from functools import partial
 from itertools import chain
@@ -73,28 +73,34 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
         tile: Side of the square tiles in pixels, `None` for whole frames.
         overlap: Pixels rendered past each edge of a tile and dropped again, for what looks across it, such as EEVEE's screen-space effects.
         vectors: Names of the scenes whose motion vectors are kept.
+        captured: Receives the scene, sample and tile index each time a new file takes its place.
     """
 
     folder: Path
     tile: int | None = None
     overlap: int = 0
     vectors: tuple[str, ...] = ()
+    captured: Callable[[bpy.types.Scene, SceneFrame, int], None] | None = None
 
     def read(self, scene: bpy.types.Scene, frame: int, /) -> Outcome[ScenePasses]:
         """Returns the passes of a frame as a `RenderCall` takes them, at the size the scene is set to."""
-        return run_render_steps(self.steps(scene, frame))
+        return run_render_steps(self.steps(scene, SceneFrame(frame)))
 
-    def steps(self, scene: bpy.types.Scene, frame: int, /) -> RenderSteps[ScenePasses]:
-        """Reads the passes of a frame as `read` does, asking for each run of Blender's own."""
-        stored = yield from each(enumerate(self._regions(scene)), lambda row: self._stored(scene, frame, *row))
-        return stored.bind(lambda tiles: _denoised(scene, frame, tiles) if self.tile is not None else Ok(stored_layers(_layer_names(scene), tiles)))
+    def steps(self, scene: bpy.types.Scene, sample: SceneFrame, /) -> RenderSteps[ScenePasses]:
+        """Reads the passes at the requested time, including the subframe of a still, asking for each run of Blender's own."""
+        stored = yield from each(enumerate(self._regions(scene)), lambda row: self._stored(scene, sample, *row))
+        return stored.bind(lambda tiles: _denoised(scene, sample.frame, tiles) if self.tile is not None else Ok(stored_layers(_layer_names(scene), tiles)))
 
     def store(self, scene: bpy.types.Scene, frame: int, tile: int, /) -> Outcome[None]:
         """Renders one tile of a frame where it is missing, of the scene and every scene its compositor reads."""
 
         def kept(source: bpy.types.Scene) -> Outcome[StoredTile]:
             regions = self._regions(source)
-            return run_render_steps(self._stored(source, frame, tile, regions[tile])) if tile < len(regions) else Error(Fault.of(Reason.OUTSIDE, source, tile, member=f"a tile below {len(regions)}"))
+            return (
+                run_render_steps(self._stored(source, SceneFrame(frame), tile, regions[tile]))
+                if tile < len(regions)
+                else Error(Fault.of(Reason.OUTSIDE, source, tile, member=f"a tile below {len(regions)}"))
+            )
 
         with render_scope(scene, RenderCall()) as ready:
             return ready.bind(lambda _: accumulated(map(kept, rendered_scenes(scene)))).map(lambda _: None)
@@ -119,8 +125,8 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
         tiles = ((0, 0, width, height),) if self.tile is None else tile_regions((width, height), self.tile)
         return tuple(_Region(area=(left, bottom), tile=(left + x, bottom + y, across, up), rendered=grown(x, y, across, up)) for x, y, across, up in tiles)
 
-    def _stored(self, scene: bpy.types.Scene, frame: int, index: int, region: _Region, /) -> RenderSteps[StoredTile]:
-        sample = SceneFrame(frame, scene.frame_subframe if frame == scene.frame_current else 0.0)
+    def _stored(self, scene: bpy.types.Scene, sample: SceneFrame, index: int, region: _Region, /) -> RenderSteps[StoredTile]:
+        frame = sample.frame
         folder, stem = self.folder / content_hash(str, scene.name).hex(), f"{frame + sample.subframe if sample.subframe else frame}_{self.tile or 0}_{index}"
         names, (width, height) = _layer_names(scene), region.rendered[2:]
 
@@ -146,7 +152,10 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
                 captured = yield from continued(
                     combined(directory, noisy).outcome, lambda held: capture_passes(scene, sample, held[0] / "tile.exr", PyOpenColorIO.GetCurrentConfig(), passes=vectors, region=bounds)
                 )
-                return captured.bind(lambda made: whole(made).bind(lambda _: file_hash(made)).bind(lambda digest: _replaced(made, folder / f"{stem}-{digest.hex()}.exr"))).bind(Multilayer.read)
+                placed = captured.bind(lambda made: whole(made).bind(lambda _: file_hash(made)).bind(lambda digest: _replaced(made, folder / f"{stem}-{digest.hex()}.exr")))
+                if self.captured is not None and placed.is_ok():
+                    self.captured(scene, sample, index)
+                return placed.bind(Multilayer.read)
 
         found = next((answer.ok for path in sorted(folder.glob(f"{stem}-*.exr")) if intact(path) and isinstance(answer := whole(path), Ok)), None)
         return ((yield from rendered()) if found is None else Ok(found)).map(region.stored)

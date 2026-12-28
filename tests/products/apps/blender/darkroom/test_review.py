@@ -25,7 +25,7 @@ from rasm.testing.outcomes import refused, settled
 
 
 def test_each_render_slot_shows_its_own_light_and_the_codes_it_clips(
-    extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, render_output_directory: Path, monkeypatch: pytest.MonkeyPatch
+    extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, render_output_directory: Path
 ) -> None:
     """A stop more in a second slot clips blue there and nothing in the first, with the history off as well. A changed exposure of the view brightens a frame already read and asks for no other. Before its effects the picture is as bright as with them."""
     review, chain = extension.module("review"), extension.module("catalog").effect_chain
@@ -82,16 +82,20 @@ def test_each_render_slot_shows_its_own_light_and_the_codes_it_clips(
         assert (settled(frame.shown(settled(frames.view(bpy.context)))).pixels[..., :3] > plain).all()
         camera_scene.view_settings.exposure = 0.0
 
-        monkeypatch.setattr(settled(extension.module("rasm.render.execution.slots").RENDER_HISTORY.read(addon)), "capacity", 0)
-        rendered()
-        holds(1.0, 100.0)
+        settings = settled(extension.module("rasm.render.execution.slots").RENDER_HISTORY.read(addon))
+        capacity, settings.capacity = settings.capacity, 0
+        try:
+            rendered()
+            holds(1.0, 100.0)
 
-        settled(history.browsing.read(addon, bpy.context)).baseline = "VIEW_LAYER"
-        source = shown()
-        frame = settled(frames.decoded(addon, source))
-        before = settled(settled(history.earlier(addon, bpy.context, (source, frame))).formed(frame)).pixels
-        after = settled(frame.shown(settled(frames.view(bpy.context)))).pixels
-        assert_pixels_close(before[..., :3], after[..., :3], atol=2e-2, label="before effects")
+            settled(history.browsing.read(addon, bpy.context)).baseline = "VIEW_LAYER"
+            source = shown()
+            frame = settled(frames.decoded(addon, source))
+            before = settled(settled(history.earlier(addon, bpy.context, (source, frame))).formed(frame)).pixels
+            after = settled(frame.shown(settled(frames.view(bpy.context)))).pixels
+            assert_pixels_close(before[..., :3], after[..., :3], atol=2e-2, label="before effects")
+        finally:
+            settings.capacity = capacity
     assert settled(history.view(addon, camera_scene)).exposure == pytest.approx(1.0, abs=1e-5)
 
 

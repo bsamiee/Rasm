@@ -111,7 +111,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     assert rendered(cancelled) == (delivery, ())
 
     receipts = base.raw_path
-    saved = {int(path.stem.rpartition("-")[0]): path for path in receipts.glob("*/*.exr")}
+    saved = {int(path.stem.partition("_")[0]): path for path in receipts.glob("*/*.exr")}
     assert tuple(sorted(saved)) == delivery
     saved[3].write_bytes(saved[1].read_bytes())
     saved[5].write_bytes(b"interrupted native receipt")

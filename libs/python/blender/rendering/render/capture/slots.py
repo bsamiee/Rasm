@@ -15,8 +15,10 @@ from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import Fault, Outcome, present, Reason
 from rasm.records.hashes import ContentHash
 from rasm.records.transactions import remove_on_exit, unwrap
+from rasm.render.cameras import render_views
 from rasm.render.capture.frames import picture_hash
 from rasm.render.formats import OutputFormat
+from rasm.render.paths.images import path_suffix
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -93,8 +95,13 @@ def save_render(scene: bpy.types.Scene, path: Path, /) -> Outcome[Path]:
 
 def save_lossless(scene: bpy.types.Scene, path: Path, /, *, layered: bool = True) -> Outcome[Path]:
     """Writes the picture in the slot a scene shows with every pixel as it is, and with the passes of its view layers where `layered`."""
+
+    def joined(file: Path) -> Outcome[Path]:
+        views = {view.name: Path(path_suffix(str(file), view.file_suffix)) for view in render_views(scene.render)}
+        return Multilayer.joined_views(file, views) if any(source != file and source.is_file() for source in views.values()) else Ok(file)
+
     with ExitStack() as scope:
-        return write(scene.render.image_settings, OutputFormat.lossless(layered=layered).values, scope=scope).bind(lambda _: save_render(scene, path))
+        return write(scene.render.image_settings, OutputFormat.lossless(layered=layered).values, scope=scope).bind(lambda _: save_render(scene, path)).bind(joined)
 
 
 def slot_picture(scene: bpy.types.Scene, address: int, /) -> Outcome[ContentHash]:
