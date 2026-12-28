@@ -1,5 +1,5 @@
 {
-  "originHash" : "87b5564e17669342f10fe49f7e92b69a5b62f3088a1eb830bd695ac9da3b27b1",
+  "originHash" : "8e30baf75fd2c71aa0a1acdfd3b5069e4b353a2ec0da92abff397a13b429f20d",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -350,6 +350,15 @@
       "state" : {
         "revision" : "32ac5402972037710376c48cef91350b85dfd971",
         "version" : "1.0.0"
+      }
+    },
+    {
+      "identity" : "swiftply",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/schwa/SwiftPLY",
+      "state" : {
+        "revision" : "4b8558957e85f5e9d5c8ff7624ee1c7412ba74a8",
+        "version" : "0.0.2"
       }
     }
   ],
