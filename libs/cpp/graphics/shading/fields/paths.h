@@ -33,7 +33,8 @@ typedef struct SUBJECT(form) field_waypoint {
 ROWS(field_waypoint);
 
 typedef enum __attribute__((enum_extensibility(closed))) field_stroke_reading : uint32_t {
-    field_stroke_reading_place MEANING("Distance past the edge of the stroke, distance along it, pressure, and the place across it from -1 on the left to 1"),
+    field_stroke_reading_place MEANING("Distance past the edge of the stroke, distance along it, pressure, and the place across it from -1 on the left to 1. Left is that of someone who walks the "
+                                       "stroke on the outside of an object. On a tile or a page, whose y runs down, a viewer sees that side on the right"),
     field_stroke_reading_extent MEANING("Length of the path to its farthest end, the distance left to that end, the distance along to the nearest corner, and the turn there, positive to the left"),
     field_stroke_reading_heading MEANING("Unit direction of the path in three lanes, then the number of the path")
 } field_stroke_reading;
@@ -436,7 +437,11 @@ typedef struct SUBJECT(form) field_stroke {
     float corner PARAMETER(parameter_unit_radian, 0.0F, 3.14159265F, "Least turn that counts as a corner") USUAL(0.1F, 1.0F);
     packed_float2 period PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width and height of the tile the strokes repeat on, 0 for none");
     field_stroke_reading reading;
-    uint32_t enclosed PARAMETER(parameter_unit_one, 0, 1, "1 for what closed strokes have on their left, as a letter drawn by its outline, 0 for the strokes themselves");
+    uint32_t enclosed PARAMETER(parameter_unit_one,
+        0,
+        1,
+        "1 for what closed strokes have on their left, as a letter drawn by its outline, 0 for the strokes themselves. On a tile or a page that is the inside of an outline a viewer sees run "
+        "clockwise");
     uint32_t reserved;
 
 #ifdef __METAL_VERSION__
