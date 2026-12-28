@@ -16,6 +16,7 @@
 *.cppm diff=cpp
 *.h diff=cpp
 *.hpp diff=cpp
+*.hxx diff=cpp
 *.metal diff=cpp
 *.mm diff=cpp
 *.cs diff=csharp

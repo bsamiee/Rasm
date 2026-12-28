@@ -1,6 +1,6 @@
 language: cpp
 severity: error
-files: ['**/*.{h,hpp,metal}']
+files: ['**/*.{h,hpp,hxx,metal}']
 rule:
     kind: using_declaration
     regex: '^using\s+namespace\b'
