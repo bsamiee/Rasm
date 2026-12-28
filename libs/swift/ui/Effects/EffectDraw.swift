@@ -91,7 +91,7 @@ public struct EffectDraw: Sendable {
     private let library: ShaderLibrary
     private let textureFunction: TextureFunction?
     internal let function: any EffectFunction
-    private let authored: AuthoredRecord
+    private var authored: AuthoredRecord
     private let colors: [SIMD4<Float>]
     private let images: [Image]
     private let reach: CGSize
@@ -99,7 +99,7 @@ public struct EffectDraw: Sendable {
     private let reads: [any MTLTexture]
     private let time: Double?
     private var limit: EffectLimit.Stated?
-    private let inlineFailure: InlinePass.Requirement?
+    private var inlineFailure: InlinePass.Requirement?
 
     internal var record: Data { authored.bytes }
 }
@@ -143,6 +143,17 @@ extension EffectDraw {
         var copy = self
         copy.limit = EffectLimit.Stated(limit: EffectLimit(coverage: stated.coverage, least: stated.least, mix: mix, blend: stated.blend, space: stated.space, keepsReach: stated.keepsReach))
         return mix > 0 ? copy : .unchanged
+    }
+
+    internal func holds(_ record: String) -> Bool { authored.name == record }
+
+    internal func driven(by control: FieldControl, of record: String) -> Self {
+        var copy = self
+        switch holds(record) {
+        case true: copy.authored = authored.driven(by: control)
+        case false: copy.inlineFailure = .refused(.refused(.init(.unknown, at: record, stating: "This effect draws \(authored.name) in place of the record named")))
+        }
+        return copy
     }
 
     // --- [LOWERING]

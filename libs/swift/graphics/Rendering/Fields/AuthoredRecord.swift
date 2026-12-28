@@ -35,6 +35,8 @@ public struct AuthoredRecord: Equatable, Sendable {
 
     private init(name: String, bytes: Data, members: [Member], controls: [FieldControl]) { (self.name, self.bytes, self.members, self.controls) = (name, bytes, members, controls) }
 
+    package func driven(by control: FieldControl) -> Self { Self(name: name, bytes: bytes, members: members, controls: controls + [control]) }
+
     package func followed(by rows: Data) -> Self { rows.isEmpty ? self : followed(by: Self(name: name, bytes: rows, members: [], controls: [])) }
 
     package func followed(by next: Self) -> Self {
