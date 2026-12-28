@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use merman::svg::export::NativeFontLimits;
 use merman::{OperationControl, RenderError, Renderer, SvgRequest};
-use rasm_typst::{Change, TypstError};
 use rasm_typst::diagrams::{self, BlockId};
+use rasm_typst::{Change, TypstError};
 use rayon::iter::{Either, IntoParallelRefIterator as _, ParallelIterator, walk_tree_prefix};
 use rstest::rstest;
 use typst::foundations::Bytes;
@@ -57,13 +57,13 @@ fn editing_one_diagram_reuses_its_identity_without_aliasing_its_neighbour() -> R
     })?;
     let revised = compiler.compile::<PagedDocument>(&editor, &control);
     revised.output?;
-    assert_matches!((&original.evidence[..], &revised.evidence[..]), ([(a, first), (b, second)], [(c, changed), (d, kept)])
-        if a == c && b == d && a != b && !Arc::ptr_eq(first, changed) && Arc::ptr_eq(second, kept));
+    assert_matches!((&original.evidence, &revised.evidence), (deref!([(source_id, first), (other_id, second)]), deref!([(edited_id, changed), (retained_id, kept)]))
+        if source_id == edited_id && other_id == retained_id && source_id != other_id && !Arc::ptr_eq(first, changed) && Arc::ptr_eq(second, kept));
     editor.revise([Change::Write { file: editor.main, bytes: Some(Bytes::from_string("All diagrams removed")) }])?;
     compiler.compile::<PagedDocument>(&editor, &control).output?;
     let restored = compiler.compile::<PagedDocument>(&project, &control);
     restored.output?;
-    assert_matches!((&original.evidence[..], &restored.evidence[..]), ([_, (_, prior)], [_, (_, current)]) if !Arc::ptr_eq(prior, current));
+    assert_matches!((&original.evidence, &restored.evidence), (deref!([_, (_, prior)]), deref!([_, (_, current)])) if !Arc::ptr_eq(prior, current));
     control.cancel();
     let cancelled = compiler.compile::<PagedDocument>(&project, &control);
     assert_matches!(cancelled.errors.as_slice(), [TypstError::Diagram { source, .. }, _] if matches!(source.as_ref(), RenderError::Cancelled(_)));
@@ -115,12 +115,7 @@ totally_invalid_mermaid_keyword ???
     let child = file_id("main.mermaid.typ")?;
     let detail = file_id("detail.mmd")?;
     let mmd = file_id("chart.mmd")?;
-    let dependencies = [
-        (child, Bytes::from_string(child_src)),
-        (detail, Bytes::from_string(detail_src)),
-        (mmd, Bytes::from_string(chart)),
-        (file_id("literal.typ")?, Bytes::from_string(literal_src)),
-    ];
+    let dependencies = [(child, Bytes::from_string(child_src)), (detail, Bytes::from_string(detail_src)), (mmd, Bytes::from_string(chart)), (file_id("literal.typ")?, Bytes::from_string(literal_src))];
     project.revise_files(|files| files.overlay.extend(dependencies));
     let renderer = Renderer::new();
     let control = OperationControl::new();
@@ -157,11 +152,13 @@ fn rendered_geometry_can_reveal_a_dependency_and_retire_the_discovery_error() ->
 "#;
     let mut project = project(source)?;
     let [pivot, details, draft] = ["pivot.mmd", "details.mmd", "draft.mmd"].try_map(file_id)?;
-    project.revise_files(|files| files.overlay.extend([
-        (pivot, Bytes::from_string("flowchart TD\nPlan --> Confirm")),
-        (details, Bytes::from_string("flowchart TD\nConfirm --> Build")),
-        (draft, Bytes::from_string("discarded_invalid_draft")),
-    ]));
+    project.revise_files(|files| {
+        files.overlay.extend([
+            (pivot, Bytes::from_string("flowchart TD\nPlan --> Confirm")),
+            (details, Bytes::from_string("flowchart TD\nConfirm --> Build")),
+            (draft, Bytes::from_string("discarded_invalid_draft")),
+        ])
+    });
 
     let mut compiler = diagrams::Compiler::default();
     let compilation = compiler.compile::<PagedDocument>(&project, &OperationControl::new());
@@ -175,12 +172,14 @@ fn rendered_geometry_can_reveal_a_dependency_and_retire_the_discovery_error() ->
 
 #[test]
 fn computed_mermaid_blocks_render_each_distinct_value_from_the_same_expression() -> Result<(), Failure> {
-    let project = project(r#"
+    let project = project(
+        r#"
 #show: sys.mermaid
 #let chart(n) = raw("flowchart LR\nStart --> " + n, lang: "mermaid", block: true)
 #chart("Confirm")
 #chart("Build")
-"#)?;
+"#,
+    )?;
     let mut compiler = diagrams::Compiler::default();
     let compilation = compiler.compile::<PagedDocument>(&project, &OperationControl::new());
     let document = compilation.output?;
@@ -200,7 +199,7 @@ fn computed_mermaid_blocks_render_each_distinct_value_from_the_same_expression()
 
 #[test]
 fn authored_diagrams_compile_from_data_with_native_placement_and_fallback() -> Result<(), Failure> {
-    let source = r##"
+    let source = r#"
 #import "/charts/mermaid.typ": mermaid
 #import "/charts/flowchart.typ": flowchart
 #import "/charts/sequence.typ": sequence
@@ -238,7 +237,7 @@ fn authored_diagrams_compile_from_data_with_native_placement_and_fallback() -> R
   figure(mermaid(drawing, alt: alt, width: 110pt), kind: image, caption: name)
 }
 #mermaid("not_a_diagram", fallback: [#metadata("unavailable") <fallback>])
-"##;
+"#;
     let mut project = project(source)?;
     project.revise_files(|files| files.diagrams("charts"))?;
     let mut compiler = diagrams::Compiler::default();
@@ -248,14 +247,16 @@ fn authored_diagrams_compile_from_data_with_native_placement_and_fallback() -> R
     assert_eq!(compilation.evidence.len(), 8);
     assert!(items(&document.output).any(|item| matches!(item,
         FrameItem::Image(image, ..) if image.alt() == Some("Combined supply")
-            && matches!(image.kind(), ImageKind::Svg(svg) if svg.data().as_str().is_ok_and(|source| source.contains("<tspan") && !source.contains("Valve\n0.9")))
+            && matches!(image.kind(), ImageKind::Svg(svg) if svg.data().as_str().is_ok_and(|xml| xml.contains("<tspan") && !xml.contains("Valve\n0.9")))
     )));
-    assert_matches!(&document.query::<String>("<streams>").ok()?[..], [streams] if streams.value.contains("0.9"));
-    assert_matches!(&document.query::<String>("<fallback>").ok()?[..], [fallback] if fallback.value == "unavailable");
-    let images = items(&document.output).filter_map(|item| match item {
-        FrameItem::Image(image, size, _) => Some((image.alt(), size.x)),
-        _ => None,
-    }).collect::<Vec<_>>();
+    assert_matches!(&document.query::<String>("<streams>").ok()?, deref!([streams]) if streams.value.contains("0.9"));
+    assert_matches!(&document.query::<String>("<fallback>").ok()?, deref!([fallback]) if fallback.value == "unavailable");
+    let images = items(&document.output)
+        .filter_map(|item| match item {
+            FrameItem::Image(image, size, _) => Some((image.alt(), size.x)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
     assert!(images.iter().all(|(_, width)| width.approx_eq(Abs::pt(110.0))));
     itertools::assert_equal(images.into_iter().map(|(label, _)| label), ["Circuit: inlet & outlet", "Timing", "Exchange", "Schema", "Cycle", "Combined supply", "Model", "Devices"].map(Some));
     let mut draft = document.world.editor();
@@ -269,9 +270,7 @@ fn authored_diagrams_compile_from_data_with_native_placement_and_fallback() -> R
 #[test]
 fn duplicated_mermaid_shares_the_svg_and_keeps_image_options_at_each_placement() -> Result<(), Failure> {
     let block = "```mermaid\nflowchart LR\nStart --> Finish\n```";
-    let project = project(format!(
-        "#show: sys.mermaid.with(alt: \"Building access\", width: 42pt)\n{block}\n\n{block}"
-    ))?;
+    let project = project(format!("#show: sys.mermaid.with(alt: \"Building access\", width: 42pt)\n{block}\n\n{block}"))?;
     let compilation = diagrams::Compiler::default().compile::<PagedDocument>(&project, &OperationControl::new());
     let document = compilation.output?;
     assert_matches!(compilation.evidence.as_slice(), [(BlockId { file, index: 0 }, svg), (BlockId { file: repeated, index: 1 }, duplicate)]

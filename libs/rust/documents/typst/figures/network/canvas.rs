@@ -5,10 +5,10 @@ use typst::layout::{Angle, Frame, FrameItem, GroupItem, Point, Rect, Transform};
 use typst::syntax::Span;
 use typst::visualize::{FillRule, Geometry, Shape};
 
+use super::{Drawing, Marker, Panel, Target};
 use crate::layout::curve::contains;
 use crate::layout::frame::geometry::{Coverage, coordinates};
 use crate::layout::frame::{shape_bounds, union};
-use super::{Drawing, Marker, Panel, Target};
 
 // --- [LAYERS] --------------------------------------------------------------------------
 
@@ -19,21 +19,15 @@ pub(super) struct Canvas {
 }
 
 impl Canvas {
-    pub(super) fn new(bounds: Rect) -> Self {
-        Self { frame: Frame::hard(bounds.size()), bounds, layers: Vec::new() }
-    }
+    pub(super) fn new(bounds: Rect) -> Self { Self { frame: Frame::hard(bounds.size()), bounds, layers: Vec::new() } }
 
     pub(super) fn panel(&mut self, target: Target<usize, usize>, offset: Point, geometry: impl FnOnce() -> Geometry, panel: Panel) -> Option<Frame> {
-        match (panel.fill, panel.stroke) {
-            (None, None) => {}
-            (fill, stroke) => self.shape(target, offset, Shape { geometry: geometry(), fill, fill_rule: FillRule::default(), stroke }),
-        }
-        panel.body
+        let Panel { fill, stroke, body, .. } = panel;
+        (fill.is_some() || stroke.is_some()).then(|| self.shape(target, offset, Shape { geometry: geometry(), fill, fill_rule: FillRule::default(), stroke }));
+        body
     }
 
-    pub(super) fn shape(&mut self, target: Target<usize, usize>, offset: Point, shape: Shape) {
-        self.push(target, offset, shape_bounds(&shape), FrameItem::Shape(shape, Span::detached()));
-    }
+    pub(super) fn shape(&mut self, target: Target<usize, usize>, offset: Point, shape: Shape) { self.push(target, offset, shape_bounds(&shape), FrameItem::Shape(shape, Span::detached())); }
 
     pub(super) fn marker(&mut self, target: Target<usize, usize>, offset: Point, marker: Marker, side: Side) {
         let transform = Transform::rotate(Angle::deg(match side {
@@ -42,12 +36,15 @@ impl Canvas {
             Side::Right => 180.0,
             Side::Bottom => -90.0,
         }));
-        Coverage::project(transform, None, marker.bounds).map(|coverage| {
-            let mut frame = Frame::hard(marker.bounds.size());
-            frame.push(Point::zero(), FrameItem::Shape(marker.shape, Span::detached()));
-            let group = GroupItem { transform, ..GroupItem::new(frame) };
-            (coverage.bounds(), FrameItem::Group(group))
-        }).into_iter().for_each(|(bounds, item)| self.push(target, offset, bounds, item));
+        Coverage::project(transform, None, marker.bounds)
+            .map(|coverage| {
+                let mut frame = Frame::hard(marker.bounds.size());
+                frame.push(Point::zero(), FrameItem::Shape(marker.shape, Span::detached()));
+                let group = GroupItem { transform, ..GroupItem::new(frame) };
+                (coverage.bounds(), FrameItem::Group(group))
+            })
+            .into_iter()
+            .for_each(|(bounds, item)| self.push(target, offset, bounds, item));
     }
 
     pub(super) fn centered(&mut self, target: Target<usize, usize>, center: Point, body: Frame) {
@@ -78,32 +75,24 @@ impl<N, E> Drawing<N, E> {
     #[must_use]
     pub fn pick(&self, point: Point) -> Option<Target<&N, &E>> {
         let layers = self.frame.items().as_slice();
-        self.index.locate_all_at_point(coordinates(point - self.origin))
+        self.index
+            .locate_all_at_point(coordinates(point - self.origin))
             .filter_map(|entry| {
                 let (layer, target) = entry.data;
                 let (offset, item) = &layers[layer];
-                let local = point - *offset;
-                let covers = match (target, item) {
-                    (_, FrameItem::Shape(shape, _)) => contains(shape, local),
-                    (Target::StartMarker(_) | Target::EndMarker(_), FrameItem::Group(marker)) => match marker.frame.items().next()? {
-                        (_, FrameItem::Shape(shape, _)) => contains(shape, local.transform(marker.transform.invert()?)),
-                        _ => false,
-                    },
-                    (_, FrameItem::Group(group)) => !group.frame.is_empty(),
-                    _ => false,
-                };
-                covers.then_some((layer, target))
+                contains(item, point - *offset).then_some((layer, target))
             })
             .max_by_key(|&(layer, _)| layer)
-            .and_then(|(_, target)| Some(match target {
-                Target::Node(index) => Target::Node(self.endpoints.get_index(index)?.0),
-                Target::Group(index) => Target::Group(self.endpoints.get_index(index)?.0),
-                Target::Title(index) => Target::Title(self.endpoints.get_index(index)?.0),
-                Target::Edge(index) => Target::Edge(&self.edges[index]),
-                Target::Label(index, position) => Target::Label(&self.edges[index], position),
-                Target::StartMarker(index) => Target::StartMarker(&self.edges[index]),
-                Target::EndMarker(index) => Target::EndMarker(&self.edges[index]),
-            }))
+            .and_then(|(_, target)| {
+                Some(match target {
+                    Target::Node(index) => Target::Node(self.endpoints.get_index(index)?.0),
+                    Target::Group(index) => Target::Group(self.endpoints.get_index(index)?.0),
+                    Target::Title(index) => Target::Title(self.endpoints.get_index(index)?.0),
+                    Target::Edge(index) => Target::Edge(&self.edges[index]),
+                    Target::Label(index, position) => Target::Label(&self.edges[index], position),
+                    Target::StartMarker(index) => Target::StartMarker(&self.edges[index]),
+                    Target::EndMarker(index) => Target::EndMarker(&self.edges[index]),
+                })
+            })
     }
 }
-

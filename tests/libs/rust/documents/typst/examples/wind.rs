@@ -29,11 +29,11 @@ use zink_d3::shape::{self, Symbol};
 
 const BEARINGS: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 const BANDS: [(&str, u32, [f64; BEARINGS.len()]); 3] = [
-    ("Below 10 kn", 0x9ACE_C3FF, [4., 7., 11., 4., 7., 18., 9., 3.]),
-    ("10 to 19 kn", 0x187C_80FF, [1., 2., 4., 1., 2., 10., 5., 2.]),
-    ("20 kn or more", 0xE66C_37FF, [0., 1., 2., 0., 1., 4., 2., 0.]),
+    ("Below 10 kn", 0x9ACE_C3FF, [4.0, 7.0, 11.0, 4.0, 7.0, 18.0, 9.0, 3.0]),
+    ("10 to 19 kn", 0x187C_80FF, [1.0, 2.0, 4.0, 1.0, 2.0, 10.0, 5.0, 2.0]),
+    ("20 kn or more", 0xE66C_37FF, [0.0, 1.0, 2.0, 0.0, 1.0, 4.0, 2.0, 0.0]),
 ];
-const REFERENCE: [f64; BEARINGS.len()] = [7., 8., 12., 10., 13., 19., 21., 10.];
+const REFERENCE: [f64; BEARINGS.len()] = [7.0, 8.0, 12.0, 10.0, 13.0, 19.0, 21.0, 10.0];
 const INK: u32 = 0x1B32_46FF;
 const TITLE: &str = "Wind at the breakwater";
 
@@ -80,18 +80,25 @@ fn main() -> Result<(), Box<dyn Error>> {
     let line = (center, mark(Geometry::Curve(contour).stroked(FixedStroke::from_pair(Color::from_u32(INK), Abs::pt(1.3)))));
     let marks = rings.into_iter().chain(sectors).chain([line]);
     let directions = shape::arc().inner_radius(radius(36.0)).outer_radius(radius(36.0));
-    let description = BEARINGS.into_iter().zip(totals).zip(REFERENCE).format_with(". ", |((bearing, [_, frequency]), reference), write| {
-        write(&format_args!("{bearing} {frequency}% this month, {reference}% last month"))
-    }).to_string();
-    let sheet = layout::with_context(&project, &EmptyIntrospector, Context::none(), |layout| {
+    let description = BEARINGS
+        .into_iter()
+        .zip(totals)
+        .zip(REFERENCE)
+        .format_with(". ", |((bearing, [_, frequency]), reference), write| write(&format_args!("{bearing} {frequency}% this month, {reference}% last month")))
+        .to_string();
+    let sheet = layout::with_context(&project, &EmptyIntrospector, &Context::none(), |layout| {
         let mono = "DejaVu Sans Mono";
         let serif = "Libertinus Serif";
-        let labels = slices.iter().zip(BEARINGS).map(|(slice, bearing)| {
-            let (x, y) = directions.centroid(slice);
-            let label = label(layout, bearing, 10.0, mono)?;
-            let position = center + point(x, y) - (label.size() / 2.0).to_point();
-            Ok((position, FrameItem::Group(typst::layout::GroupItem::new(label))))
-        }).collect::<SourceResult<Vec<_>>>()?;
+        let labels = slices
+            .iter()
+            .zip(BEARINGS)
+            .map(|(slice, bearing)| {
+                let (x, y) = directions.centroid(slice);
+                let label = label(layout, bearing, 10.0, mono)?;
+                let position = center + point(x, y) - (label.size() / 2.0).to_point();
+                Ok((position, FrameItem::Group(typst::layout::GroupItem::new(label))))
+            })
+            .collect::<SourceResult<Vec<_>>>()?;
         let (rose, _) = plot.draw(marks, labels);
         let mut sheet = Frame::hard(Size::new(Abs::pt(610.0), rose.height() + Abs::pt(115.0)));
         sheet.fill(Color::from_u32(0xFBF8_EFFF));
@@ -100,7 +107,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         sheet.push_frame(point(16.0, 95.0), rose);
         sheet.push_frame(point(400.0, 135.0), label(layout, format_args!("{count}%  {}", BEARINGS[peak]), 32.0, serif)?);
         sheet.push_frame(point(402.0, 176.0), label(layout, "Most frequent bearing", 11.5, serif)?);
-        BANDS.into_iter().zip([230., 254., 278.]).try_for_each(|((text, color, _), y)| -> SourceResult<()> {
+        BANDS.into_iter().zip([230.0, 254.0, 278.0]).try_for_each(|((text, color, _), y)| -> SourceResult<()> {
             let key = Path::draw(|path| Symbol::Hexagon.draw(98.0, path));
             sheet.push(point(408.0, y + 4.0), mark(Geometry::Curve(key).filled(Color::from_u32(color))));
             sheet.push_frame(point(424.0, y), label(layout, text, 11.0, serif)?);
@@ -110,7 +117,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         sheet.push_frame(point(424.0, 302.0), label(layout, "April frequency", 11.0, serif)?);
         sheet.push_frame(point(401.0, 363.0), label(layout, "RINGS EVERY 10%", 9.0, mono)?);
         Ok(sheet)
-    })?.output;
+    })?
+    .output;
     let body = layout::embed(sheet, description)
         .styled(PageElem::width.set(Smart::Auto))
         .styled(PageElem::height.set(Smart::Auto))
@@ -119,10 +127,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let document = project.compose::<PagedDocument>(body)?;
     let pdf = PdfOptions { timestamp: timestamp(&project.now), ..PdfOptions::default() };
     let svg = SvgOptions::default();
-    let plan = Plan::new([
-        Output::Pdf { path: stem.with_extension("pdf"), document: (&document).into(), options: &pdf },
-        Output::Svg { stem, document: &document.output, ranges: None, options: &svg },
-    ]).ok().map_err(|errors| errors.iter().format("\n").to_string())?;
+    let plan =
+        Plan::new([Output::Pdf { path: stem.with_extension("pdf"), document: (&document).into(), options: &pdf }, Output::Svg { stem, document: &document.output, ranges: None, options: &svg }])
+            .ok()
+            .map_err(|errors| errors.iter().format("\n").to_string())?;
     fs_err::create_dir_all(&directory)?;
     let output = Dir::open_ambient_dir(directory, ambient_authority())?;
     Publication::new(output).publish(&plan).errors.into_iter().next().map_or(Ok(()), |error| Err(error.into()))

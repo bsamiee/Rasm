@@ -1,11 +1,10 @@
 use kurbo::{Affine, PathEl, Point, Rect, RoundedRect, Shape as _};
-use merman_layout_shoal::{Axis, Direction, Endpoint, Graph, GroupGeometry, GroupSpec, LayoutGeometry, NodeSpec, RoutePoint, ShapeContourHint, Side};
+use merman_layout_shoal::{Direction, GroupGeometry, GroupSpec, NodeSpec, RoutePoint, ShapeContourHint, Side};
 use typst::layout::Size;
 use typst::visualize::{Curve, Geometry};
 
-use crate::layout::curve::curve;
-use super::super::geometry::curves::endpoints;
 use super::axis;
+use crate::layout::curve::curve;
 
 // --- [CONTOURS] ------------------------------------------------------------------------
 
@@ -21,10 +20,8 @@ pub(super) fn fit(hint: ShapeContourHint, body: merman_layout_shoal::Size, minim
     };
     let horizontal = |measured: merman_layout_shoal::Size| {
         let offset = body.height / 2.0;
-        let inset = [Side::Left, Side::Right].into_iter().flat_map(|side| {
-            [-offset, offset].map(|offset| hint.inset_at(measured, side, offset))
-        }).fold(0.0, f64::max);
-        merman_layout_shoal::Size { width: width.max(body.width + 2.0 * inset), height }
+        let inset = [Side::Left, Side::Right].into_iter().flat_map(|side| [-offset, offset].map(|offset| hint.inset_at(measured, side, offset))).fold(0.0, f64::max);
+        merman_layout_shoal::Size { width: width.max(inset.mul_add(2.0, body.width)), height }
     };
     match hint {
         ShapeContourHint::Rectangle => bounds,
@@ -32,7 +29,7 @@ pub(super) fn fit(hint: ShapeContourHint, body: merman_layout_shoal::Size, minim
         ShapeContourHint::Ellipse => scale(x.hypot(y)),
         ShapeContourHint::Stadium if height > width => {
             let inset = hint.inset_at(bounds, Side::Top, body.width / 2.0);
-            merman_layout_shoal::Size { height: height.max(body.height + 2.0 * inset), width }
+            merman_layout_shoal::Size { height: height.max(inset.mul_add(2.0, body.height)), width }
         }
         ShapeContourHint::Stadium => horizontal(bounds),
         ShapeContourHint::Slanted { top_left, top_right, bottom_left, bottom_right } => {
@@ -40,21 +37,16 @@ pub(super) fn fit(hint: ShapeContourHint, body: merman_layout_shoal::Size, minim
             let content = horizontal(merman_layout_shoal::Size { width, height });
             merman_layout_shoal::Size { width: width.max(content.width), height }
         }
-        ShapeContourHint::Rounded { rx, .. } | ShapeContourHint::Hexagon { shoulder: rx } => {
-            horizontal(merman_layout_shoal::Size { width: width.max(2.0 * rx), height })
-        }
+        ShapeContourHint::Rounded { rx, .. } | ShapeContourHint::Hexagon { shoulder: rx } => horizontal(merman_layout_shoal::Size { width: width.max(2.0 * rx), height }),
     }
 }
 
-pub(in crate::diagrams) fn oriented(spec: &NodeSpec, groups: &[GroupSpec], solved: &[GroupGeometry], direction: Direction) -> (ShapeContourHint, bool) {
-    let flow = spec.parent.map_or(direction, |id| {
-        let index = id.0.strict_cast::<usize>();
-        let group = &solved[index];
-        match groups[index].flow_relative_children_follow_parent {
-            true => group.parent.map_or(direction, |parent| solved[parent.0.strict_cast::<usize>()].effective_direction),
-            false => group.effective_direction,
-        }
-    });
+pub(super) fn oriented(spec: &NodeSpec, groups: &[GroupSpec], solved: &[GroupGeometry], direction: Direction) -> (ShapeContourHint, bool) {
+    let scope = match spec.parent {
+        Some(id) if groups[id.0.strict_cast::<usize>()].flow_relative_children_follow_parent => solved[id.0.strict_cast::<usize>()].parent,
+        parent => parent,
+    };
+    let flow = scope.map_or(direction, |id| solved[id.0.strict_cast::<usize>()].effective_direction);
     let transpose = spec.flow_relative_axis.is_some_and(|original| original != axis(flow));
     let hint = match spec.contour {
         ShapeContourHint::Rounded { rx, ry } if transpose => ShapeContourHint::Rounded { rx: ry, ry: rx },
@@ -66,7 +58,7 @@ pub(in crate::diagrams) fn oriented(spec: &NodeSpec, groups: &[GroupSpec], solve
 
 // --- [PORTS] ---------------------------------------------------------------------------
 
-pub(in crate::diagrams) fn contact(rect: merman_layout_shoal::Rect, hint: ShapeContourHint, side: Side, offset: f64) -> RoutePoint {
+pub(super) fn contact(rect: merman_layout_shoal::Rect, hint: ShapeContourHint, side: Side, offset: f64) -> RoutePoint {
     let center = rect.center();
     let inset = hint.inset_at(merman_layout_shoal::Size { width: rect.width, height: rect.height }, side, offset);
     let (x, y) = match side {
@@ -76,30 +68,6 @@ pub(in crate::diagrams) fn contact(rect: merman_layout_shoal::Rect, hint: ShapeC
         Side::Bottom => (center.x + offset, rect.y + rect.height - inset),
     };
     RoutePoint::new(x, y, side.axis())
-}
-
-pub(in crate::diagrams) fn attach(graph: &Graph, geometry: &mut LayoutGeometry) {
-    let place = |endpoint, side: Side, point: &mut RoutePoint| match endpoint {
-        Endpoint::Group(_) => {}
-        Endpoint::Node(id) => {
-            let index = id.0.strict_cast::<usize>();
-            let rect = geometry.nodes[index];
-            let (hint, _) = oriented(&graph.nodes[index], &graph.groups, &geometry.groups, geometry.direction);
-            match side.axis() {
-                Axis::Horizontal => point.x = contact(rect, hint, side, point.y - rect.center().y).x,
-                Axis::Vertical => point.y = contact(rect, hint, side, point.x - rect.center().x).y,
-            }
-        }
-    };
-    endpoints(graph, &geometry.truncated_routes).zip(&mut geometry.edges).for_each(|([source, target], edge)| {
-        match edge.points.as_mut_slice() {
-            [start, .., end] => {
-                place(source, edge.ports.0, start);
-                place(target, edge.ports.1, end);
-            }
-            _ => {}
-        }
-    });
 }
 
 // --- [PAINT] ---------------------------------------------------------------------------
@@ -122,33 +90,16 @@ pub(super) fn contour(hint: ShapeContourHint, size: Size) -> Geometry {
         ShapeContourHint::Ellipse => Geometry::Curve(Curve::ellipse(size)),
         ShapeContourHint::Rounded { rx, ry } => rounded(rx, ry),
         ShapeContourHint::Stadium => rounded(width.min(height) / 2.0, width.min(height) / 2.0),
-        ShapeContourHint::Diamond | ShapeContourHint::OffsetDiamond { .. } => {
-            polygon((width / 2.0, 0.0), [(width, height / 2.0), (width / 2.0, height), (0.0, height / 2.0)])
-        }
+        ShapeContourHint::Diamond | ShapeContourHint::OffsetDiamond { .. } => polygon((width / 2.0, 0.0), [(width, height / 2.0), (width / 2.0, height), (0.0, height / 2.0)]),
         ShapeContourHint::Hexagon { shoulder } => {
             let inset = shoulder.clamp(0.0, width / 2.0);
-            polygon((inset, 0.0), [
-                (width - inset, 0.0),
-                (width, height / 2.0),
-                (width - inset, height),
-                (inset, height),
-                (0.0, height / 2.0),
-            ])
+            polygon((inset, 0.0), [(width - inset, 0.0), (width, height / 2.0), (width - inset, height), (inset, height), (0.0, height / 2.0)])
         }
-        ShapeContourHint::Slanted { top_left, top_right, bottom_left, bottom_right } => {
-            polygon((f64::from(top_left), 0.0), [
-                (width - f64::from(top_right), 0.0),
-                (width - f64::from(bottom_right), height),
-                (f64::from(bottom_left), height),
-            ])
-        }
+        ShapeContourHint::Slanted { top_left, top_right, bottom_left, bottom_right } =>
+            polygon((f64::from(top_left), 0.0), [(width - f64::from(top_right), 0.0), (width - f64::from(bottom_right), height), (f64::from(bottom_left), height)]),
     }
 }
 
 fn polygon(first: (f64, f64), rest: impl IntoIterator<Item = (f64, f64)>) -> Geometry {
-    Geometry::Curve(curve(
-        core::iter::once(PathEl::MoveTo(Point::from(first)))
-            .chain(rest.into_iter().map(|p| PathEl::LineTo(Point::from(p))))
-            .chain(core::iter::once(PathEl::ClosePath)),
-    ))
+    Geometry::Curve(curve(core::iter::once(PathEl::MoveTo(Point::from(first))).chain(rest.into_iter().map(|point| PathEl::LineTo(Point::from(point)))).chain([PathEl::ClosePath])))
 }

@@ -149,13 +149,9 @@ impl Mark<'_> {
                     .transpose()?;
                 Ok(Some(Element::Stroke { path: Path::try_new(path).map_err(LineworkError::from)?, pen, linetype }))
             }
-            (Some((color, opacity)), None) => self.filled(color, opacity),
+            (Some((color, opacity)), None) => self.ink().map(|region| (!region.contours.is_empty()).then(|| Element::Fill { region: region.clone(), color, opacity })),
             (None, _) => Ok(None),
         }
-    }
-
-    fn filled(&self, color: Color, opacity: NormalizedF64) -> Result<Option<Element>, PdfError> {
-        self.ink().map(|region| (!region.contours.is_empty()).then(|| Element::Fill { region: region.clone(), color, opacity }))
     }
 
     fn curves(&self) -> Result<Vec<PathSeg>, PdfError> {

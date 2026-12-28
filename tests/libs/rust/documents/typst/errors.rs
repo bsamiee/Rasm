@@ -16,6 +16,7 @@ pub(super) enum Failure {
     #[display("typesetting failed\n{}", _0.iter().format("\n"))]
     Errors(#[error(not(source))] NEVec<TypstError>),
     Io(io::Error),
+    Utf8(core::str::Utf8Error),
     Join(tokio::task::JoinError),
     Jiff(jiff::Error),
     Png(png::DecodingError),
@@ -27,7 +28,7 @@ pub(super) enum Failure {
     Manifest(toml::ser::Error),
     Http(reqwest::Error),
     Pdf(LoadPdfError),
-    Imposition(rasm_typst::export::imposition::ImpositionError),
+    Imposition(rasm_typst::export::imposition::LayoutError),
     #[display("expected one exported file, got {_0}")]
     FileCount(#[error(not(source))] usize),
     #[display("missing expected value at {_0}")]
