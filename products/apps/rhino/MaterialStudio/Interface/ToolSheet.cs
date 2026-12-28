@@ -1,7 +1,6 @@
 using MaterialStudio.Library;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
-using Rasm.Editing.Properties;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
@@ -27,7 +26,7 @@ internal static class ToolSheet {
             .. tabs.Filter(_ => docked).Map(static view => view with { BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Controls = 1f })) }).ToSeq(),
             new View.Flex(PhysicalAxis.Horizontal, [
                 .. tool.Key == StudioTools.Find ? MaterialGallery.Chips(form.State) : [],
-                .. search.Map(field => Searched(field, tool)).ToSeq(),
+                .. search.Map(View (field) => field with { Placeholder = tool.Help.IfNone(tool.Name), BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content) }).ToSeq(),
                 .. form.State.Targets.Head.Map(state => Docking(state, docked)).ToSeq(),
             ]) { Align = UnitPoint.Center, Gap = Gap.Cell }.Stretched(PhysicalAxis.Horizontal),
             new View.Scroll(PhysicalAxis.Vertical, form) { Key = tool.Key }.Grown(),
@@ -47,14 +46,6 @@ internal static class ToolSheet {
         return new(new Sizing.Fixed(new StyleLength(float.Clamp(view.Width * 0.45f, 240f, 300f))), Sizing.Content with {
             Limits = new Limits(None, Some(new StyleLength(float.Max(0f, float.Min(view.Height * 2f / 3f, view.Height - 4f * StudioTheme.Control))))),
         });
-    }
-
-    private static View Searched(TextField search, Tool<StudioState> tool) {
-        string prompt = tool.Help.IfNone(tool.Name);
-        return search with {
-            Value = search.Value with { Name = prompt, Domain = new Domain<string>.Text(new TextRules { Placeholder = prompt }) },
-            BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
-        };
     }
 
     private static View Docking(StudioState state, bool docked) {
