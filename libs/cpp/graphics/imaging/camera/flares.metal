@@ -218,12 +218,12 @@ inline auto reflection_light() -> Spectral_sample { return with<&shading_spectru
         const metal::float2x4 front(float4(1.0F), float4(0.0F));
         const metal::array<metal::float2x4, 2> pupils{{cylindrical() ? pupil_of(0U) : front, cylindrical() ? pupil_of(1U) : front}};
         const auto centered = [&](const uint own, const metal::float2x4 clip) {
-            const float4 height = clip[0] / pupils[own][0];
-            return metal::float2x4(height, clip[1] - height * pupils[own][1]);
+            const float4 height = clip[0] / pupils[uint(own)][0];
+            return metal::float2x4(height, clip[1] - height * pupils[uint(own)][1]);
         };
         const auto bounded = [&](const uint own, const float4 clips) {
-            const float2 height = safe_div(clips.xz, float2(mean(pupils[own][0])));
-            return float4(height, clips.yw - height * mean(pupils[own][1])).xzyw;
+            const float2 height = safe_div(clips.xz, float2(mean(pupils[uint(own)][0])));
+            return float4(height, clips.yw - height * mean(pupils[uint(own)][1])).xzyw;
         };
 
         // --- [BENDS]
@@ -241,7 +241,7 @@ inline auto reflection_light() -> Spectral_sample { return with<&shading_spectru
         const float4 height = ended.ray[0] / small;
         const float4 slope = ended.ray[1] / small;
         const auto astray = [&](const float2 place, const float2 angle) {
-            const metal::float2x4 start = by_axis([&](const int own) { return (place[own] - angle[own] * pupils[own][1]) / pupils[own][0]; });
+            const metal::float2x4 start = by_axis([&](const int own) { return (place[own] - angle[own] * pupils[uint(own)][1]) / pupils[uint(own)][0]; });
             const metal::float4x4 sent(extent * start[0], extent * start[1], float4(angle.x), float4(angle.y));
             const metal::float4x4 landed = fold(steps, sent, [&](const uint number, const metal::float4x4 ray) { return path.bent(path(number), ray); });
             return landed[axis] - start[axis] * height - angle[axis] * slope;
@@ -329,8 +329,8 @@ struct Ghost {
         -> metal::float4x4 {
         const metal::float2x4 scale = scales(pupil);
         const auto moved = [&](const int landing, const int entering) {
-            const float4 grows = 2.0F * rows[landing].lanes[Row::spherical] * pupil[entering] + rows[landing].lanes[Row::coma_growth] * angle[entering];
-            const float4 draws = 2.0F * rows[landing].lanes[Row::coma] * pupil[entering] + rows[landing].lanes[Row::astigmatism] * angle[entering];
+            const float4 grows = 2.0F * rows[uint(landing)].lanes[Row::spherical] * pupil[entering] + rows[uint(landing)].lanes[Row::coma_growth] * angle[entering];
+            const float4 draws = 2.0F * rows[uint(landing)].lanes[Row::coma] * pupil[entering] + rows[uint(landing)].lanes[Row::astigmatism] * angle[entering];
             return (landing == entering ? scale[landing] : float4(0.0F)) + pupil[landing] * grows + angle[landing] * draws;
         };
         return {moved(0, 0), moved(0, 1), moved(1, 0), moved(1, 1)};
@@ -385,15 +385,15 @@ struct Lens_reflections {
         const float opening = entrance * iris.circumradius / metal::min(iris.squeeze, 1.0F);
         return fold(Steps<word_bits>(metal::subsat(table.get_height(), first)), 0U, [&](const uint bit, const uint held) {
             const Ghost ghost = Ghost::of(table, first + bit, angle, pixel);
-            const auto size_of = [&](const uint lane, const int way) { return metal::abs(ghost.rows[way].lanes[lane]); };
+            const auto size_of = [&](const uint lane, const int way) { return metal::abs(ghost.rows[uint(way)].lanes[lane]); };
             const metal::float2x4 radius = by_axis([&](const int way) {
                 const auto passed = [&](const uint lane, const float edge) { return safe_div(edge + leaning * size_of(lane + 1U, way), size_of(lane, way), float4(1.0F)); };
                 return metal::min(metal::min(passed(Row::stop, opening), passed(Row::rim, 1.0F)), 1.0F);
             });
             const auto passes = [&](const int way) {
                 const float angled = cylindrical() ? angle[way].x : metal::length(float2(angle[0].x, angle[1].x));
-                const float2 rims = Clip_pair::remaining(ghost.rows[way].lanes[Row::rims], angled, 1.0F, spread);
-                const float2 blades = Clip_pair::remaining(ghost.rows[way].lanes[Row::blades], angled, opening, spread);
+                const float2 rims = Clip_pair::remaining(ghost.rows[uint(way)].lanes[Row::rims], angled, 1.0F, spread);
+                const float2 blades = Clip_pair::remaining(ghost.rows[uint(way)].lanes[Row::blades], angled, opening, spread);
                 return metal::max(rims.x, blades.x) < metal::min(rims.y, blades.y);
             };
             const float4 widest = cylindrical() ? metal::min(metal::sqrt(dotted(radius, radius)), 1.0F) : radius[0];
