@@ -200,7 +200,7 @@ internal closed record MaterialParameter {
             Seq<Seq<double>> Shifted() {
                 (double low, double high) = (Low.IfNone(double.NegativeInfinity), High.IfNone(double.PositiveInfinity));
                 Seq<double> steps = held[0].Map((_, lane) => {
-                    double mean = held.Average(lanes => lanes[lane]);
+                    double mean = Enumerable.Average(held, lanes => lanes[lane]);
                     double range = double.IsFinite(high - low) ? high - low : double.Max(1d, double.Abs(mean));
                     return (Whole ? 1d : part * range) * (mean > (low + high) / 2d ? -1d : 1d);
                 }).Strict();
@@ -209,7 +209,7 @@ internal closed record MaterialParameter {
 
             Seq<Seq<double>> Lit(Color color) {
                 Seq<Unicolour> tones = held.Map(static lanes => Color.From(toArray(lanes))).Strict();
-                double step = tones.Average(static tone => tone.Oklab.L) > 0.5d ? -part : part;
+                double step = Enumerable.Average(tones, static tone => tone.Oklab.L) > 0.5d ? -part : part;
                 return tones.Map(tone => toSeq(color.To(new Unicolour(tone.Configuration, ColourSpace.Oklab, tone.Oklab.L + step, tone.Oklab.A, tone.Oklab.B, tone.Alpha.A)))
                     .Map(Within).Strict()).Strict();
             }

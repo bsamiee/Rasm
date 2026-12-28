@@ -68,7 +68,7 @@ public sealed record CageLattice {
             : Fault.Of(RhinoReason.Invalid, toParameters);
 
     private static Seq<double> Resting(KnotVector axis)
-        => toSeq(Enumerable.Range(0, axis.Count)).Map(index => axis.Knots.Skip(index + 1).Take(axis.Degree).Average(static knot => knot)).Strict();
+        => toSeq(Enumerable.Range(0, axis.Count)).Map(index => Enumerable.Average(axis.Knots.Skip(index + 1).Take(axis.Degree))).Strict();
 
     private static Seq<Point3d> Grid(Transform toWorld, Seq<Seq<double>> at)
         => toSeq(from t in at[2].AsEnumerable()
