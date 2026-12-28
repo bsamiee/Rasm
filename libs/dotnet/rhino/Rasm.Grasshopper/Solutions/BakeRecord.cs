@@ -105,7 +105,7 @@ internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edite
         BakeResources laid = this with { Channels = ModelPart.Channels(worn), Losses = IsFile ? Lost(worn) : [] };
         return from looks in IO.lift(() => Conversions.Unique(laid.Looks(worn), static look => look.Material.Name, StringComparer.OrdinalIgnoreCase))
                from dressed in laid.Dressed(looks)
-               from inherited in Scopes.Acquired(IO.lift(() => laid.Target.Attributes))
+               from inherited in Scopes.Acquired(IO.lift(laid.Target.CreateAttributes))
                from parented in IO.lift(() => {
                    inherited.LayerIndex = layer;
                    inherited.ColorSource = ObjectColorSource.ColorFromParent;
@@ -201,15 +201,17 @@ internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edite
     // --- [RESOURCES]
 
     private static IO<BakeRecord.Resource> Carried(
-        Seq<BakeRecord.Resource> prior, string name, Guid wanted, Func<BakeRecord.Resource, bool, BakeFate> rule, Func<Guid, IO<Option<Guid>>> stored, Func<Option<Guid>, IO<Guid>> write)
-        => from found in prior.Find(row => BakeRecord.Named(row, name))
-               .Traverse(row => stored(row.Id).Map(held => held.Map(digest => (Row: row, Fate: rule(row, digest != row.Stored))))).As().Map(static held => held.Flatten())
-           from settled in found.Filter(static held => held.Fate is BakeFate.Kept or BakeFate.LeftAlone).Match(
-               Some: static held => IO.pure(held.Row),
-               None: () => from id in write(found.Filter(static held => held.Fate is BakeFate.Written).Map(static held => held.Row.Id))
-                           from digest in stored(id).Bind(made => IO.lift(made.ToFin(Fault.Of(RhinoReason.Missing, name))))
-                           select new BakeRecord.Resource(name, id, wanted, digest))
-           select settled;
+        Seq<BakeRecord.Resource> prior, string name, Guid wanted, Func<BakeRecord.Resource, bool, BakeFate> rule, Func<Guid, IO<Option<Guid>>> stored, Func<Option<Guid>, IO<Guid>> write) {
+        return prior.Find(row => BakeRecord.Named(row, name))
+            .Traverse(row => stored(row.Id).Map(held => held.Map(digest => (Row: row, Fate: rule(row, digest != row.Stored))))).As()
+            .Map(static held => held.Flatten()).Bind(found =>
+                found.Filter(static held => held.Fate is BakeFate.Kept or BakeFate.LeftAlone).Match(
+                    Some: static held => IO.pure(held.Row),
+                    None: () => write(found.Filter(static held => held.Fate is BakeFate.Written).Map(static held => held.Row.Id)).Bind(Recorded)));
+
+        IO<BakeRecord.Resource> Recorded(Guid id)
+            => stored(id).Bind(made => IO.lift(made.ToFin(Fault.Of(RhinoReason.Missing, name)))).Map(digest => new BakeRecord.Resource(name, id, wanted, digest));
+    }
 
     private IO<(Seq<BakeRecord.Resource> Going, Seq<BakeRecord.Resource> Staying)> Leaving(
         Seq<BakeRecord.Resource> prior, Seq<BakeRecord.Resource> kept, Func<Guid, IO<Option<Guid>>> stored)
@@ -249,22 +251,26 @@ internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edite
             MaterialUse plain = new(material.Name);
             return toSeq(uses[material.Name].DefaultIfEmpty(plain).OrderBy(static use => use.Channel.IfNone(-1))
                     .GroupBy(use => use.Channel.Map(channel => material.Appearance.Mapped(channel, use.Width)).IfNone(material.Appearance)))
-                .Map((look, index) => new MaterialLook(new PartMaterial(index is 0 ? material.Name : $"{material.Name} ({index + 1})", look.Key),
+                .Map((look, index) => new MaterialLook(new PartMaterial(index is 0 ? material.Name : string.Create(CultureInfo.InvariantCulture, $"{material.Name} ({index + 1})"), look.Key),
                     look.Key == material.Appearance ? None : look.First().Channel, index is 0 ? toSeq(look).Add(plain) : toSeq(look)));
         }).Strict();
     }
 
-    private IO<BakeResources> Dressed(Seq<MaterialLook> looks)
-        => looks.IsEmpty ? IO.pure(this) : Target switch {
+    private IO<BakeResources> Dressed(Seq<MaterialLook> looks) {
+        return looks.IsEmpty ? IO.pure(this) : Target switch {
             RhinoDoc document => looks.FoldM(this, (state, look) => state.Dressed(document, look)),
-            File3dm file => IO.lift(() => DocumentUnits.Of(file.Settings)).Bind(units => new DocumentSource.Holding([], Some(units)).Use(scratch => looks.FoldM(this, (state, look) =>
-                from made in IO.lift(() => Conversions.Required(look.Material.Appearance.Simulated(scratch).Last, subject: look.Material.Name)).Flatten()
-                let wanted = BakedContent.Of(made)
-                from kept in Carried(Prior.Materials, look.Material.Name, wanted, (row, edited) => Fate(Edited, edited, row.Wanted == wanted), Target.MaterialContent,
-                    held => BakeTarget.Filed(file, look.Material.Name, made, held, Staging))
-                from index in IO.lift(() => Conversions.Required(file.AllMaterials.FindId(kept.Id), subject: kept.Name).Map(static live => live.Index))
-                select state.Wearing(look, (kept.Id, index), Some(kept))))),
+            File3dm file => IO.lift(() => DocumentUnits.Of(file.Settings)).Bind(units =>
+                new DocumentSource.Holding([], Some(units)).Use(scratch => looks.FoldM(this, (state, look) => Filed(file, scratch, state, look)))),
         };
+
+        IO<BakeResources> Filed(File3dm file, RhinoDoc scratch, BakeResources state, MaterialLook look)
+            => from made in IO.lift(() => Conversions.Required(look.Material.Appearance.Simulated(scratch).Last, subject: look.Material.Name)).Flatten()
+               let wanted = BakedContent.Of(made)
+               from kept in Carried(Prior.Materials, look.Material.Name, wanted, (row, edited) => Fate(Edited, edited, row.Wanted == wanted), Target.MaterialContent,
+                   held => BakeTarget.Filed(file, look.Material.Name, made, held, Staging))
+               from index in IO.lift(() => Conversions.Required(file.AllMaterials.FindId(kept.Id), subject: kept.Name).Map(static live => live.Index))
+               select state.Wearing(look, (kept.Id, index), Some(kept));
+    }
 
     private BakeResources Wearing(MaterialLook look, (Guid Id, int Index) worn, Option<BakeRecord.Resource> row)
         => this with {
@@ -311,18 +317,15 @@ internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edite
             select this with { Blocks = Blocks.AddOrUpdate(name, kept.Id), Record = Record with { Blocks = Record.Blocks.Add(kept) } }).Bracket();
 
     private IO<Guid> Defined(RhinoDoc doc, DefinitionMetadata metadata, Seq<BakePiece> pieces, Option<Guid> held)
-        => from members in Members(doc, pieces)
-           from id in held.Match(
+        => Members(doc, pieces).Bind(members => held.Match(
                Some: id => from shaped in Definitions.ModifyGeometry(doc, id, members)
                            from found in Definitions.Find(doc, id).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, metadata.Name))))
                            let live = DefinitionMetadata.Of(found)
                            from described in unless(live == metadata with { Name = live.Name }, Definitions.ModifyMetadata(doc, id, metadata with { Name = live.Name })).As()
                            select id,
-               None: () => from taken in Definitions.Find(doc, metadata.Name)
-                           from free in taken.IsSome ? Definitions.GetUnusedName(doc, Some(metadata.Name)) : IO.pure(metadata.Name)
-                           from added in Definitions.Add(doc, metadata with { Name = free }, Point3d.Origin, members)
-                           select added)
-           select id;
+               None: () => Definitions.Find(doc, metadata.Name)
+                   .Bind(taken => taken.IsSome ? Definitions.GetUnusedName(doc, Some(metadata.Name)) : IO.pure(metadata.Name))
+                   .Bind(free => Definitions.Add(doc, metadata with { Name = free }, Point3d.Origin, members))));
 
     private IO<Seq<GeometryPair>> Members(RhinoDoc doc, Seq<BakePiece> pieces) {
         Seq<GeometryPair> members = pieces.Map(static piece => new GeometryPair(piece.Geometry, Some(piece.Attributes))).Strict();
@@ -419,9 +422,22 @@ internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Sheet, Guid Sto
         surface.ToPhysicallyBased();
         return ContentKeys.Of(nameof(Material), hash => hash
             .Bytes(JsonSerializer.SerializeToUtf8Bytes(PhysicalMaterial.Surface(surface.PhysicallyBased, LengthUnit.Meters, 1d, []), RhinoJson.Options))
-            .Rows(toSeq(material.GetTextures()).Strict(), static (held, texture) => held
-                .Integer((int)texture.TextureType).Flag(texture.Enabled).Text(Conversions.Unset(Optional(Path.GetFileName(texture.FileReference?.FullPath))))
-                .Rows(toSeq(texture.UvwTransform.ToDoubleArray(rowDominant: true)).Strict(), static (row, value) => row.Number(value)))).Id;
+            .Rows(Textures(material, static (texture, path) => (texture.TextureType, texture.Enabled, File: path.Map(static value => Path.GetFileName(value)),
+                Mapping: toSeq(texture.UvwTransform.ToDoubleArray(rowDominant: true)).Strict())), static (held, texture) => held
+                .Integer((int)texture.TextureType).Flag(texture.Enabled).Text(Conversions.Unset(texture.File))
+                .Rows(texture.Mapping, static (row, value) => row.Number(value)))).Id;
+    }
+
+    internal static Seq<T> Textures<T>(Material material, Func<Texture, Option<string>, T> read) {
+        Texture[] textures = material.GetTextures();
+        try {
+            return Conversions.Rows(textures).Map(texture => {
+                using FileReference? reference = texture.FileReference;
+                return read(texture, Conversions.Present(reference?.FullPath));
+            }).Strict();
+        } finally {
+            System.Array.ForEach(textures, static texture => texture?.Dispose());
+        }
     }
 
     internal static Guid Of(MaterialPlacement placement)

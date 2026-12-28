@@ -32,7 +32,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
         File3dm file => file.Manifest,
     };
 
-    internal ObjectAttributes Attributes => this switch {
+    internal ObjectAttributes CreateAttributes() => this switch {
         RhinoDoc document => document.CreateDefaultAttributes(),
         File3dm => new ObjectAttributes { LayerIndex = CurrentLayer },
     };
@@ -139,7 +139,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                None: () => Inserted(staging, file.AllMaterials, () => file.AllMaterials.AddMaterial(made), file.AllMaterials.FindIndex).Map(static added => added.Id))
            from embedded in IO.lift(() => {
                FrozenSet<string> files = file.EmbeddedFiles.Select(static embedded => Path.GetFileName(embedded.Filename)).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-               return toSeq(made.GetTextures()).Choose(static texture => Conversions.Present(texture.FileReference?.FullPath)).Distinct()
+               return BakedContent.Textures(made, static (_, path) => path).Somes().Distinct()
                    .Filter(path => !files.Contains(Path.GetFileName(path)) && File.Exists(path)).Iter(path => ignore(file.EmbeddedFiles.Add(path)));
            })
            select id;
@@ -154,7 +154,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                 Surface surface => Calls.Of<GeometryBase>(surface.ToBrep),
                 var other => Calls.Copied(other),
             })
-            from painted in IO.lift(() => piece.Faces.Traverse(Fin<Unit> (row) =>
+            from painted in IO.lift(() => piece.Faces.Traverse(row =>
                 (shape, piece.Geometry is Extrusion extrusion ? extrusion.GetBrepFormComponentIndex(row.Face) : row.Face) switch {
                     (Brep brep, { Index: var index }) => Conversions.Within(index, brep.Faces.Count)
                         .Map(_ => ignore(brep.Faces[index].MaterialChannelIndex = worn.MaterialChannelIndexFromId(row.Material, bAddIdIfNotPresent: true))),

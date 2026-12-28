@@ -30,9 +30,7 @@ public sealed record BakedObject(BakeKey Key, Guid Id, BakeDataState State, Opti
     internal Option<BakedContent> Content { get; init; }
 }
 
-internal sealed record BakeEntry(BakeKey Key, Site Site, BakePiece Piece) {
-    internal BakedObject Asked => new(Key, Guid.Empty, BakeDataState.None, Some(Site), Piece.Part.Id) { Content = Some(Piece.Held(Guid.Empty)) };
-}
+internal sealed record BakeEntry(BakeKey Key, Site Site, BakePiece Piece);
 
 public sealed record BakeResult(Seq<Guid> Objects) {
     public Seq<Guid> Created { get; init; }
@@ -120,7 +118,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
             from items in IO.lift(Items)
             from resources in new BakeResources(target, Edited, baseline.Record, staging).With(items.Bind(static item => item.Parts), baseline.Attributes.LayerIndex)
             from entries in items.MapM(item => Entries(item.Item, item.Twig, item.Parts, baseline.Attributes, resources)).Map(static rows => rows.Flatten().Strict())
-            from unique in IO.lift(() => Conversions.Unique(resources.Sheeted(entries), entry => SlotOf(entry.Asked)))
+            from unique in IO.lift(() => Conversions.Unique(resources.Sheeted(entries), entry => SlotOf(entry.Key, Some(entry.Site), entry.Piece.Part.Id)))
             let matched = Matched(unique, standing + gone)
             let fresh = matched.Pairs.Filter(static pair => pair.Held.ForAll(static held => held.Fate is BakeFate.Detached)).Map(static pair => pair.Entry).Strict()
             let written = Fated(matched.Pairs, BakeFate.Written)
@@ -171,22 +169,27 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
 
     // --- [MATCHING]
 
-    private Slot SlotOf(BakedObject row)
-        => new(row.Site.Filter(_ => !MatchByOrdinal).ToEither((row.Key.TwigIndex, row.Key.ItemIndex)), row.PartId.Filter(_ => !MatchByOrdinal).ToEither(row.Key.PartIndex));
+    private Slot SlotOf(BakeKey key, Option<Site> site, Option<Guid> part)
+        => new(site.Filter(_ => !MatchByOrdinal).ToEither((key.TwigIndex, key.ItemIndex)), part.Filter(_ => !MatchByOrdinal).ToEither(key.PartIndex));
 
     private (Seq<(BakeEntry Entry, Option<(BakedObject Row, BakeFate Fate)> Held)> Pairs, Seq<BakedObject> Free) Matched(Seq<BakeEntry> entries, Seq<BakedObject> earlier) {
         BakeDataState first = Edited is StashOverwriteMode.Skip ? BakeDataState.Expired : BakeDataState.Valid;
-        Seq<Func<BakedObject, Option<(Option<Slot>, Option<(Guid, Guid)>)>>> passes = [
-            row => row.Content.Map(held => (Some(SlotOf(row)), Some((held.Shape, held.Dress)))),
-            static row => row.PartId.IsSome ? None : row.Content.Map(static held => (Option<Slot>.None, Some((held.Shape, held.Dress)))),
-            row => Some((Some(SlotOf(row)), Option<(Guid, Guid)>.None)),
-            row => Some((Some(SlotOf(row.Id == Guid.Empty ? row with { Site = None, PartId = None } : row)), Option<(Guid, Guid)>.None)),
+        Seq<Func<Slot, Slot, bool, Option<(Guid, Guid)>, Option<(Option<Slot>, Option<(Guid, Guid)>)>>> passes = [
+            static (slot, _, _, content) => content.Map(pair => (Some(slot), Some(pair))),
+            static (_, _, named, content) => named ? None : content.Map(static pair => (Option<Slot>.None, Some(pair))),
+            static (slot, _, _, _) => Some((Some(slot), Option<(Guid, Guid)>.None)),
+            static (_, ordinal, _, _) => Some((Some(ordinal), Option<(Guid, Guid)>.None)),
         ];
         (Seq<BakeEntry> _, Seq<BakedObject> free, HashMap<BakeKey, BakedObject> found) = passes.Fold(
-            (Open: entries, Free: toSeq(earlier.OrderBy(row => row.State != first)).Strict(), Found: HashMap<BakeKey, BakedObject>()), static (state, pass) => {
+            (Open: entries, Free: toSeq(earlier.OrderBy(row => row.State != first)).Strict(), Found: HashMap<BakeKey, BakedObject>()), (state, pass) => {
                 HashMap<((Option<Slot>, Option<(Guid, Guid)>), int), BakedObject> rows = toHashMap(
-                    toSeq(state.Free.Choose(row => pass(row).Map(key => (Key: key, Row: row))).IndexBy(static row => row.Key)).Map(static row => ((row.item.Key, row.index), row.item.Row)));
-                Seq<(BakeKey Key, BakedObject Row)> pairs = toSeq(state.Open.Choose(entry => pass(entry.Asked).Map(key => (Key: key, Entry: entry))).IndexBy(static entry => entry.Key))
+                    toSeq(state.Free.Choose(row => {
+                        Slot slot = SlotOf(row.Key, row.Site, row.PartId);
+                        return pass(slot, slot, row.PartId.IsSome, row.Content.Map(static held => (held.Shape, held.Dress))).Map(key => (Key: key, Row: row));
+                    }).IndexBy(static row => row.Key)).Map(static row => ((row.item.Key, row.index), row.item.Row)));
+                Seq<(BakeKey Key, BakedObject Row)> pairs = toSeq(state.Open.Choose(entry =>
+                    pass(SlotOf(entry.Key, Some(entry.Site), entry.Piece.Part.Id), SlotOf(entry.Key, None, None), entry.Piece.Part.Id.IsSome,
+                        Some((entry.Piece.Shape, entry.Piece.Dress))).Map(key => (Key: key, Entry: entry))).IndexBy(static entry => entry.Key))
                     .Choose(entry => rows.Find((entry.item.Key, entry.index)).Map(row => (entry.item.Entry.Key, row))).Strict();
                 HashMap<BakeKey, BakedObject> held = state.Found.AddRange(pairs);
                 HashSet<Guid> claimed = toHashSet(pairs.Map(static pair => pair.Row.Id));
@@ -213,7 +216,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
         => from named in Conversions.Present(Pattern.Layer).Traverse(path => target.LayerNamed(path, staging)).As()
            from attributes in Scopes.Acquired(IO.lift(() => Conversions.Required(Fallback.Match(
                Some: static value => value.Duplicate(),
-               None: () => target.Attributes), subject: Process)))
+               None: target.CreateAttributes), subject: Process)))
            let options = Pattern with { Group = false, Layer = "" }
            from styled in IO.lift(() => target switch {
                RhinoDoc document => fun(() => options.AssignToAttributes(attributes, document))(),
