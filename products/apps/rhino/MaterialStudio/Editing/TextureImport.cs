@@ -105,7 +105,7 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
             static _ => new Domain<double>.Measured(Scale.Length.Above(double.Epsilon))) with { Help = help })) { Accept = "Use This Size" };
 
     private static bool Converts(Seq<TextureMatch> matches)
-        => matches.ForAll(static match => match.File.IsSome) && matches.Exists(static match => match.File.Exists(static file =>
+        => matches.ForAll(static match => match.Format.IsSome) && matches.Exists(static match => match.Format.Exists(static file =>
             file.Channels.Exists(static lane => lane.Inverted || lane.Range.IsSome) || file.Channels.Map(static lane => lane.Property).Distinct().Count > 1));
 
     private static IO<Seq<FilePath>> Images(RhinoDoc doc, FilePath file)

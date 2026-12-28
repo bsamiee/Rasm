@@ -124,7 +124,7 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         string folder = await FolderAsync((name, static (_, _) => new(0.5f)));
         TextureMatch match = Assert.Single(await TextureSet.Match([.. Directory.EnumerateFiles(folder)]).RunAsync(TestContext.Current.CancellationToken));
 
-        Assert.Equal(Some(toSeq(lanes).Map(static lane => TextureLane.Of(lane).ThrowIfFail()).Strict()), match.File.Map(static file => file.Channels));
+        Assert.Equal(Some(toSeq(lanes).Map(static lane => TextureLane.Of(lane).ThrowIfFail()).Strict()), match.Format.Map(static file => file.Channels));
     }
 
     [Fact]

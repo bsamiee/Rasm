@@ -32,7 +32,7 @@ public sealed record TextureMatch(string Path, [property: Description("Pictures 
     private Option<ReadOnlyMemory<byte>> Data { get; init; }
     private string Folder { get; init; } = "";
 
-    internal string Label => Layer.Match(Some: layer => $"{System.IO.Path.GetFileName(Path)}: {layer}", None: () => System.IO.Path.GetFileName(Path));
+    internal string Label => Layer.Match(Some: layer => $"{Path.GetFileName(Path)}: {layer}", None: () => Path.GetFileName(Path));
 
     internal bool IsStated => Lanes.Exists(static lane => lane.Range.IsSome);
 
@@ -49,16 +49,16 @@ public sealed record TextureMatch(string Path, [property: Description("Pictures 
 
     internal static IO<Seq<TextureMatch>> Of(Seq<string> files)
         => from held in files.Distinct().MapM(static file => file.EndsWith(Archive, StringComparison.OrdinalIgnoreCase) ? Entries(file) : IO.pure(Seq(new TextureMatch(file, "") {
-            Folder = System.IO.Path.GetFileName(System.IO.Path.GetFullPath(System.IO.Path.Combine(file, ".."))),
+            Folder = Path.GetFileName(Path.GetFullPath(Path.Combine(file, ".."))),
         })))
-           from layered in held.Flatten().Filter(static match => PictureFile.Extensions.Contains(System.IO.Path.GetExtension(match.Path))).MapM(static match => match.Layers)
+           from layered in held.Flatten().Filter(static match => PictureFile.Extensions.Contains(Path.GetExtension(match.Path))).MapM(static match => match.Layers)
            from read in Named(layered.Flatten().Strict()).MapM(static match => match.File.IsSome && match.Assumed.IsEmpty ? IO.pure(match)
                : match.Picture(color: false).Map(match.Measured) | @catch(static error => !error.Is(Errors.Cancelled), _ => IO.pure(match)))
            select Joined(read);
 
     private static IO<Seq<TextureMatch>> Entries(string path)
-        => UsdPackage.Entries(() => System.IO.File.OpenRead(path), static entry => !entry.Name.StartsWith("._", StringComparison.Ordinal) && PictureFile.Extensions.Contains(System.IO.Path.GetExtension(entry.Name)))
-            .Map(files => files.Map(file => new TextureMatch(file.Name, "") { Data = Some((ReadOnlyMemory<byte>)file.Data), Folder = System.IO.Path.GetFileNameWithoutExtension(path) }).Strict());
+        => UsdPackage.Entries(() => File.OpenRead(path), static entry => !entry.Name.StartsWith("._", StringComparison.Ordinal) && PictureFile.Extensions.Contains(Path.GetExtension(entry.Name)))
+            .Map(files => files.Map(file => new TextureMatch(file.Name, "") { Data = Some((ReadOnlyMemory<byte>)file.Data), Folder = Path.GetFileNameWithoutExtension(path) }).Strict());
 
     private IO<Seq<TextureMatch>> Layers
         => PictureFile.Open(new(Path, Data), image =>
@@ -67,7 +67,7 @@ public sealed record TextureMatch(string Path, [property: Description("Pictures 
             select layers.Count > 1 ? layers.Map(layer => match with { Layer = Some(layer) }).Strict() : Seq(match));
 
     private static Seq<TextureMatch> Named(Seq<TextureMatch> matches) {
-        Seq<(TextureMatch Match, TextureName Name)> read = matches.Map(static match => (match, TextureName.Of(match.Layer.IfNone(() => System.IO.Path.GetFileNameWithoutExtension(match.Path))))).Strict();
+        Seq<(TextureMatch Match, TextureName Name)> read = matches.Map(static match => (match, TextureName.Of(match.Layer.IfNone(() => Path.GetFileNameWithoutExtension(match.Path))))).Strict();
         ILookup<string, string> following = read.Bind(static row => row.Name.Following).ToLookup(static row => row.Lead, static row => row.Next, StringComparer.OrdinalIgnoreCase);
         ILookup<string, (TextureMatch Match, TextureName Name, Option<TextureFile> Stated, Option<TextureKnown> Found)> sets = read
             .Map(row => (row.Match, row.Name, Stated: TextureSet.Stated(row.Match.Metadata.Fields), Found: row.Name.Found(following)))
@@ -78,7 +78,7 @@ public sealed record TextureMatch(string Path, [property: Description("Pictures 
             bool spelled = both || set.Any(static row => row.Stated.IsSome || row.Found.Exists(static found => found.Letters is 0));
             return toSeq(set).Map(row => {
                 Option<TextureKnown> found = row.Found.Filter(held => held.Letters switch { 0 => true, 1 => both, _ => spelled });
-                string material = row.Match.Layer.IsSome ? System.IO.Path.GetFileNameWithoutExtension(row.Match.Path) : found.Map(static held => held.Material).IfNone(row.Name.Whole);
+                string material = row.Match.Layer.IsSome ? Path.GetFileNameWithoutExtension(row.Match.Path) : found.Map(static held => held.Material).IfNone(row.Name.Whole);
                 return row.Match with {
                     Material = material.Length > 0 ? material : row.Match.Folder,
                     Resolution = row.Name.Resolution,
