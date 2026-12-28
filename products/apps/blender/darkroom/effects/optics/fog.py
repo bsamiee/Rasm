@@ -37,14 +37,14 @@ HAZE_LEVEL: Final = float(srgb_eotf(217 / 255))
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Distance(DescribedEnum):
+class FogDistance(DescribedEnum):
     """What the thickness of the fog is measured along."""
 
     RAY = auto(), "The line of sight, so the fog is even across the frame"
     DEPTH = auto(), "The camera's axis, so a wall facing the camera fogs evenly"
 
 
-class Source(DescribedEnum):
+class FogLight(DescribedEnum):
     """Light the fog scatters toward the camera."""
 
     AMBIENT = auto(), "One color, as under an overcast sky"
@@ -96,8 +96,8 @@ class Fog(CompositorRecord, frozen=True, kw_only=True):
         Input[float], msgspec.Meta(ge=1e-3, description="Distance at which 5 percent of a surface's light is left, as weather reports state visibility", extra={"unit": "m", "usual": (20.0, 2000.0)})
     ] = 90.0
     start: Annotated[Input[NonNegative], msgspec.Meta(description="Distance where the fog begins", extra={"unit": "m"})] = 0.0
-    distance: Input[Distance] = Distance.RAY
-    source: Input[Source] = Source.AMBIENT
+    distance: Input[FogDistance] = FogDistance.RAY
+    source: Input[FogLight] = FogLight.AMBIENT
     ambient: Ambient = Ambient()
     diffused: Diffused = Diffused()
     height: Height = Height()
@@ -113,7 +113,7 @@ class Fog(CompositorRecord, frozen=True, kw_only=True):
         """
         color, frame, height, patches = inputs.color, inputs.space, self.height, self.patches
         ray, depth = view_ray(color), inputs.layer("Depth")
-        along = menu_switch(self.distance, {Distance.RAY: depth / abs(ray["Z"]), Distance.DEPTH: depth})
+        along = menu_switch(self.distance, {FogDistance.RAY: depth / abs(ray["Z"]), FogDistance.DEPTH: depth})
         length = math("MAXIMUM", along - self.start, 0.0)
 
         climb = vector("DOT_PRODUCT", ray, to_camera_space((0.0, 0.0, 1.0)))
@@ -121,14 +121,14 @@ class Fog(CompositorRecord, frozen=True, kw_only=True):
         rise = climb * length / height.falloff
         thinning = math("EXPONENT", math("MINIMUM", -entering, 50.0)) * where(abs(rise) > 1e-4, (1.0 - math("EXPONENT", -rise)) / rise, 1.0)
 
-        thickness = length * switched(height.use, 1.0, thinning) * (log(20.0) / self.visibility)
+        thickness = length * switched(height.use, 1.0, thinning) * math("DIVIDE", log(20.0), self.visibility)
         transmitted = math("EXPONENT", -thickness)
         kept = antialiased(where(math("MULTIPLY", self.cutoff.use, along > self.cutoff.distance), 1.0, transmitted))
         (density, _) = patches.texture.sampled(frame.point, patches.clock.time(), patches.seed, stream=stream(Patches.texture))
         coverage = (1.0 - kept) * (1.0 - switched(patches.use, 0.0, density * patches.variation))
 
         spread = blurred(color, frame.pixel_size(self.diffused.radius))
-        light = menu_switch(self.source, {Source.AMBIENT: self.ambient.color, Source.DIFFUSED: vector("MULTIPLY", spread, self.diffused.tint)})
+        light = menu_switch(self.source, {FogLight.AMBIENT: self.ambient.color, FogLight.DIFFUSED: vector("MULTIPLY", spread, self.diffused.tint)})
         return Ok(with_alpha(mixed(coverage, color, light), math("MULTIPLY_ADD", color["Alpha"], 1.0 - coverage, coverage)))
 
     requested = staticmethod(depth_precise)
@@ -145,4 +145,4 @@ fog: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Ambient", "Cutoff", "Diffused", "Distance", "Fog", "Height", "Patches", "Source", "fog"]
+__all__ = ["Fog", "fog"]

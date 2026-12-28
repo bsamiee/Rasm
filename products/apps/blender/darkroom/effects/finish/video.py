@@ -11,7 +11,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
-from rasm.rasters.arithmetic import gaussian
 
 from rasm.compositing.color.transforms import from_ycc, ycc
 from rasm.compositing.effects.camera_inputs import FRAME_SCALE
@@ -26,6 +25,7 @@ from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import switched, where
 from rasm.nodes.expressions.terms import Component, Expr, Input, math, mixed, rgba, Term, vector, xyz
 from rasm.nodes.expressions.textures import WhiteNoise
+from rasm.rasters.arithmetic import gaussian
 from rasm.rasters.color.colorimetry import ycbcr_weights
 from rasm.rasters.files.buffers import associated, Depth, located, pixels, rescaled, resized, unassociated
 from rasm.rasters.files.formats import generations, Subsampling
@@ -278,7 +278,7 @@ class Phosphors(DescribedEnum):
         return {Phosphors.APERTURE_GRILLE: (0.0, 0.0, 0.0), Phosphors.SLOT_MASK: (1.0 / 3.0, 0.5, 0.0), Phosphors.SHADOW_MASK: (1.0 / 3.0, 0.0, 0.5)}[self]
 
 
-class Mask(msgspec.Struct, frozen=True, kw_only=True):
+class ShadowMask(msgspec.Struct, frozen=True, kw_only=True):
     """Red, green and blue phosphors, averaged over each pixel so fine ones leave no moire."""
 
     use: PanelToggle = False
@@ -331,7 +331,7 @@ class Scanlines(msgspec.Struct, frozen=True, kw_only=True):
         return (1.0 - dark) / math("MULTIPLY_ADD", self.strength, -0.5, 1.0)
 
 
-class Glow(msgspec.Struct, frozen=True, kw_only=True):
+class ScreenGlow(msgspec.Struct, frozen=True, kw_only=True):
     """Light spreading inside the glass."""
 
     use: PanelToggle = False
@@ -346,8 +346,8 @@ class Tube(msgspec.Struct, frozen=True, kw_only=True):
     roll: Annotated[Input[float], msgspec.Meta(description="Frame heights the picture rolls per clock unit once vertical hold is lost")] = 0.0
     collapse: Annotated[Input[Unit], msgspec.Meta(description="Switching off, down to a line and then a dot")] = 0.0
     scanlines: Scanlines = Scanlines()
-    mask: Mask = Mask()
-    glow: Glow = Glow()
+    mask: ShadowMask = ShadowMask()
+    glow: ScreenGlow = ScreenGlow()
 
     def shown(self, image: Expr, scan: Scan, share: Input[float]) -> Expr:
         """Draws the signal on the phosphors and looks at it through the glass."""
@@ -409,4 +409,4 @@ analog_damage: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AnalogDamage", "DigitalGlitch", "Echo", "Glow", "JPEGDamage", "Mask", "Phosphors", "Reception", "Scanlines", "Tape", "Tube", "analog_damage", "digital_glitch", "jpeg_damage"]
+__all__ = ["AnalogDamage", "DigitalGlitch", "JPEGDamage", "analog_damage", "digital_glitch", "jpeg_damage"]

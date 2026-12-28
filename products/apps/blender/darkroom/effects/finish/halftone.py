@@ -169,7 +169,7 @@ def screen(
     angle: Expr,
     pitch: Expr,
     resolution: Expr,
-    irregularity: Expr,
+    irregularity: Input[float],
     weights: Annotated[Expr, bpy.types.NodeSocketVector],
     tone: Expr,
 ) -> Expr:
@@ -216,4 +216,4 @@ halftone: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Dot", "Halftone", "Inks", "Mono", "Plate", "Process", "ProcessInk", "halftone"]
+__all__ = ["Halftone", "halftone"]

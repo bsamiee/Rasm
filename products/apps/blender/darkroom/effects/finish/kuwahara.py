@@ -59,4 +59,4 @@ kuwahara: Final = CompositorEffect(Kuwahara, main=(Kuwahara.size,), mix=Mix.RESU
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Anisotropic", "Classic", "Kuwahara", "kuwahara"]
+__all__ = ["Kuwahara", "kuwahara"]

@@ -7,17 +7,18 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok
 import msgspec
-from rasm.rasters.camera.panoramas import Equirectangular, folded, from_polar, Panoramas, to_polar
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.coordinates import Border, extended, shorter
 from rasm.compositing.operations.optics import camera_info, seen, to_camera_space
+from rasm.compositing.operations.shapes import turned
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.array_api import EXPRESSIONS
-from rasm.nodes.expressions.terms import Expr, Input, math, vector, xyz
+from rasm.nodes.expressions.terms import Expr, Input, math, rotated, vector, xyz
 from rasm.nodes.interfaces.ports import Fixed
+from rasm.rasters.camera.panoramas import Equirectangular, folded, from_polar, Panoramas, to_polar
 from rasm.records.faults import Outcome
 
 from ..operations.nodes import menu_switch
@@ -39,9 +40,10 @@ class Kaleidoscope(CompositorRecord, frozen=True, kw_only=True):
         """Samples the picture where each point falls once folded into the first wedge."""
         frame = inputs.space
         center = vector("MULTIPLY", self.center, frame.extent)
-        local = frame.point - center
-        x, y = folded(local["X"], local["Y"], mirrors=self.mirrors, angle=self.angle, zoom=self.zoom, ns=EXPRESSIONS)
-        return Ok(extended(inputs.color, frame.sampled((xyz(x, y) + center) / frame.extent), self.extension, clipped=True))
+        local = turned(frame, self.center, self.angle)
+        wedge = xyz(*folded(local["X"], local["Y"], mirrors=self.mirrors, angle=0.0, zoom=1.0, ns=EXPRESSIONS))
+        source = vector("SCALE", rotated(wedge, self.angle), math("DIVIDE", 1.0, self.zoom)) + center
+        return Ok(extended(inputs.color, frame.sampled(source / frame.extent), self.extension, clipped=True))
 
     requested = staticmethod(precise)
 
@@ -121,4 +123,4 @@ panorama: Final = CompositorEffect(Panorama, mix=Mix.RESULT, synonyms=("equirect
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Conversion", "Kaleidoscope", "Panorama", "PolarCoordinates", "Tile", "kaleidoscope", "panorama", "polar_coordinates", "tile"]
+__all__ = ["Kaleidoscope", "Panorama", "PolarCoordinates", "Tile", "kaleidoscope", "panorama", "polar_coordinates", "tile"]

@@ -104,7 +104,7 @@ class MatteView(CompositorRecord, frozen=True, kw_only=True):
             bounded = (statistic(selected, "Maximum") > 0.5) * (statistic(selected, "Minimum") < 0.5)
             line = antialiased(bounded * centered_stroke(selected, math("MAXIMUM", frame.pixels(self.outline_width), 1.0)))
             outside = 1.0 - selected
-            covered = self.hatch.over(vector("SCALE", source, 1.0 - self.dim), outside, frame)
+            covered = self.hatch.over(vector("SCALE", source, math("SUBTRACT", 1.0, self.dim)), outside, frame)
             return with_alpha(mixed(line, mixed(outside, source, covered), self.outline_color), 1.0)
 
         return self.mask.coverage(source, inputs.input(FRAME_ASPECT), inputs.input(FRAME_SCALE), inputs.config).map(shown)
@@ -159,4 +159,4 @@ difference: Final = CompositorEffect(Difference, mix=Mix.RESULT, enables=frozens
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AutoGain", "Difference", "ExposureContours", "Hatch", "MatteView", "Zebra", "difference", "exposure_contours", "matte_view"]
+__all__ = ["Difference", "ExposureContours", "MatteView", "difference", "exposure_contours", "matte_view"]

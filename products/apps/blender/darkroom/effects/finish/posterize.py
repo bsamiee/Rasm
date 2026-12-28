@@ -98,4 +98,4 @@ gradient_map: Final = CompositorEffect(GradientMap, mix=Mix.STRAIGHT, synonyms=(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Channels", "GradientMap", "OrderedDither", "Posterize", "gradient_map", "posterize"]
+__all__ = ["GradientMap", "Posterize", "gradient_map", "posterize"]

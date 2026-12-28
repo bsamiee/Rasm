@@ -5,7 +5,6 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok
 import msgspec
-from rasm.rasters.arithmetic import smoothstep
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
@@ -13,6 +12,7 @@ from rasm.compositing.effects.records import CompositorRecord
 from rasm.compositing.operations.procedural import Perlin
 from rasm.nodes.expressions.terms import Expr, Input, math, mixed, vector, xyz
 from rasm.nodes.expressions.textures import MapRange, Noise
+from rasm.rasters.arithmetic import smoothstep
 from rasm.rasters.color.processors import Stops
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome

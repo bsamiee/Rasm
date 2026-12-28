@@ -5,6 +5,7 @@ from types import MappingProxyType
 from typing import Final
 
 from expression import Error, Ok
+from msgspec.structs import replace
 
 from rasm.compositing.color import grading
 from rasm.compositing.effects.inputs import path_key, snapshot
@@ -15,8 +16,8 @@ from rasm.compositing.operations.blending import BLEND, OPACITY
 from rasm.compositing.stacks.layers import Adjustment, LayerStack, StackLayer
 from rasm.datablocks.rna.values import Value
 
-from ..effects.finish.halftone import Halftone, Mono
-from ..effects.finish.outline import Contrast, CreaseAngle, InnerLines, OuterLines, Outline, Paper
+from ..effects.finish.halftone import Halftone
+from ..effects.finish.outline import Outline
 from ..effects.formation.film import FilmStock, STOCKS
 from ..effects.grade.exposure import Exposure
 from ..effects.grade.film_grain import film_grain, FilmGrain
@@ -24,14 +25,14 @@ from ..effects.grade.primary import PrimaryGrade
 from ..effects.grade.saturation import Saturation
 from ..effects.grade.tonal_zones import TonalZones
 from ..effects.grade.white_balance import White, WhiteBalance
-from ..effects.operations.filters import Highlights
 from ..effects.optics.glare import Bloom, bloom
 from ..effects.optics.halation import Halation, halation
-from ..effects.optics.lens import Falloff, Shaped, Vignette, vignette
+from ..effects.optics.lens import Vignette, vignette, VignetteFalloff
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 MIX: Final = path_key(BLEND, OPACITY)
+OUTLINE: Final = Outline()
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -70,7 +71,7 @@ def grained(strength: float, *, mix: float) -> tuple[CompositorEffect, Mapping[s
 
 def shaded_corners(*, mix: float, size: tuple[float, float], feather: float, amount: float, highlights: float) -> Mapping[str, Value]:
     """Values of an oval vignette."""
-    return {MIX: mix, **vignette.values(Vignette(amount=amount, falloff=Falloff.SHAPED, highlights=highlights, shaped=Shaped(size=size, feather=feather)))}
+    return {MIX: mix, **vignette.values(Vignette(amount=amount, falloff=VignetteFalloff.SHAPED, highlights=highlights, shaped=replace(Vignette().shaped, size=size, feather=feather)))}
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -100,7 +101,7 @@ looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
         ),
         "Film 500T": (
             (bloom, {MIX: 0.5, **bloom.values(Bloom(scatter=0.045, size=0.16))}),
-            (halation, {MIX: 0.7, **halation.values(Halation(radius=0.224, color=(1.0, 0.14, 0.02, 1.0), highlights=Highlights(threshold=1.5, smoothness=0.8)))}),
+            (halation, {MIX: 0.7, **halation.values(Halation(radius=0.224, color=(1.0, 0.14, 0.02, 1.0), highlights=replace(Halation().highlights, threshold=1.5, smoothness=0.8)))}),
             Exposure(stops=0.35),
             balanced(5900.0),
             grained(0.06, mix=0.85),
@@ -110,12 +111,22 @@ looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
         "Cyanotype": (
             Exposure(stops=0.25),
             Outline(
-                outer=OuterLines(use=False),
-                inner=InnerLines(frame_width=0.0022, color=(0.86, 0.94, 1.0, 1.0), crease_angle=CreaseAngle(use=False), contrast=Contrast(use=True, step=0.08)),
-                paper=Paper(use=True, color=(0.015, 0.065, 0.19, 1.0), underlay=0.32, softening=0.012),
+                outer=replace(OUTLINE.outer, use=False),
+                inner=replace(
+                    OUTLINE.inner,
+                    frame_width=0.0022,
+                    color=(0.86, 0.94, 1.0, 1.0),
+                    crease_angle=replace(OUTLINE.inner.crease_angle, use=False),
+                    contrast=replace(OUTLINE.inner.contrast, use=True, step=0.08),
+                ),
+                paper=replace(OUTLINE.paper, use=True, color=(0.015, 0.065, 0.19, 1.0), underlay=0.32, softening=0.012),
             ),
         ),
-        "Newsprint": (Exposure(stops=0.15), graded(1.12), Halftone(ruling=65.0, print_width=33.0, paper=(0.91, 0.86, 0.76, 1.0), ink_lift=0.14, mono=Mono(color=(0.08, 0.075, 0.07, 1.0)))),
+        "Newsprint": (
+            Exposure(stops=0.15),
+            graded(1.12),
+            Halftone(ruling=65.0, print_width=33.0, paper=(0.91, 0.86, 0.76, 1.0), ink_lift=0.14, mono=replace(Halftone().mono, color=(0.08, 0.075, 0.07, 1.0))),
+        ),
         "High Key": ((bloom, {MIX: 0.4, **bloom.values(Bloom(scatter=0.04, size=0.22))}), Exposure(stops=0.85), balanced(5800.0), graded(0.88, offset=0.015), Saturation(saturation=0.82)),
         "Archival Print": (graded(0.96, offset=0.012, gain=(1.02, 1.0, 0.96)), Saturation(saturation=0.86), grained(0.035, mix=0.4), film("Film Nostalgia")),
         "Warm Plaster": (

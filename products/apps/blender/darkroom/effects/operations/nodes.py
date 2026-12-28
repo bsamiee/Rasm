@@ -21,7 +21,7 @@ type PanelToggle = Annotated[Input[bool], msgspec.Meta(description="Use the sett
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def menu_switch(selector: Input[Enum], cases: Mapping[Enum, Term], /) -> Expr:
+def menu_switch[E: Enum](selector: Input[E], cases: Mapping[E, Term], /) -> Expr:
     """Selects a term by the enum member a menu holds, each member's own output telling whether it is chosen."""
     return menu(MenuItem.of(selector) if isinstance(selector, Enum) else selector, {MenuItem.of(member): term for member, term in cases.items()})
 

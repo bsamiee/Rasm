@@ -1,6 +1,6 @@
 """Masks an effect states among its own controls."""
 
-from enum import auto, Enum
+from enum import auto
 from functools import partial
 from math import pi, radians, tau
 from typing import Annotated
@@ -14,7 +14,7 @@ from rasm.compositing.operations.masks import ASPECT_SOCKET, KEY, KEYING, relaye
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.placement import place_group
 from rasm.nodes.expressions.terms import clamped, Expr, Input, Term
-from rasm.nodes.graphs.topology import NodeGroup
+from rasm.nodes.graphs.topology import End, NodeGroup
 from rasm.nodes.interfaces.records import controls
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import NonNegative, Unit
@@ -33,17 +33,17 @@ class MaskSource(DescribedEnum):
     TRANSITION = auto(), "A wipe across the frame"
 
 
-class Outline(Enum):
-    """Outline of a drawn mask."""
+class MaskOutline(DescribedEnum):
+    """Outline of a drawn mask or vignette."""
 
-    BOX = auto()
-    ELLIPSE = auto()
+    BOX = auto(), "Rectangle"
+    ELLIPSE = auto(), "Ellipse within the width and height"
 
 
-class Shape(msgspec.Struct, frozen=True, kw_only=True):
+class MaskShape(msgspec.Struct, frozen=True, kw_only=True):
     """Box or ellipse with a soft edge."""
 
-    outline: Annotated[Input[Outline], msgspec.Meta(description="Box or ellipse")] = Outline.ELLIPSE
+    outline: Annotated[Input[MaskOutline], msgspec.Meta(description="Box or ellipse")] = MaskOutline.ELLIPSE
     position: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Center in frame fractions")] = (0.5, 0.5)
     size: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Half width and half height over greater frame side")] = (0.1, 0.05)
     rotation: Annotated[Input[float], msgspec.Meta(description="Turn about the center", extra={"unit": "rad"})] = 0.0
@@ -89,7 +89,7 @@ class Mask(msgspec.Struct, frozen=True, kw_only=True):
 
     source: Annotated[Input[MaskSource], msgspec.Meta(description="Where the mask comes from")] = MaskSource.ALPHA
     invert: Annotated[Input[bool], msgspec.Meta(description="Select everything else")] = False
-    shape: Shape = Shape()
+    shape: MaskShape = MaskShape()
     qualifier: Qualifier = Qualifier()
     transition: Transition = Transition()
 
@@ -108,7 +108,10 @@ class Mask(msgspec.Struct, frozen=True, kw_only=True):
         frame = {COLOR_INPUT.key: image, ASPECT_SOCKET.key: aspect, SCALE_SOCKET.key: scale}
 
         def keyed(panel: msgspec.Struct, group: NodeGroup) -> Expr:
-            operands = {**frame, **{key.removesuffix("_use"): part.value for key, part in controls(panel)}}
+            operands = {
+                **frame,
+                **{key.removesuffix("_use"): part.value if isinstance(part.value, Expr | End) else socket.default_value for key, part in controls(panel) for socket in part.socket.to_list()},
+            }
             return place_group(group, relayed(operands.__getitem__, group.interface), KEY.key)
 
         def chosen(keys: tuple[Expr, ...]) -> Expr:
@@ -128,4 +131,4 @@ def grayscale(image: Term, /) -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["HueRange", "Mask", "MaskSource", "Outline", "Qualifier", "Range", "Shape", "Transition", "grayscale"]
+__all__ = ["HueRange", "Mask", "MaskOutline", "MaskShape", "MaskSource", "Qualifier", "Range", "Transition", "grayscale"]

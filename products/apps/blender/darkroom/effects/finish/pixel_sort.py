@@ -98,4 +98,4 @@ pixel_sort: Final = CompositorEffect(PixelSort, mix=Mix.STRAIGHT, scale=EffectSc
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Heading", "PixelSort", "pixel_sort"]
+__all__ = ["PixelSort", "pixel_sort"]

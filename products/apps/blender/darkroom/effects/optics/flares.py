@@ -166,7 +166,7 @@ class Halo(msgspec.Struct, frozen=True, kw_only=True):
     )
 
 
-class Coloring(DescribedEnum):
+class GhostColoring(DescribedEnum):
     """What decides the color of a ghost."""
 
     EACH = auto(), "One color for each ghost, by its place in the row"
@@ -184,7 +184,7 @@ class GhostRow(msgspec.Struct, frozen=True, kw_only=True):
     variation: Annotated[Input[Unit], msgspec.Meta(description="How much ghosts differ in size and stray from even spacing")] = 0.5
     softness: Annotated[Input[Unit], msgspec.Meta(description="Width of each ghost's soft edge over its radius")] = 0.3
     fringe: Annotated[Input[float], msgspec.Meta(ge=-1.0, le=1.0, description="Color at the rim of each ghost, toward blue above zero")] = 0.0
-    coloring: Annotated[Input[Coloring], msgspec.Meta(description="What decides the color of a ghost")] = Coloring.EACH
+    coloring: Annotated[Input[GhostColoring], msgspec.Meta(description="What decides the color of a ghost")] = GhostColoring.EACH
     light: Annotated[Emission, msgspec.Meta(description="Light from the first ghost to the last")] = Emission(
         kind=SpectrumKind.GRADIENT,
         gradient=Gradient(ramp=Ramp(stops=(Stop(position=0.0, color=(0.12, 0.02, 0.2)), Stop(position=0.5, color=(0.02, 0.1, 0.08)), Stop(position=1.0, color=(0.2, 0.08, 0.02))))),
@@ -218,7 +218,7 @@ class GhostRow(msgspec.Struct, frozen=True, kw_only=True):
             flipped = vector("SCALE", offset - vector("SCALE", axis, place), math("MULTIPLY_ADD", place < 0.0, -2.0, 1.0)) / (shrink * self.radius)
             uv = vector("MULTIPLY_ADD", flipped, vector("MULTIPLY", margin, (0.5, 0.5, 0.0)), (0.5, 0.5, 1.0))
             ghost = vector("SCALE", uv_mapped(soft, uv, interpolation="Anisotropic"), 1.0 / (shrink * shrink))
-            return held + vector("MULTIPLY", ghost, emit(menu_switch(self.coloring, {Coloring.EACH: slot, Coloring.ALONG: graded})))
+            return held + vector("MULTIPLY", ghost, emit(menu_switch(self.coloring, {GhostColoring.EACH: slot, GhostColoring.ALONG: graded})))
 
         return repeat_zone(self.count, xyz(), reflected, key=Some("ghosts"))
 
@@ -300,4 +300,4 @@ lens_flare: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AnamorphicStreak", "Coloring", "GhostRow", "Halo", "Hotspot", "LensFlare", "LightRays", "LightSource", "SourceKind", "Starburst", "lens_flare", "light_rays"]
+__all__ = ["LensFlare", "LightRays", "lens_flare", "light_rays"]

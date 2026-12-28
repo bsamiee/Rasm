@@ -28,7 +28,7 @@ from ..operations.nodes import menu_switch
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Coloring(DescribedEnum):
+class CharacterColoring(DescribedEnum):
     """Where each character takes its color."""
 
     PICTURE = auto(), "The picture beneath it"
@@ -40,7 +40,7 @@ class ASCIIArt(CompositorRecord, frozen=True, kw_only=True):
     """Sets the picture in characters, as a text terminal shows it."""
 
     rows: Annotated[Input[int], msgspec.Meta(ge=1, description="Rows of characters across the shorter frame side", extra={"usual": (16, 120)})] = 48
-    coloring: Input[Coloring] = Coloring.PICTURE
+    coloring: Input[CharacterColoring] = CharacterColoring.PICTURE
     ink: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Display color of the characters set in one color")] = (1.0, 1.0, 1.0, 1.0)
     saturation: Annotated[Input[Unit], msgspec.Meta(description="Strength of the random hues")] = 1.0
     paper: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Display color behind the characters")] = (0.0, 0.0, 0.0, 1.0)
@@ -72,7 +72,7 @@ class ASCIIArt(CompositorRecord, frozen=True, kw_only=True):
             socket="Image",
             socket_type=bpy.types.NodeSocketColor,
         )
-        color = menu_switch(self.coloring, {Coloring.PICTURE: middle, Coloring.INK: self.ink, Coloring.RANDOM: hue})
+        color = menu_switch(self.coloring, {CharacterColoring.PICTURE: middle, CharacterColoring.INK: self.ink, CharacterColoring.RANDOM: hue})
         return Ok(with_alpha(mixed(covered, self.paper, color), covered))
 
     requested = staticmethod(precise)
@@ -84,4 +84,4 @@ ascii_art: Final = CompositorEffect(ASCIIArt, mix=Mix.STRAIGHT, scale=EffectScal
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ASCIIArt", "Coloring", "ascii_art"]
+__all__ = ["ASCIIArt", "ascii_art"]

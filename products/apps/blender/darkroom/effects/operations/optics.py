@@ -8,7 +8,7 @@ import msgspec
 from rasm.compositing.operations.coordinates import FrameSpace, uv_mapped
 from rasm.compositing.operations.optics import camera_info
 from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.terms import Expr, Input, math, Term, vector, xyz
+from rasm.nodes.expressions.terms import Expr, Input, math, vector, xyz
 from rasm.nodes.geometry.matrices import inverted, transformed
 from rasm.nodes.interfaces.stock import StockInput
 
@@ -38,7 +38,7 @@ class Iris(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def view_ray(image: Term, /) -> Expr:
+def view_ray(image: Expr, /) -> Expr:
     """Unit direction in the scene camera's space from the camera through each pixel of an image of its frame."""
     pixel = FrameSpace.of(image, 1.0).fraction
     inverse = inverted(camera_info("Projection Matrix"))

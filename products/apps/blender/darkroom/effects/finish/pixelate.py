@@ -74,4 +74,4 @@ pixelate: Final = CompositorEffect(Pixelate, mix=Mix.RESULT, scale=EffectScale.F
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Cells", "Pixelate", "Structure", "pixelate"]
+__all__ = ["Pixelate", "pixelate"]

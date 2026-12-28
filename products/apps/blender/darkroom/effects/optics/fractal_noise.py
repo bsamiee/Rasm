@@ -19,18 +19,12 @@ from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative
 
-from ..operations.emission import Emission, SpectrumKind
+from ..operations.emission import Emission, OptionalEmission, SpectrumKind
 from ..operations.motion import Clock
 from ..operations.nodes import PanelToggle
 from ..operations.textures import TextureBasis
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class Glow(Emission, frozen=True, kw_only=True):
-    """Light the texture gives off, as a flame does."""
-
-    use: PanelToggle = True
 
 
 class Smoke(msgspec.Struct, frozen=True, kw_only=True):
@@ -41,7 +35,7 @@ class Smoke(msgspec.Struct, frozen=True, kw_only=True):
     color: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Scene-linear light the smoke scatters")] = (0.04, 0.04, 0.04, 1.0)
 
 
-class Falloff(msgspec.Struct, frozen=True, kw_only=True):
+class EllipticFalloff(msgspec.Struct, frozen=True, kw_only=True):
     """Ellipse the texture thins out toward."""
 
     use: PanelToggle = True
@@ -68,14 +62,16 @@ class Vortex(msgspec.Struct, frozen=True, kw_only=True):
 class FractalNoise(CompositorRecord, frozen=True, kw_only=True):
     """Fire, smoke, mist, clouds or light leaks from a texture that drifts and evolves."""
 
-    glow: Glow = Glow(kind=SpectrumKind.INCANDESCENCE, incandescence=Incandescence(cool=800.0), intensity=0.0)
+    glow: Annotated[OptionalEmission, msgspec.Meta(description="Light the texture gives off, as a flame does")] = OptionalEmission(
+        use=True, kind=SpectrumKind.INCANDESCENCE, incandescence=Incandescence(cool=800.0), intensity=0.0
+    )
     smoke: Smoke = Smoke()
     texture: TextureBasis = TextureBasis(perlin=Perlin(texture=Noise(noise_dimensions="4D", scale=2.5, detail=4.0, distortion=1.0), stretch=2.0, cut=MapRange(from_min=0.17)))
     drift: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Movement per clock unit, over greater frame side")] = (0.0, 2.8)
     evolution: Annotated[Input[float], msgspec.Meta(description="Change of the shapes per clock unit")] = 0.0
     center: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Point the texture is placed about, in frame fractions")] = (0.5, 0.0)
     angle: Annotated[Input[float], msgspec.Meta(description="Turn of the texture and its drift", extra={"unit": "rad"})] = 0.0
-    falloff: Falloff = Falloff()
+    falloff: EllipticFalloff = EllipticFalloff()
     vortex: Vortex = Vortex()
     seed: Input[Seed] = 0
     clock: Clock = Clock()
@@ -111,4 +107,4 @@ fractal_noise: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Falloff", "FractalNoise", "Glow", "Smoke", "Vortex", "fractal_noise"]
+__all__ = ["FractalNoise", "fractal_noise"]

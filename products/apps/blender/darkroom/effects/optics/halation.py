@@ -64,4 +64,4 @@ halation: Final = CompositorEffect(Halation, synonyms=("film glow", "red fringe"
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Gauge", "Halation", "halation"]
+__all__ = ["Halation", "halation"]

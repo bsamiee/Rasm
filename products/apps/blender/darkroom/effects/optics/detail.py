@@ -23,7 +23,7 @@ from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.expressions.choices import switched, where
 from rasm.nodes.expressions.placement import place_group
-from rasm.nodes.expressions.terms import Expr, Input, math, mixed, Term, vector
+from rasm.nodes.expressions.terms import Expr, Input, math, mixed, vector
 from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.menus import MenuItem
@@ -141,8 +141,8 @@ class Sharpen(CompositorRecord, frozen=True, kw_only=True):
 def denoiser(
     image: Annotated[Expr, bpy.types.NodeSocketColor],
     level: Expr,
-    albedo: Annotated[Expr, bpy.types.NodeSocketColor],
-    normal: Annotated[Expr, bpy.types.NodeSocketVector],
+    albedo: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor],
+    normal: Annotated[Input[tuple[float, float, float]], bpy.types.NodeSocketVector],
     settings: Filter = Filter(),
     fireflies: Fireflies = Fireflies(),
 ) -> Mapping[Identifier, Expr]:
@@ -168,7 +168,7 @@ def denoiser(
     return {"color": denoised(clean, albedo=color, normal=direction, hdr=settings.hdr, prefilter=settings.prefilter, quality=settings.quality), "noisy": clean}
 
 
-def guide_passes(render: Expr, outputs: Mapping[str, str], family: Option[Family] = NOTHING) -> tuple[Term, Term]:
+def guide_passes(render: Expr, outputs: Mapping[str, str], family: Option[Family] = NOTHING) -> tuple[Input[tuple[float, float, float, float]], Input[tuple[float, float, float]]]:
     """Returns the albedo and normal guides the engine rendered, neutral ones where it rendered none."""
     albedo, normal = denoising_guides(outputs, family)
     return (render.at(albedo, bpy.types.NodeSocketColor) if albedo is not None else NEUTRAL[0], render.at(normal, bpy.types.NodeSocketVector) if normal is not None else NEUTRAL[1])
@@ -214,4 +214,4 @@ sharpen: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Denoise", "Filter", "Fireflies", "Guides", "LightPasses", "OptionalFilter", "Sharpen", "Target", "denoise", "denoiser", "filtering", "sharpen"]
+__all__ = ["Denoise", "Sharpen", "denoise", "filtering", "sharpen"]

@@ -18,7 +18,7 @@ from rasm.nodes.graphs.topology import NodeGroup
 from rasm.rasters.color.processors import Stops
 from rasm.records.faults import Outcome
 
-from .nodes import color_ramp, menu_switch
+from .nodes import color_ramp, menu_switch, PanelToggle
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -61,6 +61,12 @@ class Emission(msgspec.Struct, frozen=True, kw_only=True):
         return luminance_group(config).map(emitting)
 
 
+class OptionalEmission(Emission, frozen=True, kw_only=True):
+    """Light added while the panel's checkbox is on."""
+
+    use: PanelToggle = False
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Emission", "SpectrumKind"]
+__all__ = ["Emission", "OptionalEmission", "SpectrumKind"]

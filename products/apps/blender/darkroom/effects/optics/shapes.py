@@ -51,7 +51,7 @@ from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 
-from ..operations.emission import Emission, SpectrumKind
+from ..operations.emission import OptionalEmission, SpectrumKind
 from ..operations.motion import Clock
 from ..operations.nodes import color_ramp, menu_switch, PanelToggle
 from ..operations.textures import TextureBasis
@@ -439,12 +439,6 @@ class Ink(msgspec.Struct, frozen=True, kw_only=True):
     color: Annotated[Input[Color], msgspec.Meta(description="Line color")] = (1.0, 0.0, 0.0, 1.0)
 
 
-class Glow(Emission, frozen=True, kw_only=True):
-    """Light the area adds to the picture."""
-
-    use: PanelToggle = False
-
-
 class Edge(msgspec.Struct, frozen=True, kw_only=True):
     """Softness and roughness of the area's edge."""
 
@@ -479,7 +473,7 @@ class Shape(CompositorRecord, frozen=True, kw_only=True):
     progress: Annotated[Input[Unit], msgspec.Meta(description="Share of the way from the first figure to the second in a morph")] = 0.5
     fill: Fill = Fill()
     outline: Ink = Ink()
-    glow: Glow = Glow(kind=SpectrumKind.TINT)
+    glow: OptionalEmission = OptionalEmission(kind=SpectrumKind.TINT)
     edge: Edge = Edge()
     invert: Invert = False
 
@@ -506,7 +500,7 @@ class Letterbox(CompositorRecord, frozen=True, kw_only=True):
     roundness: Annotated[Input[Unit], msgspec.Meta(description="Corner radius over the shorter half side")] = 0.0
     fill: Fill = Fill(color=(0.0, 0.0, 0.0, 1.0))
     outline: Ink = Ink()
-    glow: Glow = Glow(kind=SpectrumKind.TINT)
+    glow: OptionalEmission = OptionalEmission(kind=SpectrumKind.TINT)
     edge: Edge = Edge()
     invert: Annotated[Input[bool], msgspec.Meta(description="Paint the bars. Off, paint the area between them")] = True
 
@@ -539,7 +533,7 @@ class Lightning(CompositorRecord, frozen=True, kw_only=True):
     clock: Clock = Clock(speed=24.0)
     detail: Annotated[int, Fixed, msgspec.Meta(ge=1, description="Times each piece of the bolt is split")] = 5
     forks: Annotated[int, Fixed, msgspec.Meta(ge=0, description="Forks leaving the bolt")] = 3
-    glow: Glow = Glow(use=True, kind=SpectrumKind.TINT, tint=Tint(start=(0.45, 0.6, 1.0, 1.0), end=(0.85, 0.92, 1.0, 1.0)), intensity=4.0)
+    glow: OptionalEmission = OptionalEmission(use=True, kind=SpectrumKind.TINT, tint=Tint(start=(0.45, 0.6, 1.0, 1.0), end=(0.85, 0.92, 1.0, 1.0)), intensity=4.0)
     fill: Fill = Fill(use=False)
     outline: Ink = Ink()
     edge: Edge = Edge(softness=0.002)
@@ -594,7 +588,7 @@ class Gradient(CompositorRecord, frozen=True, kw_only=True):
 # --- [PAINTING]
 
 
-def drawn_area(inputs: GraphInputs, area: Bounded, /, *, fill: Fill, outline: Ink, glow: Glow, edge: Edge, invert: Input[bool]) -> Outcome[Expr]:
+def drawn_area(inputs: GraphInputs, area: Bounded, /, *, fill: Fill, outline: Ink, glow: OptionalEmission, edge: Edge, invert: Input[bool]) -> Outcome[Expr]:
     """Paints an area over nothing, its coverage as alpha and its glow as light added to what lies beneath."""
     frame, pixel = inputs.space, 1.0 / inputs.space.greater
     bumps, _ = edge.texture.sampled(frame.point, 0.0, edge.seed, stream=stream(Edge))
@@ -615,7 +609,7 @@ def drawn_area(inputs: GraphInputs, area: Bounded, /, *, fill: Fill, outline: In
 # --- [LIGHTNING]
 
 
-def drawn(family: Input[float], time: Input[float], seed: Input[int]) -> Expr:
+def drawn(family: Input[float], time: Input[float], seed: Input[float]) -> Expr:
     """Uniform draw from -1 to 1 for a family, a held time and a seed."""
     return math("MULTIPLY_ADD", hashed(seed, family, math("FLOOR", time))["Red"], 2.0, -1.0)
 
@@ -663,45 +657,4 @@ letterbox: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "Bar",
-    "Box",
-    "CellColoring",
-    "CellPaint",
-    "Combination",
-    "CornerPaint",
-    "Course",
-    "Cross",
-    "DiamondCourse",
-    "Edge",
-    "Ellipse",
-    "Figure",
-    "Fill",
-    "Geometry",
-    "Glow",
-    "Gradient",
-    "GradientPaint",
-    "Grid",
-    "Growth",
-    "Heart",
-    "Ink",
-    "Letterbox",
-    "Lightning",
-    "Line",
-    "LinearCourse",
-    "Paint",
-    "Polygon",
-    "Primitive",
-    "Profile",
-    "RadialCourse",
-    "RectangularCourse",
-    "Ring",
-    "Shape",
-    "Triangle",
-    "Waves",
-    "drawn_area",
-    "gradient",
-    "letterbox",
-    "lightning",
-    "shape",
-]
+__all__ = ["Gradient", "Letterbox", "Lightning", "Shape", "gradient", "letterbox", "lightning", "shape"]

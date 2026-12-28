@@ -54,7 +54,7 @@ TILE: Final = Ownership(kind=bpy.types.Image, key="dither_tile", persistence=Per
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Method(DescribedEnum):
+class DitherMethod(DescribedEnum):
     """How the steps are hidden."""
 
     BLUE_NOISE = auto(), "Fine noise of one output step, added to the picture"
@@ -76,7 +76,7 @@ class CopyDepth(DescribedEnum):
 class Dither(CompositorRecord, frozen=True, kw_only=True):
     """Hides the steps smooth gradients show in an 8 or 10-bit file."""
 
-    method: Input[Method] = Method.BLUE_NOISE
+    method: Input[DitherMethod] = DitherMethod.BLUE_NOISE
     copy_depth: Annotated[CopyDepth, Fixed, msgspec.Meta(description="Channel depth of the diffused PNG copy")] = CopyDepth.UINT8
 
     @override
@@ -100,7 +100,7 @@ class Dither(CompositorRecord, frozen=True, kw_only=True):
             value = vector("DIVIDE", source, weight)
             room = clamped(vector("DIVIDE", vector("MINIMUM", value, vector("SUBTRACT", (1.0, 1.0, 1.0), value)), step * 0.5))
             dithered = mixed(1.0, source, vector("SCALE", vector("MULTIPLY", room, noise), step * weight), blend="ADD")
-            return menu_switch(self.method, {Method.BLUE_NOISE: dithered, Method.DIFFUSED: source})
+            return menu_switch(self.method, {DitherMethod.BLUE_NOISE: dithered, DitherMethod.DIFFUSED: source})
 
         return space_item(inputs.config, PyOpenColorIO.ROLE_DATA).map(noised)
 
@@ -154,7 +154,7 @@ def write_diffused_copy(scene: bpy.types.Scene, file: Written, addon: Addon) -> 
         return read_file(path, config).bind(displayed).bind(diffused)
 
     def copied(found: tuple[Dither, ...]) -> Outcome[None]:
-        match tuple(held.copy_depth.stored for held in found if held.method is Method.DIFFUSED):
+        match tuple(held.copy_depth.stored for held in found if held.method is DitherMethod.DIFFUSED):
             case (depth, *_) if scene.render.use_compositing:
                 suffix = Format.writer("png").map(lambda row: row.suffixes[0]).to_result_with(partial(Fault.of, Reason.ABSENT, "OpenImageIO writers", member="png"))
                 return suffix.bind(partial(written, depth))
@@ -186,4 +186,4 @@ diffuse: Final = Finish(run=write_diffused_copy, outputs=frozenset({Output.PREVI
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CopyDepth", "Dither", "Method", "diffuse", "dither", "write_diffused_copy"]
+__all__ = ["Dither", "diffuse", "dither"]

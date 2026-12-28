@@ -69,7 +69,7 @@ class IdSource(Enum):
                 return NOTHING
 
 
-class Measure(DescribedEnum):
+class WidthMeasure(DescribedEnum):
     """What the width of a line is measured in."""
 
     FRAME = auto(), "Share of the greater frame side, the same at every resolution"
@@ -77,7 +77,7 @@ class Measure(DescribedEnum):
     PIXELS = auto(), "Pixels of the finished frame"
 
 
-class Side(DescribedEnum):
+class ContourSide(DescribedEnum):
     """Side of a contour its line covers."""
 
     CENTER = auto(), "Half on each side"
@@ -106,27 +106,27 @@ class Contrast(msgspec.Struct, frozen=True, kw_only=True):
     step: Annotated[Input[Unit], msgspec.Meta(description="Least perceived change, 1 from black to white")] = 0.1
 
 
-class Line(msgspec.Struct, frozen=True, kw_only=True):
+class LineStyle(msgspec.Struct, frozen=True, kw_only=True):
     """Color and width of a line."""
 
     color: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Line display color")] = (0.0, 0.0, 0.0, 1.0)
-    measure: Input[Measure] = Measure.FRAME
+    measure: Input[WidthMeasure] = WidthMeasure.FRAME
     frame_width: Annotated[Input[NonNegative], msgspec.Meta(description="Line width over greater frame side", extra={"usual": (0.0005, 0.005)})] = 1 / 640
     world_width: Annotated[Input[NonNegative], msgspec.Meta(description="Line width on the surface", extra={"unit": "m"})] = 0.00635
     limit: Annotated[Input[NonNegative], msgspec.Meta(description="Widest a line measured on the surface becomes near the camera, over greater frame side")] = 1 / 240
     pixel_width: Annotated[Input[NonNegative], msgspec.Meta(description="Line width in pixels", extra={"usual": (0.5, 4.0)})] = 1.5
 
 
-class OuterLines(Line, frozen=True, kw_only=True):
+class OuterLines(LineStyle, frozen=True, kw_only=True):
     """Lines around objects and where one surface passes in front of another."""
 
     use: PanelToggle = True
     objects: Annotated[Input[bool], msgspec.Meta(description="Lines between objects")] = False
-    placement: Input[Side] = Side.CENTER
+    placement: Input[ContourSide] = ContourSide.CENTER
     depth_gap: DepthGap = DepthGap()
 
 
-class InnerLines(Line, frozen=True, kw_only=True):
+class InnerLines(LineStyle, frozen=True, kw_only=True):
     """Lines within objects."""
 
     use: PanelToggle = True
@@ -178,10 +178,11 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
         level = clamped(blurred(grayscale(source), frame.pixel_size(paper.softening), socket_type=bpy.types.NodeSocketFloat))
         canvas = switched(paper.use, source, mixed(paper.underlay, paper.color, rgba(level, level, level)))
 
-        def reach(line: Line) -> Expr:
+        def reach(line: LineStyle) -> Expr:
             """Line width in pixels at each contour."""
             width = menu_switch(
-                line.measure, {Measure.FRAME: frame.pixels(line.frame_width), Measure.WORLD: frame.pixels(math("MINIMUM", line.world_width * surface, line.limit)), Measure.PIXELS: line.pixel_width}
+                line.measure,
+                {WidthMeasure.FRAME: frame.pixels(line.frame_width), WidthMeasure.WORLD: frame.pixels(math("MINIMUM", line.world_width * surface, line.limit)), WidthMeasure.PIXELS: line.pixel_width},
             )
             return switched(self.taper.use, width, width * tapered)
 
@@ -203,9 +204,9 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
             placed = menu_switch(
                 outer.placement,
                 {
-                    Side.CENTER: centered_stroke(outer_core, outer_reach),
-                    Side.INSIDE: math("SUBTRACT", near_width, near_distance, clamp=True) * claimed,
-                    Side.OUTSIDE: math("SUBTRACT", far_width, far_distance, clamp=True) * (1.0 - claimed),
+                    ContourSide.CENTER: centered_stroke(outer_core, outer_reach),
+                    ContourSide.INSIDE: math("SUBTRACT", near_width, near_distance, clamp=True) * claimed,
+                    ContourSide.OUTSIDE: math("SUBTRACT", far_width, far_distance, clamp=True) * (1.0 - claimed),
                 },
             )
             return inked(outer, placed, inked(inner, centered_stroke(math("SUBTRACT", inner_terms, outer_core, clamp=True), reach(inner)), canvas))
@@ -230,11 +231,11 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
 
 outline: Final = CompositorEffect(
     Outline,
-    main=(Outline.outer, Line.frame_width),
+    main=(Outline.outer, LineStyle.frame_width),
     mix=Mix.RESULT,
     synonyms=("lines", "ink", "edges", "silhouette", "contour", "toon", "cel", "sketch", "line art", "blueprint", "technical", "cyanotype", "illustration"),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Contrast", "CreaseAngle", "DepthGap", "DepthTaper", "IdSource", "InnerLines", "Line", "Measure", "OuterLines", "Outline", "Paper", "Side", "outline"]
+__all__ = ["Outline", "outline"]

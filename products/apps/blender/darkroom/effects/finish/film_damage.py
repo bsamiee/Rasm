@@ -229,4 +229,4 @@ film_damage: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Dust", "FilmDamage", "Gate", "Hairs", "Scratches", "Weave", "film_damage"]
+__all__ = ["FilmDamage", "film_damage"]

@@ -36,7 +36,7 @@ from rasm.nodes.controls.images import Generated
 from rasm.nodes.controls.ramps import Ramp, Stop
 from rasm.nodes.expressions.choices import switched, where
 from rasm.nodes.expressions.regions import repeat_zone
-from rasm.nodes.expressions.terms import Expr, Input, math, mixed, vector, xyz
+from rasm.nodes.expressions.terms import Component, Expr, Input, math, mixed, vector, xyz
 from rasm.nodes.interfaces.ports import Fixed, Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.rasters.camera.apertures import Pupil
@@ -232,7 +232,7 @@ class Ghosts(CompositorRecord, frozen=True, kw_only=True):
             position = math("DIVIDE", index + 0.5, self.count)
             magnification = mixed(position, self.first, self.last)
 
-            def channel(name: str, shift: float) -> Expr:
+            def channel(name: Component, shift: float) -> Expr:
                 source = offset / math("MULTIPLY", magnification, math("MULTIPLY_ADD", self.dispersion, shift, 1.0))
                 fade = math("SUBTRACT", 1.0, (vector("LENGTH", source) / corner) ** 2.0, clamp=True)
                 return uv_mapped(spots, frame.sampled((source + frame.extent * 0.5) / frame.extent))[name] * fade
@@ -339,4 +339,4 @@ ghosts: Final = CompositorEffect(Ghosts, synonyms=("lens ghosts", "reflections",
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ApertureDiffraction", "Bloom", "BloomHighlights", "Ghosts", "Glare", "LensDirt", "Streaks", "Veil", "aperture_diffraction", "bloom", "ghosts", "glare", "streaks"]
+__all__ = ["ApertureDiffraction", "Bloom", "Ghosts", "Glare", "Streaks", "aperture_diffraction", "bloom", "ghosts", "glare", "streaks"]
