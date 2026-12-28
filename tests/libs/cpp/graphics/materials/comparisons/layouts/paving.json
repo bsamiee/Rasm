@@ -4,11 +4,11 @@
         "reference": "Hexagonal Concrete Paving_Poly Haven",
         "width": 1.6,
         "formed": [
-            { "stage": "material_units", "base": "hexagon_pavers", "size": [0.1713, 0.1471], "joint": [0.0065, 0.0065] },
-            { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.44, 0.355, 0.255] } } },
+            { "stage": "material_units", "base": "hexagon_pavers", "size": [0.1713, 0.1471], "joint": [0.0065, 0.0065], "edge": { "width": 0.003, "depth": 0.0013 }, "tolerance": { "thickness": 0.00056, "lippage": [0.00036, 0.00023] } },
+            { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.44, 0.355, 0.255] }, "pitch": 0.0021, "speckle": 0.41, "mottle": 0.052, "patch": 0.051, "relief": 0.000078 }, "exposure": { "recess": 0.00034, "cut": 0.00069, "residue": 0.62 } },
             { "stage": "material_abrasion", "base": "trodden" },
             { "stage": "material_shade_variation", "base": "slight" },
-            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.09, 0.075, 0.05] } } }, "joint": { "recess": 0.006 } }
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.112, 0.088, 0.062] }, "speckle": 0.42 } }, "joint": { "recess": 0.0019 } }
         ]
     },
     {
@@ -29,15 +29,15 @@
             {
                 "stage": "material_rock",
                 "base": "sandstone",
-                "minerals": { "quartz": { "body": { "color": [0.45, 0.29, 0.155] } }, "iron": { "body": { "color": [0.214, 0.138, 0.074] } }, "clay": { "body": { "color": [0.257, 0.166, 0.089] } }, "feldspar": { "body": { "color": [0.643, 0.415, 0.222] } } },
+                "minerals": { "quartz": { "body": { "color": [0.554, 0.375, 0.251] } }, "iron": { "body": { "color": [0.244, 0.113, 0.046] } }, "clay": { "body": { "color": [0.257, 0.166, 0.089] } }, "feldspar": { "body": { "color": [0.679, 0.501, 0.338] } } },
                 "strata": { "sand": { "content": [0.079, 0.08, 0.14] } },
-                "mottle": { "contrast": 0.15 },
+                "mottle": { "contrast": 0.54 },
                 "layering": { "attitude": { "lean": 1.38 }, "laminae": { "thickness": 0.0016 } },
-                "veils": { "size": 0.014, "stretch": 1.7, "contrast": 0.77, "hurst": 0.41 }
+                "veils": { "size": 0.014, "stretch": 1.7, "contrast": 1.28, "hurst": 0.41 }
             },
-            { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.0015, "wavelength": 0.15, "hurst": 0.53 }, "splitting": 0.047, "bruising": 0.186 },
-            { "stage": "material_rind", "base": "patina", "tint": [0.71, 0.69, 0.57], "loss": { "torn": { "share": 0.76 } } },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.24, 0.24, 0.24] } } },
+            { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.0021, "wavelength": 0.15, "hurst": 0.68 }, "splitting": 0.073, "bruising": 0.24 },
+            { "stage": "material_rind", "base": "patina", "tint": [0.71, 0.69, 0.57], "loss": { "torn": { "share": 0.89, "size": 0.067 } } },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.173, 0.158, 0.146] } } },
             { "stage": "material_pointing", "base": "rubble_lime", "mortar": { "matrix": { "body": { "color": [0.119, 0.098, 0.074] } } }, "joint": { "recess": 0.02 } }
         ]
     },
@@ -81,35 +81,35 @@
                 "base": "cobbles",
                 "size": [0.123, 0.093],
                 "joint": [0.011, 0.011],
-                "edge": { "width": 0.005, "depth": 0.002, "corner": 0.018 },
-                "crown": { "rise": [0.004, 0.003] },
-                "tolerance": { "thickness": 0.002, "lippage": [0.00176, 0.0007], "drift": 0.0016, "bow": 0.0013 },
+                "edge": { "width": 0.008, "depth": 0.0017, "corner": 0.022 },
+                "crown": { "rise": [0.003, 0.002] },
+                "tolerance": { "thickness": 0.0014, "lippage": [0.0011, 0.00063], "drift": 0.0016, "bow": 0.0019 },
                 "depth": 0.012
             },
             {
                 "stage": "material_granite",
                 "base": "bianco_sardo",
                 "phases": {
-                    "plagioclase": { "mineral": { "body": { "color": [0.4096, 0.3538, 0.2394] }, "core": [0.4342, 0.375, 0.2538], "spread": 0.13 }, "growth": { "habit": { "size": 0.00082, "spread": 0.49 } } },
-                    "orthoclase": { "mineral": { "body": { "color": [0.3727, 0.3219, 0.2178] }, "core": [0.395, 0.3412, 0.2309], "spread": 0.13 }, "growth": { "habit": { "size": 0.00135, "spread": 0.49 } } },
-                    "quartz": { "mineral": { "body": { "color": [0.2094, 0.1809, 0.1224] }, "core": [0.222, 0.1917, 0.1297], "spread": 0.13 }, "growth": { "habit": { "size": 0.00067, "spread": 0.49 } } },
-                    "mica": { "growth": { "habit": { "size": 0.00038 }, "population": { "share": 0.055 } }, "mineral": { "body": { "color": [0.061, 0.056, 0.043] } } }
+                    "plagioclase": { "mineral": { "body": { "color": [0.46285, 0.37503, 0.29686] }, "core": [0.49065, 0.3975, 0.31471], "spread": 0.13 }, "growth": { "habit": { "size": 0.001066, "spread": 0.49 } } },
+                    "orthoclase": { "mineral": { "body": { "color": [0.42115, 0.34121, 0.27007] }, "core": [0.44635, 0.36167, 0.28632], "spread": 0.13 }, "growth": { "habit": { "size": 0.001755, "spread": 0.49 } } },
+                    "quartz": { "mineral": { "body": { "color": [0.23662, 0.19175, 0.15178] }, "core": [0.25086, 0.2032, 0.16083], "spread": 0.13 }, "growth": { "habit": { "size": 0.000871, "spread": 0.49 } } },
+                    "mica": { "growth": { "habit": { "size": 0.000494 }, "population": { "share": 0.055 } }, "mineral": { "body": { "color": [0.061, 0.056, 0.043] } } }
                 },
                 "growth": { "domain": 0.022, "clustering": 1.34 }
             },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.32, 0.29, 0.26] } } },
-            { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.00053, "wavelength": 0.09, "hurst": 0.56 }, "splitting": 0, "bruising": 0.03 },
-            { "stage": "material_rind", "base": "patina", "tint": [0.62, 0.61, 0.58], "loss": { "torn": { "share": 0.79, "size": 0.082, "border": 0.009 } } },
-            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.039, 0.029, 0.018] }, "pitch": 0.006, "speckle": 0.42, "relief": 0.00068, "patch": 0.047, "mottle": 0.41 } }, "joint": { "recess": 0.007 } },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.19, 0.18, 0.16] } } },
+            { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.00016, "wavelength": 0.09, "hurst": 0.56 }, "splitting": 0, "bruising": 0.03 },
+            { "stage": "material_rind", "base": "patina", "tint": [0.62, 0.61, 0.58], "loss": { "torn": { "share": 0.88, "size": 0.041, "border": 0.009 } } },
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.064, 0.042, 0.026] }, "pitch": 0.006, "speckle": 0.42, "relief": 0.00048, "patch": 0.047, "mottle": 0.41 } }, "joint": { "recess": 0.0041 } },
             {
                 "stage": "material_growth",
                 "base": "moss",
                 "cover": {
-                    "fronts": { "preference": { "seam": 2.5, "pit": 0.38, "moisture": 0.16, "soil": 0.13, "reach": 0.003, "least": 2.82, "cluster": 0.132, "clustering": 1.47 }, "sites": { "spacing": 0.031, "delay": 91, "speed": 0.00132 } },
+                    "fronts": { "preference": { "seam": 2.5, "pit": 0.38, "moisture": 0.16, "soil": 0.13, "reach": 0.003, "least": 3.57, "cluster": 0.061, "clustering": 1.83 }, "sites": { "spacing": 0.031, "delay": 91, "speed": 0.00076 } },
                     "thickness": 0.002,
-                    "matter": { "fresh": { "color": [0.146, 0.194, 0.023] }, "aged": { "color": [0.088, 0.096, 0.013] } }
+                    "matter": { "fresh": { "color": [0.132, 0.221, 0.018] }, "aged": { "color": [0.052, 0.054, 0.009] } }
                 },
-                "years": { "age": 17 }
+                "years": { "age": 12 }
             }
         ]
     },
@@ -180,35 +180,35 @@
                 "base": "cobbles",
                 "size": [0.169, 0.116],
                 "joint": [0.014, 0.014],
-                "edge": { "width": 0.005, "depth": 0.002, "corner": 0.018 },
-                "crown": { "rise": [0.004, 0.003] },
-                "tolerance": { "thickness": 0.002, "lippage": [0.00176, 0.0007], "drift": 0.0016, "bow": 0.0013 },
+                "edge": { "width": 0.008, "depth": 0.0017, "corner": 0.016 },
+                "crown": { "rise": [0.003, 0.002] },
+                "tolerance": { "thickness": 0.0014, "lippage": [0.0011, 0.00063], "drift": 0.0016, "bow": 0.0019 },
                 "depth": 0.012
             },
             {
                 "stage": "material_granite",
                 "base": "bianco_sardo",
                 "phases": {
-                    "plagioclase": { "mineral": { "body": { "color": [0.3125, 0.2447, 0.1835] }, "core": [0.3313, 0.2594, 0.1946], "spread": 0.13 }, "growth": { "habit": { "size": 0.00082, "spread": 0.49 } } },
-                    "orthoclase": { "mineral": { "body": { "color": [0.2843, 0.2226, 0.167] }, "core": [0.3014, 0.236, 0.177], "spread": 0.13 }, "growth": { "habit": { "size": 0.00135, "spread": 0.49 } } },
-                    "quartz": { "mineral": { "body": { "color": [0.1598, 0.1251, 0.0938] }, "core": [0.1694, 0.1326, 0.0995], "spread": 0.13 }, "growth": { "habit": { "size": 0.00067, "spread": 0.49 } } },
-                    "mica": { "growth": { "habit": { "size": 0.00038 }, "population": { "share": 0.055 } }, "mineral": { "body": { "color": [0.061, 0.056, 0.043] } } }
+                    "plagioclase": { "mineral": { "body": { "color": [0.3375, 0.26672, 0.19084] }, "core": [0.3578, 0.28275, 0.20238], "spread": 0.13 }, "growth": { "habit": { "size": 0.001886, "spread": 0.49 } } },
+                    "orthoclase": { "mineral": { "body": { "color": [0.30704, 0.24263, 0.17368] }, "core": [0.32551, 0.25724, 0.18408], "spread": 0.13 }, "growth": { "habit": { "size": 0.003105, "spread": 0.49 } } },
+                    "quartz": { "mineral": { "body": { "color": [0.17258, 0.13636, 0.09755] }, "core": [0.18295, 0.14453, 0.10348], "spread": 0.13 }, "growth": { "habit": { "size": 0.001541, "spread": 0.49 } } },
+                    "mica": { "growth": { "habit": { "size": 0.000874 }, "population": { "share": 0.055 } }, "mineral": { "body": { "color": [0.061, 0.056, 0.043] } } }
                 },
                 "growth": { "domain": 0.022, "clustering": 1.34 }
             },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.32, 0.29, 0.26] } } },
-            { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.00053, "wavelength": 0.09, "hurst": 0.56 }, "splitting": 0, "bruising": 0.03 },
-            { "stage": "material_rind", "base": "patina", "tint": [0.62, 0.61, 0.58], "loss": { "torn": { "share": 0.79, "size": 0.082, "border": 0.009 } } },
-            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.039, 0.029, 0.018] }, "pitch": 0.006, "speckle": 0.42, "relief": 0.00068, "patch": 0.047, "mottle": 0.41 } }, "joint": { "recess": 0.0045 } },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.26, 0.23, 0.24] } } },
+            { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.00024, "wavelength": 0.09, "hurst": 0.56 }, "splitting": 0, "bruising": 0.03 },
+            { "stage": "material_rind", "base": "patina", "tint": [0.62, 0.61, 0.58], "loss": { "torn": { "share": 0.88, "size": 0.041, "border": 0.009 } } },
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.064, 0.042, 0.026] }, "pitch": 0.006, "speckle": 0.42, "relief": 0.00048, "patch": 0.047, "mottle": 0.41 } }, "joint": { "recess": 0.0034 } },
             {
                 "stage": "material_growth",
                 "base": "moss",
                 "cover": {
-                    "fronts": { "preference": { "seam": 2.5, "pit": 0.38, "moisture": 0.16, "soil": 0.13, "reach": 0.003, "least": 2.82, "cluster": 0.132, "clustering": 1.47 }, "sites": { "spacing": 0.031, "delay": 91, "speed": 0.00132 } },
+                    "fronts": { "preference": { "seam": 2.5, "pit": 0.38, "moisture": 0.16, "soil": 0.13, "reach": 0.003, "least": 3.13, "cluster": 0.061, "clustering": 1.83 }, "sites": { "spacing": 0.031, "delay": 91, "speed": 0.00097 } },
                     "thickness": 0.002,
-                    "matter": { "fresh": { "color": [0.146, 0.194, 0.023] }, "aged": { "color": [0.088, 0.096, 0.013] } }
+                    "matter": { "fresh": { "color": [0.132, 0.221, 0.018] }, "aged": { "color": [0.052, 0.054, 0.009] } }
                 },
-                "years": { "age": 17 }
+                "years": { "age": 14 }
             }
         ]
     }
