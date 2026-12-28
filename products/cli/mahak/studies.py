@@ -263,11 +263,11 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
             captured=captured,
             drawn=drawn,
             judges=self.panel.planned(shown),
-            available=() if self.panel.members else tuple(client for client in Client if client.key is not None),
+            available=() if self.panel.seats else tuple(client for client in Client if client.key is not None),
             each=workload(shown),
             settles=tuple(attribute.label.casefold() for attribute in Attribute if attribute in shown.coverage.settled),
             lacking=(
-                *((f"{shown.medium.judges} judges, each a person or a model of its own, and {self.panel.independent} named",) if 0 < self.panel.independent < shown.medium.judges else ()),
+                *((f"{shown.medium.judges} judges, each a person or a model of its own, and {self.panel.voices} named",) if 0 < self.panel.voices < shown.medium.judges else ()),
                 *lacking,
             ),
         )
@@ -305,7 +305,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
 
     async def judged(self, comparison: Comparison, /) -> Outcome[Grade | Measurement]:
         """Asks the judges what they have not answered yet and records the grade, or says without a judge how far the numbers stand apart."""
-        match self.panel.members:
+        match self.panel.seats:
             case ():
                 return Ok(Measurement.of(comparison, f"mahak --study {self.call} --judge NAME"))
             case _:
