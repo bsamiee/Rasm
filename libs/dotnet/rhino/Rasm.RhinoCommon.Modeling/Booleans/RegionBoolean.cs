@@ -12,7 +12,7 @@ namespace Rasm.RhinoCommon.Modeling.Booleans;
 public sealed record RegionShapes(params Seq<Curve> Values) : Shapes<Curve>(Values) {
     public Seq<(Seq<int> Boundary, Seq<int> Points)> Regions { get; init; }
     public Seq<Seq<(int Curve, Interval Domain, bool Reversed)>> Segments { get; init; }
-    public Option<PlanarSubject> Planar { get; init; }
+    public Option<PlanarFigure> Planar { get; init; }
     internal Option<CurveBooleanRegions> Projections { get; init; }
 
     protected override IEnumerable<IDisposable> Owned => base.Owned.Concat(Projections.ToSeq());
@@ -79,7 +79,7 @@ public closed record RegionBoolean : IOperation<Operands<Curve>, RegionShapes> {
                             .Bind(_ => PlanarRegion.Validated(boundaries[0], boundaries.Tail))))
                     select new RegionShapes(shapes.Flatten().Strict()) {
                         Projections = Some(found),
-                        Planar = Some(new PlanarSubject(Plane) { Regions = outlines }),
+                        Planar = Some(new PlanarFigure(Plane) { Regions = outlines }),
                         Regions = shapes.Zip(shapes.Scan(0, static (start, boundaries) => start + boundaries.Count))
                             .Map((row, region) => (Boundary: toSeq(Range(row.Second, row.First.Count)).Strict(), Points: toSeq(owners[region]).Strict())).Strict(),
                         Segments = segments,

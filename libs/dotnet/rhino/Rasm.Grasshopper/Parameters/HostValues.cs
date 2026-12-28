@@ -96,10 +96,10 @@ internal static class HostValues {
             ? UnitsNet.QuantityValue.Pow(Quantities.Exact(scale), power)
             : Fault.Of(RhinoReason.OutOfRange, (source, destination));
 
-    private static Fin<PlanarSubject> ReadSubject(Grasshopper2.Types.Shapes.Region region) {
+    private static Fin<PlanarFigure> ReadSubject(Grasshopper2.Types.Shapes.Region region) {
         (Seq<Error> failures, Seq<PlanarRegion> regions) = toSeq(Enumerable.Range(0, region.OuterCount))
             .Map(index => Try.lift(() => ReadRegion(region, index)).Run()).Strict().Partition();
-        return failures.IsEmpty ? new PlanarSubject(region.Plane) { Regions = regions }
+        return failures.IsEmpty ? new PlanarFigure(region.Plane) { Regions = regions }
             : Calls.Disposed(regions.Bind(static row => Seq(row.Boundary) + row.Holes)).Return(Error.Many(failures));
     }
 
@@ -110,7 +110,7 @@ internal static class HostValues {
             _ => Fault.Of(RhinoReason.Missing, region, index),
         };
 
-    private static Fin<Grasshopper2.Types.Shapes.Region> WriteRegion(PlanarSubject planar, double tolerance)
+    private static Fin<Grasshopper2.Types.Shapes.Region> WriteRegion(PlanarFigure planar, double tolerance)
         => from supported in Fault.Unless(planar.Points.IsEmpty && planar.Curves.IsEmpty, RhinoReason.Unsupported, planar)
            from valid in Fault.Unless(planar.Plane.IsValid, RhinoReason.Invalid, planar.Plane)
            let local = Transform.PlaneToPlane(planar.Plane, Plane.WorldXY)
