@@ -178,8 +178,11 @@
     </Target>
 
     <Target Name="ResolveNativeAssets" AfterTargets="ResolveProjectReferences" DependsOnTargets="GetNativeAssets" Condition="'$(BuildingProject)' == 'true' and '$(CopyLocalLockFileAssemblies)' == 'true'">
+        <PropertyGroup>
+            <_RunsHere Condition="'@(SupportedPlatform)' == '' or $([MSBuild]::IsOSPlatform('%(SupportedPlatform.Identity)'))">true</_RunsHere> <!-- A project of other systems compiles here and loads nothing -->
+        </PropertyGroup>
         <ItemGroup>
-            <_LoadedNativeAsset Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)'));@(_ReferencedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)'))" />
+            <_LoadedNativeAsset Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)'));@(_ReferencedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)'))" Condition="'$(_RunsHere)' == 'true'" />
             <_RuntimeNativeAsset Include="@(_LoadedNativeAsset->WithMetadataValue('Preset', '')->Distinct())" />
             <_PresetNativeAsset Include="@(_LoadedNativeAsset->WithMetadataValue('Preset', '$(NativePreset)')->Distinct())" Condition="'$(NativePreset)' != ''" />
             <_RuntimeNativeAsset Remove="@(_PresetNativeAsset)" MatchOnMetadata="Filename;Extension" />
