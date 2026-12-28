@@ -24,6 +24,7 @@ MATERIAL_STAGE(material_imprints);
 MATERIAL_STAGE(material_rind);
 MATERIAL_STAGE(material_nap);
 MATERIAL_STAGE(material_oiling);
+MATERIAL_STAGE(material_oiling);
 MATERIAL_LOSS(material_shrinkage);
 MATERIAL_STAGE(material_face);
 MATERIAL_STAGE(material_zoning);

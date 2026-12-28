@@ -19,6 +19,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/coatings/dye.h"
 #include "graphics/materials/composition.h"
+#include "graphics/materials/loss.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
@@ -210,7 +211,8 @@ inline auto material_lifts::laid(const Surface_location at, const Pattern_period
 
     const auto lined = [&] {
         const Surface_state liner = unformed(held.stock).with<&Surface_state::unit, &Surface_state::element>(mold.unit, key);
-        return tooling(liner, sawing, lumber, divided && mold.edge.value < 0.0F ? mold.height : Dual<2>());
+        const Wood_sample sawn = lumber.grown(liner, sawing.cut(liner, divided && mold.edge.value < 0.0F ? mold.height : Dual<2>()));
+        return Wood_sample::met(worn_by(sawn.state, tooling));
     };
     const Wood_sample wood = boarded ? lined() : Wood_sample{};
     const Dual<2> soft = boarded ? saturate(wood.softness() + wood.pore.share) : Dual<2>();

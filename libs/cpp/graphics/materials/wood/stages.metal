@@ -24,6 +24,5 @@ MATERIAL_STAGE(material_log);
 MATERIAL_LOSS(material_tooling);
 MATERIAL_LOSS(material_charring);
 MATERIAL_LOSS(material_greying);
-MATERIAL_STAGE(material_oiling);
 MATERIAL_STAGE(material_nailing);
 MATERIAL_STAGE(material_panel);

@@ -13,6 +13,23 @@
             "grooves": 0.92,
             "veil": 0.12
         },
-        "dark_putty": { "filler": { "color": [0.02, 0.017, 0.014], "roughness": 0.5, "ior": 1.5, "hardness": 0.25 }, "place": { "share": 1.0 }, "sinking": 0.03, "least": 0.002 }
+        "dark_putty": { "filler": { "color": [0.02, 0.017, 0.014], "roughness": 0.5, "ior": 1.5, "hardness": 0.25 }, "place": { "share": 1.0 }, "sinking": 0.03, "least": 0.002 },
+        "white_lye": { "filler": { "color": [0.78, 0.76, 0.72], "roughness": 0.9, "ior": 1.5, "hardness": 0.2 }, "place": { "share": 1.0 }, "sinking": 0.8, "veil": 0.3 }
+    },
+    "material_oiling": {
+        "linseed": { "source": "Linseed binder 0.08 to 0.5 mm deep in pine sapwood: Nussbaum 1998", "tint": [0.97, 0.86, 0.66], "ior": 1.48, "uptake": 0.8, "depth": 0.0005, "roughness": 0.34, "haze": 0.75, "haze_spread": 1.0 },
+        "hardwax": { "source": "Plant oil 0.067 mm deep in pine and 0.032 mm in oak: Materials 16 4975 2023", "tint": [0.99, 0.94, 0.83], "ior": 1.46, "uptake": 0.55, "depth": 0.00012, "roughness": 0.4, "haze": 0.83, "haze_spread": 1.0 },
+        "wax": { "tint": [0.99, 0.96, 0.88], "ior": 1.44, "uptake": 0.25, "depth": 8e-5, "roughness": 0.3, "haze": 0.5, "haze_spread": 0.8 },
+        "soap": { "tint": [1.0, 1.0, 0.99], "ior": 1.46, "uptake": 0.15, "depth": 0.00016, "roughness": 0.62, "haze": 0.9, "haze_spread": 1.0 },
+        "clear": { "tint": [1.0, 0.98, 0.94], "ior": 1.46, "uptake": 0.35, "depth": 0.0003, "roughness": 0.45, "haze": 0.8, "haze_spread": 1.0 },
+        "brown": { "tint": [0.52, 0.45, 0.37], "ior": 1.47, "uptake": 0.8, "depth": 0.00016, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0 },
+        "amber": { "base": "brown", "tint": [0.97, 0.55, 0.22] },
+        "honey": { "base": "brown", "tint": [0.75, 0.68, 0.45] },
+        "golden": { "base": "brown", "tint": [0.98, 0.64, 0.28] },
+        "smoked": { "base": "brown", "tint": [0.12, 0.12, 0.13] },
+        "red_brown": { "base": "brown", "tint": [0.19, 0.1, 0.09] },
+        "antique": { "base": "brown", "tint": [0.12, 0.05, 0.018] },
+        "ebonized": { "base": "brown", "tint": [0.086, 0.076, 0.093] },
+        "gray_stain": { "base": "brown", "tint": [0.42, 0.45, 0.52], "uptake": 0.6, "roughness": 0.5 }
     }
 }
