@@ -15,7 +15,7 @@ import msgspec
 import numpy
 
 from rasm.datablocks.objects import create_object
-from rasm.mahak.rendering.bodies import Body, Box, CELLS, Extent, sheet, slab, solid
+from rasm.mahak.rendering.bodies import Body, Box, CELLS, Extent, sheet, solid
 from rasm.mahak.rendering.cameras import Camera
 from rasm.mahak.rendering.drawings import Job, Report
 from rasm.mahak.rendering.lighting import lit, located
@@ -53,8 +53,7 @@ def laid(surface: Surface, window: Window, /) -> Body:
     if first.form is Form.OBJECT:
         return solid(across[0], first.thickness or 0.2 * across[0])
     around = 0.0 if first.shot.whole else max(0.25 * max(across), 4.0 * (first.thickness or 0.0))
-    face = sheet(across, across if surface.tiled else surface.covered, around)
-    return face if first.thickness is None else slab(face, first.thickness)
+    return sheet(across, across if surface.tiled else surface.covered, around, first.thickness or 0.0)
 
 
 def ruled(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
@@ -129,13 +128,13 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
         inside = msgspec.structs.replace(matter, dispersion=matter.dispersion * fringed(window, thin, matter))
     with timed(spent, "building"):
         unwrap(create_object(NAMESPACE, body.mesh, scene.collection))
-        body.marked("back", numpy.zeros(1, numpy.bool), backs=True)
+        body.marked("back", numpy.zeros(1, numpy.bool), back=True)
         if first.backdrop is not None:
             ruled(scene, max(window.across), first.backdrop + (first.thickness or 0.0))
         ground = layer(body, "ground", inside.under(maps), extent)
         clean = msgspec.structs.replace(inside, depth=0.0).under(settled(thin))
         back = msgspec.structs.replace(SurfaceFields.from_maps(clean, name="back"), mesh_height=0.0, bumped=False, coat_bumped=False)
-    backs, surveys = {"back": back} if body.backs else {}, [surveyed(maps)]
+    backs, surveys = {"back": back} if body.depth else {}, [surveyed(maps)]
 
     def near(cells: Box, /) -> SurfaceFields:
         """Lays the surface at its own texels over some cells."""

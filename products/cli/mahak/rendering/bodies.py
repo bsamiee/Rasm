@@ -1,4 +1,4 @@
-"""Bodies a window is laid on: a flat sheet, a slab, and an object with a rounded rim and sides a break left uneven."""
+"""Bodies a window is laid on: a flat sheet or slab, and an object with a rounded rim and sides a break left uneven."""
 
 from functools import cached_property
 import math
@@ -18,7 +18,6 @@ from rasm.textures.materials.listing import Plane
 # --- [VALUES] ---------------------------------------------------------------------------
 
 CELLS: Final = 960
-RINGS: Final = 64
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -27,29 +26,39 @@ type Extent = tuple[tuple[float, float], tuple[float, float]]
 
 
 class Body(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
-    """A grid of points a window is laid on, rows from the top, `CELLS` cells a side under the window itself.
+    """A grid of points a window is laid on, rows from the top, `CELLS` cells a side under the window itself, with a flat back where it is some meters deep.
 
-    `places` are the meters from the corner of the window at which its columns, and its rows, read the surface, and
-    `backs` the points around each flat back, `depth` meters down.
+    `places` are the meters from the corner of the window at which its columns, and its rows, read the surface.
     """
 
     points: NDArray[numpy.float64]
     places: tuple[NDArray[numpy.float64], NDArray[numpy.float64]]
-    backs: tuple[NDArray[numpy.intp], ...] = ()
     depth: float = 0.0
+
+    @cached_property
+    def numbers(self) -> NDArray[numpy.intp]:
+        """Number of each point."""
+        return numpy.arange(self.points.size // 3).reshape(self.points.shape[:2])
 
     @cached_property
     def quads(self) -> NDArray[numpy.intp]:
         """Points around each cell, row by row."""
-        index = numbered(self.points)
+        index = self.numbers
         return numpy.stack((index[:-1, :-1], index[1:, :-1], index[1:, 1:], index[:-1, 1:]), -1).reshape(-1, 4)
 
     @cached_property
+    def rim(self) -> NDArray[numpy.intp]:
+        """Points around the back in the order it takes them, none without one."""
+        index = self.numbers
+        around = numpy.concatenate((index[0, :-1], index[:-1, -1], index[-1, :0:-1], index[:0:-1, 0]))
+        return around[: around.size * (self.depth > 0.0)]
+
+    @cached_property
     def mesh(self) -> bpy.types.Mesh:
-        """The smooth mesh of it, each back on vertices of its own."""
+        """The smooth mesh of it, the back on vertices of its own."""
         points, mesh = self.points.reshape(-1, 3), bpy.data.meshes.new("body")
-        vertices = numpy.concatenate((points, *(points[rim] for rim in self.backs)))
-        unwrap(write_mesh(mesh, vertices, (*self.quads.tolist(), *(range(len(points), len(vertices)) for _ in self.backs))))
+        vertices = numpy.concatenate((points, points[self.rim]))
+        unwrap(write_mesh(mesh, vertices, tuple(filter(len, (*self.quads.tolist(), range(len(points), len(vertices)))))))
         mesh.shade_smooth()
         return mesh
 
@@ -62,19 +71,20 @@ class Body(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     def raised(self, heights: Plane, /) -> NDArray[numpy.float64]:
         """Points of the window itself, raised along their normals."""
-        normals = member_values(self.mesh, "vertex_normals", "vector", numpy.float32)[: self.points.size // 3].reshape(self.points.shape)
+        normals = member_values(self.mesh, "vertex_normals", "vector", numpy.float32)[: self.numbers.size].reshape(self.points.shape)
         return self.points[self.inner] + normals[self.inner] * heights[..., None]
 
     def charted(self, name: str, extent: Extent, /) -> None:
-        """Lays a picture of some meters across and down over all but the backs, in a chart of its own."""
+        """Lays a picture of some meters across and down over all but the back, in a chart of its own."""
         across, down = ((places - low) / (high - low) for places, (low, high) in zip(self.places, extent, strict=True))
         chart = numpy.stack(numpy.meshgrid(across, 1.0 - down), -1).reshape(-1, 2)[self.quads.ravel()]
-        layers, backs = self.mesh.uv_layers, numpy.zeros((sum(map(len, self.backs)), 2))
-        unwrap(present(self.mesh, name, layers.get(name) or layers.new(name=name))).uv.foreach_set("vector", numpy.concatenate((chart, backs)).astype(numpy.float32).ravel())
+        layers = self.mesh.uv_layers
+        layer = unwrap(present(self.mesh, name, layers.get(name) or layers.new(name=name)))
+        layer.uv.foreach_set("vector", numpy.concatenate((chart, numpy.zeros((self.rim.size, 2)))).astype(numpy.float32).ravel())
 
-    def marked(self, name: str, cells: NDArray[numpy.bool], /, *, backs: bool = False) -> None:
-        """States which cells, and whether the backs, a layer of the surface covers."""
-        covered = numpy.append(numpy.broadcast_to(cells, len(self.quads)), [backs for _ in self.backs]).astype(numpy.float32)
+    def marked(self, name: str, cells: NDArray[numpy.bool], /, *, back: bool = False) -> None:
+        """States which cells, and whether the back, a layer of the surface covers."""
+        covered = numpy.append(numpy.broadcast_to(cells, len(self.quads)), back)[: len(self.mesh.polygons)].astype(numpy.float32)
         held = self.mesh.attributes
         unwrap(present(self.mesh, name, held.get(name) or held.new(name, "FLOAT", "FACE"))).data.foreach_set("value", covered)
         self.mesh.update()
@@ -84,7 +94,7 @@ class Body(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
         def within(places: NDArray[numpy.float64], ends: tuple[int, int], /) -> NDArray[numpy.bool]:
             low, high = places[self.inner[0]][list(ends)]
-            held = (places >= low - 1e-6 * (high - low)) & (places <= high + 1e-6 * (high - low))
+            held = numpy.abs(places - 0.5 * (low + high)) <= (0.5 + 1e-6) * (high - low)
             return numpy.asarray(held[:-1] & held[1:], numpy.bool)
 
         columns, rows = map(within, self.places, box)
@@ -94,40 +104,21 @@ class Body(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def numbered(points: NDArray[numpy.float64], /) -> NDArray[numpy.intp]:
-    """Numbers the points of a grid."""
-    rows, columns = points.shape[:2]
-    return numpy.arange(rows * columns).reshape(rows, columns)
-
-
-def rim(points: NDArray[numpy.float64], /) -> NDArray[numpy.intp]:
-    """Points around a grid, in the order a face below it takes them."""
-    index = numbered(points)
-    return numpy.concatenate((index[0, :-1], index[:-1, -1], index[-1, :0:-1], index[:0:-1, 0]))
-
-
-def sheet(across: tuple[float, float], spans: tuple[float, float], around: float, /) -> Body:
-    """Lays a window on a flat sheet, its corner on that of a picture `across` meters wide and high, and goes on `around` it in growing cells that mirror it, as from a wide sheet shades and lights it."""
-    rings = numpy.arange(1, RINGS + 1 if around else 1)
+def sheet(across: tuple[float, float], spans: tuple[float, float], around: float, depth: float, /) -> Body:
+    """Lays a window on a flat sheet, its corner on that of a picture `across` meters wide and high, with sides and a back below one some meters deep. It goes on `around` the window in growing cells that mirror it, as from a wide sheet shades and lights it."""
+    rings = numpy.arange(1, 65 if around else 1)
 
     def steps(span: float, /) -> NDArray[numpy.float64]:
-        outer = rings * span / CELLS + max(around - RINGS * span / CELLS, 0.0) * (rings / RINGS) ** 3
-        return numpy.concatenate((-outer[::-1], numpy.linspace(0.0, span, CELLS + 1), span + outer))
+        outer = rings * span / CELLS + max(around - 64 * span / CELLS, 0.0) * (rings / 64) ** 3
+        return numpy.pad(numpy.concatenate((-outer[::-1], numpy.linspace(0.0, span, CELLS + 1), span + outer)), int(depth > 0.0), mode="edge")
 
     def read(places: NDArray[numpy.float64], span: float, /) -> NDArray[numpy.float64]:
         return numpy.asarray(span * (1.0 - numpy.abs(1.0 - numpy.mod(places / span, 2.0))), numpy.float64)
 
     x, y = map(steps, spans)
-    points = numpy.dstack((*numpy.meshgrid(x - 0.5 * across[0], 0.5 * across[1] - y), numpy.zeros((len(y), len(x)))))
-    return Body(points=points, places=(read(x, spans[0]), read(y, spans[1])))
-
-
-def slab(face: Body, depth: float, /) -> Body:
-    """Gives a sheet sides some meters deep and a flat back."""
-    points = numpy.pad(face.points, ((1, 1), (1, 1), (0, 0)), mode="edge")
+    points = numpy.dstack((*numpy.meshgrid(x - 0.5 * across[0], 0.5 * across[1] - y), numpy.zeros((y.size, x.size))))
     points[[0, -1], :, 2] = points[:, [0, -1], 2] = -depth
-    columns, rows = (numpy.pad(places, 1, mode="edge") for places in face.places)
-    return Body(points=points, places=(columns, rows), backs=(rim(points),), depth=depth)
+    return Body(points=points, places=(read(x, spans[0]), read(y, spans[1])), depth=depth)
 
 
 def solid(across: float, depth: float, /) -> Body:
@@ -145,5 +136,4 @@ def solid(across: float, depth: float, /) -> Body:
     bend = numpy.minimum(past / radius, math.pi / 2.0)
     down = radius * (1.0 - numpy.cos(bend)) + numpy.maximum(past - radius * math.pi / 2.0, 0.0)
     flat = numpy.sign(plane) * (numpy.minimum(numpy.abs(plane), edge - radius) + radius * numpy.sin(bend))
-    points = numpy.dstack((flat, -numpy.minimum(down.max(-1), depth)))
-    return Body(points=points, places=(steps, steps), backs=(rim(points),), depth=depth)
+    return Body(points=numpy.dstack((flat, -numpy.minimum(down.max(-1), depth))), places=(steps, steps), depth=depth)
