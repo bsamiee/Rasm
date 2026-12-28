@@ -34,6 +34,7 @@ internal sealed class FileProgress<T>(DeliveryReading delivery, Seq<T> files) wh
     internal Seq<T> Written { get; } = files.Filter(static file => file.Receipt.IsSome).Strict();
     internal Option<(FilePath Path, Error Error)> Failure { get; } = files.Choose(file =>
         delivery.Refused.Find(file.Destination).Map(error => (file.Destination, error))).Head;
+    private Seq<string> Lacking { get; } = toSeq(files.Bind(file => delivery.Lacking.Find(file.Destination).IfNone([])).Distinct()).Strict();
     internal bool Writing { get; } = files.Exists(file => delivery.Writing == Some(file.Destination));
     internal bool Finished => !files.IsEmpty && Written.Count == files.Count;
     internal int Count => files.Count;
@@ -41,7 +42,7 @@ internal sealed class FileProgress<T>(DeliveryReading delivery, Seq<T> files) wh
 
     internal Option<string> Reading => (Writing, Finished, Written.Count) switch {
         (true, _, _) => Wording.Write(LocalText.Culture, "Files.Active"),
-        (_, true, _) => Wording.Write(LocalText.Culture, "Files.Written"),
+        (_, true, _) => Lacking.IsEmpty ? Wording.Write(LocalText.Culture, "Files.Written") : string.Join(" · ", Lacking),
         (_, _, 0) => None,
         _ => CountReading,
     };
