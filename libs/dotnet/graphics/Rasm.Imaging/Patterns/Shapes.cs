@@ -129,7 +129,7 @@ public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, Sh
 
     public float Roundness { get; init; }
     public float Exponent { get; init; } = 2f;
-    [Description("How far an ellipse or ring narrows toward its upper tip, negative for the lower tip")]
+    [Description("Fractional narrowing of an ellipse or ring at the upper tip, negative at the lower tip")]
     [Range(-1d, 1d)]
     public float Taper { get; init; }
 
@@ -147,9 +147,7 @@ public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, Sh
 
     private float Scale(PixelExtent extent) => LongSide ? (float)int.Max(extent.Width, extent.Height) / extent.ShortSide : 1f;
 
-    internal bool Oval => Kind == ShapeKind.Ellipse || Kind == ShapeKind.Ring;
-
-    private float Span => Oval ? 1f + float.Abs(Taper) + float.Abs(Bend) : 1f;
+    private float Span => Kind == ShapeKind.Ellipse || Kind == ShapeKind.Ring ? 1f + float.Abs(Taper) + float.Abs(Bend) : 1f;
 
     internal float Reach(PixelExtent extent, Vector2 origin) {
         Vector2 half = Half(extent);

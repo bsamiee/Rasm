@@ -42,19 +42,19 @@ public sealed record DistanceProgram(Seq<field_instruction> Steps, [property: De
 
     private static Trampoline<Outline> Lowered(DistanceField field, Matrix3x2 frame, Seq<field_instruction> copies)
         => Trampoline.More(() => field switch {
-            DistanceField.Empty => Leaf(shading_distance_field.empty, frame, copies),
-            DistanceField.Shape(var shape, var half) => Leaf(
-                shape.Kind.Map(ellipse: shading_distance_field.ellipse, box: shading_distance_field.box, polygon: shading_distance_field.polygon, ring: shading_distance_field.ellipse,
-                    cross: shading_distance_field.cross, heart: shading_distance_field.heart, triangle: shading_distance_field.triangle), frame, copies,
-                new Vector4(half,
-                    shape.Kind.Map(ellipse: shape.Exponent, box: shape.Roundness, polygon: shape.Sides, ring: shape.Exponent, cross: shape.Inset, heart: 0f, triangle: shape.Apex),
-                    shape.Kind.Map(ellipse: 0f, box: 0f, polygon: shape.Inset, ring: 1f - shape.Inset, cross: shape.Roundness, heart: 0f, triangle: shape.Roundness)),
-                shape.Oval ? new Vector4(shape.Taper, shape.Bend, 0f, 0f) : new Vector4(shape.Kind == ShapeKind.Polygon ? shape.Roundness : 0f, 0f, 0f, 0f)),
-            DistanceField.Capsule capsule => Leaf(shading_distance_field.capsule, frame, copies,
-                new Vector4(capsule.Start, capsule.End.X, capsule.End.Y), new Vector4(capsule.From, capsule.To, 0f, 0f)),
-            DistanceField.Traced traced => Leaf(shading_distance_field.picture, frame * Matrix3x2.CreateScale(1f, -1f), copies,
-                new Vector4(traced.Half, traced.Unit, traced.Layer.IfNone(0)), new Vector4(traced.Level, 0f, 0f, 0f),
-                [(traced.Distances, traced.Layer.IsSome)]),
+            DistanceField.Empty => Leaf(frame, copies, (shading_distance_field.empty, default, default)),
+            DistanceField.Shape(var shape, var half) => Leaf(frame, copies, shape.Kind.Map(
+                ellipse: (shading_distance_field.ellipse, new Vector4(half, shape.Exponent, 0f), new Vector4(shape.Taper, shape.Bend, 0f, 0f)),
+                box: (shading_distance_field.box, new Vector4(half, shape.Roundness, 0f), Vector4.Zero),
+                polygon: (shading_distance_field.polygon, new Vector4(half, shape.Sides, shape.Inset), new Vector4(shape.Roundness, 0f, 0f, 0f)),
+                ring: (shading_distance_field.ellipse, new Vector4(half, shape.Exponent, 1f - shape.Inset), new Vector4(shape.Taper, shape.Bend, 0f, 0f)),
+                cross: (shading_distance_field.cross, new Vector4(half, shape.Inset, shape.Roundness), Vector4.Zero),
+                heart: (shading_distance_field.heart, new Vector4(half, 0f, 0f), Vector4.Zero),
+                triangle: (shading_distance_field.triangle, new Vector4(half, shape.Apex, shape.Roundness), Vector4.Zero))),
+            DistanceField.Capsule capsule => Leaf(frame, copies, (shading_distance_field.capsule,
+                new Vector4(capsule.Start, capsule.End.X, capsule.End.Y), new Vector4(capsule.From, capsule.To, 0f, 0f))),
+            DistanceField.Traced traced => Leaf(frame * Matrix3x2.CreateScale(1f, -1f), copies, (shading_distance_field.picture,
+                new Vector4(traced.Half, traced.Unit, traced.Layer.IfNone(0)), new Vector4(traced.Level, 0f, 0f, 0f)), [(traced.Distances, traced.Layer.IsSome)]),
             DistanceField.Placed placed => Lowered(placed.Field, frame * Matrix3x2.CreateTranslation(-placed.Center) * Matrix3x2.CreateRotation(-(float)placed.Rotation.Radians), copies),
             DistanceField.Inverted inverted => Lowered(inverted.Field, frame, copies).Bind(static inner => inner.Joined(shading_distance_field.inverted)),
             DistanceField.Outlined outlined => Lowered(outlined.Field, frame, copies).Bind(inner => inner.Joined(shading_distance_field.banded, outlined.Width)),
@@ -63,7 +63,7 @@ public sealed record DistanceProgram(Seq<field_instruction> Steps, [property: De
                     operation = shading_distance_field.repeated,
                     frame = new Matrix3x2(repeated.Along.X, repeated.Along.Y, repeated.Up.X, repeated.Up.Y, repeated.Middle.X, repeated.Middle.Y) * inverse,
                 }))
-                : Leaf(shading_distance_field.empty, frame, copies),
+                : Leaf(frame, copies, (shading_distance_field.empty, default, default)),
             DistanceField.Joined { Amount: 0f } morph when morph.Operation == ShapeOperation.Morph => Lowered(morph.First, frame, copies),
             DistanceField.Joined { Amount: 1f } morph when morph.Operation == ShapeOperation.Morph => Lowered(morph.Second, frame, copies),
             DistanceField.Joined joined => Combined(joined.First, joined.Second, frame, copies, joined.Operation.Map(
@@ -78,7 +78,7 @@ public sealed record DistanceProgram(Seq<field_instruction> Steps, [property: De
                 ? right.Joined(operation, amount, left) : left.Joined(operation, amount, right)));
 
     private static Trampoline<Outline> Leaf(
-        shading_distance_field operation, Matrix3x2 frame, Seq<field_instruction> copies, Vector4 first = default, Vector4 second = default,
+        Matrix3x2 frame, Seq<field_instruction> copies, (shading_distance_field Operation, Vector4 First, Vector4 Second) step,
         Seq<(Picture Picture, bool Layered)> pictures = default)
-        => Trampoline.Pure(new Outline([(copies, new field_instruction { operation = operation, frame = frame, first = first, second = second })], 1, pictures));
+        => Trampoline.Pure(new Outline([(copies, new field_instruction { operation = step.Operation, frame = frame, first = step.First, second = step.Second })], 1, pictures));
 }
