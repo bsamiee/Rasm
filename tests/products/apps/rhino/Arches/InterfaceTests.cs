@@ -343,8 +343,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         ArchState jointed = before.With(before.Arch with { Ring = before.Stone with { Joint = 0.02d } });
         ArchState both = jointed.With(jointed.Arch with { Span = jointed.Arch.Span.Reaching(1.5d * jointed.Span).ThrowIfFail() });
         static string Named(Widget echo)
-            => echo.Parts.Bind(static part => part.Primitives).Choose(static primitive => Optional(primitive as Primitive.Label))
-                .Head.Map(static label => label.Readout.Written(new QuantityFormat(CultureInfo.InvariantCulture))).IfNone("");
+            => Assert.Single(echo.Parts.Bind(static part => part.Primitives).OfType<Primitive.Label>()).Readout.Written(new QuantityFormat(CultureInfo.InvariantCulture));
         Assert.StartsWith("Joint ", Named(ArchPreview.Echo(before, jointed)), StringComparison.Ordinal);
         Assert.StartsWith("Span ", Named(ArchPreview.Echo(before, both)), StringComparison.Ordinal);
         Assert.Empty(ArchPreview.Echo(before, before).Parts);

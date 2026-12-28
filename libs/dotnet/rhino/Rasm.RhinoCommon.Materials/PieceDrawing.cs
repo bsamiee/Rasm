@@ -156,7 +156,7 @@ public sealed record PieceDrawing(Seq<DrawnPiece> Pieces) {
 
 file sealed class OutlineJson : JsonConverter<VectorPath> {
     public override VectorPath Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => VectorPath.From(reader.GetString() ?? "").IfFail(static error => throw new JsonException(error.Message));
+        => VectorPath.From(reader.GetString() ?? throw new JsonException()).IfFail(static error => throw new JsonException(error.Message));
 
     public override void Write(Utf8JsonWriter writer, VectorPath value, JsonSerializerOptions options) => writer.WriteStringValue(value.To());
 }
