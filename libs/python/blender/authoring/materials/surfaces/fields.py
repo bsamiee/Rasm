@@ -40,7 +40,7 @@ from rasm.textures.materials.mixtures import Mixture, Part
 
 REFERENCE_WHITE: Final = 203.0
 FACINGS: Final = ("geometry_normal", "geometry_coat_normal")
-_SIGNED: Final = frozenset({"subsurface_radius_scale", "flash_normal", *FACINGS})
+_SIGNED: Final = frozenset({"subsurface_radius_scale", "flash_normal", "conductor_ior", "conductor_extinction", *FACINGS})
 _LOBES: Final = ("specular", "coat", "haze")
 _RIM: Final = (6.0 / 7.0) ** 5
 _HALF: Final = 2.0**-10
@@ -169,7 +169,8 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         """
         beyond = extension or ("REPEAT" if maps.uv_map is None else "EXTEND")
         filled = maps.extended(padding, periodic=(beyond == "REPEAT", beyond == "REPEAT"))
-        planes = _restated(filled, white_luminance) | _measured(filled)
+        terms = _restated(filled, white_luminance)
+        planes = terms | _measured(filled, terms)
         match mesh_height:
             case numpy.ndarray() as coarse:
                 held, mesh = {**planes, "mesh_height": numpy.asarray(coarse, numpy.float32)}, None
@@ -268,7 +269,7 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
             numbers |= {name: image[band] for name, band in zip(names[1:] if tinted else names, bands, strict=False)}
 
         held, own = colors | numbers, frozenset(cls.__struct_fields__) - {"slope_variance", "coat_slope_variance", "flash_normal", *FACINGS}
-        facing, outer = (tangent_normal(held[name], uv_map=uv_map, base="ORIGINAL", signed=True) if name in held and level.get(name) != [0.0, 0.0, 1.0] else None for name in FACINGS)
+        facing, outer = (tangent_normal(held[name], uv_map=uv_map, base="ORIGINAL", signed=True) if name in held else None for name in FACINGS)
         flat = geometry_normal() if "geometry_coat_normal" in held or (facing is not None and "coat_height" in held) else None
         thin = held["geometry_thin_walled"]
         turned = {f"{lobe}_orientation": Orientation(*axis) for lobe in _LOBES if any(axis := (numbers[f"{lobe}_cosine"], numbers[f"{lobe}_sine"]))}
@@ -345,7 +346,7 @@ class Medium(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Returns:
             The one medium its whole inside holds, what a place takes beyond it left to its faces.
         """
-        passed = maps["transmission_color"][..., 3:]
+        passed = maps["transmission_color"][..., 3:] * (maps[COVERAGE] > 0.0)
         clear = (passed > 0.0) & (passed >= 0.5 * passed.max())
         if not clear.any():
             return cls(depth=depth or 0.0, absorbed=(0.0, 0.0, 0.0), scattered=(0.0, 0.0, 0.0), anisotropy=0.0, dispersion=0.0)
@@ -354,10 +355,11 @@ class Medium(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             held, seen = numpy.broadcast_arrays(plane, clear)
             return held[seen[..., 0]]
 
-        body, *lost = map(among, _crossed(maps))
+        body, absorbed, scattered = _crossed(maps)
         thick, forward, spread = (float(numpy.median(among(maps[name]))) for name in ("thickness", "transmission_scatter_anisotropy", "dispersion"))
-        across = depth or thick * float(body.any())
-        (red, green, blue), (warm, middle, cold) = (numpy.quantile(plane, share, axis=0).tolist() for plane, share in zip(lost, (0.02 if across else 0.5, 0.5), strict=True))
+        across = depth or thick * float((body & clear).any())
+        red, green, blue = numpy.quantile(among(absorbed), 0.02 if across else 0.5, axis=0).tolist()
+        warm, middle, cold = numpy.quantile(among(scattered), 0.5, axis=0).tolist()
         return cls(depth=across, absorbed=(red, green, blue), scattered=(warm, middle, cold), anisotropy=forward, dispersion=spread)
 
     def face(self, maps: MaterialMaps, /) -> MaterialMaps:
@@ -524,11 +526,11 @@ class _Spectrum(msgspec.Struct, frozen=True):
         return numpy.interp((0.65, 0.55, 0.45), wavelengths, self.values).astype(numpy.float32)[None, None, :]
 
 
-def _measured(maps: MaterialMaps, /) -> dict[str, Plane]:
+def _measured(maps: MaterialMaps, terms: Mapping[str, Plane], /) -> dict[str, Plane]:
     """Uses a listed metal's index where nothing but a film lies on it, as the color of a film turns on the phase the metal sends back.
 
     A coat, a colored haze or a glow needs the full OpenPBR closure. Each band keeps the extinction measured there,
-    as far as the listed color allows it, and takes the index that returns that color, which light of every
+    as far as the color at the texel allows it, and takes the index that returns that color, which light of every
     wavelength makes. Three wavelengths alone show gold paler than the same gold beside it under a lacquer. An
     oxide veils its metal a little and lowers its share, so under a film a color within a twentieth is that metal's.
     Each texel decides by itself, so windows of one surface agree.
@@ -552,22 +554,32 @@ def _measured(maps: MaterialMaps, /) -> dict[str, Plane]:
         tinted, colored = (numpy.abs(plane - stated(preset, name)).max(axis=-1, keepdims=True) for plane, name in ((edge, "edge"), (metal[..., :3], "reflectance")))
         return numpy.asarray(exposed & (tinted <= _HALF) & (colored <= within), numpy.bool)
 
-    def bands(preset: Preset, /) -> tuple[Plane, Plane]:
-        record, returned = part.document(preset), numpy.minimum(_converted(stated(preset, "reflectance")), 1.0 - 2.0**-20)
-        index, measured = (msgspec.convert(record[name], _Spectrum).bands for name in ("index", "extinction"))
-        middle = (1.0 + returned) / (1.0 - returned)
-        extinction = numpy.minimum(measured, numpy.sqrt(middle**2 - 1.0))
-        far = middle + numpy.sqrt(numpy.maximum(middle**2 - 1.0 - extinction**2, 0.0))
-        return numpy.where(index < middle, (1.0 + extinction**2) / far, far), extinction
-
     listed = (preset for preset in part.settings if (least - _HALF <= stated(preset, "edge")).all() and (stated(preset, "edge") <= most + _HALF).all())
-    found = tuple((under, *bands(preset)) for preset in listed if (under := matched(preset)).any())
+    found = tuple((under, preset, part.document(preset)) for preset in listed if (under := matched(preset)).any())
     if not found:
         return {}
-    covered = reduce(numpy.logical_or, (under for under, *_ in found))
-    index, extinction = (reduce(lambda held, row, lane=lane: numpy.where(row[0], row[lane], held), found[1:], found[0][lane]) for lane in (1, 2))
-    share, rest = (numpy.where(held, metal[..., 3:], 0.0).astype(numpy.float32) for held in (covered, ~covered))
-    return {"conductor_ior": index, "conductor_extinction": extinction, "conductor_share": share, "base_metalness": rest}
+
+    def bands(name: str, /) -> Plane:
+        values = ((under, msgspec.convert(record[name], _Spectrum).bands) for under, _, record in found)
+        _, first = next(values)
+        return reduce(lambda held, row: numpy.where(row[0], row[1], held), values, first)
+
+    covered = reduce(numpy.logical_or, (under for under, _, _ in found))
+    color = numpy.where(covered, metal[..., :3], stated(found[0][1], "reflectance"))
+    returned = numpy.clip(_converted(color), 0.0, 1.0 - 2.0**-20)
+    middle = (1.0 + returned) / (1.0 - returned)
+    extinction = numpy.minimum(bands("extinction"), numpy.sqrt(middle**2 - 1.0))
+    far = middle + numpy.sqrt(numpy.maximum(middle**2 - 1.0 - extinction**2, 0.0))
+    index = numpy.where(bands("index") < middle, (1.0 + extinction**2) / far, far)
+    shine = maps["specular_color"]
+    return {
+        "conductor_ior": index,
+        "conductor_extinction": extinction,
+        "conductor_share": numpy.where(covered, metal[..., 3:], 0.0),
+        "base_metalness": numpy.where(covered, 0.0, terms["base_metalness"]),
+        "specular_color": numpy.where(covered, _converted(shine[..., :3]), terms["specular_color"]),
+        "specular_weight": numpy.where(covered, shine[..., 3:], terms["specular_weight"]),
+    }
 
 
 def _converted(color: Plane, /) -> Plane:
@@ -606,7 +618,8 @@ def _restated(maps: MaterialMaps, white_luminance: float, /) -> dict[str, Plane]
 def _crossed(maps: MaterialMaps, /) -> tuple[NDArray[numpy.bool], Plane, Plane]:
     """Tells which texels have a body to cross, which a thin wall has not, and what it absorbs and scatters per meter and band."""
     depth, tiny = maps["transmission_depth"] * (maps["geometry_thin_walled"] < 0.5), numpy.finfo(numpy.float32).tiny
-    lost = numpy.where(depth > 0.0, -numpy.log(numpy.clip(maps["transmission_color"][..., :3], tiny, 1.0)) / numpy.maximum(depth, tiny), 0.0)
+    optical = -numpy.log(numpy.clip(maps["transmission_color"][..., :3], tiny, 1.0))
+    lost = optical / numpy.where(depth > 0.0, depth, numpy.inf)
     return depth > 0.0, lost * (1.0 - maps["scattering"]), lost * maps["scattering"]
 
 
