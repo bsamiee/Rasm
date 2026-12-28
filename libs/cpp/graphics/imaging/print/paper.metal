@@ -692,7 +692,7 @@ template <typename Paths>
     const float pressed = plate_marked(sheet.plate_mark, point).w * rubbed(sheet.rubbing, point, texel, branch(field, 3U)).w;
     const Dual<2> tooth = measured ? Dual<2>() : tooth_of(stock, tooth_relief, face_place, texel, process.paper).seen;
     const float2 fine(pressed, 1.0F);
-    const float2 span = float2(metal::min(position + 2U, texture_extent(reflectance)) - metal::max(position, 1U));
+    const float2 span = metal::max(float2(metal::min(position + 2U, texture_extent(reflectance)) - metal::max(position, 1U)), 1.0F);
     const float2 across = (raised_at(int2(1, 0)) - raised_at(int2(-1, 0))) / (texel * float2(2.0F, span.x));
     const float2 down = (raised_at(int2(0, 1)) - raised_at(int2(0, -1))) / (texel * float2(2.0F, span.y));
     const bool stacked = !metal::is_null_texture(beneath);
