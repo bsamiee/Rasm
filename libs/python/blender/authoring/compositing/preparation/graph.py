@@ -194,7 +194,7 @@ class StagedScene:
     def prefix(self, target: Preparation, path: Path, camera: CameraFrame, /) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
         """Render the passes needed to prepare the next compositor stage."""
         entry = target.entry
-        with ExitStack() as scope, bpy.context.temp_override(scene=self.scene):
+        with bpy.context.temp_override(scene=self.scene), ExitStack() as scope:
             entries = tuple(self.scene.compositor_effects)
             for later in entries[entries.index(entry) + 1 :]:
                 unwrap(write(later, {"enable_for_render": False}, scope=scope))
@@ -332,7 +332,7 @@ def entering_picture(placed: PlacedEffect, /, *, region: Rectangle | None = None
 
 
 def _captured(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, space: str, namespace: str, /) -> Outcome[ImageFile]:
-    with ExitStack() as selected, TemporaryDirectory(dir=bpy.app.tempdir) as directory, bpy.context.temp_override(scene=scene):
+    with bpy.context.temp_override(scene=scene), ExitStack() as selected, TemporaryDirectory(dir=bpy.app.tempdir) as directory:
         entries = tuple(scene.compositor_effects)
         selected_at = entries.index(entry)
         for index, item in enumerate(entries):

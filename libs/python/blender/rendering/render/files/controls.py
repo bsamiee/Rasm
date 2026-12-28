@@ -289,7 +289,8 @@ def unlisted(addon: Addon, context: bpy.types.Context, /) -> Outcome[tuple[FileS
         if source is None:
             return Ok(())
         found = FileOutputs.chosen(addon, layer).bind(lambda files: sources(scene, layer, render_layer(scene, layer.name), source, files, PassFlags.of()))
-        return found.map(lambda sockets: tuple(socket for socket in sockets if socket.name not in {row.name for row in routing.files}))
+        named = frozenset(row.name for row in routing.files)
+        return found.map(lambda sockets: tuple(socket for socket in sockets if socket.name not in named))
 
     return combined(ROUTING.read(addon, context), context_member(context, bpy.types.ViewLayer), context_member(context, bpy.types.Scene)).bind(searched)
 

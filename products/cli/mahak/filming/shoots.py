@@ -192,7 +192,7 @@ class ColorDecision(Stated, frozen=True, kw_only=True):
 
 
 class Transfer(StrEnum):
-    """What the numbers of a finished picture are: light, which is stored with the sRGB curve, or the codes of a signal, stored as they come."""
+    """What a finished picture holds: light, stored with the sRGB curve, or the codes of a signal, stored as they come."""
 
     LIGHT = auto()
     CODES = auto()
@@ -201,15 +201,15 @@ class Transfer(StrEnum):
 class Take(Stated, frozen=True, kw_only=True):
     """Clips of a scene by each camera over each ground, all of one run and named by their keys.
 
-    `size` is columns and rows, `pixel_shape` the width of a pixel over its height, and `white` the luminance shown as 1.
-    A ground is a level of light with white at 1, the path of a picture or footage, and covers the frame around its
-    middle, as do the `reels` a scene takes by their names. `pieces` counts the runs, every one with a number of its own and with the next of the grounds where one key
-    lists several. `changes` states values of the scene otherwise by their places, as
-    `layers[0].record.process.camera.stock.base`. The clip begins at a moment of the scene, in seconds or once a
-    quantity has reached a height, and `slowdown` is how many times slower than life it plays. `grade` is the correction
-    light is stored with. A picture smaller than the clip lies `inset` columns and rows in from its first corner, and
-    `foot` counts rows at the lower edge left black, as where a reference was cut. Moments in `stills` are kept beside
-    the clip as the scene draws them, before either.
+    - `size`, `pixel_shape`: Columns and rows, and the width of a pixel over its height
+    - `white`: Luminance shown as 1
+    - `grounds`, `reels`: Levels of light with white at 1, pictures or footage that cover the frame around its middle, behind a clip or where a scene names them
+    - `pieces`: Runs, each with a number of its own and the next of the grounds where one key lists several
+    - `changes`: Other values of the scene by their places, as `layers[0].record.process.camera.stock.base`
+    - `begins`, `slowdown`: Moment of the scene the clip begins at, in seconds or once a quantity has reached a height, and how many times slower than life it plays
+    - `grade`: Correction light is stored with
+    - `inset`, `foot`: Columns and rows a picture lies in from the first corner, and rows left black at the lower edge
+    - `stills`: Moments kept beside the clip as the scene draws them
     """
 
     view: View
@@ -244,7 +244,7 @@ class Take(Stated, frozen=True, kw_only=True):
 
     @property
     def clock(self) -> Mapping[str, object]:
-        """What moves a scene on: the moment of each picture and of the one before it, after it for the first, the pictures counted from 0 and the seconds between two."""
+        """Moment of each picture and of the one before it, after it for the first, the pictures counted from 0 and the seconds between two."""
         lines = {"time": ((0.0, 0.0), (1.0, 1.0)), "before": ((0.0, self.step), (self.step, 0.0), (2.0 * self.step, self.step)), "index": ((0.0, 0), (self.step, 1))}
         return {"step": self.step, **{name: {"keyframes": keyframes, "extrapolation": "linear"} for name, keyframes in lines.items()}}
 

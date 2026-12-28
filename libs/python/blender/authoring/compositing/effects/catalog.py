@@ -514,7 +514,7 @@ def duplicate_effect(scene: bpy.types.Scene, effect: bpy.types.SceneCompositorEf
         return cleared.bind(lambda _: copy_animation(effect, copy)).bind(lambda _: move_effect(scene, copy, effects.find(effect.name) + 1)).map(lambda _: copy)
 
     effects = scene.compositor_effects
-    with ExitStack() as rollback, bpy.context.temp_override(scene=scene):
+    with bpy.context.temp_override(scene=scene), ExitStack() as rollback:
         made = call_operator(bpy.ops.scene.duplicate_compositor_effect, {"name": effect.name}).map(lambda _: effects[-1])
         return commit(remove_on_exit(rollback, lambda copy: unwrap(remove_effect(scene, copy)), made).bind(animated), rollback, scope)
 

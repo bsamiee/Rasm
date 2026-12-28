@@ -53,8 +53,7 @@ class Worker(msgspec.Struct, frozen=True, kw_only=True):
 class Renderer(msgspec.Struct, frozen=True, kw_only=True):
     """A place to draw, with the folder drawn windows are kept in by all they follow from.
 
-    `program` draws the request of the folder it starts in, up to `most` windows in one. `words` run a shell line given
-    as their last argument on another machine that has Mahak installed (`ssh studio`), and no words mean this machine.
+    `program` draws the request of the folder it starts in, up to `most` windows in one, by the `words` that run a shell line on another machine (`ssh studio`) or on this one without any.
     """
 
     program: tuple[str, ...]
@@ -66,19 +65,17 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     async def open(cls, words: tuple[str, ...], workers: int, folder: Path, blender: Path | None = None, /) -> Outcome[Self]:
-        """Asks a place what it draws with, which refuses where its drawing code is another. This machine draws one request at a time whatever `workers` says, as a Blender uses every core."""
+        """Asks a place what it draws with, which refuses where its drawing code is another. This machine draws one request at a time, as a Blender uses every core."""
         here = str(Path(sys.executable).with_name("mahak")), "draw", *(() if blender is None else ("--blender", str(blender)))
         program, most, side = (("mahak", "draw"), 6, workers) if words else (here, 1024, 1)
         asked = cls(program=program, words=words, most=most, limiter=CapacityLimiter(side), folder=folder)
         return (await make_folder(folder / "views").abind(lambda _: asked.sent({}, {}))).map(lambda answer: msgspec.structs.replace(asked, worker=answer[0]))
 
     async def drawn(self, drawing: Drawing, windows: tuple[Window, ...], /) -> Outcome[Evidence]:
-        """Draws the windows of a surface that no earlier run drew.
-
-        A place that fails is asked again for what is left as long as each try brings a window, and once more after one that brings none.
+        """Draws the windows no earlier run drew, asking again for what is left while each try brings a window and once more after one that brings none.
 
         Returns:
-            Every picture with what drawing it found, a refused window among those omitted, or a fault where the surface was never formed.
+            Every picture with what drawing it found, or a fault where the surface was never formed.
         """
         folders = {self.folder / "views" / content_hash(Job, drawing.name, window, self.worker).hex(): window for window in windows}
         lacking = {folder: window for folder, window in folders.items() if not (folder / REPORT).is_file()}
@@ -99,7 +96,7 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
         return await to_thread.run_sync(lambda: arrived.bind(lambda answers: evidence(drawing, folders, ChainMap(*(dict(reports) for _, reports in answers)))))
 
     async def sent(self, files: Files, work: Mapping[Path, Files], /) -> Outcome[tuple[Worker, Mapping[Path, Report]]]:
-        """Draws windows sharing the files that form their surface, and keeps each in its folder as it is done. A drawing given up ends its machine with it."""
+        """Draws windows that share the files of their surface, and keeps each as it is done. A drawing given up ends its machine with it."""
         asked = {f"jobs/{folder.name}/{name}": content for folder, held in work.items() for name, content in held.items()}
         request, stopped = {REQUEST: msgspec.json.encode(drawing_code()), **files, **asked}, threading.Event()
         workers, reports = list[Worker](), dict[Path, Report]()
@@ -111,7 +108,7 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
             return kept(path, target).map(lambda report: reports.update({target: report}))
 
         def told(faults: Faults, /) -> Faults:
-            """Says what the machine printed in place of the command that ran it, the script it was sent named alone."""
+            """Says what the machine printed in place of the script it was sent."""
             match faults[0].cause:
                 case subprocess.CalledProcessError(cmd=(*_, str(script)), returncode=status, output=printed):
                     said = str(printed or "").replace(shlex.quote(script), "the drawing script").replace(script, "the drawing script")
@@ -133,7 +130,7 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def draw(folder: Path, blender: Path | None = None, /) -> Outcome[None]:
-    """Draws the request a folder holds, all `mahak draw` does without subjects, and prints the path of each finished window on a line of its own."""
+    """Draws the request a folder holds, and prints the path of each finished window on a line of its own."""
     asked = folder.resolve()
     read = RecordFile(path=asked / REQUEST, decoder=msgspec.json.Decoder(str)).found().bind(partial(present, asked, "drawing request, and no subject was named"))
     other = Fault.of(Reason.UNMET, "the Mahak of the drawing machine", "Install the same one on both", member="the drawing code of the one that asks")
@@ -141,7 +138,7 @@ def draw(folder: Path, blender: Path | None = None, /) -> Outcome[None]:
 
 
 def answered(folder: Path, program: str, /) -> Outcome[None]:
-    """Forms the surface of a request once, then draws each window by a Blender of its own, so all it held is free before the next."""
+    """Forms the surface of a request once, then draws each window by a Blender of its own."""
     script, out = folder / "build.sh", folder / OUT
     add = f"import site; site.addsitedir({sysconfig.get_path('purelib')!r})"
 
@@ -174,13 +171,13 @@ def ran(*command: str | Path, folder: Path | None = None) -> Outcome[bytes]:
 
 
 def refusal(printed: str | bytes, /) -> str:
-    """Tells why a tool refused by what it printed, the first lines that name an error before the last ones, few enough to pass whole through a machine's own report."""
+    """Tells why a tool refused by what it printed, lines that name an error before the last ones and few enough for a machine's own report."""
     lines = (printed if isinstance(printed, str) else printed.decode(errors="replace")).strip().splitlines()
     return "\n".join(dict.fromkeys((*[line for line in lines if "error" in line.casefold()][:8], *lines[-8:])))[:2000]
 
 
 def found(blender: Path | None, /) -> Outcome[str]:
-    """Finds Blender where the caller says it is, else by `BLENDER_BIN`, on `PATH` or among a Mac's applications."""
+    """Finds Blender where the caller says, else by `BLENDER_BIN`, on `PATH` or among a Mac's applications."""
     places = (str(blender),) if blender is not None else tuple(filter(None, (os.environ.get("BLENDER_BIN"), "blender", "/Applications/Blender.app/Contents/MacOS/Blender")))
     absent = Fault.of(Reason.ABSENT, "this machine", f"Looked for {', '.join(places)}", member="Blender")
     return next(map(Ok, filter(None, map(shutil.which, places))), Error(absent))
@@ -188,7 +185,7 @@ def found(blender: Path | None, /) -> Outcome[str]:
 
 @cache
 def drawing_code() -> str:
-    """Identifies the code a window is drawn by: the scene and every module of this namespace it reaches, wherever they are installed."""
+    """Identifies the code a window is drawn by, the scene and every module of this namespace it reaches."""
     namespace = f"{__name__.partition('.')[0]}."
 
     def named(node: ast.AST, /) -> tuple[str, ...]:
@@ -218,7 +215,7 @@ def drawing_code() -> str:
 
 
 def kept(source: Path, target: Path, /) -> Outcome[Report]:
-    """Keeps a drawn window and answers its report. One that was refused stays out, so the next run asks for it again."""
+    """Keeps a drawn window and answers its report. A refused one stays out, so the next run asks for it again."""
 
     def moved(report: Report, /) -> Outcome[Report]:
         match Ok(target) if report.refused else move(source, target):
@@ -231,7 +228,7 @@ def kept(source: Path, target: Path, /) -> Outcome[Report]:
 
 
 def evidence(drawing: Drawing, folders: Mapping[Path, Window], arrived: Mapping[Path, Report], /) -> Outcome[Evidence]:
-    """States the pictures of drawn windows with what drawing each found, those that just arrived by their report and the rest by the one kept, and names what is missing."""
+    """States the pictures of drawn windows with what drawing each found, and names what is missing."""
 
     def listed(values: Iterable[str], /) -> str:
         return ", ".join(sorted(dict.fromkeys(filter(None, values))))
