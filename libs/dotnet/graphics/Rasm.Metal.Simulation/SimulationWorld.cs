@@ -48,6 +48,9 @@ public sealed unsafe class SimulationWorld : IDisposable {
     [Description("Open sea under a wind, with this many waves along a side of each band, a power of 2 from 16 to 1024")]
     public IO<OceanSimulation> Ocean(OceanSea sea, uint side = 256u) => OceanSimulation.Of(this, _library, sea, side);
 
+    [Description("White water where the crests of a sea of this world break, kept on rings of this many cells a side")]
+    public IO<FoamSimulation> Foam(OceanSimulation sea, OceanFoam foam, uint side = 512u) => FoamSimulation.Of(this, _library, sea, foam, side);
+
     internal IO<TSolver> Made<TState, TSolver>(string solver, Factory<TState> create, Func<MetalRenderer, nint, TSolver> own) where TState : unmanaged
         => (from renderer in use(Renderer.With())
             from made in _library.Made<TState, TSolver>(
@@ -97,7 +100,7 @@ public sealed unsafe class SimulationFrame : IDisposable {
 }
 
 [Description("One quantity of a solver in one frame, with its unit, its place in the scene and what lies past its box. Its texture is whole for as long as the frame is held")]
-public sealed record SolvedVolume(IMTLTexture Texture, field_volume Reading, SimulationFrame Frame) {
+public sealed record SolvedVolume(IMTLTexture Texture, field_picture Reading, SimulationFrame Frame) {
     [Description("The quantity as a kernel of the caller's own reads it, to slice, grade or draw it as a picture. Hold the frame until that work has ended")]
     public KernelVolume Volume => new KernelVolume.Held(TextureLease.Lent(Texture));
 }

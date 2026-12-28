@@ -12,18 +12,22 @@ namespace Rasm.Metal.Simulation.Tests;
 public sealed class SimulationTests(TestHost host) {
     // --- [SOLVERS]
 
-    [Fact]
-    public async Task ADrawnMaskFeedsThePartOfTheBoxItCoversWithItsTopUp() {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADrawnMaskFeedsThePartOfTheBoxItCoversWithItsTopUp(bool shaped) {
         CancellationToken token = TestContext.Current.CancellationToken;
         PixelExtent drawn = PixelExtent.Validated(8, 16).ThrowIfFail();
-        Vector4[] mask = PixelSamples.Create(drawn.Width, drawn.Height, static p => p.X < 4 && p.Y < 4 ? Vector4.One : Vector4.UnitW);
+        SimulationField mask = new SimulationField.Picture(
+            TextureSamples.Pass(PixelSamples.Create(drawn.Width, drawn.Height, static p => p.X < 4 && p.Y < 4 ? Vector4.One : Vector4.UnitW), drawn));
+        Density full = Density.FromKilogramsPerCubicMeter(1e-2);
         SimulationDomain sheet = new(new Vector3(0.32f, 0.64f, 0.005f)) { Origin = new Vector3(3f, -2f, 1f) };
+        SimulationShape box = shaped ? new SimulationShape.Filled(mask) { Extent = sheet.Size / 2f } : new SimulationShape.Solid { Extent = sheet.Size / 2f };
+        FluidMatter smoky = shaped ? new FluidMatter { Smoke = full } : new FluidMatter { Smoke = new Following<Density>(mask) { Points = [(0f, Density.Zero), (1f, full)] } };
         FluidScene scene = new() {
             Gravity = Vector3.Zero,
             Sources = [
-                new FluidSource(new SimulationShape.Filled(new FieldSource.Picture(TextureSamples.Pass(mask, drawn))) { Center = sheet.Origin + sheet.Size / 2f, Extent = sheet.Size / 2f }) {
-                    Supply = new FluidSupply.Toward(new FluidMatter { Smoke = Density.FromKilogramsPerCubicMeter(1e-2) }, FluidRates.Alike(Frequency.FromPerSecond(200))),
-                },
+                new FluidSource(box with { Center = sheet.Origin + sheet.Size / 2f }) { Supply = new FluidSupply.Toward(smoky, FluidRates.Alike(Frequency.FromPerSecond(200))) },
             ],
         };
 
@@ -42,12 +46,12 @@ public sealed class SimulationTests(TestHost host) {
     [Fact]
     public async Task AFrameKeepsItsSmokeWhileTheWorldGoesOnAndOnceEverythingElseIsClosed() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        SimulationDomain box = new(new Vector3(0.32f)) { Lower = DomainSides.Open with { Z = DomainSide.Closed }, Upper = DomainSides.Open };
+        SimulationDomain box = new(new Vector3(0.32f)) { Origin = new Vector3(2f, -1f, 0f), Lower = DomainSides.Open with { Z = DomainSide.Closed }, Upper = DomainSides.Open };
         FluidScene plume = new() {
             Sources = [
-                new FluidSource(SimulationShape.Ball(new Vector3(0.16f, 0.16f, 0.06f), UnitsNet.Length.FromCentimeters(4))) {
+                new FluidSource(SimulationShape.Ball(box.Origin + new Vector3(0.16f, 0.16f, 0.06f), UnitsNet.Length.FromCentimeters(4))) {
                     Supply = new FluidSupply.Toward(
-                        new FluidMatter { Temperature = Some(Temperature.FromKelvins(600)), Smoke = Density.FromKilogramsPerCubicMeter(1e-2) }, FluidRates.Alike(Frequency.FromPerSecond(50))),
+                        new FluidMatter { Temperature = Temperature.FromKelvins(600), Smoke = Density.FromKilogramsPerCubicMeter(1e-2) }, FluidRates.Alike(Frequency.FromPerSecond(50))),
                 },
             ],
         };
