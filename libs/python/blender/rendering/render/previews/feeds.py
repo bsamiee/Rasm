@@ -19,7 +19,7 @@ from rasm.addons.drawing.overlays import RedrawSignal
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declaration, Declarations
-from rasm.addons.settings.preferences import Preference
+from rasm.addons.settings.attachments import Attachment
 from rasm.records.faults import Outcome
 from rasm.render.previews.fingerprints import REVISIONS
 
@@ -295,7 +295,7 @@ def _queue(addon: Addon, /) -> Generator[PreviewQueue]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-PREVIEW_BUDGET: Final = Preference("preview_queue", PreviewBudget)
+PREVIEW_BUDGET: Final = Attachment(key="preview_queue", form=PreviewBudget, owner=bpy.types.AddonPreferences)
 PREVIEW_QUEUE: Final = Resource[PreviewQueue](made=_queue, renewed=PreviewQueue.renewed, prerequisites=(REVISIONS, PREVIEW_BUDGET))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
