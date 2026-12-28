@@ -68,6 +68,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/surfaces/sheets.h"
@@ -155,10 +156,24 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
     constexpr float most_scales = 4.0F;
     const float scaled = metal::min(M_LN2_F * frosts * metal::min(years, held.age) / endurance, most_scales);
     const bool pointed = held.unit.own.element != 0U && held.edge.value < 0.0F;
-    const float drained = pointed ? metal::saturate(1.0F - held.unit.adhesion[0]) * metal::exp(-safe_div(-held.edge.value, draining, INFINITY)) : 0.0F;
+    const float2 half_extent = float3(held.unit.half_extent).xy;
+    const auto beside = [&](const float away, const float reached) {
+        const float narrow = metal::min(half_extent.x, half_extent.y);
+        const auto over_the_piece = [&] {
+            const float part = reached / narrow;
+            const float slender = narrow / metal::max(half_extent.x, half_extent.y);
+            const float gone = -expm1(-1.0F / part);
+            return part * (gone * (1.0F + slender) - 2.0F * slender * (part * gone - 1.0F + gone));
+        };
+        const float seen = present(half_extent) ? frequency_clamp(0.5F * held.site.footprint() / narrow) : 1.0F;
+        const float near = metal::exp(-safe_div(away, reached, INFINITY));
+        return seen < 1.0F && reached > 0.0F ? metal::mix(over_the_piece(), near, seen) : near;
+    };
+    const float mortar = held.gap_depth != 0.0F ? 0.0F : held.unit.adhesion[0];
+    const float drained = pointed ? metal::saturate(1.0F - mortar) * beside(-held.edge.value, draining) : 0.0F;
     const float soaked = metal::saturate(safe_div(held.moisture.value * (1.0F - drained) - critical, 1.0F - critical));
     const float inward = metal::max(metal::min(-held.edge.value, held.boundary_distance), 0.0F);
-    const float cornered = metal::exp(-safe_div(inward, arris, INFINITY));
+    const float cornered = beside(inward, arris);
     const float open = soaked * metal::saturate(1.0F - held.hardness.value) * metal::mix(face, 1.0F, cornered);
     const auto burst = [&]() -> Surface_loss {
         struct Scaled {
