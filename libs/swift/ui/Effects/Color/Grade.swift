@@ -1,79 +1,60 @@
-public import Color
-public import EffectsLayout
-internal import Foundation
+internal import ConcurrencyExtras
+internal import EffectsLayout
 public import Imaging
 internal import ImagingLayout
 public import Rendering
-internal import ShadingLayout
-internal import SwiftUI
-internal import simd
+public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-extension ColorGradeEffect {
-    public struct Grade: ColorEffect {
-        private let drawing: ColorDrawing
+public struct Grade: DrawnEffect {
+    private enum Steps: Equatable, Sendable {
+        case stated([AuthoredRecord])
+        case following(ConcurrencyExtras.AnyHashableSendable, @Sendable (EffectFrame) -> [ColorStep])
 
-        public static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.drawing.function == rhs.drawing.function && lhs.drawing.view.space == rhs.drawing.view.space
-                && lhs.drawing.steps.elementsEqual(rhs.drawing.steps) { left, right in left.bytes == right.bytes }
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            let still = EffectFrame(size: CGSize(width: 1, height: 1))
+            return switch (lhs, rhs) {
+            case (.stated(let left), .stated(let right)): left == right
+            case (.following(let left, let held), .following(let right, let steps)): left == right && held(still) == steps(still)
+            case (.stated, .following), (.following, .stated): false
+            }
         }
-
-        public init<Record: ColorRecord & BitwiseCopyable>(_ record: Record, in space: shader_working_space = .linear) throws(RenderingError) {
-            try RenderingError.require(ColorDrawing.Function.grades.contains { $0 == Record.self }, .effectCase)
-            let selfContained =
-                switch record {
-                case let channels as Channels_parameters:
-                    channels.source.handle == 0
-                        && [channels.red, channels.green, channels.blue, channels.alpha].allSatisfy { $0.rawValue <= Channel_source_code.channel_source_code_source_alpha.rawValue }
-                case let curve as Tone_curve_logarithmic_parameters: curve.statistic.handle == 0
-                case let curve as Tone_curve_rational_parameters: curve.statistic.handle == 0
-                default: true
-                }
-            try RenderingError.require(selfContained, .parameters)
-            self.init(single: record, in: space)
-        }
-
-        fileprivate init<Record: ColorRecord & BitwiseCopyable>(single record: Record, in space: shader_working_space = .linear) {
-            drawing = ColorDrawing(Record.function, in: space, steps: [.init(record)])
-        }
-
-        public init(_ stock: FilmStock) {
-            let table = ColorDrawing.Table(stock)
-            drawing = ColorDrawing(
-                Film_parameters.function, in: .linear, steps: [.init(Film_parameters(), tables: [table]) { device throws(RenderingError) in try .film(table: EffectLibrary.table(table, on: device)) }])
-        }
-
-        public func drawing(in _: EffectFrame) -> ColorDrawing { drawing }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == ColorGradeEffect.Grade {
-    public static func exposure(stops: Double) -> Self { Self(single: Affine_parameters(simd_float3x3(diagonal: SIMD3(repeating: Float(exp2(stops)))))) }
-
-    public static func channelMixer(
-        red: SIMD3<Float> = SIMD3(1, 0, 0), green: SIMD3<Float> = SIMD3(0, 1, 0), blue: SIMD3<Float> = SIMD3(0, 0, 1), offset: SIMD3<Float> = .zero, preserveLuminance: Bool = false
-    ) -> Self {
-        let weights = Gamut.sRGB.luminanceWeights
-        let correction = preserveLuminance ? weights - (red * weights.x + green * weights.y + blue * weights.z) : .zero
-        let black = preserveLuminance ? offset - SIMD3(repeating: simd_dot(weights, offset)) : offset
-        return Self(single: Affine_parameters(simd_float3x3(red + correction, green + correction, blue + correction).transpose, offset: black))
     }
 
-    public static func whiteBalance(neutral: PerceptualColor) -> Self {
-        let primaries = [SIMD3<Double>(1, 0, 0), SIMD3(0, 1, 0), SIMD3(0, 0, 1)]
-        let columns = primaries.map { primary in SIMD3<Float>(PerceptualColor(gamut: .sRGB, linear: primary).adapted(from: neutral).linear(.sRGB)) }
-        return Self(single: Affine_parameters(simd_float3x3(columns)))
+    private let steps: Steps
+    public let drivers: EffectDriver
+    public let authoredColors: Set<Color>
+
+    public init(_ steps: [ColorStep]) { (self.steps, drivers, authoredColors) = (.stated(Self.records(of: steps)), [], []) }
+
+    public init<Value: Hashable & Sendable>(
+        following value: Value, drivers: EffectDriver = [], colors: Set<Color> = [], _ steps: @escaping @Sendable (Value, EffectFrame) -> [ColorStep]
+    ) {
+        self.steps = .following(ConcurrencyExtras.AnyHashableSendable(value)) { frame in steps(value, frame) }
+        (self.drivers, authoredColors) = (drivers, colors)
     }
 
-    public static func cdl(slope: SIMD3<Float> = .one, offset: SIMD3<Float> = .zero, power: SIMD3<Float> = .one, saturation: Float = 1, space: shader_working_space = .logarithmic) -> Self {
-        let exponent = pointwiseMax(power, SIMD3(repeating: .leastNonzeroMagnitude))
-        let record = Cdl_parameters(
-            forward: 1, clamps: 0, slope: .init(slope), offset: .init(offset), power: .init(exponent), saturation: min(max(saturation, 0), 3), luma: .init(Gamut.sRGB.luminanceWeights))
-        return Self(single: record, in: space)
+    private static func records(of steps: [ColorStep]) -> [AuthoredRecord] {
+        let limit = (steps: Int(Color_program_limit.color_program_limit_steps.rawValue), answers: Int(effect_grade_most_answers))
+        let draws = steps.map(\.authored).reduce(into: [(steps: [AuthoredRecord], answers: Int)]()) { draws, step in
+            let answers = step.controls.count
+            switch draws.last {
+            case let last? where last.steps.count < limit.steps && last.answers + answers <= limit.answers: draws[draws.count - 1] = (last.steps + [step], last.answers + answers)
+            case _: draws.append(([step], answers))
+            }
+        }
+        return draws.map { draw in draw.steps.reduce(AuthoredRecord(effect_grade(count: UInt32(draw.steps.count)))) { grade, step in grade.followed(by: step) } }
     }
 
-    public static func film(_ stock: FilmStock) -> Self { Self(stock) }
+    public func draw(in frame: EffectFrame) -> EffectDraw { draws(in: frame).first ?? .unchanged }
+
+    public func draws(in frame: EffectFrame) -> [EffectDraw] {
+        let records =
+            switch steps {
+            case .stated(let records): records
+            case .following(_, let steps): Self.records(of: steps(frame))
+            }
+        return records.isEmpty ? [.unchanged] : records.map { record in EffectDraw(PictureFunction.grade, authored: record) }
+    }
 }

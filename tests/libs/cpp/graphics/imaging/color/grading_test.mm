@@ -41,16 +41,17 @@ constexpr Imaging_selective_grade untouched{
     .fields = 0U,
     .canvas = {},
     .light = {.rgb = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
-    .style = {.saturation_scale = 1, .style = grading_style_code_video, .encoding = {}}
+    .style = {.saturation_scale = 1, .style = grading_style_code_video, .encoding = {}},
+    .outside = 0
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto stepped(const Image& image, std::string function, const auto& record, std::span<const std::byte> trailing, std::span<const std::array<float, 4>> colors, float kept = 0) {
-    constexpr auto unit = sizeof(Imaging_color_step);
+    constexpr auto unit = sizeof(imaging_color_step);
     const auto body = std::as_bytes(std::span{&record, 1UZ});
     const auto padding = std::views::repeat(std::byte{}, (unit - body.size() % unit) % unit);
-    const Imaging_color_step header{.stride = static_cast<std::uint32_t>(unit + body.size() + padding.size() + trailing.size()), .code = {}, .space = {}, .kept = kept};
+    const imaging_color_step header{.stride = static_cast<std::uint32_t>(unit + body.size() + padding.size() + trailing.size()), .code = {}, .space = {}, .kept = kept};
     const auto bytes = std::views::concat(std::as_bytes(std::span{&header, 1UZ}), body, padding, trailing) | std::ranges::to<std::vector>();
     return image.color_program(std::vector{std::move(function)}, checked(image.gpu.upload(bytes)), colors);
 }

@@ -1,4 +1,3 @@
-internal import Foundation
 internal import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
@@ -63,13 +62,5 @@ internal import simd
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EffectContext {
-    internal func period(_ rate: Double) -> UInt32 {
-        let duration = Double(UInt64(UInt32.max) + 1)
-        let wrapped = floor(time * max(0, rate)).truncatingRemainder(dividingBy: duration)
-        return wrapped.isFinite ? UInt32(wrapped < 0 ? duration + wrapped : wrapped) : 0
-    }
-}
 
 extension SurfaceEffect where Self == BlockGlitch { public static var blockGlitch: Self { Self() } }

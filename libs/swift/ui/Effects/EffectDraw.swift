@@ -67,12 +67,6 @@ public struct EffectDraw: Sendable {
         public init(_ name: String, library: Pass.Library) { (self.name, self.library) = (name, library) }
     }
 
-    private enum Unchanged: String, EffectFunction {
-        case unchanged
-
-        var usage: Shader.UsageType { .colorEffect }
-    }
-
     private struct Stated: EffectFunction {
         static let allCases: [Self] = []
 
@@ -81,8 +75,8 @@ public struct EffectDraw: Sendable {
         let dithersColor: Bool
     }
 
-    internal static let unchanged = Self(Unchanged.unchanged, UInt32.zero)
-    internal static let plain = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: Unchanged.unchanged.name), arguments: [])
+    internal static let unchanged = Self(PictureFunction.picture, effect_image())
+    internal static let plain = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: PictureFunction.picture.name), arguments: [])
     internal static let blank =
         unsafe CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast))?.makeImage()
         .map { image in Image(decorative: image, scale: 1) } ?? Image(systemName: "square")
@@ -179,7 +173,7 @@ extension EffectDraw {
             pixel: Float(frame.context.pixelLength), encoding: encoding, image: 0, chain: 0)
         let heading = AuthoredRecord(stated, following.map { following in [.varying(\.mix, following: following)] } ?? [])
         let conditions = FieldConditions(extent: frame.bounds.size.extent, time: now)
-        let lowered = try Result { () throws(FieldRefusal) in try authored.lowered(behind: heading, under: conditions) }.mapError { refusal in RenderingError(refusal) }.get()
+        let lowered = try Result { () throws(FieldRefusal) in try authored.lowered(behind: heading, under: conditions, types: .keys) }.mapError { refusal in RenderingError(refusal) }.get()
         let pictures = lowered.pictures + [image].compactMap(\.self).filter { image in !lowered.pictures.contains(image) }
         var placement = lowered.heading(as: effect_placement.self)
         placement.image = image.flatMap { image in pictures.firstIndex(of: image) }.map { index in UInt32(index + 1) } ?? 0

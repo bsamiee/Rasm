@@ -1,4 +1,5 @@
 internal import Fixtures
+internal import Imaging
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import TestSupport
@@ -13,7 +14,7 @@ internal import Testing
     func aChainAppliesInOrderTheEffectsItsBudgetAndItsViewerPermit(_ budget: EffectBudget, _ reduceTransparency: Bool, _ expected: SIMD4<UInt8>) async throws {
         let source = try GPU.current.device.texture(.rgba8, 9, 7) { _, _ in SIMD4<UInt8>(0, 255, 0, 255) }
         let chain = ImageEffectChain {
-            ColorGradeEffect.Blend(color: .black, opacity: 1)
+            Grade([.fill(.black)])
             LayerBody(styles: [.fill(.white)])
             BackdropBlur(blur: Blur(radius: 0), saturation: 1, brightness: 0.5, tint: .white)
         }

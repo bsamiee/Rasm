@@ -39,9 +39,7 @@ internal enum GeneratedLayer {
         _ owner: Owner.Type, population: shader_population_field, outline: Data, colors: [SIMD4<Float>], pictures: (any MTLTexture)?, over source: any MTLTexture, into destination: any MTLTexture,
         context: EffectContext, session: ComputeEffectSession, graph: inout PassGraph
     ) throws(RenderingError) {
-        let device = graph.commandQueue.device
-        let space = context.destination.stored(in: source.pixelFormat).linear
-        let palette = try EffectLibrary.table(.init([colors.map { color in EffectContext.convertLinearDisplayP3(color, to: space) }]), on: device)
+        let palette = try table(colors, in: context, for: source.pixelFormat, on: graph.commandQueue.device).texture
         let pixels = SIMD2(Float(source.width), Float(source.height))
         var record = Population_layer(
             population: metal_population_parameters(elements: population.elements.elements, clusters: population.clusters, cluster: population.cluster), sprite: population.sprite)

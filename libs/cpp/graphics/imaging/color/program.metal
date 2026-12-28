@@ -23,8 +23,6 @@ template <auto& Applied, metal_pixel_alpha Alpha>
 #define INSTANTIATE_COLOR_STEP(code, name, alpha, texture, view) INSTANTIATE(name, stitchable, color_step, texture, metal_pixel_alpha_##alpha);
 
 IMAGING_COLOR_STEPS(INSTANTIATE_COLOR_STEP)
-INSTANTIATE("hue_range", stitchable, color_step, hue_range_applied, metal_pixel_alpha_straight);
-INSTANTIATE("hue_weight", stitchable, color_step, hue_weight_applied, metal_pixel_alpha_straight);
 INSTANTIATE("photoreceptor", stitchable, color_step, photoreceptor_applied, metal_pixel_alpha_straight);
 INSTANTIATE("aces", stitchable, color_step, aces_applied, metal_pixel_alpha_straight);
 INSTANTIATE("halftone", stitchable, color_step, halftone_applied, metal_pixel_alpha_straight);

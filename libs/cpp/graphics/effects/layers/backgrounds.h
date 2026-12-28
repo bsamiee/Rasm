@@ -11,6 +11,8 @@
 #include "graphics/shading/parameter.h"
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
+#include "graphics/imaging/color/records.h"
+#include "graphics/imaging/patterns/density.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/shapes.h"
@@ -310,6 +312,10 @@ static inline auto laid(const Site at, const float4 color) -> Lit_layer { return
 }
 
 // --- [SCENES]
+
+[[gnu::always_inline]] static inline auto drawn(const thread imaging_density_picture& record, const Site at) -> float4 {
+    return at.shown(density_layer(at.linear(at.color), at.texel(), record, Table_texels::of(at.payload, 0), Table_texels::of(at.payload, 1)));
+}
 
 static inline auto drawn(const thread effect_background_studio& record, const Site at) -> Lit_layer {
     const float2 uv = at.uv();

@@ -43,7 +43,7 @@ private func sharpened(_ picture: Picture, _ x: Int, _ y: Int) -> SIMD3<Float> {
 private let details = [
     EffectCase(Sharpen(strength: 1, contrast: knee), answer: equals(within: 0.002, over: 0.995...1, sharpened)),
     EffectCase(
-        ColorGradeEffect.Threshold(mode: .edgeContour, threshold: 0.2, foreground: .white, background: .black), ["mode": "edgeContour"],
+        EdgeMatte(threshold: 0.2, foreground: .white, background: .black),
         answer: equals(within: 0.01) { source, x, y in SIMD3(repeating: simd_smoothstep(0.15, 0.25, scharr(source, x, y))) }),
     EffectCase(GuidedFilter(), ["radius": "3"], answer: changes(light: 0.97...1.03, detail: 0.1...0.6)),
     EffectCase(GuidedFilter(radius: 16, tolerance: 0.08), ["radius": "16"], answer: changes(light: 0.97...1.03, detail: 0.2...0.8)),

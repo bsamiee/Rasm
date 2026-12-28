@@ -14,7 +14,6 @@ Tags:
     - { Name: effect_layer_line, SwiftConformsTo: Swift.Equatable }
     - { Name: shader_glass_ink, EnumKind: CFClosedEnum }
     - { Name: effect_plane_source, EnumKind: CFClosedEnum }
-    - { Name: shader_working_space, EnumKind: CFClosedEnum }
     - { Name: shader_image_pairing, EnumKind: CFClosedEnum }
     - { Name: shader_particle_emitter, EnumKind: CFClosedEnum }
     - { Name: shader_particle_occasion, EnumKind: CFClosedEnum }

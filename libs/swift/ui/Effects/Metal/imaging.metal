@@ -8,12 +8,14 @@
 
 // --- [PICTURES]
 
+INSTANTIATE_VIEW(effect_image);
 INSTANTIATE_VIEW(effect_grade);
 INSTANTIATE_VIEW(effect_display);
 INSTANTIATE_VIEW(effect_mosaic);
 INSTANTIATE_VIEW(effect_glyph_mosaic);
 INSTANTIATE_NAMED_VIEW("effect_glitch_view", Glitch);
 INSTANTIATE_NAMED_VIEW("effect_gain_decode_view", Gain_decode);
+INSTANTIATE_NAMED_VIEW("effect_edge_matte_view", Edge_matte);
 INSTANTIATE_NAMED_VIEW("effect_deband_view", Deband);
 INSTANTIATE_NAMED_VIEW("effect_antialias_view", Antialias);
 INSTANTIATE_VIEW(Imaging_guided);

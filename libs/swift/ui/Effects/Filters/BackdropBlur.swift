@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Imaging
 internal import MemberwiseInit
 public import Rendering
 public import SwiftUI
@@ -17,13 +18,12 @@ public import SwiftUI
     public var withoutTransparency: Self { with { backdrop in backdrop.isSolid = true } }
 
     private func steps(in context: EffectContext) -> EffectChain {
-        let surface = ColorGradeEffect.Blend(color: tint ?? context.themeColor(\.surface), opacity: isSolid ? 1 : tintOpacity, space: .sceneLinear())
+        let surface = ColorStep.fill(context.perceived((tint ?? context.themeColor(\.surface)).opacity(isSolid ? 1 : tintOpacity)), in: .sceneLinear())
         return isSolid
-            ? EffectChain { surface }
+            ? EffectChain { Grade([surface]) }
             : EffectChain {
                 blur
-                ColorGradeEffect.Grade.cdl(slope: SIMD3(repeating: max(0, brightness)), saturation: max(0, saturation), space: .linear)
-                surface
+                Grade([.cdl(slope: SIMD3(repeating: max(0, brightness)), saturation: max(0, saturation), in: .light), surface])
             }
     }
 

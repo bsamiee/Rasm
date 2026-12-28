@@ -233,15 +233,6 @@ extension shader_varying {
     }
 }
 
-extension BlendingSpace {
-    internal func blending(_ mode: Blending_mode_code) -> Blending_parameters {
-        switch Result(catching: { () throws(RenderingError) in try parameters(mode) }) {
-        case .success(let stated): stated
-        case .failure: Blending_parameters(mode: mode, space: .blending_space_code_display, white: 1, grey: 0, latitude: 0, luminance: .init(x: 0, y: 0, z: 0))
-        }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [FIELDS]

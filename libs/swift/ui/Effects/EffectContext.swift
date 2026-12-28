@@ -1,4 +1,4 @@
-internal import Color
+public import Color
 internal import ColorUI
 public import CoreGraphics
 public import Imaging
@@ -165,6 +165,12 @@ public struct EffectContext: Equatable, Sendable {
         return turns.isFinite ? turns - turns.rounded(.down) : 0
     }
 
+    public func period(_ rate: Double) -> UInt32 {
+        let duration = Double(UInt64(UInt32.max) + 1)
+        let wrapped = (time * max(0, rate)).rounded(.down).truncatingRemainder(dividingBy: duration)
+        return wrapped.isFinite ? UInt32(wrapped < 0 ? duration + wrapped : wrapped) : 0
+    }
+
     internal func size(of texture: any MTLTexture) -> CGSize { CGSize(width: CGFloat(texture.width) * pixelLength, height: CGFloat(texture.height) * pixelLength) }
 
     internal func withTime(
@@ -183,6 +189,11 @@ public struct EffectContext: Equatable, Sendable {
     }
 
     internal func resolveLinearSRGB(_ color: Color) -> SIMD4<Float> { resolvedColors[color]?.sRGB ?? color.resolvedHDR(in: appearance.environmentValues).linearRGBA }
+
+    public func perceived(_ color: Color) -> PerceptualColor {
+        let light = resolveLinearSRGB(color)
+        return PerceptualColor(gamut: .sRGB, linear: SIMD3<Double>(SIMD3(light.x, light.y, light.z)), alpha: Double(light.w))
+    }
 
     public func resolveRGBA(_ color: Color) -> SIMD4<Float> { resolvedColors[color]?.displayP3 ?? ResolvedColor(color.resolvedHDR(in: appearance.environmentValues)).displayP3 }
 

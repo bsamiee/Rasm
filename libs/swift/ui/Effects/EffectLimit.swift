@@ -7,13 +7,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum PictureFunction: String, EffectFunction {
-    case picture = "effect_image"
-
-    var textureName: String? { rawValue }
-    var usage: Shader.UsageType { .colorEffect }
-}
-
 internal enum EffectAmount: Equatable, Sendable {
     case even(Double)
     case following(Following)
@@ -101,7 +94,7 @@ extension EffectTextures {
         let whole = value.value.isFinite ? value.value : 0
         return switch (own, try limit?.whole(in: frame, into: &graph).amount(in: frame) ?? .even(1)) {
         case (.even(let own), .even(let limit)): EffectShare(value: whole * own * limit)
-        case (let own, let limit): 
+        case (let own, let limit):
             EffectShare(
                 value: whole, picture: try graph.prepared(own.field.combined(.product, with: limit.field), over: content(), like: destination, format: .r16Float, in: frame))
         }
@@ -185,10 +178,10 @@ extension Limited: ComputeEffect, MaskedEffect where Base: ComputeEffect {
             let overlaps = reads.contains { StorageIdentity.overlaps($0, textures.destination) }
             let target = try overlaps ? graph.effectTexture(like: textures.destination, label: "Effects.Limited.Destination") : textures.destination
             let limited = textures.limited(by: EffectLimit.Stated(limit: limit, raster: textures.mask), into: target)
-            switch base.appliesLimit && !(limit.keepsReach && base is any RenderedEffect) {
-            case true: try base.encode(limited, in: frame, into: &graph)
-            case false: try limited.mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in try base.encode(textures, in: frame, into: &graph) }
-            }
+            let isLimiting = base.appliesLimit && !(limit.keepsReach && base is any RenderedEffect)
+            try isLimiting
+                ? base.encode(limited, in: frame, into: &graph)
+                : limited.mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in try base.encode(textures, in: frame, into: &graph) }
             return target
         }
         let result = try limit.mix > 0 ? rendered() : source

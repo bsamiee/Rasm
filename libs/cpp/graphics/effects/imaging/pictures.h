@@ -10,6 +10,7 @@
 #include "graphics/effects/effect.h"
 #include "graphics/imaging/color/gain_maps.h"
 #include "graphics/imaging/filters/blur.h"
+#include "graphics/imaging/filters/edges.h"
 #include "graphics/imaging/filters/finishing.h"
 #include "graphics/imaging/filters/guided.h"
 #include "graphics/imaging/filters/local_tone.h"
@@ -20,6 +21,10 @@
 #include "graphics/shading/textures.h"
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { effect_grade_most_answers = 16 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct effect_image {
@@ -27,7 +32,10 @@ typedef struct effect_image {
 } effect_image;
 
 typedef struct effect_grade {
-    uint32_t count PARAMETER(parameter_unit_one, 0U, color_program_limit_steps, "Steps that follow the record, each an Imaging_color_step with its own record and tables");
+    uint32_t count PARAMETER(parameter_unit_one,
+        0U,
+        color_program_limit_steps,
+        "Steps that follow the record, each an imaging_color_step with its own record and tables. Their numbers follow fields as those of the effect do, up to effect_grade_most_answers of them");
 } effect_grade;
 
 typedef struct effect_display {
@@ -95,8 +103,9 @@ static inline auto drawn(const effect_image record, const Site at) -> float4 {
 
 // --- [COLOR]
 
-static inline auto drawn(const thread effect_grade& record, const Site at) -> float4 {
-    return imaging_color_run(at.color, {at.texel(), at.extent() / at.pixel}, at.encoding, at.payload, record.count);
+template <typename Read>
+[[gnu::always_inline]] static inline auto drawn(const thread effect_grade& record, const Site at, const Effect_elements<Read> elements) -> float4 {
+    return imaging_color_run(at.color, {at.texel(), at.extent() / at.pixel}, at.encoding, at.payload, record.count, elements.template rows<effect_grade_most_answers>(at.position));
 }
 
 static inline auto drawn(const Gain_decode record, const Site at) -> float4 {
@@ -138,6 +147,13 @@ template <typename Layer, typename Read>
     const float side = site.side();
     const Kuwahara_brush brush{side * mask.amount * record.radius, record.sharpness, record.eccentricity, side * record.uniformity};
     return filtered(at, brush.radius > 0.0F, [&](const float4, const auto around) __attribute__((always_inline)) { return kuwahara(brush, site.pixel, around); });
+}
+
+template <typename Layer>
+[[gnu::always_inline]] static inline auto drawn(const thread Edge_matte& record, const Layer_site<Layer> at) -> float4 {
+    const Site site = at;
+    const auto read = [&](const float2 texel) __attribute__((always_inline)) { return site.linear(at.clamped(metal::fma(texel, float2(site.pixel), site.bounds.xy))); };
+    return site.shown(edge_matted(read, site.texel(), record));
 }
 
 template <typename Layer>
