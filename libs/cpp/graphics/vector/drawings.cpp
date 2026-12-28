@@ -168,6 +168,10 @@ auto finite(Control_name control, std::span<const float> values, std::size_t wid
 }
 
 auto checked(const vector_paint& paint, const Drawing_rows& rows) -> std::expected<void, scheduling_refusal> {
+    const auto parted = [&] {
+        return each(run_of(rows.stops, paint.first, paint.count), [](const vector_stop& stop) static { return entry_within_limits<&vector_drawing::stops>(stop, 0U, stop.midpoint); });
+    };
+    const auto smoothed = [&] { return entry_within_limits<&vector_drawing::paints>(paint, 0U, paint.smoothness); };
     const auto sorted = [&] {
         const auto own = run_of(rows.stops, paint.first, paint.count);
         const auto wrong = std::ranges::adjacent_find(own, std::ranges::greater{}, &vector_stop::position);
@@ -181,9 +185,11 @@ auto checked(const vector_paint& paint, const Drawing_rows& rows) -> std::expect
     case vector_paint_kind_linear:
     case vector_paint_kind_radial:
     case vector_paint_kind_conic:
-        return run_within("paints.count", paint.first, paint.count, rows.stops.size()).and_then(sorted);
+        return run_within("paints.count", paint.first, paint.count, rows.stops.size()).and_then(sorted).and_then(parted).and_then(smoothed);
     case vector_paint_kind_mesh:
-        return every(run_within("paints.count", paint.first, paint.count, rows.mesh_points.size()), within("paints.columns", vector_mesh_drawable(paint.count, paint.columns) ? 1.0 : 0.0, 1.0, 1.0));
+        return every(run_within("paints.count", paint.first, paint.count, rows.mesh_points.size()),
+            within("paints.columns", vector_mesh_drawable(paint.count, paint.columns) ? 1.0 : 0.0, 1.0, 1.0),
+            smoothed());
     }
     return within("paints.kind", paint.kind, vector_paint_kind_solid, vector_paint_kind_image);
 }

@@ -43,7 +43,8 @@ typedef struct vector_paint {
     packed_float2 focal_point MEANING("Center of the circle at position 0. The circle at position 1 is the unit circle");
     float focal_radius PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of the circle at position 0");
     float sweep PARAMETER(parameter_unit_one, 0x1p-20F, 1.0F, "Share of a turn a conic gradient takes from position 0 to 1");
-    float smoothness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Colors run straight from one stop or mesh point to the next at 0, and through them without a crease at 1");
+    float smoothness PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Colors run straight from one stop or mesh point to the next at 0, and through them at 1, without a crease but where a midpoint is moved");
     uint32_t first MEANING("First stop or mesh point");
     uint32_t count MEANING("Stops or points of at most vector_patch_limit mesh patches. Without any the paint is clear");
     metal_wrap_mode_code across MEANING("Beyond positions 0 and 1, a mesh, or the sides of an image");
