@@ -5,10 +5,15 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/strands.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/fields/gradient_noise.h"
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -44,7 +49,7 @@ struct Crumple_relief {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto shade_crease(const metal_surface_properties sheet, const float strain, const float split) -> metal_surface_properties {
-    const auto scattered = [&](const float3 color) { return strain > 0.0F ? deep_reflectance(absorption_ratio(color), float3(1.0F + strain)) : color; };
+    const auto scattered = [&](const float3 color) { return reflectance_scaled(color, float3(1.0F), float3(1.0F + strain)); };
     return with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::roughness, &metal_surface_properties::opacity>(sheet,
         float4(scattered(sheet.base.rgb), sheet.base.a),
         float4(scattered(sheet.subsurface.rgb), metal::mix(sheet.subsurface.a, 1.0F, split * sheet.thin_wall)),

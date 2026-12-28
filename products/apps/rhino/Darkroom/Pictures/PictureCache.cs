@@ -1,19 +1,20 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using System.Threading.Channels;
-using BitFaster.Caching.Lru;
 using BitFaster.Caching;
+using BitFaster.Caching.Lru;
+using Darkroom.Output.Proofs;
 using Darkroom.Queue.Frames;
 using Darkroom.Styles;
 using Metal;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
+using Rasm.RhinoCommon.Capture;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.Viewport.Output;
 using Rasm.Skia.Editing.Values;
 using Rasm.Traversals;
 using Rhino;
@@ -49,8 +50,8 @@ internal sealed class PictureCache : IDisposable {
     private readonly IScopedAsyncCache<PictureKey, Rendered> _pictures =
         new ConcurrentLruBuilder<PictureKey, Rendered>().WithCapacity(Pictures).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
 
-    private readonly IScopedAsyncCache<KeptGeneration, GradedFrame> _kept =
-        new ConcurrentLruBuilder<KeptGeneration, GradedFrame>().WithCapacity(24).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
+    private readonly IScopedAsyncCache<KeptGeneration, GradedFrame> _kept = Frames(24);
+    private readonly IScopedAsyncCache<KeptGeneration, GradedFrame> _prints = Frames(OutputProof.Beside.Most);
 
     private readonly IScopedAsyncCache<ViewportStyleKey, TextureLease> _styles =
         new ConcurrentLruBuilder<ViewportStyleKey, TextureLease>().WithCapacity(64).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
@@ -68,6 +69,9 @@ internal sealed class PictureCache : IDisposable {
     static PictureCache()
         => RhinoDoc.CloseDocument += static (_, args) => toSeq(s_documents)
             .Filter(row => args.DocumentSerialNumber is not 0 && row.Key.RuntimeSerialNumber == args.DocumentSerialNumber).Iter(static row => row.Value.Dispose());
+
+    private static IScopedAsyncCache<KeptGeneration, GradedFrame> Frames(int capacity)
+        => new ConcurrentLruBuilder<KeptGeneration, GradedFrame>().WithCapacity(capacity).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
 
     public static PictureCache Of(RhinoDoc doc) => s_documents.GetValue(doc, static _ => new PictureCache());
 
@@ -95,14 +99,14 @@ internal sealed class PictureCache : IDisposable {
         => Used(key, () => render().Map(static made => new Rendered(made.Texture, Some(made.Reach))),
             picture => IO.lift(picture.Reach.ToFin(Fault.Of(RhinoReason.Missing, key))).Bind(reach => read(picture.Texture, reach)));
 
-    internal IO<T> KeptProxy<T>(RhinoDoc doc, KeptGeneration kept, Func<GradedFrame, IO<T>> read)
-        => use(Lease(_kept, kept, () => KeptFrames.Find(doc, kept, KeptSize.Picture)
-                .Bind(frame => IO.lift(frame.ToFin(Fault.Of(DarkroomReason.Missing, kept))))))
+    internal IO<T> Kept<T>(RhinoDoc doc, KeptGeneration kept, KeptSize size, Func<GradedFrame, IO<T>> read)
+        => use(Lease(size.Map(picture: _kept, print: _prints), kept, () => KeptFrames.Find(doc, kept, size)
+                .Bind(frame => IO.lift(frame.ToFin(Fault.Of(FinishingReason.Missing, kept))))))
             .Bind(held => read(held.Value)).Bracket();
 
     private IO<Unit> Displaying(RhinoDoc doc)
         => Serialized(_displaying,
-                from shown in DarkroomState.ViewOf(doc).Read
+                from shown in Workspace.ViewOf(doc).Read
                 let view = shown.Head
                 let page = view.Bind(static held => held.ViewportComparison.Bind(static mode => mode.Comparison)
                     || held.Held<PictureTool.Strip>().Map(static strip => strip.Bands.Comparison))
@@ -117,14 +121,14 @@ internal sealed class PictureCache : IDisposable {
                     })).Scoped(Some(Lifetime))).As()
                 select unit).Scoped(Some(Lifetime));
 
-    internal IO<DarkroomState> Standing(DarkroomState room)
-        => Displaying(room.Document) >> ((!room.Walking && !room.MorningWall) ? IO.pure(room) :
-            toSeq((room.MorningWall ? room.Run.AvailablePrints : room.Run.Kept).Values).MapM(static kept =>
+    internal IO<Workspace> Standing(Workspace workspace)
+        => Displaying(workspace.Document) >> ((!workspace.Walking && !workspace.MorningWall) ? IO.pure(workspace) :
+            toSeq((workspace.MorningWall ? workspace.Run.AvailablePrints : workspace.Run.Kept).Values).MapM(static kept =>
                 KeptFrames.Metadata(kept, KeptSize.Picture).Map(held => held.Bind(static metadata => metadata.Camera)
                         .Map(camera => (kept.Entry, new KeptCamera(kept, camera))))
                     | @catch(static error => !error.Is(Errors.Cancelled),
                         static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<(Guid, KeptCamera)>.None)))
-            .Map(found => room with { Picture = room.Picture with { Prints = toHashMap(found.Somes()) } }));
+            .Map(found => workspace with { Picture = workspace.Picture with { Prints = toHashMap(found.Somes()) } }));
 
     internal HashMap<Guid, MeasuredValue.Reach> Reaches(Guid source, long revision, EffectChain stack)
         => toHashMap(stack.Effects.Choose(effect => (effect.On
@@ -138,6 +142,7 @@ internal sealed class PictureCache : IDisposable {
     public void InvalidateSource(Guid sourceId) {
         Drop(_pictures, key => key.SourceId == sourceId);
         Drop(_kept, key => key.Entry == sourceId);
+        Drop(_prints, key => key.Entry == sourceId);
         toSeq(_reaches.Keys).Filter(key => key.Source == sourceId).Strict().Iter(key => ignore(_reaches.TryRemove(key)));
     }
 
@@ -149,7 +154,7 @@ internal sealed class PictureCache : IDisposable {
             IO.lift(Lifetime.Source.Cancel).Ensuring(Scopes.Clear(_active))
                 .Ensuring(IO.lift(() => ignore(_reading.Writer.TryComplete())))
                 .Ensuring(IO.lift(() => ignore(_displaying.Writer.TryComplete())))
-                .Ensuring(IO.lift(_pictures.Clear)).Ensuring(IO.lift(_kept.Clear)).Ensuring(IO.lift(_styles.Clear))
+                .Ensuring(IO.lift(_pictures.Clear)).Ensuring(IO.lift(_kept.Clear)).Ensuring(IO.lift(_prints.Clear)).Ensuring(IO.lift(_styles.Clear))
                 .Ensuring(IO.lift(_reaches.Clear)).Ensuring(_changes.Complete()).Ensuring(IO.lift(Lifetime.Dispose))).As().RunSafe());
 
     private IO<T> Used<T>(PictureKey key, Func<IO<Rendered>> create, Func<Rendered, IO<T>> read)

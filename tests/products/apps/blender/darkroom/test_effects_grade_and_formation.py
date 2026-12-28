@@ -21,13 +21,12 @@ from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import Stage, StagedEffect
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.operations.blending import blended
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
 from rasm.rasters.color.film import Film
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.sampling.integration import Precision
 from rasm.records.faults import Reason
-from rasm.testing.arrays import swatch_row, uniform_rgba
+from rasm.records.fields import Identifier
 from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -51,7 +50,7 @@ def test_exposure_scales_scene_linear_rgb_by_exact_power_of_two_and_preserves_al
     """`Exposure` multiplies RGB by `2**stops` across SDR, HDR, and translucent pixels while preserving alpha bit-for-bit."""
     exposure_mod = installed("effects.grade.exposure")
     entry = place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: stops})
-    plane = swatch_row(((0.18, 0.36, 0.09, 1.0), (2.5, 0.5, 4.0, 1.0), (0.2, 0.1, 0.4, 0.5), (0.0, 0.0, 0.0, 0.0)))
+    plane = numpy.tile(numpy.asarray(((0.18, 0.36, 0.09, 1.0), (2.5, 0.5, 4.0, 1.0), (0.2, 0.1, 0.4, 0.5), (0.0, 0.0, 0.0, 0.0)), dtype=numpy.float32), (4, 1, 1))
     out = sampler((entry,), plane, alpha=True)
 
     expected = plane.copy()
@@ -80,17 +79,17 @@ def test_exposure_gain_later_levels_and_local_exposure_invariants(
     assert all(val == pytest.approx(5.0, abs=1e-5) for _, val in animation.source.points)
 
     levels_entry = place_effect(camera_scene, exposure_mod.levels, values={"black": 0.1, "white": 1.0})
-    plane = swatch_row(((0.1, 0.1, 0.1, 1.0), (0.6, 0.3, 1.1, 1.0), (0.25, 0.25, 0.25, 0.5)))
+    plane = numpy.tile(numpy.asarray(((0.1, 0.1, 0.1, 1.0), (0.6, 0.3, 1.1, 1.0), (0.25, 0.25, 0.25, 0.5)), dtype=numpy.float32), (4, 1, 1))
     leveled = sampler((levels_entry,), plane)
     expected_levels = plane.copy()
     expected_levels[..., :3] = (plane[..., :3] - 0.1 * plane[..., 3:]) * 0.5
     assert_pixels_close(leveled[..., :3], expected_levels[..., :3], rtol=0.0, atol=2e-4, label="levels-affine")
 
-    uniform = uniform_rgba((0.18, 0.18, 0.18), shape=(16, 16))
+    uniform = numpy.full((16, 16, 4), (0.18, 0.18, 0.18, 1.0), dtype=numpy.float32)
     local_neutral = place_effect(camera_scene, exposure_mod.local_exposure)
     assert_pixels_close(sampler((local_neutral,), uniform), uniform, rtol=0.0, atol=2e-3, label="local-exposure-constant")
 
-    step_plane = uniform_rgba((0.12, 0.12, 0.12), shape=(16, 16))
+    step_plane = numpy.full((16, 16, 4), (0.12, 0.12, 0.12, 1.0), dtype=numpy.float32)
     step_plane[:, 8:, :3] = 0.30
     local_clarity = place_effect(camera_scene, exposure_mod.local_exposure, values={"clarity": 1.8, "smoothing": 0.5})
     boosted = sampler((local_clarity,), step_plane)
@@ -105,7 +104,7 @@ def test_primary_saturation_zones_and_gamut_compression_match_ocio(
     primary_mod = installed("effects.grade.primary")
     colorimetry_mod = installed("effects.grade.colorimetry")
 
-    plane = swatch_row(((0.18, 0.18, 0.18, 1.0), (0.5, 0.2, 0.08, 1.0), (0.04, 0.25, 0.7, 1.0), (0.0, 0.0, 0.0, 0.0)))
+    plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.5, 0.2, 0.08, 1.0), (0.04, 0.25, 0.7, 1.0), (0.0, 0.0, 0.0, 0.0)), dtype=numpy.float32), (4, 1, 1))
 
     primary_entry = place_effect(camera_scene, primary_mod.primary, values={"gain_master": 0.5, "offset_master": 0.02, "contrast_slope": 1.25, "contrast_pivot": 0.5})
     primary_out = sampler((primary_entry,), plane, alpha=True)
@@ -130,7 +129,7 @@ def test_primary_saturation_zones_and_gamut_compression_match_ocio(
     assert_pixels_close(desat[0, :3, :3], numpy.repeat(expected_luma[:, None], 3, axis=-1), rtol=0.0, atol=2e-3, label="saturation-zero-luma")
 
     sat_vib_pos = place_effect(camera_scene, primary_mod.saturation, values={"scale": 1.0, "vibrance": 0.8})
-    muted_vivid = swatch_row(((0.22, 0.20, 0.19, 1.0), (0.60, 0.05, 0.05, 1.0)))
+    muted_vivid = numpy.tile(numpy.asarray(((0.22, 0.20, 0.19, 1.0), (0.60, 0.05, 0.05, 1.0)), dtype=numpy.float32), (4, 1, 1))
     vib_out = sampler((sat_vib_pos,), muted_vivid)
     muted_gain = (float(vib_out[0, 0, 0] - vib_out[0, 0, 2])) / (0.22 - 0.19)
     vivid_gain = (float(vib_out[0, 1, 0] - vib_out[0, 1, 2])) / (0.60 - 0.05)
@@ -148,7 +147,7 @@ def test_primary_saturation_zones_and_gamut_compression_match_ocio(
     assert_pixels_close(zones_out[0, :3, :3], expected_zones, rtol=2e-3, atol=3e-3, label="zones-vs-ocio")
 
     rgc_entry = place_effect(camera_scene, colorimetry_mod.gamut_compression)
-    rgc_plane = swatch_row(((0.18, 0.18, 0.18, 1.0), (0.4, 0.3, 0.25, 1.0), (2.0, -0.3, -0.2, 1.0)))
+    rgc_plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.4, 0.3, 0.25, 1.0), (2.0, -0.3, -0.2, 1.0)), dtype=numpy.float32), (4, 1, 1))
     rgc_out = sampler((rgc_entry,), rgc_plane)
     assert_pixels_close(rgc_out[0, :2, :3], rgc_plane[0, :2, :3], rtol=0.0, atol=1e-4, label="rgc-in-gamut-identity")
     assert float(rgc_out[0, 2, 1]) > float(rgc_plane[0, 2, 1])
@@ -170,7 +169,7 @@ def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(
 ) -> None:
     """`CDL` matches OCIO's `CDLTransform` in `ROLE_COLOR_TIMING`, and `Lookup` applies a generated 3D `.cube` LUT accurately through the compositor."""
     luts_mod = installed("effects.grade.luts")
-    plane = swatch_row(((0.18, 0.18, 0.18, 1.0), (0.6, 0.25, 0.1, 1.0), (0.05, 0.4, 0.8, 1.0)))
+    plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.6, 0.25, 0.1, 1.0), (0.05, 0.4, 0.8, 1.0)), dtype=numpy.float32), (4, 1, 1))
 
     slope, offset, power, sat = ((1.15, 0.95, 1.05), (0.02, -0.01, 0.03), (1.1, 0.9, 1.0), 0.85)
     cdl_entry = place_effect(camera_scene, luts_mod.cdl, values={"slope": slope, "offset": offset, "power": power, "saturation": sat})
@@ -233,7 +232,7 @@ def test_curves_and_hue_curves_match_ocio_spline_grades(
     lifted_master = (knot(x=-7.0, y=-7.0), knot(x=0.0, y=0.6), knot(x=7.0, y=7.0))
     rgb_record = curves_mod.curves.record(curves=(*base_rgb.curves[:3], lifted_master))
     rgb_entry = place_effect(camera_scene, curves_mod.curves, record=rgb_record)
-    plane = swatch_row(((0.18, 0.18, 0.18, 1.0), (0.5, 0.2, 0.08, 1.0), (0.04, 0.3, 0.6, 1.0)))
+    plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.5, 0.2, 0.08, 1.0), (0.04, 0.3, 0.6, 1.0)), dtype=numpy.float32), (4, 1, 1))
     rgb_out = sampler((rgb_entry,), plane)
     master = PyOpenColorIO.GradingBSplineCurve([-7.0, -7.0, 0.0, 0.6, 7.0, 7.0])
     rgb = PyOpenColorIO.GradingRGBCurveTransform(values=PyOpenColorIO.GradingRGBCurve(master=master), style=PyOpenColorIO.GRADING_LIN)
@@ -262,7 +261,7 @@ def test_neutral_tone_mapper_matches_khronos_pbr_neutral_specification_oracle(
     entry = place_effect(camera_scene, tone_mod.neutral)
 
     probes = ((0.0, 0.0, 0.0, 1.0), (0.02, 0.05, 0.08, 1.0), (0.18, 0.18, 0.18, 1.0), (0.60, 0.25, 0.10, 1.0), (2.50, 0.80, 0.20, 1.0), (12.0, 3.00, 0.50, 1.0), (100.0, 100.0, 100.0, 1.0))
-    plane = swatch_row(probes)
+    plane = numpy.tile(numpy.asarray(probes, dtype=numpy.float32), (4, 1, 1))
     out = sampler((entry,), plane, alpha=True)
 
     rec709 = "lin_rec709_scene"
@@ -299,7 +298,7 @@ def test_tony_offline_and_film_stocks_map_monotonic_tones_and_match_film_oracle(
     """Bundled offline `Tony` and runtime-baked `Film` stocks apply directly in the compositor without downloads or OCIO config installs."""
     tone_mod = installed("effects.formation.tone")
     probes = (0.0, 0.04, 0.18, 1.0, 4.0, 16.0)
-    plane = swatch_row(tuple((value, value, value, 1.0) for value in probes))
+    plane = numpy.tile(numpy.asarray(tuple((value, value, value, 1.0) for value in probes), dtype=numpy.float32), (4, 1, 1))
 
     tony_entry = place_effect(camera_scene, tone_mod.tony)
     tony_out = sampler((tony_entry,), plane)[0, :, 0]
@@ -351,7 +350,7 @@ def test_tone_curves_pin_anchor_and_preserve_monotonic_tones(
 ) -> None:
     """White-pinned curves map scene white to display white; Sigmoid pins neutral gray."""
     probes = (0.0, 0.04, 0.18, 1.0, 4.0, 16.0)
-    plane = swatch_row(tuple((value, value, value, 1.0) for value in probes))
+    plane = numpy.tile(numpy.asarray(tuple((value, value, value, 1.0) for value in probes), dtype=numpy.float32), (4, 1, 1))
     entry = place_effect(camera_scene, effect(installed("effects.formation.tone")), values=values)
     out = sampler((entry,), plane)[0, :, 0]
     assert numpy.all(numpy.isfinite(out))
@@ -368,7 +367,7 @@ def test_tone_curves_pin_anchor_and_preserve_monotonic_tones(
 )
 def test_tone_curves_refuse_undefined_mapping(
     installed: Installed,
-    build_stage: Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
+    build_stage: Callable[[NDArray[numpy.float32], Mapping[Identifier, Value], Precision | None], Stage],
     effect: Callable[[ModuleType], CompositorEffect[StagedEffect]],
     color: float,
     values: dict[str, Value],
@@ -381,7 +380,7 @@ def test_tone_curves_refuse_undefined_mapping(
 
 def test_piecewise_power_preserves_monotonic_tones(installed: Installed, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
     """Piecewise Power preserves the order of increasing scene-linear tones."""
-    plane = swatch_row(tuple((value, value, value, 1.0) for value in (0.0, 0.04, 0.18, 1.0, 4.0, 16.0)))
+    plane = numpy.tile(numpy.asarray(tuple((value, value, value, 1.0) for value in (0.0, 0.04, 0.18, 1.0, 4.0, 16.0)), dtype=numpy.float32), (4, 1, 1))
     entry = place_effect(camera_scene, installed("effects.formation.tone").tone_curve, values={"curve": "Piecewise Power"})
     assert numpy.all(numpy.diff(sampler((entry,), plane)[0, :, 0]) >= -1e-4)
 
@@ -409,7 +408,7 @@ def test_formation_unforms_and_restores_scene_view_and_peak_mapping_applies_bt23
     view.exposure = prior_exposure
 
     peak_entry = place_effect(camera_scene, display_mod.peak_mapping, values={"source_peak": 10000.0, "target_peak": 1000.0, "display_black": 0.0, "knee_offset": 0.5})
-    pq_plane = swatch_row(((0.0, 0.0, 0.0, 1.0), (0.2, 0.2, 0.2, 1.0), (0.6, 0.6, 0.6, 1.0), (1.0, 1.0, 1.0, 1.0)))
+    pq_plane = numpy.tile(numpy.asarray(((0.0, 0.0, 0.0, 1.0), (0.2, 0.2, 0.2, 1.0), (0.6, 0.6, 0.6, 1.0), (1.0, 1.0, 1.0, 1.0)), dtype=numpy.float32), (4, 1, 1))
     pq_out = sampler((peak_entry,), pq_plane)[0, :, 0]
     assert float(pq_out[0]) == pytest.approx(0.0, abs=1e-4)
     assert float(pq_out[1]) == pytest.approx(0.2, abs=2e-3)

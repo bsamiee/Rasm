@@ -5,10 +5,11 @@
 #include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
-#include "bezier.h"
+#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/signed_distance.h"
-#include "graphics/shading/color/perceptual.h"
+#include "graphics/shading/numerics/bezier.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
 #endif
 

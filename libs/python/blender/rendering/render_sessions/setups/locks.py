@@ -16,27 +16,27 @@ from rasm.addons.commands.placements import Placement
 from rasm.addons.commands.results import Done
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.compositing.color.transforms import COLOR_INPUT
-from rasm.compositing.effects.entries import Enabled
+from rasm.compositing.effects.entries import COLOR_INPUT, Enabled
 from rasm.compositing.effects.inputs import input_sockets
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.paths import parsed_path, rna, RnaPath, Struct
-from rasm.datablocks.snapshots.storage import Stored
+from rasm.datablocks.rna.paths import parsed_path, rna, RnaPath
+from rasm.datablocks.rna.structs import BpyStruct
+from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.editors.layout.buttons import operator_button
 from rasm.editors.layout.rows import ConditionalRow, Layout, RowContent, RowDraw
 from rasm.nodes.interfaces.keys import InterfaceKeys
-from rasm.records.faults import Fault, joined, Outcome, Reason
-from rasm.records.fields import label
+from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
+from rasm.records.names import label
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Toggle = Callable[[RnaPath, bpy.types.UILayout, Struct, bpy.types.Context], None]
+type Toggle = Callable[[RnaPath, bpy.types.UILayout, BpyStruct, bpy.types.Context], None]
 
 
 class LockRequest(bpy.types.PropertyGroup):
     """Lock key a lock button toggles on the holder it drew, as the text the host button shows."""
 
-    key: Annotated[str, bpy.props.StringProperty(name="Key", description="Lock key the button toggles")]
+    key: Annotated[str, bpy.props.StringProperty(name="Identifier", description="Lock key the button toggles")]
 
 
 class Locks(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
@@ -56,11 +56,11 @@ class Locks(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 class Locking(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Per-scene RNA path locks with their toggle command and button."""
 
-    key: Key
+    key: Identifier
     decoder: ClassVar[msgspec.msgpack.Decoder[Locks]] = msgspec.msgpack.Decoder(Locks)
 
     @property
-    def owner(self) -> Key:
+    def owner(self) -> Identifier:
         """Context pointer key a toggle button publishes its holder under."""
         return f"{self.key}_owner"
 
@@ -69,9 +69,9 @@ class Locking(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Toggle command keyed after the locks."""
         return Operator.of(LockRequest, named=Some(f"{self.key}_toggle"))(self.lock_toggle)
 
-    def stored(self, identity: Identity) -> Stored[Locks]:
+    def stored(self, identity: Identity) -> RecordProperty[Locks]:
         """Binds the per-scene lock store."""
-        return Stored.keyed(identity.manifest.id, self.key, self.decoder)
+        return RecordProperty.of(identity.manifest.id, self.key, self.decoder)
 
     def read(self, identity: Identity, scene: bpy.types.Scene) -> Outcome[Locks]:
         """Reads a scene's locks, none before the first lock."""
@@ -80,17 +80,17 @@ class Locking(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def lock_toggle(self, call: Call[LockRequest]) -> Outcome[Done]:
         """Toggles a key's lock on the holder its button drew, in the holder scene's lock store."""
         store, pointer = self.stored(call.identity), call.identity.identifier(self.owner)
-        return joined(
-            lambda owner, path: locked_store(store, owner[0]).bind(lambda locks: store.write(owner[0], locks.toggled(owner[1], path))),
-            held_owner(getattr(call.context, pointer, None)).to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member=pointer)),
-            parsed_path(call.properties.key),
-        ).map(lambda _: Done())
+        return (
+            combined(held_owner(getattr(call.context, pointer, None)).to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member=pointer)), parsed_path(call.properties.key))
+            .bind(lambda owner, path: locked_store(store, owner[0]).bind(lambda locks: store.write(owner[0], locks.toggled(owner[1], path))))
+            .map(lambda _: Done())
+        )
 
     def toggles(self, identity: Identity) -> Toggle:
         """Binds the lock store once into the draw of any key's locked or unlocked toggle on the drawn holder."""
         name, store = identity.identifier(self.owner), self.stored(identity)
 
-        def toggle(key: RnaPath, layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context) -> None:
+        def toggle(key: RnaPath, layout: bpy.types.UILayout, holder: BpyStruct, _context: bpy.types.Context) -> None:
             request = Placement(self.operator, {"key": rna(key)})
 
             def shown_button(scene: bpy.types.Scene, held: str) -> None:
@@ -139,7 +139,7 @@ class EntryLocks(ConditionalRow, frozen=True, kw_only=True):
                 case _:
                     return item.name
 
-        def listed(entry: bpy.types.SceneCompositorEffect, sockets: Mapping[Key, bpy.types.NodeTreeInterfaceSocket]) -> None:
+        def listed(entry: bpy.types.SceneCompositorEffect, sockets: Mapping[Identifier, bpy.types.NodeTreeInterfaceSocket]) -> None:
             lockable = (
                 *((descriptor.prop.name, descriptor.path) for enabled in Enabled for descriptor in (enabled.descriptor,)),
                 *((named(item), (key,)) for key, item in sockets.items() if key != COLOR_INPUT.key and not item.hide_in_modifier),
@@ -169,7 +169,7 @@ class EntryLocks(ConditionalRow, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def locked_store(store: Stored[Locks], scene: bpy.types.Scene, /) -> Outcome[Locks]:
+def locked_store(store: RecordProperty[Locks], scene: bpy.types.Scene, /) -> Outcome[Locks]:
     """Reads a scene's locks from a store, none before the first lock."""
     return store.read(scene).map(lambda held: held.default_with(Locks))
 

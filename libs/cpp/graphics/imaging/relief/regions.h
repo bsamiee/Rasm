@@ -15,14 +15,9 @@ typedef struct Region_rule {
     float step MEANING("Greatest difference between joined neighbors");
     uint32_t channel MEANING("Channel the rule reads");
     uint32_t diagonal MEANING("1 to join texels that touch at a corner");
-    uint32_t capacity MEANING("Entries of the piece and region buffers, of which the first stays unused");
+    uint32_t capacity MEANING("Entries of the piece and region buffers, of which the first stays unused. The count buffer holds a number for each row and one before them, the entries the "
+                              "picture needs with that first one. Regions past the capacity in reading order are left out");
 } Region_rule;
-
-typedef struct Region_tally {
-    uint32_t regions MEANING("Entries in use, the unused first one included. Above the capacity, later regions are lost. The buffer opens with the tally of the image, then holds one per row");
-    uint32_t unfinished MEANING(
-        "Walks cut off. Above 0 after region_offsets, repeat region_joins, region_roots and region_offsets, as each walk shortens the next. Above 0 after region_seams, regions stay split at a seam");
-} Region_tally;
 
 typedef struct Region_link {
     uint32_t piece MEANING("Piece the link leads to");
@@ -55,7 +50,6 @@ typedef struct Region_stock {
 } Region_stock;
 
 static_assert(sizeof(Region_rule) == 24U && alignof(Region_rule) == 4U);
-static_assert(sizeof(Region_tally) == 8U && alignof(Region_tally) == 4U);
 static_assert(sizeof(Region_link) == 12U && alignof(Region_link) == 4U);
 static_assert(sizeof(Region_piece) == 68U && alignof(Region_piece) == 4U);
 static_assert(sizeof(Region) == 36U && alignof(Region) == 4U);

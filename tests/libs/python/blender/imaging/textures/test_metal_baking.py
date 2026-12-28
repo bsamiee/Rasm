@@ -12,7 +12,7 @@ from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
 from rasm.testing.outcomes import settled
 
 if sys.platform == "darwin":
-    from rasm.textures.materialx.rendering import baked
+    from rasm.textures.materialx.rendering import bake_outputs
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
@@ -41,7 +41,7 @@ def test_materialx_composes_signed_texture_and_unspecified_image_default_in_text
         </nodegraph></materialx>""",
         encoding="utf-8",
     )
-    file = settled(baked(graph, tmp_path / "result.exr", {field: "Cut/slope", defaults: "Cut/defaults"}, size=size).bind(Multilayer.read))
+    file = settled(bake_outputs(graph, tmp_path / "result.exr", {field: "Cut/slope", defaults: "Cut/defaults"}, size=size).bind(Multilayer.read))
     assert {layer.name for layer in file.layers} == {field.layer, defaults.layer}
     offset = numpy.array((-0.7, 0.2), dtype=numpy.float32)
     numpy.testing.assert_allclose(settled(file.picked((field.layer,), field.channels)), slopes + offset, atol=1e-6)

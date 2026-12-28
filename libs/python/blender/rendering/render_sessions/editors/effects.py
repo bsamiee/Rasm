@@ -28,9 +28,8 @@ from rasm.compositing.effects.inputs import interface_input
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord
 from rasm.compositing.effects.registration import SceneEffects
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.enums import choices, EnumItem
-from rasm.datablocks.rna.paths import rna_definition, rooted, Struct
+from rasm.datablocks.rna.enums import enum_items, EnumItem
+from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
 from rasm.editors.elements.panels import Beside, Panel
 from rasm.editors.layout.buttons import operator_button
 from rasm.editors.layout.containers import even, gridded
@@ -46,7 +45,8 @@ from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.interfaces.sockets import interface_sockets
 from rasm.nodes.trees.ownership import owned
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.fields import amended
+from rasm.records.fields import Identifier
+from rasm.records.lenses import Lens
 from rasm.render_sessions.editors.fields import declared_fields, field_choices, field_form, field_numeric, FieldInfo, FilePath
 from rasm.render_sessions.editors.viewers import Viewers
 
@@ -121,7 +121,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def offered(owner: FieldEdit, _context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
         """Choice labels supplied by the button, valued in snapshot order."""
         labels = msgspec.json.decode(owner.choices, type=dict[str, str])
-        return choices((identifier, label, "", "NONE", index) for index, (identifier, label) in enumerate(labels.items()))
+        return enum_items((identifier, label, "", "NONE", index) for index, (identifier, label) in enumerate(labels.items()))
 
     def choose_field_value(self, call: Call[FieldEdit]) -> Outcome[Answer]:
         """Set record field to picked value."""
@@ -175,14 +175,14 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     subject = ".".join((type(record).__name__, *field.names))
                     try:
                         decoded = msgspec.convert(val, field.annotation)
-                        updated = amended(object, record, field.lens, lambda _: decoded)
+                        updated = Lens(field.lens).modify(object, record, lambda _: decoded)
                     except (ValueError, TypeError) as error:
                         return Error(Fault.of(Reason.INVALID, subject, error))
                     return updated.to_result_with(partial(Fault.of, Reason.ABSENT, subject))
                 case Error(faults):
                     return Error(faults)
 
-        return rooted(bpy.types.Scene, call.context).bind(
+        return context_member(call.context, bpy.types.Scene).bind(
             lambda scene: self.rows.found(call.identity, scene, chosen.name).bind(
                 lambda held: held.row.revised(call.identity, scene, held.entry, changed).map(lambda wrote: Done() if wrote else Unchanged(reason=f"{held.entry.name}.{chosen.field} unchanged"))
             )
@@ -196,7 +196,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def settings[G: bpy.types.PropertyGroup](attachment: Attachment[G]) -> Outcome[RowDraw]:
             return attachment.bound(identity).bind(lambda attached: realized(field_rows(attached.form, attachment.key), identity).map(lambda draw: partial(scened_draw, attached.struct, draw)))
 
-        def body(row: CompositorEffect) -> Outcome[tuple[Key, RowDraw]]:
+        def body(row: CompositorEffect) -> Outcome[tuple[Identifier, RowDraw]]:
             scened = accumulated(settings(held) for held in row.registers if isinstance(held, Attachment) and held.owner is bpy.types.Scene)
             wheels = tuple(
                 panel
@@ -221,7 +221,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             .or_else_with(lambda: Some(self.writing) if isinstance(field_form(annotation), msgspec.inspect.StrType) else NOTHING)
         )
 
-    def fielded(self, identity: Identity, row: CompositorEffect, layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context) -> None:
+    def fielded(self, identity: Identity, row: CompositorEffect, layout: bpy.types.UILayout, holder: BpyStruct, _context: bpy.types.Context) -> None:
         """Draws one button per edited record field at any depth, each run of nested fields headed by the names along their path."""
         declared = frozenset(key for key, item, _, _ in row.interface.walked() if isinstance(item, tuple))
 
@@ -234,7 +234,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 for command in self.editing(field.annotation, items).to_list()
             )
 
-            def drawn(names: tuple[str, ...], key: Key, val: object, items: Option[Mapping[str, tuple[str, object]]], command: Operator[FieldEdit]) -> None:
+            def drawn(names: tuple[str, ...], key: Identifier, val: object, items: Option[Mapping[str, tuple[str, object]]], command: Operator[FieldEdit]) -> None:
                 title = bpy.path.display_name(names[-1])
                 form: dict[str, float | str] = {"name": entry.name, "kind": row.kind, "field": key}
                 match items:
@@ -278,7 +278,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 pass
 
     @cached_property
-    def headed(self) -> Mapping[Key, tuple[tuple[Command, Keywords], ...]]:
+    def headed(self) -> Mapping[Identifier, tuple[tuple[Command, Keywords], ...]]:
         """Header commands of each offered effect by record key: its commands selecting an entry by name, then reset."""
 
         def unlabelled(icon: str) -> Keywords:
@@ -292,7 +292,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             for row in self.rows.rows
         })
 
-    def commanded(self, identity: Identity, layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context) -> None:
+    def commanded(self, identity: Identity, layout: bpy.types.UILayout, holder: BpyStruct, _context: bpy.types.Context) -> None:
         """Draws the owned entry's header commands."""
         identity.telemetry.faulted(
             accumulated(
@@ -303,7 +303,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
         )
 
-    def shown(self, identity: Identity, parts: Mapping[Key, RowDraw], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+    def shown(self, identity: Identity, parts: Mapping[Identifier, RowDraw], layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws the owned entry's body and its curve and ramp editors, logging the conditions an unowned pinned entry misses."""
         match holder:
             case bpy.types.SceneCompositorEffect(node_group=bpy.types.NodeTree() as group) as entry:
@@ -312,7 +312,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                         parts[offered.kind](layout, entry, context)
                         node_editors(layout, owned(group, identity.manifest.id).values())
                     case _:
-                        identity.telemetry.faulted(accumulated(pinned.checked(context, entry) for pinned in self.rows.pinned if pinned.ownership.marked(identity.manifest.id, group).is_some()))
+                        identity.telemetry.faulted(accumulated(pinned.checked(context, entry) for pinned in self.rows.pinned if pinned.ownership.tag(identity.manifest.id, group).is_some()))
             case _:
                 pass
 
@@ -337,7 +337,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
         return Layout(rows=(listed, self.section(include_inputs=True)), prerequisites=(self,))
 
-    def stack_actions(self, identity: Identity, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+    def stack_actions(self, identity: Identity, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws catalog edits of the active owned effect."""
         match context.scene:
             case bpy.types.Scene() as scene if isinstance(entry := scene.compositor_effects.active, bpy.types.SceneCompositorEffect) and self.rows.row(identity, entry).is_some():
@@ -369,7 +369,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def preview_controls(layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context, /) -> None:
+def preview_controls(layout: bpy.types.UILayout, holder: BpyStruct, _context: bpy.types.Context, /) -> None:
     """Draws native cache and proxy controls for the interactive scene compositor."""
     match holder:
         case bpy.types.RenderSettings():
@@ -384,7 +384,7 @@ def preview_controls(layout: bpy.types.UILayout, holder: Struct, _context: bpy.t
             pass
 
 
-def effect_inputs(identity: Identity, wheels: tuple[InterfacePanel, ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context, /, *, include_inputs: bool) -> None:
+def effect_inputs(identity: Identity, wheels: tuple[InterfacePanel, ...], layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context, /, *, include_inputs: bool) -> None:
     """Draws the effect's native grading wheels and, where needed, the remaining exposed socket values."""
     match holder:
         case bpy.types.SceneCompositorEffect(node_group=bpy.types.NodeTree() as group) as entry if wheels or include_inputs:
@@ -435,7 +435,7 @@ def node_editors(layout: bpy.types.UILayout, nodes: Iterable[bpy.types.Node], /)
     seq.iter(drawn)(node for node in nodes if any(isinstance(prop, bpy.types.PointerProperty) and prop.fixed_type in editable for prop in node.bl_rna.properties))
 
 
-def scened_draw(struct: Callable[[bpy.types.Scene], Struct], draw: RowDraw, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+def scened_draw(struct: Callable[[bpy.types.Scene], BpyStruct], draw: RowDraw, layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
     """Draws over the attachment group the entry's scene holds."""
     match holder.id_data:
         case bpy.types.Scene() as scene:

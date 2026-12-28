@@ -36,7 +36,7 @@ auto places(float density, float spacing, float size, float gain, std::uint32_t 
     made.gain = {.coverage = {}, .value = gain, .least = 1};
     made.size_spread = sizes;
     made.ranks = {1, 0, 0, 0};
-    made.seed = {.seed = 11, .period = 0, .stream = 3};
+    made.seed = {.seed = 11, .draw = 0, .stream = 3};
     made.spacing = spacing;
     made.recession = 1;
     made.levels = levels;

@@ -4,15 +4,15 @@ using System.Threading.Channels;
 using Darkroom.Grading;
 using NodaTime;
 using Rasm.Imaging.Effects;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.PlugIns;
-using Rasm.RhinoCommon.Render.Effects;
-using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.Render;
+using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.Storage.Documents;
@@ -20,8 +20,8 @@ using Rasm.Storage.Files;
 using Rasm.Storage.Serialization;
 using Rasm.Storage.Watching;
 using Rasm.Traversals;
-using Rhino.Render;
 using Rhino;
+using Rhino.Render;
 
 namespace Darkroom.Looks;
 
@@ -44,7 +44,7 @@ internal static class LookStorage {
         public Fin<Look> Placed(LookPlace place)
             => Single switch {
                 true when Effects is { Effects: [var effect], Unread.IsEmpty: true } => new Look.Single(Id, Name, place, effect),
-                true when Effects.Effects.IsEmpty => Fault.Of(DarkroomReason.Missing, Id),
+                true when Effects.Effects.IsEmpty => Fault.Of(FinishingReason.Missing, Id),
                 true => Fault.Of(StorageReason.Invalid, Id),
                 false => new Look.Stack(Id, Name, place, Effects) { Basis = Basis },
             };
@@ -118,7 +118,7 @@ internal static class LookStorage {
 
     private static IO<Seq<(LookPlace Place, PresetTier.Stored Tier)>> Tiers
         => from user in IO.lift(static () => Session.PlugIn.Bind(static plugIn => PresetTier.Folder(new SettingsLocation.User(plugIn), nameof(Looks))))
-           from settings in DarkroomSettings.Stored.Read
+           from settings in PlugInSettings.Stored.Read
            let studio = settings.Looks.Map(static folder => new PresetTier.Stored(new FolderAddress(folder), nameof(Looks)))
            select studio.Filter(tier => tier != user).Match(
                Some: tier => Seq((LookPlace.Library, user), (LookPlace.Studio, tier)),
@@ -254,11 +254,11 @@ internal static class LookStorage {
            let held = tier.Find(change.Id)
            let placed = change.In(tier.Place)
            let before = held.Head
-           from unique in Fault.Unless(held.Count <= 1, DarkroomReason.Duplicate, change.Id)
+           from unique in Fault.Unless(held.Count <= 1, FinishingReason.Duplicate, change.Id)
            from permitted in Fault.Unless(before.IsNone || placed.Before.IsSome ||
                pending.Exists(move => move.Tier == tier.Tier && Some(move.Source.Revision) == before.Map(static file => file.Revision)), StorageReason.Conflict, change.Id)
            from named in placed.After.Traverse(look => Fault.Unless(!tier.Files.Exists(file => file.Look.Id != look.Id && string.Equals(file.Look.Name, look.Name, StringComparison.Ordinal)),
-               DarkroomReason.Duplicate, (look.Place, look.Name))).As()
+               FinishingReason.Duplicate, (look.Place, look.Name))).As()
            select Conversions.Present(placed.After.IsSome || (before.IsSome && change.AfterAt(LookPlace.Document).IsNone),
                new FileChange(tier.Tier, before.Map(static file => file.Key).IfNone(() => change.Id.ToString("N", CultureInfo.InvariantCulture)), before, placed.After));
 
@@ -290,7 +290,7 @@ internal static class LookStorage {
         => next.Match(
             Some: look => Put(tier, key, look, previous.Map<Precondition>(static revision => new Precondition.Matching(revision))
                 .IfNone(static () => new Precondition.Absent())).Map(Some),
-            None: () => IO.lift(previous.ToFin(Fault.Of(DarkroomReason.Missing, key))).Bind(revision => Delete(tier, key, revision))
+            None: () => IO.lift(previous.ToFin(Fault.Of(FinishingReason.Missing, key))).Bind(revision => Delete(tier, key, revision))
                 .Map(static _ => Option<Revision>.None));
 
     private static IO<Revision> Put(PresetTier.Stored tier, string key, Look look, Precondition condition)
@@ -313,7 +313,7 @@ internal static class LookStorage {
                                Documented(current).Bind(prior => IO.lift(UpdatedDocument(prior, local)))).As()
                            from selected in Selection(source, kept)
                            from stored in planned.Traverse(rows => dictionary.Save(s_document, rows)).As()
-                           from active in selected.Traverse(id => dictionary.Save(DarkroomSnapshot.Active, Some(id))).As()
+                           from active in selected.Traverse(id => dictionary.Save(DocumentGrade.Active, Some(id))).As()
                            select unit;
                 })), redraw: Some<Redraw>(new Redraw.Silent()))
                     .Map(static receipt => receipt.Recording is Recording.Own)
@@ -322,7 +322,7 @@ internal static class LookStorage {
             select committed).OnMainThread;
 
     private static IO<Option<Guid>> Selection(RenderSettingsSource source, Option<Look.Stack> kept)
-        => kept.Traverse(look => DarkroomSnapshot.Read(source)
+        => kept.Traverse(look => DocumentGrade.Read(source)
             .Map(snapshot => Conversions.Present(snapshot.ActiveLook != Some(look.Id) && look.Matches(snapshot.Stack), look.Id))).As()
             .Map(static selected => selected.Flatten());
 
@@ -356,9 +356,8 @@ internal static class LookStorage {
     internal static IO<Unit> Follow
         => from channel in Scopes.Acquired(IO.lift(static () => Channel.CreateUnbounded<Publication>()),
                static saves => IO.lift(() => ignore(saves.Writer.TryComplete())))
-           from saved in DocumentEvents.Saved.Choose(static save => save is {
-               Automatic: false, Selected: false, State: var state, Destination: SaveDestination.Document document,
-           } && state == Some(WriteState.Succeeded) ? Some((save.Document, document.Path)) : None)
+           from saved in DocumentEvents.Saved.Choose(static save => save.Path.Filter(_ => save is { Automatic: false, Selected: false }
+                   && save.State == Some(WriteState.Succeeded) && save.Destination == Some(SaveDestination.Document)).Map(path => (save.Document, Path: path)))
                .Subscribe(save => Some(s_moving.Value.Filter((key, _) => key.Document == save.Document).Values.ToSeq().Strict())
                    .Filter(static moves => !moves.IsEmpty).Iter(moves => ignore(channel.Writer.TryWrite(new Publication.Saved(save.Document, save.Path, moves)))))
            from closed in DocumentEvents.Closing.WithHeadless().Marks().Subscribe(serial => ignore(channel.Writer.TryWrite(new Publication.Closed(serial))))
@@ -368,7 +367,7 @@ internal static class LookStorage {
            from watches in Scopes.Released(IO.lift(static () => toSeq(s_watch.Value.Keys))
                .Bind(static tiers => Calls.Each(tiers.Map(static tier => Scopes.Clear(s_watch, tier))).Map(unit)))
            from folders in IO.lift(static () => Conduit.make(Buffer<Unit>.Newest(1)))
-           from settings in DarkroomSettings.Stored.Changed(_ => folders.Post(unit))
+           from settings in PlugInSettings.Stored.Changed(_ => folders.Post(unit))
            from watching in Scopes.Forked(folders.Source.ReduceIO(unit, static (_, _) => WatchFolders.Map(static _ => Reduced.Continue(unit))))
            from needed in folders.Post(unit)
            from worker in Scopes.Forked(new Source<Publication>(SourceT.lift<IO, Publication>(channel))
@@ -468,7 +467,7 @@ internal static class LookStorage {
     }
 
     private static Unit WriteNotices(CultureInfo culture, LookPlace place, Seq<(string Message, string Name)> notices)
-        => notices.Iter(notice => RhinoApp.WriteLine(DarkroomWords.Write(culture, notice.Message, ("name", notice.Name), ("place", DarkroomWords.Place(place, culture)))));
+        => notices.Iter(notice => RhinoApp.WriteLine(Wording.Write(culture, notice.Message, ("name", notice.Name), ("place", Wording.Place(place, culture)))));
 
     private static IO<T> Serialized<T>(IO<T> work)
         => IO.liftVAsync(static scope => s_gate.Writer.WriteAsync(unit, scope.Token).ToUnit())

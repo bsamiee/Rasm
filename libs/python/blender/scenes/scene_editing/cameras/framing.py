@@ -11,13 +11,13 @@ from mathutils import Matrix, Vector
 import numpy
 from numpy.typing import NDArray
 
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import retained
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import Fault, joined, Outcome, paired, Reason, typed
+from rasm.records.faults import combined, Fault, Outcome, Reason, typed
+from rasm.records.transactions import commit
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -47,7 +47,7 @@ def framed(item: bpy.types.Object, coordinates: NDArray[numpy.float32], depsgrap
     def fitted(camera: bpy.types.Camera, points: NDArray[numpy.float32]) -> Outcome[None]:
         return (
             catch(item.camera_fit_coords, exception=RuntimeError)(depsgraph, points.ravel().tolist())
-            .map_error(partial(Fault.of, HostReason.REFUSED, item))
+            .map_error(partial(Fault.of, BlenderReason.REFUSED, item))
             .bind(lambda fit: place_camera(item, camera, depsgraph, points, *fit))
         )
 
@@ -56,7 +56,7 @@ def framed(item: bpy.types.Object, coordinates: NDArray[numpy.float32], depsgrap
         .map_error(partial(Fault.of, Reason.OUTSIDE, f"{item!r} framing", member="triples of world coordinates"))
         .filter_with(lambda points: len(points) > 1 and bool(numpy.isfinite(points).all()), lambda points: Fault.of(Reason.OUTSIDE, f"{item!r} framing", points, member="two or more finite points"))
     )
-    return joined(fitted, typed(bpy.types.Camera, f"{item!r}.data", item.data), points)
+    return combined(typed(bpy.types.Camera, f"{item!r}.data", item.data), points).bind(fitted)
 
 
 def axial_depths(view: Matrix, points: NDArray[numpy.float32], /) -> NDArray[numpy.float64]:
@@ -69,7 +69,7 @@ def place_camera(item: bpy.types.Object, camera: bpy.types.Camera, depsgraph: bp
     original = item.matrix_world.copy()
     basis = item.matrix_basis.copy()
     scaled = camera.type == "ORTHO"
-    refused = partial(Fault.of, HostReason.REFUSED, item)
+    refused = partial(Fault.of, BlenderReason.REFUSED, item)
 
     def restored() -> None:
         item.matrix_basis = basis
@@ -94,21 +94,21 @@ def place_camera(item: bpy.types.Object, camera: bpy.types.Camera, depsgraph: bp
         }
         after = Snapshot.of(bpy.types.Camera, values)
         return (
-            paired(
+            combined(
                 Ok((low, high)).filter_with(
                     lambda span: near.hard_min <= span[0] <= near.hard_max and far.hard_min <= span[1] <= far.hard_max,
                     lambda span: Fault.of(Reason.OUTSIDE, f"{item!r} clipping", span, member="native camera clip ranges"),
                 ),
                 Ok(scale).filter_with(lambda held: not scaled or held <= ortho.hard_max, lambda held: Fault.of(Reason.OUTSIDE, f"{item!r} framing", held, member=ortho.name)),
             )
-            .bind(lambda _: Snapshot.capture(camera, Some(after.selection(camera)), inactive=True))
+            .bind(lambda *_: Snapshot.capture(camera, Some(after.selection(camera)), inactive=True))
             .map(lambda before: rollback.callback(before.apply, camera))
             .bind(lambda _: after.apply(camera).outcome)
         )
 
     with ExitStack() as rollback:
         outcome = catch(fit_pose, exception=ValueError)(original, points, location, near.hard_min).bind(moved).map_error(refused).bind(clipped)
-        return retained(outcome, rollback)
+        return commit(outcome, rollback)
 
 
 def fit_pose(matrix: Matrix, points: NDArray[numpy.float32], location: Vector, nearest: float, /) -> Matrix:

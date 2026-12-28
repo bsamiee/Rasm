@@ -1,8 +1,10 @@
-"""Packs the native material library into the distributions."""
+"""Packs the listing of the native material library into the distributions, with the library and its shaders where this platform builds them."""
 
 from pathlib import Path
 import platform
+import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from typing import override
 
 from hatchling.builders.config import BuilderConfig
@@ -12,31 +14,39 @@ from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 
 
 class MaterialLibraryHook(BuildHookInterface[BuilderConfig]):
-    """Adds the native library, its shaders and their listing where this checkout or source distribution holds them."""
+    """Adds the listing on every platform, and the library and shaders it belongs to where this checkout or source distribution holds them."""
 
     @override
     def initialize(self, version: str, build_data: dict[str, object]) -> None:
-        """Packages one native build's library, shaders, and listing as a platform wheel."""
-        if version != "standard" or self.config["platform"] != f"{sys.platform}-{platform.machine()}":
+        """Packages one native build as a platform wheel, or the listing alone as a wheel for any platform."""
+        if version != "standard":
             return
+        native = self.config["platform"] == f"{sys.platform}-{platform.machine()}"
+        if native and self.target_name == "wheel":
+            build_data.update(infer_tag=True, pure_python=False)
 
-        def files(shaders: Path, /) -> tuple[str, str, str]:
-            return str(shaders), str(shaders.with_suffix(".json")), str(shaders.with_name(f"lib{shaders.stem}.dylib"))
+        def files(shaders: Path, /) -> tuple[Path, ...]:
+            return shaders.with_suffix(".json"), *((shaders, shaders.with_name(f"lib{shaders.stem}.dylib")) if native else ())
 
         target = Path("materials/shaders/materials.metallib")
-        destinations = [*files(target), str(target.with_name("libmeshes.dylib"))]
-        if self.target_name == "wheel":
-            build_data.update(infer_tag=True, pure_python=False)
-        if Path(self.root, target).is_file():
-            build_data["artifacts"] = destinations
+        destinations = (*files(target), *((target.with_name("libmeshes.dylib"),) if native else ()))
+        if Path(self.root, destinations[0]).is_file():
+            build_data["artifacts"] = [str(file) for file in destinations]
             return
 
-        project, meshes = self.config["projects"]
         root = next(root for root in Path(self.root).parents if (root / "CMakePresets.json").is_file())
+        project, meshes = self.config["projects"]
         build = root / ".artifacts" / "cmake" / self.config["configuration"]
-        shaders = build / project / f"{project}.metallib"
-        geometry = build / meshes / f"lib{meshes}.dylib"
-        self.build_config.build_force_include.update(zip((*files(shaders), str(geometry)), destinations, strict=True))
+        sources = (*files(build / project / f"{project}.metallib"), build / meshes / f"lib{meshes}.dylib") if native else (self._listed(root / "libs/cpp"),)
+        self.build_config.build_force_include.update(zip(map(str, sources), map(str, destinations), strict=True))
+
+    def _listed(self, include: Path, /) -> Path:
+        """Lists the stages from their declarations, compiling no shader, into a folder that lasts until the build ends."""
+        self._scratch = TemporaryDirectory()
+        listing, materials = Path(self._scratch.name, "materials.json"), include / "graphics/materials"
+        declarations = (materials / "materials.h", materials / "preview.h", materials / "composition.metal", *sorted(materials.glob("*/*.metal")))
+        subprocess.run((materials / "listing.sh", listing, include, *declarations), check=True)
+        return listing
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

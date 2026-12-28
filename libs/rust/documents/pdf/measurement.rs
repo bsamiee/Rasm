@@ -1,19 +1,57 @@
+use core::ops::RangeBounds;
 use std::collections::btree_map::Entry;
 
 use hayro_syntax::object::dict::keys;
 use lopdf::{Dictionary, Object, ObjectId};
 
-use crate::objects::entry;
+use crate::objects::{entry, graph};
 use crate::{Document, PdfError};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
 #[cfg(feature = "geospatial")]
 pub mod geospatial;
-
 pub mod rectilinear;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(crate) fn promote(document: &mut lopdf::Document, ids: impl RangeBounds<ObjectId>) -> Result<(), PdfError> {
+    let edited = projected(document, document.objects.range(ids))?;
+    document.objects.extend(edited);
+    Ok(())
+}
+
+pub(crate) fn upgrade(source: &lopdf::Document, delta: &mut lopdf::Document) -> Result<(), PdfError> {
+    let objects = source.objects.iter().map(|(id, value)| (id, delta.objects.get(id).unwrap_or(value)));
+    let edited = projected(source, objects)?;
+    delta.objects.extend(edited);
+    Ok(())
+}
+
+fn projected<'object>(
+    source: &lopdf::Document,
+    objects: impl Iterator<Item = (&'object ObjectId, &'object Object)>,
+) -> Result<Vec<(ObjectId, Object)>, PdfError> {
+    let mut convert = |fields: &Dictionary| {
+        match fields.has(b"GPTS") && matches!(entry(source, fields, keys::SUBTYPE)?.map(Object::as_name).transpose()?, Some(b"GEO")) {
+            false => Ok(None),
+            true => {
+                #[cfg(feature = "geospatial")]
+                {
+                    let mut measure = fields.clone();
+                    geospatial::promote(&mut measure, source).map_err(|error| PdfError::Projection(Box::new(error)))?;
+                    Ok((measure != *fields).then_some(measure))
+                }
+                #[cfg(not(feature = "geospatial"))]
+                {
+                    let gcs = crate::objects::nested(source, fields, &[b"GCS"])?.ok_or(PdfError::Projection)?;
+                    matches!(entry(source, gcs, keys::TYPE)?.map(Object::as_name).transpose()?, Some(b"GEOGCS")).then_some(None).ok_or(PdfError::Projection)
+                }
+            }
+        }
+    };
+    objects.filter_map(|(&id, value)| graph::changed(value, &mut convert).transpose().map(|object| object.map(|value| (id, value)))).collect()
+}
 
 fn append_viewports(
     document: &Document,

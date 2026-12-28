@@ -17,11 +17,11 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.evaluation.depsgraph import SceneSample
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.rasters.analysis.temporal import TemporalFrame
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
-from rasm.records.stores import content_hash
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.hashes import content_hash
 from rasm.render_jobs.queues.inventory import Job
 from rasm.render_outputs.framing.regions import Framing
 from rasm.render_outputs.view_layers.selection import used
@@ -67,7 +67,7 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
     def available(self, scene: bpy.types.Scene, frame: int) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
         """Returns a valid receipt, rendering the identical source scope at 32-bit multi-part EXR if it needs repair."""
         folder = self.job.raw_path / content_hash(str, scene.name).hex()
-        sample = SceneSample(frame)
+        sample = SceneFrame(frame)
         existing = tuple(sorted(folder.glob(f"{frame}-*.exr")))
         digest = catch(_file_digest, exception=OSError)
 
@@ -100,8 +100,8 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
                 return Error(Fault.of(Reason.UNWRITABLE, folder, error))
 
         with ExitStack() as restored:
-            if SceneSample.of(scene) != sample:
-                SceneSample.preserve(restored, scene)
+            if SceneFrame.of(scene) != sample:
+                SceneFrame.preserve(restored, scene)
                 sample.apply(scene)
             receipt = next((answer for path in existing if digest(path) == Ok(path.stem.rpartition("-")[2]) and (answer := decoded(path)).is_ok()), None)
             return option.of_optional(receipt).default_with(captured)
@@ -136,7 +136,7 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
             def ensured(number: int | None) -> Outcome[Mapping[str, tuple[Tile, ...]] | None]:
                 return receipts(scene, number) if number is not None else Ok(None)
 
-            return receipts(scene, frame).bind(lambda center: joined(partial(reconstructed, scene, center), ensured(previous), ensured(following)))
+            return receipts(scene, frame).bind(lambda center: combined(ensured(previous), ensured(following)).bind(partial(reconstructed, scene, center)))
 
         return read
 

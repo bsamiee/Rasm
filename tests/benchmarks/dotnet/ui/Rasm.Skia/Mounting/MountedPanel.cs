@@ -90,7 +90,7 @@ internal sealed class MountedPanel : IDisposable {
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             },
             new View.Text($"{((uint)index * 17u + revision) % 100u}%") {
-                Style = new Look(StyleRole.Caption),
+                Style = StyleRole.Caption,
                 MaxLines = 1,
             }))];
 

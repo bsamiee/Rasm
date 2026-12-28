@@ -6,7 +6,7 @@ from expression import Error, Ok
 import pytest
 
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.testing.outcomes import raised, refused, settled
+from rasm.testing.outcomes import refused, settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------
 
@@ -21,10 +21,9 @@ class _DomainReason(StrEnum):
 
 
 @pytest.mark.parametrize("outcome, expected", [(Ok(42), 42), (Ok(""), ""), (Ok(None), None)], ids=["int", "empty-str", "none"])
-def test_settled_and_raised_return_ok_values(outcome: Outcome[object], expected: object) -> None:
-    """Both `settled` and `raised` pass through every `Ok` payload unchanged."""
+def test_settled_returns_ok_values(outcome: Outcome[object], expected: object) -> None:
+    """`settled` passes every `Ok` payload through unchanged, falsy ones included."""
     assert settled(outcome) == expected
-    assert raised(outcome) == expected
 
 
 def test_settled_fails_with_all_fault_messages() -> None:
@@ -35,17 +34,6 @@ def test_settled_fails_with_all_fault_messages() -> None:
     text = str(caught.value)
     assert "width accepts > 0, not -1" in text
     assert "scene holds no camera" in text
-
-
-def test_raised_rethrows_exception_cause_and_falls_back_to_settled() -> None:
-    """`raised` re-raises a `BaseException` cause directly and fails via `settled` when no exception cause exists."""
-    cause = ValueError("broken frame")
-    with pytest.raises(ValueError, match="broken frame") as caught:
-        raised(Error(Fault.of(Reason.INVALID, "frame", cause)))
-    assert caught.value is cause
-
-    with pytest.raises(pytest.fail.Exception, match="frame is invalid"):
-        raised(Error(Fault.of(Reason.INVALID, "frame", "not an exception")))
 
 
 @pytest.mark.parametrize(

@@ -12,6 +12,13 @@ from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 import gpu
 import msgspec
+from rasm.editors.drawing.fonts import Align, FontStyle
+from rasm.editors.drawing.image_transfer import ColorTransfer
+from rasm.editors.drawing.programs import quad_batch, quad_info
+from rasm.editors.drawing.rectangles import Rect
+from rasm.editors.images.render_viewer import render_viewer_image
+from rasm.editors.resources.theme import Color
+from rasm.image_data.color.views import NO_LOOK
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
@@ -19,25 +26,18 @@ from rasm.addons.commands.results import Answer, Done
 from rasm.addons.input.gestures import Travel
 from rasm.addons.input.modal import Modal
 from rasm.addons.registration.resources import Resource
-from rasm.datablocks.ids.references import Handle
-from rasm.datablocks.rna.conditions import Setting
+from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.paths import RnaPath, rooted
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import assigned, written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.fonts import Align, FontStyle
-from rasm.editors.drawing.image_transfer import ColorTransfer
-from rasm.editors.drawing.programs import quad_batch, quad_info
-from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.drawing.state import draw_batch
-from rasm.editors.images.render_viewer import render_viewer_image
-from rasm.editors.resources.theme import Color
 from rasm.editors.screens.areas import AreaRef, Located, reached
-from rasm.image_data.color.views import NO_LOOK
-from rasm.records.faults import Fault, joined, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.render_sessions.capture.results import active_render_slot
 
 if TYPE_CHECKING:
@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-IMAGE_SPACE: Final = Setting(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("IMAGE_EDITOR",))
+IMAGE_SPACE: Final = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("IMAGE_EDITOR",))
 NEUTRAL_VIEW: Final = MappingProxyType[RnaPath, Value]({
     ("view_settings", key): value for key, value in (("look", NO_LOOK), ("exposure", 0.0), ("gamma", 1.0), ("use_white_balance", False), ("use_curve_mapping", False))
 })
@@ -176,7 +176,7 @@ def restore_stage(ref: Option[AreaRef], address: int, stage: "rna_enums.SpaceIma
     return reached(ref, reapply)
 
 
-def restore_view(ref: Option[AreaRef], scene: Handle[bpy.types.Scene], prior: Snapshot) -> Outcome[None]:
+def restore_view(ref: Option[AreaRef], scene: IdReference[bpy.types.Scene], prior: Snapshot) -> Outcome[None]:
     """Restores the captured view settings and redraws the originating region."""
     return scene.resolve().bind(lambda owner: prior.apply(owner).outcome).map(lambda _: seq.iter(lambda live: live.area.tag_redraw())(ref.bind(Located.resolve).to_list()))
 
@@ -198,15 +198,15 @@ def begin_original(context: bpy.types.Context, travel: Travel) -> Outcome[Origin
             return Error(Fault.of(Reason.ABSENT, space, member="image"))
 
         def neutralized(scene: bpy.types.Scene, prior: Snapshot) -> Outcome[Original]:
-            restore = partial(restore_view, ref, Handle.of(scene), prior)
+            restore = partial(restore_view, ref, IdReference.of(scene), prior)
             return assigned(scene, NEUTRAL_VIEW).map(lambda _: redraw(restore)).map_error(lambda faults: (faults[0], *faults[1:], *restore().swap().default_value(())))
 
         def capture(scene: bpy.types.Scene) -> Outcome[Original]:
             return Snapshot.capture(scene, Some(VIEW_DESCRIPTORS), inactive=True).bind(partial(neutralized, scene))
 
-        return rooted(bpy.types.Scene, context).bind(capture)
+        return context_member(context, bpy.types.Scene).bind(capture)
 
-    return joined(entered, Located.current(context), rooted(bpy.types.SpaceImageEditor, context))
+    return combined(Located.current(context), context_member(context, bpy.types.SpaceImageEditor)).bind(entered)
 
 
 def handle_original(_context: bpy.types.Context, state: Original, event: bpy.types.Event) -> Outcome[tuple[Original, "rna_enums.OperatorReturnItems"]]:
@@ -251,7 +251,7 @@ def toggle_chrome(call: Call[Empty]) -> Outcome[Answer]:
 
         return at.ref.to_result_with(lambda: Fault.of(Reason.ABSENT, at.area, member="editor area")).bind(applied)
 
-    return joined(toggled, Located.current(call.context), rooted(bpy.types.SpaceImageEditor, call.context))
+    return combined(Located.current(call.context), context_member(call.context, bpy.types.SpaceImageEditor)).bind(toggled)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -7,7 +7,7 @@
 #include "graphics/effects/coverage.h"
 #include "graphics/effects/light.h"
 #include "graphics/imaging/camera/flares.h"
-#include "graphics/shading/aperture.h"
+#include "graphics/imaging/camera/aperture.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/signed_distance.h"
@@ -110,9 +110,9 @@ struct Backlit_tile {
         const auto [d, slope] = sdf_shape_contour(at.centered(), half_size * record.fill, radius, true);
         const float glow = gaussian_weight(metal::max(d, 0.0F) * metal::max(d, 0.0F), record.falloff) * record.strength;
         const float bevel = metal::saturate(0.5F + 0.5F * metal::dot(slope, record.facing));
-        const half4 tile = at.colors[1] * half(field_coverage(d, at.pixel));
-        const half4 lit = lit_space(at.encoding, tile, at.light(0U) * (float(at.colors[0].a) * (glow + field_stroke(d, at.pixel, at.pixel) * bevel)));
-        return blend_normal_premul(lit, at.color);
+        const half4 tile = at.colors[1] * half(shape_coverage(d, at.pixel));
+        const half4 lit = lit_space(at.encoding, tile, at.light(0U) * (float(at.colors[0].a) * (glow + outline_coverage(d, at.pixel, at.pixel) * bevel)));
+        return source_over(lit, at.color);
     }
 };
 

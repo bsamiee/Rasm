@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
-
-from rasm.datablocks.rna.paths import root_in
 from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.resources.theme import Metrics
+
+from rasm.datablocks.rna.structs import context_member
 from rasm.editors.screens.areas import areas, Located
 from rasm.records.faults import Outcome
 
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 def redrawn() -> Outcome[Option[str]]:
     """Tags screen areas for redraw and leaves the undo history unchanged."""
-    seq.iter(lambda where: where.area.tag_redraw())(where for manager in root_in(bpy.types.WindowManager, bpy.context).to_list() for where in areas(manager.windows))
+    seq.iter(lambda where: where.area.tag_redraw())(where for manager in context_member(bpy.context, bpy.types.WindowManager).to_option().to_list() for where in areas(manager.windows))
     return Ok(NOTHING)
 
 

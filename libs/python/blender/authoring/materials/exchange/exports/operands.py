@@ -22,7 +22,7 @@ from rasm.materials.texture_maps.sampling import MATERIALX_ADDRESS
 from rasm.nodes.expressions.terms import TURNS
 from rasm.nodes.trees.traversal import SocketOccurrence
 from rasm.textures.errors import MaterialXError
-from rasm.textures.materialx.documents import materialx_library
+from rasm.textures.materialx.documents import data_library
 from rasm.textures.materialx.graph import component_count, unwrap
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -109,7 +109,7 @@ def operand_author(export: MaterialExport, /) -> Callable[[SocketOccurrence, str
                         result = scalar("add", scalar("multiply", a, b), c)
                     case ("GREATER_THAN", (a, b)) | ("LESS_THAN", (b, a)):
                         return network.materialx("ND_ifgreater_float", a, b, 1.0, 0.0)
-                    case _ if materialx_library().getNodeDef(f"ND_{(name := MATH_OPERATIONS.get(mode, mode.lower()))}_float") is not None:
+                    case _ if data_library().getNodeDef(f"ND_{(name := MATH_OPERATIONS.get(mode, mode.lower()))}_float") is not None:
                         result = scalar(name, *terms)
                     case _:
                         raise MaterialXError(held.node.name, mode, "unsupported scalar operation")

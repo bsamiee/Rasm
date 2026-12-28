@@ -6,12 +6,12 @@ using Darkroom.Queue.Planning;
 using NodaTime;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
@@ -126,12 +126,12 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
 
         internal bool UsesActiveCamera => Capture.ExportStMap && Prints.IsEmpty && Pinned.IsNone;
 
-        internal static Selection Of(DarkroomState room) {
-            bool retained = room.UsesRunPrints;
-            return new(room.Queue.Output, room.Deliverable.Strict(), room.Looks, room.ActiveLook, room.Stack,
-                Conversions.Present(retained, room.Run.Committed), retained ? room.Run.Grades : [], room.Run.Work.Filter(_ => retained).Map(static work => work.Id)) {
-                Published = retained ? room.Run.Published : [],
-                Versions = retained ? toHashMap(room.Deliverable.Choose(entry => room.Run.TakeOf(entry.Id)
+        internal static Selection Of(Workspace workspace) {
+            bool retained = workspace.UsesRunPrints;
+            return new(workspace.Queue.Output, workspace.Deliverable.Strict(), workspace.Looks, workspace.ActiveLook, workspace.Stack,
+                Conversions.Present(retained, workspace.Run.Committed), retained ? workspace.Run.Grades : [], workspace.Run.Work.Filter(_ => retained).Map(static work => work.Id)) {
+                Published = retained ? workspace.Run.Published : [],
+                Versions = retained ? toHashMap(workspace.Deliverable.Choose(entry => workspace.Run.TakeOf(entry.Id)
                     .Bind(static take => take.Version).Map(version => (entry.Id, version)))) : [],
             };
         }
@@ -168,7 +168,7 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
             .Map(moments => moments.Filter(frame => selected.Map(positions => positions.Contains(frame.Moment))
                 .IfNone(pinned.IsSome || frame.Moment.To() < entry.Frames)).Strict());
 
-    public static IO<DeliveryPlan> Of(DarkroomState room) => Selection.Of(room).Build(room.Document);
+    public static IO<DeliveryPlan> Of(Workspace workspace) => Selection.Of(workspace).Build(workspace.Document);
 
     internal static IO<DeliveryPlan> For(RhinoDoc doc, OutputCapture capture, LookLibrary looks, Option<Guid> activeLook, EffectChain stack, Seq<QueuedRender> prints,
         HashMap<Guid, HashSet<SequenceNumber>> included = default, Option<LocalDate> dated = default, Option<FilePath> original = default,
@@ -295,7 +295,7 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
         OutputExport.Lut lut = OutputExport.Lut.Default;
         int samples = lut.Table.Size;
         return !capture.ExportLut && camera.IsNone ? Seq<Quote>() :
-            capture.StemIn(document, title).Bind(stem => lut.Extension.ToFin(Fault.Of(DarkroomReason.Missing, lut)).Map(extension =>
+            capture.StemIn(document, title).Bind(stem => lut.Extension.ToFin(Fault.Of(FinishingReason.Missing, lut)).Map(extension =>
                 Conversions.Present(capture.ExportLut, new Quote((stem, new OutputName([], output.Version, [NamePart.Create("look")], None, extension)),
                     path => new PlannedFile.Auxiliary(lut, path, (long)samples * samples * samples * 3 * 12))).ToSeq()
                 + camera.Map(view => LensQuote((stem, LensName(output, None)), view)).ToSeq()));

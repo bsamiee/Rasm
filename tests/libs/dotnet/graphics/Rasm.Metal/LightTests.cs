@@ -31,7 +31,7 @@ public sealed class LightTests {
         Vector4[] Sky(int seconds) {
             EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Time = Some(NodaTime.Duration.FromSeconds(seconds)) };
             PixelPass image = chain.Graph(dark, context, EffectFiles.Create()).Run().Root;
-            return [.. PassEncoder.Rendered(image, extent).Run().View.Span];
+            return [.. MetalRenderer.Rendered(image, extent).Run().View.Span];
         }
 
         Vector4[] sky = Sky(0);
@@ -54,7 +54,7 @@ public sealed class LightTests {
             };
             EffectChain chain = EffectChain.Validated([EffectSamples.Entry(field) with { Where = Coverage.Whole }]).ThrowIfFail();
             PixelPass root = chain.Graph(black, context, EffectFiles.Create()).Run().Root;
-            return [.. PassEncoder.Rendered(root, extent).Run().View.Span];
+            return [.. MetalRenderer.Rendered(root, extent).Run().View.Span];
         }
 
         Vector4[] full = Sky(1f);
@@ -78,7 +78,7 @@ public sealed class LightTests {
             PixelExtent extent = PixelExtent.Validated(256 * scale, 128 * scale).ThrowIfFail();
             PixelPass black = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.UnitW), extent);
             EffectGraph graph = chain.Graph(black, new EffectContext(extent, Gamut.StandardRgb, DisplayDevice.Srgb), EffectFiles.Create()).Run();
-            return PassEncoder.Rendered(graph.Root, extent).Run();
+            return MetalRenderer.Rendered(graph.Root, extent).Run();
         }
 
         PixelFrame small = Render(1);
@@ -104,7 +104,7 @@ public sealed class LightTests {
         Vector4[] Render(float alpha) {
             PixelPass dark = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => Vector4.UnitW * alpha), extent);
             PixelPass root = chain.Graph(dark, context, EffectFiles.Create()).Run().Root;
-            return [.. PassEncoder.Rendered(root, extent).Run().View.Span];
+            return [.. MetalRenderer.Rendered(root, extent).Run().View.Span];
         }
 
         Vector4[] opaque = Render(1f);
@@ -134,7 +134,7 @@ public sealed class LightTests {
         });
         Vector4[] BehindMask(Effect effect) {
             EffectGraph graph = EffectChain.Validated([effect]).ThrowIfFail().Graph(lamp, context, EffectFiles.Create()).Run();
-            PixelFrame picture = PassEncoder.Rendered(graph.Root, extent).Run();
+            PixelFrame picture = MetalRenderer.Rendered(graph.Root, extent).Run();
             return [.. picture.View.Span.Slice(0, split, height, width - split)];
         }
 
@@ -156,7 +156,7 @@ public sealed class LightTests {
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
         EffectChain chain = EffectChain.Validated([EffectSamples.Entry(Turbulence.Default)]).ThrowIfFail();
         PixelPass root = chain.Graph(TextureSamples.Pass(source, extent), context, EffectFiles.Create()).Run().Root;
-        PixelFrame image = PassEncoder.Rendered(root, extent).Run();
+        PixelFrame image = MetalRenderer.Rendered(root, extent).Run();
 
         int[] horizon = [.. Enumerable.Range(0, width).Select(x => {
             Assert.Equal(0.25f, image.View.Span[0, x].X, 0.001f);
@@ -190,7 +190,7 @@ public sealed class LightTests {
         ]).ThrowIfFail();
         CancellationToken token = TestContext.Current.CancellationToken;
         EffectGraph graph = await chain.Graph(source, context, EffectFiles.Create()).RunAsync(token);
-        PixelFrame frame = await PassEncoder.Rendered(graph.Root, extent).RunAsync(token);
+        PixelFrame frame = await MetalRenderer.Rendered(graph.Root, extent).RunAsync(token);
 
         float[] light = [1f, 1f, 0.625f, 0.4375f, 0.625f, 1f];
         Expect.Close(light.Select(static value => new Vector4(new Vector3(value), 1f)).ToArray(), frame.View.Span.GetRowSpan(0), 0.002f);
@@ -207,7 +207,7 @@ public sealed class LightTests {
         PixelPass distances = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p =>
             new Vector4(p.X switch { < 60 => 1.1f, < 140 => 0.55f, < 170 => 0.275f, < 190 => 1.1f, _ => 0.05f })), extent);
         PositionalOperation.BokehDepth depth = new(focus, lens, 10d, new VaryingNumber(1f, 0.5f, Some(coverage)));
-        PixelFrame radii = PassEncoder.Rendered(new PixelPass.Positional(distances, depth), extent).Run();
+        PixelFrame radii = MetalRenderer.Rendered(new PixelPass.Positional(distances, depth), extent).Run();
 
         Assert.Equal(1.25f, radii.View.Span[50, 20].X, 0.001f);
         Assert.Equal(0f, radii.View.Span[50, 100].X, 0.001f);
@@ -228,7 +228,7 @@ public sealed class LightTests {
         };
         Effect<AxialAberration> effect = EffectSamples.Entry(lens);
         EffectGraph graph = EffectChain.Validated([effect]).ThrowIfFail().Graph(TextureSamples.Pass(source, extent), context, EffectFiles.Create()).Run();
-        PixelFrame image = PassEncoder.Rendered(graph.Root, extent).Run();
+        PixelFrame image = MetalRenderer.Rendered(graph.Root, extent).Run();
         Vector4[] row = image.View.Span.GetRowSpan(16).ToArray();
 
         Assert.Equal(Vector4.One, row[16]);
@@ -253,7 +253,7 @@ public sealed class LightTests {
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
         static PixelFrame Render(EffectChain chain, PixelPass input, EffectContext view) {
             EffectGraph graph = chain.Graph(input, view, EffectFiles.Create()).Run();
-            return PassEncoder.Rendered(graph.Root, view.Extent).Run();
+            return MetalRenderer.Rendered(graph.Root, view.Extent).Run();
         }
 
         PixelPass full = TextureSamples.Pass(source, extent);
@@ -299,7 +299,7 @@ public sealed class LightTests {
         };
         Effect<Glitch> effect = EffectSamples.Entry(broken);
         EffectGraph graph = EffectChain.Validated([effect]).ThrowIfFail().Graph(TextureSamples.Pass(input, extent), context, EffectFiles.Create()).Run();
-        PixelFrame frame = PassEncoder.Rendered(graph.Root, extent).Run();
+        PixelFrame frame = MetalRenderer.Rendered(graph.Root, extent).Run();
         Vector4[] pixels = [.. frame.View.Span];
 
         Assert.All(Enumerable.Range(0, pixels.Length).Where(static index => index % 64 < 20),

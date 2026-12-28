@@ -111,7 +111,7 @@ internal static class Backdrops {
         return Optional(prepared.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, inverse.PreConcat(toDevice)));
     }
 
-    private static Option<SKImageFilter> Filtered(FillContext fill, Backdrop backdrop, Option<Material.Image> slope) {
+    private static Option<SKImageFilter> Filtered(FillContext fill, Backdrop backdrop, Option<Paint.Image> slope) {
         Seq<Filter> filters = backdrop switch {
             Backdrop.Blur blur => Filter.Css.Validated(FilterFunction.Blur, fill.Layout.Cascade.Theme.Points(blur.Radius))
                 .Map(static Filter (css) => css).ToOption().ToSeq() + blur.Effects,
@@ -129,7 +129,7 @@ internal static class Backdrops {
         float scale = PaintCache.Scales(held.Context.Device, held.Frame).Maximum;
         float sigma = float.Max(1f, held.Layout.Corners.Largest) / FilterFunction.Blur.Reach;
         float density = float.Min(PaintCache.Tier(scale), Detail / sigma);
-        Option<Material.Image> slope = density > 0f
+        Option<Paint.Image> slope = density > 0f
             ? held.Pass.Cache.Slopes.GetOrAdd(held.Pass.Resources, (OutlineKey.Of(held.Layout.Style.Shape, held.Layout, held.Frame, 0f), density), () => Sloped(held, shape, sigma, density))
             : None;
         _ = Sampled(canvas, behind, Filtered(held, glass, slope));
@@ -152,7 +152,7 @@ internal static class Backdrops {
         return unit;
     }
 
-    private static Option<SKPaint> Rim(GlassStyle style, bool dark, Material.Image map, PaintTarget target)
+    private static Option<SKPaint> Rim(GlassStyle style, bool dark, Paint.Image map, PaintTarget target)
         => map.Shader(target).Map(slope => slope.Using(lit => {
             (Vector2 side, Vector2 end) = dark ? style.Dark : style.Light;
             using SKRuntimeEffectUniforms plain = new(s_rim);
@@ -163,7 +163,7 @@ internal static class Backdrops {
             return new SKPaint { IsAntialias = true, Shader = rim, Blender = lightness };
         }));
 
-    private static Option<Material.Image> Sloped(FillContext held, Outline shape, float sigma, float density) {
+    private static Option<Paint.Image> Sloped(FillContext held, Outline shape, float sigma, float density) {
         float margin = sigma + 2f / density;
         SKSize size = new(held.Frame.Width + 2f * margin, held.Frame.Height + 2f * margin);
         return held.Pass.Cache.Rasterized(size, density, SKColorType.RgbaF16, canvas => {
@@ -180,6 +180,6 @@ internal static class Backdrops {
                 using SKPaint paint = new() { Shader = shader };
                 canvas.DrawRect(SKRect.Create(size), paint);
             }, raw: true)))
-            .Map(map => new Material.Image(map) { RawSamples = true, Transform = Matrix3x2.CreateScale(1f / density) * Matrix3x2.CreateTranslation(-margin, -margin) });
+            .Map(map => new Paint.Image(map) { RawSamples = true, Transform = Matrix3x2.CreateScale(1f / density) * Matrix3x2.CreateTranslation(-margin, -margin) });
     }
 }

@@ -270,14 +270,14 @@ Template project and its `testconfig.json` hold every other setting:
 
 ### [02.5]-[SHARED_HARNESS]
 
-In workspaces using `RhinoHost.props` and `RhinoHost.targets`, run suites locally through Nx.
+In workspaces with a `RhinoHost` harness, run suites locally through Nx.
 
 - Enter the development shell once before the first restore. It links the daily SDK packages at `.cache/nuget-local`, which every later restore reads
 - Run portable suites with `nx test <project>` and hosted suites with `nx test-host <project>`
 - For windowless in-process runs, use `nx test-host <project> -c headless`
-- Import the parent `Directory.Build.props` before `RhinoHost.props` so the harness can set `Configuration` before the SDK reads it
-- `CustomBeforeMicrosoftCSharpTargets` loads `RhinoHost.targets`, which selects the test or benchmark entry point
-- Keep both in-process frameworks unless the plug-in runs on one OS only. NuGet combines their runtime identifiers in one lock
+- Put suites in a folder named `rhino`, which selects the harness and its test or benchmark entry point. An empty `<TestHost />` leaves a suite without a host
+- `BeforeMicrosoftNETSdkTargets` loads the harness after the project body and before the SDK's targets, so the harness reads what the project states
+- State `SupportedPlatforms` in folder props when a plug-in runs on one OS. Other suites build both in-process frameworks, whose runtime identifiers share one lock
 - Mac and Linux builds run the plain framework and Windows builds the Windows framework
 - Matching builds on macOS and Windows select a `RuntimeIdentifier`, and Linux builds keep none, so the lock holds no Linux target
 - Suites on Linux run `Headless` on the shell's .NET under `DOTNET_ROOT`, without plug-in references, benchmarks, or inserted libraries
@@ -291,7 +291,7 @@ In workspaces using `RhinoHost.props` and `RhinoHost.targets`, run suites locall
 - Give each inserted library, including the background library, a `NativeLibrary` item with `Inserted="true"`. Its native project builds it
 - Set `OutputItemType="RhinoPlugIn"` on the plug-in reference. `ResolveRhinoPlugIn` passes the built path as the `RhinoPlugIn` runtime option
 - Set `RhinoInProcess=false` for installed-app drivers. They share app discovery and profile seeding and start desktop Rhino themselves
-- Set `RhinoRuntimeAssetsOnly=true` before importing the props for metadata suites. They read Rhino assemblies from the Mac app or SDK packages
+- Name a suite `<Assembly>.Pure.Tests`, or set `RhinoRuntimeAssetsOnly=true`, to read Rhino assemblies from the Mac app or SDK packages without starting Rhino
 
 ## [03]-[TEST_DESIGN]
 

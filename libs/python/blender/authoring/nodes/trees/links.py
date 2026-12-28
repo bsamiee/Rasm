@@ -10,12 +10,12 @@ from expression import Error, Ok, option
 from expression.extra.result import catch
 import msgspec
 
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.rna.edits import restored
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.writes import written
 from rasm.nodes.interfaces.collections import matched_items
 from rasm.nodes.trees.editing import removed
-from rasm.records.faults import completed, Fault, joined, Outcome, paired, Reason
+from rasm.records.faults import combined, completed, Fault, Outcome, Reason
+from rasm.records.transactions import unwrap
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -65,12 +65,12 @@ def linked_sockets(
                 return Ok(link)
             case bpy.types.NodeLink():
                 tree.links.remove(link)
-                return Error(Fault.of(HostReason.REFUSED, tree.links, ValueError(f"Invalid link between {ports[0]!r} and {ports[1]!r}")))
+                return Error(Fault.of(BlenderReason.REFUSED, tree.links, ValueError(f"Invalid link between {ports[0]!r} and {ports[1]!r}")))
             case None:
                 return Error(Fault.of(Reason.ABSENT, tree.links, member=ports))
 
     linked: Outcome[bpy.types.NodeLink | None] = catch(tree.links.new, exception=RuntimeError)(source, target, verify_limits=verify_limits, handle_dynamic_sockets=handle_dynamic_sockets).map_error(
-        partial(Fault.of, HostReason.REFUSED, tree.links)
+        partial(Fault.of, BlenderReason.REFUSED, tree.links)
     )
     return linked.bind(answered)
 
@@ -105,7 +105,7 @@ def ordered(desired: tuple[bpy.types.NodeLink, ...]) -> Outcome[None]:
 
     swaps = tuple(swap(index, wanted) for index, wanted in enumerate(desired) if live[index] != wanted)
     return reduce(
-        lambda done, pair: done.bind(lambda _: catch(pair[0].swap_multi_input_sort_id, exception=RuntimeError)(pair[1]).map_error(partial(Fault.of, HostReason.REFUSED, pair[0]))), swaps, Ok(None)
+        lambda done, pair: done.bind(lambda _: catch(pair[0].swap_multi_input_sort_id, exception=RuntimeError)(pair[1]).map_error(partial(Fault.of, BlenderReason.REFUSED, pair[0]))), swaps, Ok(None)
     )
 
 
@@ -116,8 +116,8 @@ def preserve_links(tree: bpy.types.NodeTree, rollback: ExitStack, /) -> None:
     @rollback.callback
     def restore() -> None:
         socket = cache(SocketAddress.socket)
-        rows = completed(paired(socket(out), socket(inlet), Ok(muted)) for out, inlet, muted in before)
-        restored(rows.bind(lambda links: reconcile_links(tree, links, top_first(tree), lambda _: True, restore=True)))
+        rows = completed(combined(socket(out), socket(inlet), Ok(muted)).outcome for out, inlet, muted in before)
+        unwrap(rows.bind(lambda links: reconcile_links(tree, links, top_first(tree), lambda _: True, restore=True)))
 
 
 def reconcile_links(
@@ -142,7 +142,7 @@ def reconcile_links(
 
     def connect(row: tuple[SocketAddress, SocketAddress, bool | None, bpy.types.NodeLink | None], /) -> Outcome[tuple[bpy.types.NodeLink, bool]]:
         source, target, muted, held = row
-        wire = joined(partial(linked_sockets, tree, verify_limits=False, handle_dynamic_sockets=handle_dynamic_sockets), source.socket(), target.socket()) if held is None else Ok(held)
+        wire = combined(source.socket(), target.socket()).bind(partial(linked_sockets, tree, verify_limits=False, handle_dynamic_sockets=handle_dynamic_sockets)) if held is None else Ok(held)
         return wire.bind(lambda link: written(link, ("is_muted",), muted).map(lambda prior: (link, held is None or prior.is_some())) if muted is not None else Ok((link, held is None)))
 
     def sort(additions: tuple[tuple[bpy.types.NodeLink, bool], ...], /) -> Outcome[tuple[tuple[bpy.types.NodeLink, ...], bool]]:

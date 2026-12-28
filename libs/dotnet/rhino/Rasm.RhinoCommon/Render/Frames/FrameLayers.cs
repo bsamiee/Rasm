@@ -11,7 +11,6 @@ using Rasm.Metal;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
-using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rhino;
@@ -140,7 +139,7 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
     private IO<ExrLayer<PixelFrame>> Rendered(ExrLayer<PixelPass> layer, PixelFrame registered)
         => (layer.Pixels is PixelPass.Image
                 ? IO.pure(registered)
-                : PassEncoder.Rendered(layer.Pixels, registered.Size).Map(rendered => new PixelFrame(registered.Origin, registered.Size, registered.Extent,
+                : MetalRenderer.Rendered(layer.Pixels, registered.Size).Map(rendered => new PixelFrame(registered.Origin, registered.Size, registered.Extent,
                     rendered.Content.Encoded(new ColorEncoding(Working, new Transfer.Linear())), block => rendered.Block.CopyTo(block))))
             .Map(frame => new ExrLayer<PixelFrame>(layer.Name, frame, layer.Channels));
 

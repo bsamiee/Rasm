@@ -1,0 +1,178 @@
+"""Negative film printed onto print film by compositor nodes, each step of the laboratory a live control."""
+
+from math import log2, tau
+from typing import Annotated, Final, Self
+
+import bpy
+import msgspec
+import numpy
+
+from rasm.compositing.color.transforms import AXES, extreme
+from rasm.nodes.expressions.terms import clamped, Expr, Input, math, mixed, positive, Term, vector, xyz
+from rasm.nodes.geometry.matrices import inverted, matrix, transformed
+from rasm.nodes.graphs.groups import grouped
+from rasm.rasters.color.film import Film
+from rasm.records.faults import combined, Outcome
+from rasm.records.fields import Unit
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+POINTS_PER_STOP: Final = 12.0
+STOCK: Final = Film()
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Filter = Annotated[tuple[Unit, Unit, Unit], msgspec.Meta(extra={"color": True})]
+type Triple = tuple[float, float, float]
+
+
+class Negative(msgspec.Struct, frozen=True, kw_only=True):
+    """Camera negative the scene exposes."""
+
+    exposure: Annotated[Input[float], msgspec.Meta(ge=-16.0, le=16.0, description="Stops over or under the stock's normal exposure", extra={"usual": (-3.0, 3.0)})] = 0.0
+    density: Annotated[Input[float], msgspec.Meta(ge=0.01, le=64.0, description="Densest the negative gets, in stops, more for more contrast", extra={"usual": (3.0, 8.0)})] = STOCK.negative.density
+    filter: Annotated[Input[Filter], msgspec.Meta(description="Filter in front of the lens")] = STOCK.pre_filter
+    speed: Annotated[Input[float], msgspec.Meta(ge=-32.0, le=32.0, description="Stops of light the stock gathers at normal exposure")] = STOCK.pre_exposure + STOCK.negative.exposure
+
+
+class Printer(msgspec.Struct, frozen=True, kw_only=True):
+    """Light of the printer shining through the negative."""
+
+    lights: Annotated[Input[Triple], msgspec.Meta(ge=-50.0, le=50.0, description="Red, green and blue printer points, 12 to a stop, more for more of that color", extra={"usual": (-12.0, 12.0)})] = (
+        0.0,
+        0.0,
+        0.0,
+    )
+
+
+class Print(msgspec.Struct, frozen=True, kw_only=True):
+    """Print film the negative is printed onto, seen by projector light."""
+
+    density: Annotated[Input[float], msgspec.Meta(ge=0.01, le=100.0, description="Densest the print gets, in stops, more for deeper blacks", extra={"usual": (15.0, 45.0)})] = STOCK.positive.density
+    black: Annotated[Input[float], msgspec.Meta(ge=-0.1, le=0.5, description="Light left in the deepest black, lower to crush it", extra={"usual": (-0.02, 0.05)})] = 0.0
+    filter: Annotated[Input[Filter], msgspec.Meta(description="Tint of the projector lamp")] = STOCK.post_filter
+    saturation: Annotated[Input[float], msgspec.Meta(ge=0.0, le=4.0, description="Color of the midtones", extra={"usual": (0.5, 1.5)})] = STOCK.saturation
+    speed: Annotated[Input[float], msgspec.Meta(ge=-32.0, le=32.0, description="Stops of light the print film gathers")] = STOCK.positive.exposure
+
+
+class Dyes(msgspec.Struct, frozen=True, kw_only=True):
+    """Layers sensitive to red, green and blue, and how far their dyes overlap."""
+
+    purity: Annotated[Input[Triple], msgspec.Meta(ge=1.0, le=8.0, description="Separation of the red, green and blue layers, 1 without overlap", extra={"usual": (1.0, 1.5)})] = STOCK.scales
+    hue: Annotated[Input[Triple], msgspec.Meta(ge=-tau / 12.0, le=tau / 12.0, description="Hue turn of the red, green and blue layers", extra={"unit": "rad"})] = STOCK.rotations
+    gain: Annotated[Input[Triple], msgspec.Meta(ge=0.01, le=16.0, description="Speed of the red, green and blue layers against each other", extra={"usual": (0.8, 1.25)})] = STOCK.gains
+    weights: Annotated[Input[Triple], msgspec.Meta(ge=0.001, le=1.0, description="Share of the red, green and blue layers in brightness")] = STOCK.weights
+
+
+class Characteristic(msgspec.Struct, frozen=True, kw_only=True):
+    """Density both films form over exposure, straight between a toe and a shoulder."""
+
+    low: Annotated[Input[float], msgspec.Meta(ge=-32.0, le=0.0, description="Darkest exposure that leaves a density, in stops")] = STOCK.low
+    span: Annotated[Input[float], msgspec.Meta(ge=1.0, le=64.0, description="Stops from there to full density")] = STOCK.span
+    toe_x: Annotated[Input[float], msgspec.Meta(ge=0.01, le=0.99, description="Exposure where the toe ends")] = STOCK.toe_x
+    toe_y: Annotated[Input[float], msgspec.Meta(ge=0.01, le=0.99, description="Density where the toe ends")] = STOCK.toe_y
+    across: Annotated[Input[float], msgspec.Meta(ge=0.01, le=0.99, description="Exposure the straight line crosses, of what is left")] = STOCK.across
+    up: Annotated[Input[float], msgspec.Meta(ge=0.01, le=0.99, description="Density the straight line gains, of what is left")] = STOCK.up
+
+    def __call__(self, light: Expr, speed: Term, /) -> Expr:
+        """Density share each layer forms under straight light."""
+        exposed = vector("SCALE", light, math("POWER", 2.0, speed)) + math("POWER", 2.0, self.low)
+        stops = xyz(*(math("LOGARITHM", exposed[axis], 2.0) for axis in AXES))
+        position = clamped((stops - self.low) / self.span)
+        relative = positive(position - self.toe_x) / (1.0 - self.toe_x)
+        rise = math("DIVIDE", self.up, self.across)
+        bent = math("MULTIPLY", rise, (1.0 - self.toe_y) * self.toe_x / (self.toe_y * (1.0 - self.toe_x)))
+        rounded = math("MULTIPLY", rise, (1.0 - self.across) / (1.0 - self.up))
+        toe = vector("POWER", vector("MINIMUM", position, self.toe_x) / self.toe_x, bent) * self.toe_y
+        line = vector("MINIMUM", relative, self.across) * rise
+        shoulder = (1.0 - vector("POWER", vector("MINIMUM", (1.0 - relative) / (1.0 - self.across), 1.0), rounded)) * (1.0 - self.up)
+        return toe + (line + shoulder) * (1.0 - self.toe_y)
+
+
+class Laboratory(msgspec.Struct, frozen=True, kw_only=True):
+    """Negative, printer and print of one film formation."""
+
+    negative: Negative = Negative()
+    printer: Printer = Printer()
+    print: Print = Print()
+    dyes: Dyes = Dyes()
+    characteristic: Characteristic = Characteristic()
+
+    @classmethod
+    def of(cls, stock: Film, /) -> Outcome[Self]:
+        """Controls that develop as a stock does.
+
+        A black point the stock states becomes the light left in unexposed print. The layers pass
+        that light unevenly, so it is read against the same print with its black out of reach.
+
+        Returns:
+            Controls, or the fault of a stock whose layers cannot be told apart.
+        """
+        red, green, blue = (-POINTS_PER_STOP * log2(light) for light in stock.backlight)
+
+        def unexposed(black_point: float | None) -> Outcome[float]:
+            plain = msgspec.structs.replace(stock, post_filter=(1.0, 1.0, 1.0), saturation=1.0, black_point=black_point)
+            return plain.developed(numpy.zeros((1, 3), dtype=numpy.float32)).map(lambda light: float(light.min()))
+
+        def controlled(light: float, whole: float) -> Self:
+            black = light / whole * (1.0 - (stock.black_point or 0.0))
+            return cls(
+                negative=Negative(density=stock.negative.density, filter=stock.pre_filter, speed=stock.pre_exposure + stock.negative.exposure),
+                printer=Printer(lights=(red, green, blue)),
+                print=Print(density=stock.positive.density, black=black, filter=stock.post_filter, saturation=stock.saturation, speed=stock.positive.exposure),
+                dyes=Dyes(purity=stock.scales, hue=stock.rotations, gain=stock.gains, weights=stock.weights),
+                characteristic=Characteristic(low=stock.low, span=stock.span, toe_x=stock.toe_x, toe_y=stock.toe_y, across=stock.across, up=stock.up),
+            )
+
+        return combined(unexposed(stock.black_point), unexposed(-1e6)).map(controlled)
+
+    def developed(self, color: Expr, /) -> Expr:
+        """Display light of straight linear Rec.709 scene light, as `Film.developed` computes it."""
+        return developed(color, self)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def layers(dyes: Dyes) -> Expr:
+    """Matrix from RGB to the light each layer takes in."""
+    sectors = (vector("MODULO", vector("MULTIPLY_ADD", dyes.hue, (6.0 / tau,) * 3, (5.0 - 2.0 * column, 7.0 - 2.0 * column, 9.0 - 2.0 * column)), (6.0, 6.0, 6.0)) for column in range(3))
+    red, green, blue = (1.0 - clamped(vector("MINIMUM", sector, 4.0 - sector)) / dyes.purity for sector in sectors)
+    total = red + green + blue
+    return matrix({(row, column): (held / total)[axis] for column, held in enumerate((red, green, blue), 1) for row, axis in enumerate(AXES, 1)})
+
+
+@grouped(kind=bpy.types.CompositorNodeTree)
+def developed(color: Expr, laboratory: Laboratory = Laboratory()) -> Expr:
+    """Exposes a negative, prints it, and projects the print."""
+    negative, printer, print_, dyes, curve = laboratory.negative, laboratory.printer, laboratory.print, laboratory.dyes, laboratory.characteristic
+    sensitivity = layers(dyes)
+    kind = bpy.types.FunctionNodeTransformDirection
+    weights = vector("SCALE", dyes.weights, 1.0 / vector("DOT_PRODUCT", dyes.weights, (1.0, 1.0, 1.0)))
+
+    def taken(light: Term) -> Expr:
+        return transformed(light, sensitivity, kind=kind) * dyes.gain
+
+    def transmitted(density: Expr | float, peak: Input[float]) -> Expr:
+        return vector("POWER", (2.0, 2.0, 2.0), vector("SCALE", (1.0, 1.0, 1.0), math("MULTIPLY", peak, -1.0)) * density)
+
+    lamp = taken(vector("POWER", (2.0, 2.0, 2.0), vector("SCALE", printer.lights, -1.0 / POINTS_PER_STOP)))
+    white = curve(lamp * transmitted(1.0, negative.density), print_.speed)
+    exposed = curve(taken(vector("MULTIPLY", positive(color), negative.filter)), math("ADD", negative.speed, negative.exposure))
+    projected = transmitted(curve(lamp * transmitted(exposed, negative.density), print_.speed) - white, print_.density)
+    darkest = vector("DOT_PRODUCT", transmitted(curve(lamp, print_.speed) - white, print_.density), weights)
+    level = vector("DOT_PRODUCT", projected, weights)
+    floor = darkest - print_.black
+    luminance = clamped((level - floor) / (1.0 - floor))
+    dyed = transformed(vector("SCALE", projected / dyes.gain, luminance / level), inverted(sensitivity), kind=kind)
+    formed = vector("MINIMUM", positive(dyed) * print_.filter, (1.0, 1.0, 1.0))
+    peak = extreme("MAXIMUM", formed)
+    chroma = peak - formed
+    saturated = peak - vector("MINIMUM", chroma * print_.saturation, chroma * (peak / extreme("MAXIMUM", chroma)))
+    midtone = positive(1.0 - abs(vector("DOT_PRODUCT", formed, weights) - 0.5) / 0.45)
+    return mixed(midtone, formed, saturated)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Characteristic", "Dyes", "Laboratory", "Negative", "Print", "Printer", "developed"]

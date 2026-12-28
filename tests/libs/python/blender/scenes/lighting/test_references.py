@@ -8,7 +8,7 @@ import numpy
 import pytest
 
 from rasm.lighting.errors import LightingReason
-from rasm.lighting.references.distributions import ReferenceDistribution
+from rasm.lighting.references.distributions import Distribution, DISTRIBUTIONS
 from rasm.lighting.references.images import Blinds, Dapple, Highlight, ReferenceImage, Rim
 from rasm.lighting.references.presets import REFERENCES
 from rasm.testing.outcomes import refused, settled
@@ -16,20 +16,20 @@ from rasm.testing.outcomes import refused, settled
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-@given(distribution=strategies.sampled_from(tuple(ReferenceDistribution)), seed=strategies.integers(0, 65535))
-def test_reference_seed_reproduces_the_rendered_light(distribution: ReferenceDistribution, seed: int) -> None:
+@given(distribution=strategies.sampled_from(tuple(DISTRIBUTIONS.values())), seed=strategies.integers(0, 65535))
+def test_reference_seed_reproduces_the_rendered_light(distribution: Distribution, seed: int) -> None:
     """The same distribution and seed reproduce a plate even after an independent draw."""
-    image = settled(ReferenceImage.drawn(distribution, seed).plane(8))
-    other = settled(ReferenceImage.drawn(distribution, seed + 1).plane(8))
-    numpy.testing.assert_array_equal(image, settled(ReferenceImage.drawn(distribution, seed).plane(8)))
+    image = settled(ReferenceImage.from_seed(distribution, seed).plane(8))
+    other = settled(ReferenceImage.from_seed(distribution, seed + 1).plane(8))
+    numpy.testing.assert_array_equal(image, settled(ReferenceImage.from_seed(distribution, seed).plane(8)))
     assert not numpy.array_equal(image, other)
 
 
 def test_custom_distribution_controls_only_the_chosen_light_parameters() -> None:
     """A custom daylight recipe can fix tint and exposure without altering highlight placement."""
-    recipe = ReferenceDistribution.BALANCED.draw
+    recipe = DISTRIBUTIONS["Balanced"]
     fixed = msgspec.structs.replace(recipe, tints=((0.1, 0.4, 0.8),), level=(0.75, 0.75))
-    before, after = (ReferenceImage.drawn(value, 42) for value in (recipe, fixed))
+    before, after = (ReferenceImage.from_seed(value, 42) for value in (recipe, fixed))
     assert after.highlights == before.highlights
     assert after.tint == (0.1, 0.4, 0.8)
     assert after.level == 0.75

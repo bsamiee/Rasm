@@ -174,7 +174,7 @@ internal sealed record SolvedGeometry(
 
 internal sealed record PortPlacement(Vector2 Anchor, Vector2 Tangent, Vector2 Unit, Option<Key> Frame);
 
-internal sealed class LayoutRequest {
+public sealed class LayoutRequest {
     internal sealed record GeometryKey(
         Seq<(Key Key, Vector2 Size, bool Collapsed, Option<int> Rank, bool Pinned, Seq<(Key Key, bool Output, PortSide Side)> Ports)> Nodes,
         Seq<(Key Identity, Socket From, Socket To, Seq<Vector2> Relays, Option<RouteMode> Routing, float HitWidth, float Clearance)> Wires,
@@ -187,7 +187,7 @@ internal sealed class LayoutRequest {
     private static readonly ICache<GeometryKey, SolvedGeometry> s_cache =
         new ConcurrentLruBuilder<GeometryKey, SolvedGeometry>().WithCapacity(64).WithAtomicGetOrAdd().Build();
 
-    internal GraphSnapshot Snapshot { get; }
+    public GraphSnapshot Snapshot { get; }
     internal GeometryKey Key { get; }
     private Vector2 Cell { get; }
     private PhysicalAxis Flow { get; }
@@ -196,37 +196,43 @@ internal sealed class LayoutRequest {
     private Seq<(NodeFrame Frame, Seq<Key> Members)> Groups { get; }
     private HashMap<Key, Vector2> Sizes { get; }
 
-    internal LayoutRequest(
-        GraphSnapshot snapshot, Vector2 cell, PhysicalAxis flow, Vector2 orientation,
-        Option<HashMap<Key, Vector2>> explicitPositions, GraphLayoutOptions options) {
+    public LayoutRequest(
+        GraphSnapshot snapshot, Vector2 cell, PlotPlane plane, PhysicalAxis flow,
+        Option<HashMap<Key, Vector2>> positions = default, Option<GraphLayoutOptions> options = default) {
+        GraphLayoutOptions stated = options.IfNone(GraphLayoutOptions.Default);
         Snapshot = snapshot;
-        Cell = cell;
+        Cell = GraphNode.SafeCell(cell);
         Flow = flow;
-        Orientation = orientation;
-        Options = options with {
-            Pinned = options.Pinned.Filter(Figure.Placeable)
-                .AddOrUpdateRange(explicitPositions.IfNone([]).Filter(Figure.Placeable).AsIterable()),
+        Orientation = new Vector2(
+            plane.Dimension(PhysicalAxis.Horizontal).Exists(static axis => axis.Domain.Span > 0f) ? 1f : -1f,
+            plane.Dimension(PhysicalAxis.Vertical).Exists(static axis => axis.Domain.Span > 0f) ? -1f : 1f);
+        Options = stated with {
+            Pinned = stated.Pinned.Filter(Figure.Placeable).AddOrUpdateRange(positions.IfNone([]).Filter(Figure.Placeable).AsIterable()),
         };
         ILookup<Option<Key>, Key> grouped = snapshot.Nodes.ToLookup(static node => node.Group, static node => node.Key);
         Groups = snapshot.Frames.Map(frame => (frame, frame switch {
             NodeFrame.Members members => members.Nodes,
             NodeFrame.Bounds => toSeq(grouped[Some(frame.Key)]),
         })).Strict();
-        Sizes = snapshot.Nodes.Fold(HashMap<Key, Vector2>(), (map, node) => map.TryAdd(node.Key, node.Measure(cell, flow)));
+        Sizes = snapshot.Nodes.Fold(HashMap<Key, Vector2>(), (map, node) => map.TryAdd(node.Key, node.Measure(Cell, flow)));
         Key = new GeometryKey(
-            snapshot.Nodes.Map(node => (node.Key, Sizes.Find(node.Key).IfNone(cell), node.Collapsed, node.Rank, node.Pinned,
+            snapshot.Nodes.Map(node => (node.Key, Sizes.Find(node.Key).IfNone(Cell), node.Collapsed, node.Rank, node.Pinned,
                 node.Slots.Map(static slot => (slot.Port.Key, slot.Output, slot.Port.Side)).Strict())).Strict(),
             snapshot.Wires.Map(static wire => (wire.Identity, wire.From, wire.To, wire.Relays.Strict(), wire.Routing, wire.HitWidth, wire.Clearance)).Strict(),
             Groups.Map(static group => (group.Frame.Key, group.Frame.Collapsed, group.Members,
                 group.Frame is NodeFrame.Bounds bounds ? Some(bounds.Frame.Standardized) : None)).Strict(),
-            cell, flow, orientation, Options);
+            Cell, flow, Orientation, Options);
     }
 
-    internal Option<SolvedGeometry> Cached => s_cache.TryGet(Key, out SolvedGeometry? hit) ? Optional(hit) : None;
+    public Option<SolvedGraphLayout> Cached => Known.Map(geometry => new SolvedGraphLayout(Snapshot, geometry));
 
-    internal SolvedGeometry Solve(CancellationToken token) {
+    internal Option<SolvedGeometry> Known => s_cache.TryGet(Key, out SolvedGeometry? hit) ? Optional(hit) : None;
+
+    public SolvedGraphLayout Solve(CancellationToken cancellationToken = default) => new(Snapshot, Geometry(cancellationToken));
+
+    internal SolvedGeometry Geometry(CancellationToken token) {
         token.ThrowIfCancellationRequested();
-        return Cached.IfNone(() => token.CanBeCanceled ? ComputeUncached() : s_cache.GetOrAdd(Key, _ => ComputeGeometry(token)));
+        return Known.IfNone(() => token.CanBeCanceled ? ComputeUncached() : s_cache.GetOrAdd(Key, _ => ComputeGeometry(token)));
 
         SolvedGeometry ComputeUncached() {
             SolvedGeometry built = ComputeGeometry(token);
@@ -238,7 +244,7 @@ internal sealed class LayoutRequest {
 
     private SolvedGeometry ComputeGeometry(CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
-        HashMap<Key, Vector2> positions = ComputePositions(cancellationToken);
+        HashMap<Key, Vector2> positions = Positions(cancellationToken);
         HashMap<Key, SKRect> boxes = Sizes.Map((key, size) => SKRect.Create(positions.Find(key).IfNone(Vector2.Zero), new SKSize(size)));
 
         Seq<(Key First, Key Second)> pinConflicts = GraphBounds.Overlaps(toHashMap(Snapshot.Nodes
@@ -323,7 +329,7 @@ internal sealed class LayoutRequest {
             }).Strict();
     }
 
-    internal HashMap<Key, Vector2> ComputePositions(CancellationToken cancellationToken = default) {
+    public HashMap<Key, Vector2> Positions(CancellationToken cancellationToken = default) {
         cancellationToken.ThrowIfCancellationRequested();
         if (Snapshot.Nodes.ForAll(node => Options.Pinned.ContainsKey(node.Key)))
             return Options.Pinned;
@@ -549,17 +555,14 @@ public sealed class GraphLayoutSession : IDisposable {
         GraphLayoutState.Failed failed => failed.Previous,
     };
 
-    public SolvedGraphLayout Resolve(
-        GraphSnapshot snapshot, Vector2 cell, PlotPlane plane, PhysicalAxis flow,
-        Option<HashMap<Key, Vector2>> explicitPositions, GraphLayoutOptions options, Option<Action> onSolved = default) {
-        LayoutRequest request = GraphLayoutSolver.Request(snapshot, cell, plane, flow, explicitPositions, options);
+    public SolvedGraphLayout Resolve(LayoutRequest request, Option<Action> onSolved = default) {
         lock (_gate) {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            return request.Cached.Match(Some: cached => {
+            return request.Known.Match(Some: known => {
                 _pending = null;
                 _active?.Source.Cancel();
-                return Publish(snapshot, cached);
-            }, None: () => Current.Match(Some: Enqueue, None: () => Publish(snapshot, request.Solve(CancellationToken.None))));
+                return Publish(request.Snapshot, known);
+            }, None: () => Current.Match(Some: Enqueue, None: () => Publish(request.Snapshot, request.Geometry(CancellationToken.None))));
         }
 
         SolvedGraphLayout Enqueue(SolvedGraphLayout previous) {
@@ -598,7 +601,7 @@ public sealed class GraphLayoutSession : IDisposable {
                 _active = (request.Key, source);
             }
 
-            Fin<SolvedGeometry> outcome = Try.lift(() => request.Solve(source.Token)).Run();
+            Fin<SolvedGeometry> outcome = Try.lift(() => request.Geometry(source.Token)).Run();
             Option<Action> notify;
             GraphLayoutState published;
             lock (_gate) {
@@ -732,30 +735,4 @@ public static class GraphBounds {
             }
         }
     }
-}
-
-public static class GraphLayoutSolver {
-    public static SolvedGraphLayout Solve(
-        GraphSnapshot snapshot, Vector2 cell, PlotPlane plane, PhysicalAxis flow,
-        Option<HashMap<Key, Vector2>> explicitPositions, GraphLayoutOptions options, CancellationToken cancellationToken = default)
-        => new(snapshot, Request(snapshot, cell, plane, flow, explicitPositions, options).Solve(cancellationToken));
-
-    public static bool TryGetCached(
-        GraphSnapshot snapshot, Vector2 cell, PlotPlane plane, PhysicalAxis flow,
-        Option<HashMap<Key, Vector2>> explicitPositions, GraphLayoutOptions options, out SolvedGraphLayout? solved) {
-        solved = Request(snapshot, cell, plane, flow, explicitPositions, options).Cached
-            .Match<SolvedGraphLayout?>(geometry => new SolvedGraphLayout(snapshot, geometry), None: static () => null);
-        return solved is not null;
-    }
-
-    public static HashMap<Key, Vector2> ComputePositions(
-        GraphSnapshot snapshot, Vector2 cell, PlotPlane plane, PhysicalAxis flow, GraphLayoutOptions options, CancellationToken cancellationToken = default)
-        => Request(snapshot, cell, plane, flow, None, options).ComputePositions(cancellationToken);
-
-    internal static LayoutRequest Request(
-        GraphSnapshot snapshot, Vector2 cell, PlotPlane plane, PhysicalAxis flow,
-        Option<HashMap<Key, Vector2>> explicitPositions, GraphLayoutOptions options)
-        => new(snapshot, GraphNode.SafeCell(cell), flow, new Vector2(
-            plane.Dimension(PhysicalAxis.Horizontal).Exists(static axis => axis.Domain.Span > 0f) ? 1f : -1f,
-            plane.Dimension(PhysicalAxis.Vertical).Exists(static axis => axis.Domain.Span > 0f) ? -1f : 1f), explicitPositions, options);
 }

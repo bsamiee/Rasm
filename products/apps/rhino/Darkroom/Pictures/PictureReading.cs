@@ -2,34 +2,34 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Darkroom.Grading;
+using Darkroom.Queue;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
-using Darkroom.Queue;
 using Darkroom.Styles;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.RhinoCommon.Display.Modes;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Render.Effects;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.Render.Sessions;
-using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets.Details;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Plotting;
-using Rhino.Display;
 using Rhino;
+using Rhino.Display;
 using UnitsNet;
 using Wacton.Unicolour;
 
@@ -203,11 +203,11 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
 
     // --- [SOURCES]
 
-    public static StateReading<PictureReading> Of(RhinoDoc doc, StateSource<DarkroomView> view)
+    public static StateReading<PictureReading> Of(RhinoDoc doc, StateSource<WorkspaceView> view)
         => s_readings.GetValue(doc, target => Reading(target, view, PictureCache.Of(target)));
 
-    private static StateReading<PictureReading> Reading(RhinoDoc doc, StateSource<DarkroomView> view, PictureCache cache) {
-        StateSource<EffectChain> stacks = StackEffect.Of<DarkroomEffect>(doc);
+    private static StateReading<PictureReading> Reading(RhinoDoc doc, StateSource<WorkspaceView> view, PictureCache cache) {
+        StateSource<EffectChain> stacks = StackEffect.Of<GradeEffect>(doc);
         StateReading<Option<(Guid Viewport, CameraView Camera)>> live = CameraSource.Live(doc, new ViewportTarget.Active());
         Ref<Option<Owned<Exposure>>> slot = Ref(Option<Owned<Exposure>>.None);
         Ref<Option<Owned<(KeptGeneration Kept, Option<GradedFrame> Frame)>>> comparison =
@@ -218,7 +218,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         Atom<HashMap<Guid, long>> ports = Atom(HashMap<Guid, long>());
         Atom<long> styleVersion = Atom(0L);
         Atom<Option<(Guid Viewport, long Version, ViewportStyleChoice Mode)>> style = Atom(Option<(Guid Viewport, long Version, ViewportStyleChoice Mode)>.None);
-        HostEvent<Unit> styles = (DisplayModes.Switches.In(doc).Signal() + DisplayModes.Changed.Signal()).PerTurn()
+        HostEvent<Unit> styles = (Viewports.ModeSwitched.In(doc).Signal() + DisplayModes.Changed.Signal()).PerTurn()
             .Choose(_ => Some(styleVersion.Swap(static version => version + 1))).Signal();
         HostEvent<Unit> model = (DocumentEvents.ModelChanged(doc) + DocumentEvents.PropertiesChanged.In(doc).Signal()).PerTurn()
             .Choose(_ => Some(plan.Swap(static revision => (revision.Model + 1, revision.Cameras)))).Signal();
@@ -250,7 +250,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         IO<Option<GradedFrame>> OpenLive(DocumentMark mark, RenderSession session, EffectChain stack, bool final, bool completed)
             => from source in IO.lift(() => session.Document.IfNone(doc)).OnMainThread
                from stamp in source.Equals(doc) ? mark.Stamp : DocumentEvents.Stamp(source)
-               from run in DarkroomEffect.Definition.Run(Some(source), stack)
+               from run in GradeEffect.Definition.Run(Some(source), stack)
                from camera in session.Camera
                from opened in GradedFrame.Open(run with { Rendering = !final, SourceDenoise = completed ? run.SourceDenoise : None },
                    session, camera, Some(stamp))
@@ -276,7 +276,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             select opened;
 
         IO<PictureReading> read =
-            from shown in view.Read.Map(static views => views.Head.IfNone(static () => new DarkroomView()))
+            from shown in view.Read.Map(static views => views.Head.IfNone(static () => new WorkspaceView()))
             from stack in stacks.Read.Map(static read => read.Head.IfNone(EffectChain.Empty))
             let displayed = shown.ViewportComparison.IsSome ? stack : shown.DisplayGrade(stack)
             from held in atomicIO(() => slot.Value.Map(static owned => owned.Value))

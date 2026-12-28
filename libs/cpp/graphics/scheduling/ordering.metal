@@ -1,0 +1,177 @@
+#include <metal_stdlib>
+
+#include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/primitives.h"
+#include "ordering.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant uint group_threads_most_waves = scheduling_group_threads / least_lanes;
+constexpr constant uint sort_turns = scheduling_sort_block / scheduling_group_threads;
+constexpr constant uint sort_most_blocks = 1U << 20U;
+
+static_assert(scheduling_sum_block == scheduling_group_threads * sizeof(uint4) / sizeof(uint) && scheduling_sort_digits == scheduling_group_threads);
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Block_entries {
+    uint place;
+    uint first;
+    uint4 own;
+
+    static auto of(const device uint4* const values, const uint count, const uint place) -> Block_entries {
+        const uint first = place * uint(sizeof(uint4) / sizeof(uint));
+        const uint4 held = first < count ? values[place] : uint4(0U);
+        return {place, first, metal::select(uint4(0U), held, first + uint4(0U, 1U, 2U, 3U) < count)};
+    }
+
+    auto sum() const -> uint { return (own.x + own.y) + (own.z + own.w); }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto blocks_of(const uint count, const uint size) -> uint { return count / size + 1U; }
+
+static inline auto active_lanes(const bool participates) -> metal::simd_vote::vote_t { return static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(participates)); }
+
+static inline auto matching_lanes(const uint digit, const bool valid, const uint lanes) -> metal::simd_vote::vote_t {
+    const auto participating = metal::extract_bits(active_lanes(valid), 0U, lanes);
+    return fold(Steps<scheduling_sort_digit_bits>(), participating, [&](const uint bit, const metal::simd_vote::vote_t alike) {
+        const bool raised = ((digit >> bit) & 1U) != 0U;
+        const auto votes = active_lanes(raised);
+        return alike & (raised ? votes : ~votes);
+    });
+}
+
+static inline auto sort_digit(const scheduling_sort_round round, const uint key) -> uint { return (round.descending != 0U ? ~key : key) >> round.shift & round.mask; }
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+[[kernel]] void scheduling_groups(device metal::packed_uint3& groups [[buffer(0)]], constant uint& count [[buffer(1)]], constant uint& size [[buffer(2)]]) {
+    groups = metal::packed_uint3(blocks_of(count, size), 1U, 1U);
+}
+
+// --- [SUMS]
+
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void scheduling_sum_reduce(device uint* const totals [[buffer(0)]],
+    const device uint4* const values [[buffer(1)]],
+    constant uint& count [[buffer(2)]],
+    const uint group [[threadgroup_position_in_grid]],
+    const uint lane [[thread_index_in_simdgroup]],
+    const uint lanes [[threads_per_simdgroup]],
+    const uint wave [[simdgroup_index_in_threadgroup]],
+    const uint waves [[simdgroups_per_threadgroup]]) {
+    threadgroup uint subtotals[group_threads_most_waves];
+    threadgroup uint total;
+    const auto entries = Block_entries::of(values, count, group * scheduling_group_threads + wave * lanes + lane);
+    const uint sum = group_reduced(
+        entries.sum(), 0U, &subtotals[0], total, Worker{wave, waves}, [](const uint value) { return metal::simd_sum(value); }, [](const uint held, const uint value) { return held + value; });
+    static_cast<void>(wave == 0U && lane == 0U ? (totals[group] = sum) : sum);
+}
+
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void scheduling_sum_scan(device uint4* const sums [[buffer(0)]],
+    const device uint4* const values [[buffer(1)]],
+    const device uint* const carries [[buffer(2)]],
+    constant uint& count [[buffer(3)]],
+    const uint group [[threadgroup_position_in_grid]],
+    const uint lane [[thread_index_in_simdgroup]],
+    const uint lanes [[threads_per_simdgroup]],
+    const uint wave [[simdgroup_index_in_threadgroup]]) {
+    threadgroup uint subtotals[group_threads_most_waves];
+    const auto entries = Block_entries::of(values, count, group * scheduling_group_threads + wave * lanes + lane);
+    const uint3 within(entries.own.x, entries.own.x + entries.own.y, entries.own.x + entries.own.y + entries.own.z);
+    const uint sum = within.z + entries.own.w;
+    const uint inner = metal::simd_prefix_exclusive_sum(sum);
+    const uint subtotal = metal::simd_sum(sum);
+    static_cast<void>(lane == 0U ? (subtotals[wave] = subtotal) : subtotal);
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    const uint before = carries[group] + metal::simd_sum(lane < wave ? subtotals[lane] : 0U) + inner;
+    entries.first <= count ? void(sums[entries.place] = before + uint4(0U, within)) : void();
+}
+
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void scheduling_kept(
+    device uint* const places [[buffer(0)]], const device uint* const sums [[buffer(1)]], constant uint& count [[buffer(2)]], const uint index [[thread_position_in_grid]]) {
+    const bool counted = index < count && sums[index + 1U] != sums[index];
+    static_cast<void>(counted ? (places[sums[index]] = index) : index);
+}
+
+// --- [SORTING]
+
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void scheduling_sort_count(device uint* const offsets [[buffer(0)]],
+    const device uint2* const pairs [[buffer(1)]],
+    constant uint& count [[buffer(2)]],
+    constant scheduling_sort_round& stated [[buffer(3)]],
+    const uint group [[threadgroup_position_in_grid]],
+    const uint lane [[thread_index_in_threadgroup]]) {
+    threadgroup metal::atomic_uint counts[scheduling_sort_digits];
+    const scheduling_sort_round round = stated;
+    metal::atomic_store_explicit(&counts[lane], 0U, metal::memory_order_relaxed);
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    each(Steps<sort_turns>(), [&](const uint turn) {
+        const uint index = group * scheduling_sort_block + turn * scheduling_group_threads + lane;
+        const bool held = index < count;
+        return histogram_vote(&counts[0], held ? sort_digit(round, pairs[index].x) : 0U, uint(held));
+    });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    offsets[lane * blocks_of(count, scheduling_sort_block) + group] = metal::atomic_load_explicit(&counts[lane], metal::memory_order_relaxed);
+}
+
+[[kernel]] void scheduling_sort_offsets(device uint* const offsets [[buffer(0)]], constant uint& count [[buffer(1)]], const uint digit [[threadgroup_position_in_grid]]) {
+    const uint blocks = blocks_of(count, scheduling_sort_block);
+    device uint* const row = offsets + digit * blocks;
+    const uint total =
+        simd_scan<sort_most_blocks / least_lanes>(blocks, [&](const uint block) { return row[block]; }, [&](const uint block, const uint through) { row[block] = through - row[block]; });
+    static_cast<void>(metal::simd_is_first() ? (offsets[scheduling_sort_digits * blocks + digit] = total) : total);
+}
+
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void scheduling_sort_scatter(device uint2* const sorted [[buffer(0)]],
+    const device uint2* const pairs [[buffer(1)]],
+    const device uint* const offsets [[buffer(2)]],
+    constant uint& count [[buffer(3)]],
+    constant scheduling_sort_round& stated [[buffer(4)]],
+    const uint group [[threadgroup_position_in_grid]],
+    const uint index [[thread_index_in_threadgroup]],
+    const uint lane [[thread_index_in_simdgroup]],
+    const uint lanes [[threads_per_simdgroup]],
+    const uint wave [[simdgroup_index_in_threadgroup]],
+    const uint waves [[simdgroups_per_threadgroup]]) {
+    threadgroup uint starts[group_threads_most_waves][scheduling_sort_digits];
+    threadgroup uint bases[scheduling_sort_digits];
+    threadgroup ushort ranks[scheduling_sort_block];
+    const scheduling_sort_round round = stated;
+    const uint blocks = blocks_of(count, scheduling_sort_block);
+    const auto slot = [&](const uint turn) { return (wave * sort_turns + turn) * lanes + lane; };
+    const auto held = [&](const uint at) { return group * scheduling_sort_block + at < count; };
+    const auto digit = [&](const uint at) { return sort_digit(round, pairs[group * scheduling_sort_block + at].x); };
+    each(Steps<group_threads_most_waves>(waves), [&](const uint each_wave) { starts[each_wave][index] = 0U; });
+    each(Steps<1U>(uint(wave == 0U)), [&](const uint) {
+        return simd_scan<scheduling_sort_digits>(
+            scheduling_sort_digits,
+            [&](const uint at) { return offsets[scheduling_sort_digits * blocks + at]; },
+            [&](const uint at, const uint through) { bases[at] = through - offsets[scheduling_sort_digits * blocks + at]; });
+    });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    each(Steps<sort_turns>(), [&](const uint turn) {
+        const uint at = slot(turn);
+        const bool present = held(at);
+        const uint value = present ? digit(at) : 0U;
+        const auto alike = matching_lanes(value, present, lanes);
+        const uint rank = uint(metal::popcount(metal::extract_bits(alike, 0U, lane)));
+        const uint before = starts[wave][value];
+        ranks[at] = ushort(before + rank);
+        metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
+        static_cast<void>(present && rank == 0U ? (starts[wave][value] = before + uint(metal::popcount(alike))) : 0U);
+        metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
+    });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    static_cast<void>(fold(Steps<group_threads_most_waves>(waves), bases[index] + offsets[index * blocks + group], [&](const uint each_wave, const uint start) {
+        const uint within = starts[each_wave][index];
+        starts[each_wave][index] = start;
+        return start + within;
+    }));
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    each(Steps<sort_turns>(), [&](const uint turn) {
+        const uint at = slot(turn);
+        return held(at) ? (sorted[starts[wave][digit(at)] + ranks[at]] = pairs[group * scheduling_sort_block + at]).x : 0U;
+    });
+}

@@ -14,33 +14,33 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.editors.drawing.charts import Chart, GRID, Label, Layer, PresentedChart, ruled, TRACE
+from rasm.editors.drawing.fonts import Align, FontStyle
+from rasm.editors.drawing.handlers import Signal
+from rasm.editors.drawing.rectangles import Rect
+from rasm.editors.images.views import image_type, overlaid
+from rasm.editors.resources.theme import Metrics
+from rasm.image_data.color.views import working_space
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.addons.registration.resources import Resource
 from rasm.addons.settings.attachments import Attachment
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.ids.references import Handle
-from rasm.datablocks.rna.conditions import Setting
-from rasm.datablocks.rna.paths import root_in
+from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.rna.conditions import Equals
+from rasm.datablocks.rna.structs import context_member
 from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.charts import Chart, GRID, Label, Layer, PresentedChart, ruled, TRACE
-from rasm.editors.drawing.fonts import Align, FontStyle
-from rasm.editors.drawing.handlers import Signal
-from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.elements.menus import Append
-from rasm.editors.images.views import image_type, overlaid
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout
-from rasm.editors.resources.theme import Metrics
 from rasm.editors.screens.areas import AreaQuery
-from rasm.image_data.color.views import working_space
 from rasm.rasters.color.processors import GRAY, staged
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import applied
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.fields import label
+from rasm.records.fields import Identifier
+from rasm.records.names import label
 from rasm.render_sessions.previews.cache import PreviewCache
 from rasm.render_sessions.previews.pending import PreviewJob
 from rasm.render_sessions.previews.runtime import PreviewScene
@@ -52,7 +52,7 @@ from rasm.render_sessions.scopes.jobs import scheduled, visible_editors
 
 DEFAULT_TONE_WINDOW: Final[tuple[float, float]] = (-8.0, 6.0)
 
-VIEWER_IMAGE: Final[Setting] = image_type(("COMPOSITING",))
+VIEWER_IMAGE: Final[Equals] = image_type(("COMPOSITING",))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -91,7 +91,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
     encoding: Callable[[Identity, bpy.types.Scene, PyOpenColorIO.Config], Outcome[tuple[DisplayView, PyOpenColorIO.Processor]]] = lambda _identity, scene, config: default_encoding(config, scene)
     units: int = 10
     levels: ClassVar[tuple[float, ...]] = (*(GRAY * 2.0**stop for stop in range(-4, 3)), 1.0)
-    key: ClassVar[Key] = "tone_response"
+    key: ClassVar[Identifier] = "tone_response"
     attachment: ClassVar[Attachment[ResponseChart]] = CHARTED
 
     # --- [READOUT]
@@ -104,9 +104,15 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
         columns = self.units * metrics.unit
 
         def shown(held: ResponseChart) -> Option[tuple[ToneRequest, Chart]]:
-            return root_in(bpy.types.Scene, bpy.context).filter(lambda _: held.shown).bind(lambda scene: TONE_LATEST[identity].shown(scene.session_uid)).filter(lambda pair: pair[0].columns == columns)
+            return (
+                context_member(bpy.context, bpy.types.Scene)
+                .to_option()
+                .filter(lambda _: held.shown)
+                .bind(lambda scene: TONE_LATEST[identity].shown(scene.session_uid))
+                .filter(lambda pair: pair[0].columns == columns)
+            )
 
-        return root_in(bpy.types.Screen, bpy.context).map(lambda screen: CHARTED.read(identity, screen).map(shown)).default_value(Ok(NOTHING))
+        return context_member(bpy.context, bpy.types.Screen).to_option().map(lambda screen: CHARTED.read(identity, screen).map(shown)).default_value(Ok(NOTHING))
 
     # --- [DEMAND]
 
@@ -127,7 +133,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
 
         def prepared(scenes: tuple[bpy.types.Scene, ...]) -> Outcome[tuple[PreviewJob, ...]]:
             active = tuple((scene, entries) for scene in scenes for entries, left in (self.select(identity, scene),) if entries and not left)
-            wanted = frozenset(Handle.of(scene) for scene, _ in active)
+            wanted = frozenset(IdReference.of(scene) for scene, _ in active)
             return signal.fired(changed=latest.cleared(lambda request: request.sampling.scene not in wanted)).bind(
                 lambda _: accumulated(self.encoding(identity, scene, config).bind(partial(requested, scene, entries)) for scene, entries in active).map(
                     lambda batches: tuple(chain.from_iterable(batches))

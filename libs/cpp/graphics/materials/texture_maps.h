@@ -16,6 +16,10 @@ typedef struct ROLE(substance, 1.0F) material_texture {
     float film PARAMETER(parameter_unit_micrometer, 0.0F, 3.0F, "Thickness of a clear film over it, 0 for none") USUAL(0.0F, 0.8F);
     float film_ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Index of refraction of the film");
 #ifdef __METAL_VERSION__
+
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/properties.h"
+
     auto operator()(const Surface_state held, const Dual<2> relief) const -> Surface_state;
 #endif
 } material_texture;

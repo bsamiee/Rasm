@@ -5,6 +5,8 @@ from typing import Final
 
 import bpy
 from expression import Error, Ok, Some
+from rasm.image_data.sources.files import loaded
+from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.file_browser import Open
@@ -12,10 +14,8 @@ from rasm.addons.commands.operators import Empty, Operator
 from rasm.addons.commands.results import Answer, tallied
 from rasm.blend_files.interchange.handlers import dropped_in, Interchange
 from rasm.compositing.effects.records import Entry
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import written
-from rasm.image_data.sources.files import loaded
-from rasm.image_data.sources.tags import Tag
 from rasm.rasters.files.luts import LutFormat
 from rasm.records.faults import Fault, Outcome, Reason
 
@@ -41,7 +41,7 @@ def import_darkroom_file(call: Call[Empty]) -> Outcome[Answer]:
 
     def lut(path: Path) -> Outcome[None]:
         entry = Entry(lookup.record(source=str(path)))
-        return rooted(bpy.types.Scene, call.context).bind(lambda scene: effect_chain.rows.placed(call.identity, scene, lookup, entry)).map(lambda _: None)
+        return context_member(call.context, bpy.types.Scene).bind(lambda scene: effect_chain.rows.placed(call.identity, scene, lookup, entry)).map(lambda _: None)
 
     def unsupported(path: Path) -> Outcome[None]:
         return Error(Fault.of(Reason.OUTSIDE, path, path.suffix.lower(), member="LUT or image format"))

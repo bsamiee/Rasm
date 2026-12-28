@@ -4,7 +4,8 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/random/hash.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #endif

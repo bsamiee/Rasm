@@ -10,11 +10,11 @@ import pytest
 
 from rasm.addons.lifecycle.callbacks import DepsgraphHandler
 from rasm.blender_host.plugin import Registered
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import instances
-from rasm.datablocks.evaluation.meshes import hit, meshed
-from rasm.datablocks.evaluation.updates import Change, Update
-from rasm.datablocks.ids.references import Handle, holder, IdName, retained
+from rasm.datablocks.evaluation.meshes import evaluated_mesh, surface_hit
+from rasm.datablocks.evaluation.updates import IdUpdate, UpdateKind
+from rasm.datablocks.ids.references import embedding_id, IdName, IdReference
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -34,14 +34,14 @@ def cube(scene: bpy.types.Scene) -> bpy.types.Object:
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_handle_survives_undo_and_expires_on_embedded_tree_removal(cube: bpy.types.Object) -> None:
-    """`Handle` resolves across `ed.undo()` and unrelated deletions, tracks embedded `NodeTree` via its holder's `session_uid`, and expires after removal."""
+def test_id_reference_survives_undo_and_expires_on_embedded_tree_removal(cube: bpy.types.Object) -> None:
+    """`IdReference` resolves across `ed.undo()` and unrelated deletions, tracks embedded `NodeTree` via its holder's `session_uid`, and expires after removal."""
     mat = bpy.data.materials.new("ProbeMat")
     assert mat.node_tree is not None
-    tree_handle = Handle.of(mat.node_tree)
-    cube_handle = Handle.of(cube)
+    tree_handle = IdReference.of(mat.node_tree)
+    cube_handle = IdReference.of(cube)
 
-    assert holder(mat.node_tree) == Some(mat)
+    assert embedding_id(mat.node_tree) == Some(mat)
     assert settled(tree_handle.resolve()) == mat.node_tree
 
     assert bpy.ops.ed.undo_push(message="Before move") == {"FINISHED"}
@@ -54,9 +54,9 @@ def test_handle_survives_undo_and_expires_on_embedded_tree_removal(cube: bpy.typ
     resolved_tree = settled(tree_handle.resolve())
     assert resolved_tree.id_data == bpy.data.materials["ProbeMat"].node_tree
 
-    tracked = {Handle[bpy.types.ID].of(resolved_cube): "cube", Handle[bpy.types.ID].of(resolved_tree): "tree"}
+    tracked = {IdReference[bpy.types.ID].of(resolved_cube): "cube", IdReference[bpy.types.ID].of(resolved_tree): "tree"}
     bpy.data.batch_remove(ids=(bpy.data.materials["ProbeMat"],))
-    assert retained(tracked, bpy.data.all_ids) == {cube_handle: resolved_cube}
+    assert IdReference.live(tracked, bpy.data.all_ids) == {cube_handle: resolved_cube}
     assert tracked == {cube_handle: "cube"}
     refused(tree_handle.resolve(), Reason.ABSENT)
 
@@ -84,7 +84,7 @@ def test_evaluated_mesh_is_cleared_when_caller_raises(scene: bpy.types.Scene, cu
     captured: list[bpy.types.Mesh] = []
 
     def interrupt() -> None:
-        with meshed(cube, depsgraph) as held:
+        with evaluated_mesh(cube, depsgraph) as held:
             captured.append(settled(held))
             assert len(captured[0].vertices) == 8
             raise RuntimeError("interrupted mesh consumer")
@@ -97,8 +97,8 @@ def test_evaluated_mesh_is_cleared_when_caller_raises(scene: bpy.types.Scene, cu
 
     empty = bpy.data.objects.new("Empty", None)
     scene.collection.objects.link(empty)
-    with meshed(empty, depsgraph) as held:
-        refused(held, HostReason.REFUSED)
+    with evaluated_mesh(empty, depsgraph) as held:
+        refused(held, BlenderReason.REFUSED)
 
 
 def test_instance_geometry_and_update_are_observed_at_native_boundaries(registered: Registered, cube: bpy.types.Object) -> None:
@@ -109,19 +109,19 @@ def test_instance_geometry_and_update_are_observed_at_native_boundaries(register
     (instance,) = (item for item in instances(depsgraph) if item.source == cube)
 
     origin, down = Vector((0.25, -0.5, 5.0)), Vector((0.0, 0.0, -1.0))
-    ray = settled(hit(cube, depsgraph, origin, 10.0, Some(down))).value
+    ray = settled(surface_hit(cube, depsgraph, origin, 10.0, Some(down))).value
     native_hit, point, normal, face = cube.ray_cast(origin, down, distance=10.0, depsgraph=depsgraph)
     assert native_hit
     assert (ray.location, ray.normal, ray.face) == (point.to_tuple(), normal.to_tuple(), face)
-    assert settled(hit(cube, depsgraph, origin, 0.5, Some(down))) == NOTHING
-    nearest = settled(hit(cube, depsgraph, Vector((4.0, -0.25, 0.5)), 10.0)).value
+    assert settled(surface_hit(cube, depsgraph, origin, 0.5, Some(down))) == NOTHING
+    nearest = settled(surface_hit(cube, depsgraph, Vector((4.0, -0.25, 0.5)), 10.0)).value
     assert nearest.location == pytest.approx((1.0, -0.25, 0.5))
 
-    seen_updates: list[Update] = []
-    target = Handle.of(cube)
+    seen_updates: list[IdUpdate] = []
+    target = IdReference.of(cube)
 
     def capture(_scene: bpy.types.Scene, graph: bpy.types.Depsgraph) -> Ok[None]:
-        seen_updates.extend(entry for item in graph.updates for entry in Update.of(item).to_list() if entry.handle == target)
+        seen_updates.extend(entry for item in graph.updates for entry in IdUpdate.of(item).to_list() if entry.reference == target)
         return Ok(None)
 
     registered((DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=capture),))
@@ -129,4 +129,4 @@ def test_instance_geometry_and_update_are_observed_at_native_boundaries(register
     depsgraph.update()
 
     assert tuple(row[3] for row in instance.matrix[:3]) == pytest.approx(location)
-    assert any(Change.TRANSFORM in entry.changes for entry in seen_updates)
+    assert any(UpdateKind.TRANSFORM in entry.changes for entry in seen_updates)

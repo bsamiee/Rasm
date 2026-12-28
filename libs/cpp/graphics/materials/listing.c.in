@@ -11,7 +11,6 @@ typedef struct Measured {
     const void* address;
     double literal;
     const char* scalar;
-    bool unit;
 } Measured;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -28,7 +27,6 @@ MATERIAL_SCALARS(READER)
 
 #define NUMBER(value) {.literal = value}
 #define LANE(type, place, lane) {.read_scalar = read_##type, .address = (const unsigned char*)&(place) + sizeof(type) * (lane)}
-#define UNIT(value) {.literal = value, .unit = true}
 #define IS_SIGNED(type) ((type) - 1 < (type)0)
 #define MAGNITUDE(type) (INT64_C(1) << (sizeof(type) * CHAR_BIT - IS_SIGNED(type)))
 #define LEAST(type) (IS_SIGNED(type) ? -MAGNITUDE(type) : 0)
@@ -49,9 +47,8 @@ int main(void) {
     unformed = material_texel_unformed();
     for (size_t index = 0; index < sizeof(measurements) / sizeof(measurements[0]); ++index) {
         const Measured held = measurements[index];
-        held.unit                ? printf("\"%s\"\n", parameter_unit_code((parameter_unit)held.literal))
-        : held.scalar != nullptr ? printf("\"%s%.0f\"\n", held.scalar, held.literal)
-                                 : printf("%.17g\n", held.read_scalar != nullptr ? held.read_scalar(held.address) : held.literal);
+        held.scalar != nullptr ? printf("\"%s%.0f\"\n", held.scalar, held.literal)
+                               : printf("%.17g\n", held.read_scalar != nullptr ? held.read_scalar(held.address) : held.literal);
     }
     return 0;
 }

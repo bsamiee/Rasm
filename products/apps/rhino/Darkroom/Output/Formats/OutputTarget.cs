@@ -10,20 +10,19 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
-using Rasm.Metal.Frames;
 using Rasm.Metal;
+using Rasm.Metal.Frames;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.Render.Sessions;
-using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Storage.Files;
 using Rasm.Storage.Serialization;
-using Rhino.PlugIns;
 using Rhino;
+using Rhino.PlugIns;
 using UniformTypeIdentifiers;
 
 namespace Darkroom.Output.Formats;
@@ -120,8 +119,8 @@ internal closed partial record OutputTarget {
 
     public string Title(CultureInfo culture)
         => this switch {
-            Layered => DarkroomWords.Write(culture, "Files.Format.Layered"),
-            GainMap { Container: var container } => DarkroomWords.Write(culture,
+            Layered => Wording.Write(culture, "Files.Format.Layered"),
+            GainMap { Container: var container } => Wording.Write(culture,
                 container == GainMapContainer.Heic ? "Files.Format.HeicGainMap" : "Files.Format.JpegGainMap"),
             Targa => nameof(Targa),
             Png or Tiff or Exr or Dng or Jpeg or Heic or Bmp => GetType().Name.ToUpperInvariant(),
@@ -187,7 +186,7 @@ internal closed partial record OutputTarget {
         => Encoder(print, stack, density, Some(printUnit)).Map<BlobSource>(encoded => new BlobSource.Writer(stream => encoded.Encode(print.Frame, stream)));
 
     private Fin<FrameSave.Encoded> Encoder(FramePrint print, EffectChain stack, Option<double> density, Option<UnitSystem> printUnit)
-        => from valid in Fault.Unless(OfferedDepths.Exists(offered => offered == BitDepth), DarkroomReason.ColorDepth, BitDepth)
+        => from valid in Fault.Unless(OfferedDepths.Exists(offered => offered == BitDepth), FinishingReason.ColorDepth, BitDepth)
            from extension in Extension
            from camera in print.Window.Map(print.Camera.Cropped).IfNone(() => print.Camera)
            select new FrameSave.Encoded(extension, (_, stream) => Metadata(print.Document, Some(camera), density, printUnit)
@@ -247,7 +246,7 @@ internal closed partial record OutputTarget {
     }
 
     private static IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(FramePrint print, EffectChain stack, OutputDepth depth, Option<DisplayDevice> display = default)
-        => DarkroomEffect.Definition.Run(Some(print.Document), stack)
+        => GradeEffect.Definition.Run(Some(print.Document), stack)
             .Bind(run => (run with {
                 Time = print.Time,
                 Camera = print.Camera,
@@ -270,6 +269,6 @@ internal closed partial record OutputTarget {
         => from bounds in IO.lift(window.Traverse(static region => PixelExtent.Validated(region.Width, region.Height)).As())
            let cropped = window.Filter(region => region != new Rectangle(System.Drawing.Point.Empty, new Size(pixels.Extent.Width, pixels.Extent.Height)))
                .Fold(pass, static (source, region) => new PixelPass.Filtered(source, new ImageFilter.Crop(region)))
-           from rendered in PassEncoder.Rendered(cropped, pixels with { Extent = bounds.IfNone(pixels.Extent) })
+           from rendered in MetalRenderer.Rendered(cropped, pixels with { Extent = bounds.IfNone(pixels.Extent) })
            select rendered.As(rendered.Content.Encoded(Some(encoding)));
 }

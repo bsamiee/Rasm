@@ -17,14 +17,14 @@ from rasm.addons.commands.results import Answer, Done, ReportEntry, Unchanged
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.addons.registration.forms import Callbacks, declaring, hosted_annotations, rebound
-from rasm.datablocks.errors import HostReason, rendered
-from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.errors import BlenderReason, report
 from rasm.datablocks.rna.conditions import Condition
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.properties import annotated
+from rasm.datablocks.rna.definitions import annotated
 from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import assigned
 from rasm.records.faults import combined, Fault, Outcome, Reason
-from rasm.records.fields import label
+from rasm.records.fields import Identifier
+from rasm.records.names import label
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -71,7 +71,7 @@ class Options[T: bpy.types.PropertyGroup](TypedDict, total=False):
     check: Option[Callable[[bpy.types.Operator, bpy.types.Context], bool]]
     describe: Option[Callable[[bpy.types.Context, T], str]]
     primary: Option[str]
-    named: Option[Key]
+    named: Option[Identifier]
 
 
 class Empty(bpy.types.PropertyGroup):
@@ -105,7 +105,7 @@ class Command(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     @abstractmethod
-    def key(self) -> Key:
+    def key(self) -> Identifier:
         """Identifier the host name derives from."""
 
     @property
@@ -157,7 +157,7 @@ class Operator[T: bpy.types.PropertyGroup](Command, frozen=True, kw_only=True):
     check: Option[Callable[[bpy.types.Operator, bpy.types.Context], bool]] = NOTHING
     describe: Option[Callable[[bpy.types.Context, T], str]] = NOTHING
     primary: Option[str] = NOTHING
-    named: Option[Key] = NOTHING
+    named: Option[Identifier] = NOTHING
 
     @staticmethod
     def of[U: bpy.types.PropertyGroup](form: type[U], /, **options: Unpack[Options[U]]) -> Callable[[Callable[[Call[U]], Outcome[Answer]]], "Operator[U]"]:
@@ -168,7 +168,7 @@ class Operator[T: bpy.types.PropertyGroup](Command, frozen=True, kw_only=True):
 
     @property
     @override
-    def key(self) -> Key:
+    def key(self) -> Identifier:
         """Stated key, else the body function name."""
         return self.named.default_with(lambda: documented(self.run)[0])
 
@@ -264,7 +264,7 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
                 try:
                     return opening(operator, context, event)
                 except (RuntimeError, TypeError) as error:
-                    return Error(Fault.of(HostReason.REFUSED, operator.bl_idname, error))
+                    return Error(Fault.of(BlenderReason.REFUSED, operator.bl_idname, error))
 
             return (
                 self.command.seed
@@ -272,7 +272,7 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
                 .default_value(Ok(None))
                 .bind(opened)
                 .map(lambda answer: {"INTERFACE"} if answer is None else set(answer))
-                .default_with(lambda faults: set(self.noted(operator, rendered(faults), "CANCELLED")))
+                .default_with(lambda faults: set(self.noted(operator, tuple(map(report, faults)), "CANCELLED")))
             )
 
         return invoke
@@ -323,7 +323,7 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
                 skipped = release(NOTHING).swap().default_value(())
                 return self.finished(operator, Ok(msgspec.structs.replace(done, skipped=(*done.skipped, *skipped))))
             case _:
-                return self.finished(operator, combined(lambda answer, _: answer, result, release(Some(context))))
+                return self.finished(operator, combined(result, release(Some(context))).map(lambda answer, _: answer))
 
     # --- [REPORTS]
 
@@ -336,18 +336,18 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
     @staticmethod
     def reported(operator: bpy.types.Operator, result: Outcome[set["rna_enums.OperatorReturnItems"]], /) -> set["rna_enums.OperatorReturnItems"]:
         """Returns native flags and reports faults as a canceled operation."""
-        return result.default_with(lambda faults: Body.noted(operator, rendered(faults), "CANCELLED"))
+        return result.default_with(lambda faults: Body.noted(operator, tuple(map(report, faults)), "CANCELLED"))
 
     @staticmethod
     def finished(operator: bpy.types.Operator, result: Outcome[Answer], /) -> set["rna_enums.OperatorReturnItems"]:
         """Reports body result as notes and skipped faults with FINISHED, a reason with CANCELLED, or rendered faults with CANCELLED."""
         match result.merge():
             case Done(notes=notes, skipped=skipped):
-                return Body.noted(operator, (*notes, *(("WARNING", text) for _, text in rendered(skipped))), "FINISHED")
+                return Body.noted(operator, (*notes, *(("WARNING", text) for _, text in tuple(map(report, skipped)))), "FINISHED")
             case Unchanged(reason=reason):
                 return Body.noted(operator, (("INFO", reason),), "CANCELLED")
             case tuple(faults):
-                return Body.noted(operator, rendered(faults), "CANCELLED")
+                return Body.noted(operator, tuple(map(report, faults)), "CANCELLED")
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

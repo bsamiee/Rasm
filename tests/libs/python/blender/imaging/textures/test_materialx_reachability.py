@@ -6,7 +6,7 @@ from MaterialX.PyMaterialXCore import createDocument, Input, NodeDef, Output, Po
 import pytest
 
 from rasm.textures.errors import MaterialXError
-from rasm.textures.materialx.documents import materialx_library
+from rasm.textures.materialx.documents import data_library
 from rasm.textures.materialx.graph import graph_values
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -15,7 +15,7 @@ from rasm.textures.materialx.graph import graph_values
 def test_cycle_does_not_alias_or_poison_forwarded_materialx_outputs() -> None:
     """A cycle in one branch leaves both components of a shared vector available in the others."""
     document = createDocument()
-    library = materialx_library()
+    library = data_library()
     document.setDataLibrary(library)
     definition = library.getNodeDef("ND_separate2_vector2")
     assert definition is not None

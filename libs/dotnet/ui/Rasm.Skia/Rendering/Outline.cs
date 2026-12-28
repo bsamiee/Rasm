@@ -10,7 +10,7 @@ namespace Rasm.Skia.Rendering;
 
 internal sealed record OutlineKey(Shape Shape, Corners Corners, CornerCurve Curve, SKRect Frame, float Offset, float Inset, float Turn, SKFontStyleWeight Weight) {
     internal static OutlineKey Of(Shape shape, LayoutNode layout, SKRect frame, float offset)
-        => new(shape, layout.Corners, layout.Style.Curve, frame, offset, layout.Style[StyleLength.Inset], layout.Style.Cascaded.Turn.IfNone(0f),
+        => new(shape, layout.Corners, layout.Style.Curve, frame, offset, layout.Style[LengthProperty.Inset], layout.Style.Cascaded.Turn.IfNone(0f),
             shape.Weighted ? layout.Style.Type.Face.Combine(layout.Style.Face).Weight.IfNone(SKFontStyleWeight.Normal) : SKFontStyleWeight.Normal);
 
     internal static OutlineKey Glyph(Shape.Icon shape, LayoutNode layout, SKRect box) => Of(shape, layout, box, 0f) with { Inset = 0f, Turn = 0f };
@@ -111,7 +111,7 @@ internal abstract class Outline : IDisposable {
         => key.Shape switch {
             Shape.Rounded or Shape.Capsule => Curved(key),
             Shape.Outlined outlined => Offset(Built(path => path.AddPath(outlined.Path, ImageFit.Mapping(outlined.Bounds, key.Frame))), key.Offset),
-            Shape.Icon icon => Iconed(key, icon, ImageFit.Mapping(icon.Set.Box, ImageFit.Contain.Fitted(SKRect.Inflate(key.Frame, -key.Inset, -key.Inset), icon.Set.Box.Size))),
+            Shape.Icon icon => Iconed(key, icon, ImageFit.Mapping(icon.Grid.Box, ImageFit.Contain.Fitted(SKRect.Inflate(key.Frame, -key.Inset, -key.Inset), icon.Grid.Box.Size))),
             Shape.Placed placed => Lowered(key with {
                 Shape = placed.Inner,
                 Frame = SKRect.Create(key.Frame.Left + placed.Unit.Left * key.Frame.Width, key.Frame.Top + placed.Unit.Top * key.Frame.Height, placed.Unit.Width * key.Frame.Width,
@@ -129,7 +129,7 @@ internal abstract class Outline : IDisposable {
 
     private static Fin<SKPath> Iconed(OutlineKey key, Shape.Icon icon, SKMatrix placed)
         => Offset(Built(path => path.AddPath(icon.Outline.Path, in placed)),
-            key.Offset + icon.Set.Stem * placed.ScaleX * ((float)key.Weight / (float)SKFontStyleWeight.Normal - 1f) / 2f);
+            key.Offset + icon.Grid.Stem * placed.ScaleX * ((float)key.Weight / (float)SKFontStyleWeight.Normal - 1f) / 2f);
 
     private static Fin<SKPath> Offset(SKPath path, float by)
         => float.IsFinite(by) && by is not 0f

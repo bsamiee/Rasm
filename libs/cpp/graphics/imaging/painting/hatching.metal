@@ -54,7 +54,7 @@ struct Hatch_arc {
         const float share = record.following * metal::smoothstep(structure_alignment_range.x, structure_alignment_range.y, coherence);
         return Orientation::of(metal::mix(bearing(2.0F * record.angle), safe_div(turn, float2(coherence)), share)).along;
     };
-    const auto layer_transmittance = [&](const Hatch_layer layer, const uint field, const float paper_coverage) {
+    const auto kubelka_munk_transmittance = [&](const Hatch_layer layer, const uint field, const float paper_coverage) {
         const metal::float2x2 lattice = rotation(-(layer.angle + record.angle));
         const float2 pitch(metal::max(layer.spacing, stroke_overlap * layer.length), layer.spacing);
         const float reach = 0.5F * layer.length;
@@ -89,14 +89,14 @@ struct Hatch_arc {
                 const float2 coordinates = arc.coordinates(at);
                 const float tip_distance_fraction = metal::saturate(1.0F - metal::abs(coordinates.x) / length);
                 const float taper_gain = metal::smoothstep(0.0F, metal::max(layer.taper, 1.0F / length), tip_distance_fraction);
-                return field_stroke(coordinates.y, width * taper_gain * metal::fma(-layer.thinning, draws.w, 1.0F), 1.0F);
+                return outline_coverage(coordinates.y, width * taper_gain * metal::fma(-layer.thinning, draws.w, 1.0F), 1.0F);
             };
             return metal::length_squared(offset) <= limit * limit ? held * (1.0F - stroke()) : held;
         });
     };
     const auto composite_hatching = [&] {
         const float paper_coverage = fold(Steps<hatch_most_layers>(record.layers), 1.0F, [&](const uint index, const float held) {
-            return darkness > layers[index].onset ? layer_transmittance(layers[index], branch(record.seed, index), held) : held;
+            return darkness > layers[index].onset ? kubelka_munk_transmittance(layers[index], branch(record.seed, index), held) : held;
         });
         return metal::mix(float4(record.ink), float4(record.paper), paper_coverage) * color.a;
     };

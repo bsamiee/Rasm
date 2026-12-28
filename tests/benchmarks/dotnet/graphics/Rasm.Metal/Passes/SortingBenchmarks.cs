@@ -7,6 +7,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Frames;
 
 namespace Rasm.Metal.Benchmarks.Passes;
 

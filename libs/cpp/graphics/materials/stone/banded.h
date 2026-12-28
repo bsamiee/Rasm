@@ -2,6 +2,7 @@
 
 #include "finish.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/grain.h"
 #include "graphics/materials/structure/layering.h"
@@ -149,8 +150,18 @@ typedef struct ROLE(substance, 1.0F) material_banded_stone {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/diffuse.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 
 struct Banded_section {
     Surface_state stone;
@@ -212,19 +223,19 @@ static inline auto roughness_power(const float roughness) -> float {
 static inline auto mix_minerals(const material_banded_mineral* const minerals, const Rock_texture rock, const float segregation) -> material_constituent {
     struct Mean {
         metal::float3x4 lanes;
-        float3 absorption;
+        Band_spectrum absorption;
     };
 
     const float4 parts = rock.parts;
-    const auto [lanes, absorption] = fold(Steps<material_banded_minerals>(), Mean{metal::float3x4(0.0F), float3(0.0F)}, [&](const uint index, const Mean sum) {
+    const auto [lanes, absorption] = fold(Steps<material_banded_minerals>(), Mean{metal::float3x4(0.0F), 0.0F}, [&](const uint index, const Mean sum) {
         const material_constituent one = minerals[index].body;
         return Mean{
             sum.lanes + parts[index] * metal::float3x4(float4(one.color, one.scattering), float4(one.free_path, one.metalness), float4(roughness_power(one.roughness), one.ior, 0.0F, 0.0F)),
-            sum.absorption + parts[index] * absorption_ratio(float3(one.color))
+            sum.absorption + Pigment::from(float3(one.color)).absorption * parts[index]
         };
     });
     return {
-        .color = metal::mix(deep_reflectance(absorption, float3(1.0F)), lanes[0].rgb, segregation),
+        .color = metal::mix(Pigment{absorption, 1.0F}.opaque().color(), lanes[0].rgb, segregation),
         .free_path = lanes[1].xyz,
         .scattering = lanes[0].w,
         .roughness = metal::sqrt(metal::sqrt(lanes[2].x)),
@@ -608,9 +619,9 @@ inline auto material_banded::sectioned(const Surface_state held, const float ope
         const float reach = thickness > 0.0F ? metal::min(clarity, thickness) : clarity;
         const Rock_section buried = section_at(-outward * reach);
         const material_constituent ground = body_of(buried, buried.texture);
-        const float3 extinction = (0.5F * reach) / metal::max(float3(mean.free_path), FLT_EPSILON);
-        const float3 scattering = extinction / (1.0F + absorption_ratio(float3(mean.color)));
-        return layer_reflectance(extinction - scattering, scattering, float3(ground.color));
+        const Band_spectrum extinction = Band_spectrum::reflecting((0.5F * reach) / metal::max(float3(mean.free_path), FLT_EPSILON));
+        const Band_spectrum scattering = extinction / (1.0F + Pigment::from(float3(mean.color)).absorption);
+        return Pigment{extinction - scattering, scattering}.over(Band_spectrum::reflecting(float3(ground.color))).color();
     };
     const float power = (1.0F - texture.pores.value) * roughness_power(mean.roughness) + texture.wall_power;
     const auto made = with<&material_constituent::color, &material_constituent::roughness>(mean, clarity > 0.0F ? seen_through() : float3(mean.color), metal::sqrt(metal::sqrt(power)));
@@ -631,12 +642,12 @@ inline auto material_banded::sectioned(const Surface_state held, const float ope
     };
     const Dual<2> hollow = recession > 0.0F && bedding ? weathered() : Dual<2>();
     const float walls = metal::sqrt(metal::sqrt(safe_div(texture.wall_power, texture.pores.value)));
-    const auto face_surface = with<&metal_surface_properties::diffuse_roughness>(surfaced(made, held.surface), metal::mix(held.surface.diffuse_roughness, walls, texture.pores.value * open));
+    const auto face_surface = with<&metal_surface_properties::diffuse_roughness>(made.surface(held.surface), metal::mix(held.surface.diffuse_roughness, walls, texture.pores.value * open));
     const auto transmitted = [&] {
         const float3 extinction = 1.0F / metal::max(float3(made.free_path), FLT_EPSILON);
         const float3 albedo = shading::scattering_albedo(float3(made.color), 0.0F);
         const material_medium body{extinction * (1.0F - albedo), extinction * albedo, 0.0F, made.ior, 0.0F};
-        return filled(face_surface, body, thickness);
+        return body.filling(face_surface, thickness);
     };
     const auto stone = held.replaced(thickness > 0.0F ? transmitted() : face_surface, 1.0F, texture.dominant())
                            .with<&Surface_state::pores, &Surface_state::local_visibility, &Surface_state::element>(texture.pores, held.local_visibility * (1.0F - open * texture.obscured), element)
@@ -652,7 +663,7 @@ inline auto material_filling::operator()(const Surface_state held) const -> Surf
         .color = color, .free_path = held.surface.subsurface_radius.rgb, .scattering = held.surface.subsurface.a, .roughness = roughness, .ior = held.surface.ior, .metalness = 0.0F, .relief = 0.0F
     };
     const auto level = [&] {
-        const Surface_state filled = held.replaced(surfaced(filler, held.surface), share, held.constituent).with<&Surface_state::pores>(held.pores * (1.0F - opacity));
+        const Surface_state filled = held.replaced(filler.surface(held.surface), share, held.constituent).with<&Surface_state::pores>(held.pores * (1.0F - opacity));
         return held.height.value < -sag ? planed(filled, 1.0F - opacity, -sag * opacity) : filled;
     };
     return share.value > 0.0F ? level() : held;
@@ -678,7 +689,7 @@ inline auto material_banded_stone::operator()(const Surface_state held) const ->
     };
     const Surface_state dressed = marked(level.raised((panel - 1.0F) * margin.depth), margin.marks, 1.0F - panel, material_banded_tools);
     const auto face = fold(Steps<material_banded_tools>(), dressed, [&](const uint index, const Surface_state worked) { return marked(worked, tooling[index], panel, index); });
-    const Dual<2> intact = stated(vein.body) ? (1.0F - vein.share) * (1.0F - vein.margin) : Dual<2>(1.0F);
+    const Dual<2> intact = vein.body.stated() ? (1.0F - vein.share) * (1.0F - vein.margin) : Dual<2>(1.0F);
     const Dual<2> shown = filling.opacity > 0.0F ? intact * safe_div(1.0F - section.stone.pores, 1.0F - level.pores) : intact;
     const Stone_cut cut = Stone_cut{}.over(section.cut, shown).over(abrasive.plain(), 1.0F - shown);
     return abrasive.applied(finish, face, cut);

@@ -10,11 +10,11 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
-
-from rasm.addons.registration.resources import Resource
-from rasm.datablocks.errors import HostReason
 from rasm.editors.resources.theme import Checker, Metrics
 from rasm.editors.screens.regions import redrawn
+
+from rasm.addons.registration.resources import Resource
+from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import Fault, Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -92,7 +92,7 @@ class Previews:
         except (RuntimeError, ValueError) as error:
             if name is None:
                 del self.collection[native_key]
-            return Error(Fault.of(HostReason.REFUSED, slot, error))
+            return Error(Fault.of(BlenderReason.REFUSED, slot, error))
         self.held[slot] = key, native_key
         return _notify(notify).map(lambda _: Some(picture.icon_id))
 

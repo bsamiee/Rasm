@@ -1,10 +1,13 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/geometry.h"
-#include "graphics/shading/numerics/rational.h"
-#include "graphics/shading/random/hash.h"
 #include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 
 namespace shading {
 
@@ -75,6 +78,8 @@ struct Mirror_lobe {
     float across;
     float facets;
     float cosine;
+    float3 outward = float3(0.0F);
+    float index = 1.0F;
 
     static constexpr constant float narrowest = 0x1p-8F;
 
@@ -103,10 +108,58 @@ struct Mirror_lobe {
         return bounded / (1.0F + metal::sqrt(1.0F - bounded * bounded));
     }
 
-    auto refracted(const float3 toward, const float index) const -> Mirror_lobe {
-        const float bent = rise() / metal::max(metal::dot(toward, normal), narrowest);
-        return {toward, normal, index * along * bent * bent, index * across, metal::min(index * facets, 1.0F), refraction_cosine(cosine, 1.0F / index)};
+    // --- [REFRACTION]
+
+    auto immersed(const float3 through, const float density) const -> Mirror_lobe {
+        return density != 1.0F ? with<&Mirror_lobe::outward, &Mirror_lobe::index>(*this, through, index * density) : *this;
     }
+
+    auto inward(const float3 direction) const -> float3 {
+        const auto entering = [&] {
+            const float3 heading = safe_normalize(direction);
+            const float rising = metal::dot(heading, outward);
+            const float3 level = heading - rising * outward;
+            const float sine = metal::min((rising > 0.0F ? metal::length(level) : 1.0F) / index, 1.0F);
+            return sine * safe_normalize(level) + metal::sqrt(1.0F - sine * sine) * outward;
+        };
+        return index != 1.0F ? entering() : direction;
+    }
+
+    struct Escape {
+        float3 lateral;
+        float width;
+        float share;
+    };
+
+    auto escaping() const -> Escape {
+        const float rising = metal::max(metal::dot(axis, outward), narrowest);
+        const float3 level = axis - metal::dot(axis, outward) * outward;
+        const float sine = metal::length(level);
+        const float width = rise() * along * rising;
+        const float2 margin = metal::min(1.0F / index, 1.0F) + float2(-sine, sine);
+        const float2 inverse = metal::rsqrt(width * width + margin * margin);
+        const float share = metal::max(0.5F * metal::dot(margin, inverse), FLT_EPSILON);
+        return {(sine - 0.5F * width * width * (inverse.x - inverse.y) / share) * safe_normalize(level), width * share, share};
+    }
+
+    auto leaving() const -> Mirror_lobe {
+        const auto refracted = [&]() -> Mirror_lobe {
+            const Escape seen = escaping();
+            const float3 lateral = index * seen.lateral;
+            const float rising = metal::max(metal::sqrt(metal::max(1.0F - metal::length_squared(lateral), 0.0F)), narrowest);
+            return {
+                .axis = safe_normalize(lateral + rising * outward),
+                .normal = outward,
+                .along = index * seen.width / (rising * rising),
+                .across = index * across,
+                .facets = metal::min(index * facets, 1.0F),
+                .cosine = refraction_cosine(cosine, 1.0F / index),
+            };
+        };
+        return index != 1.0F ? refracted() : *this;
+    }
+
+    // --- [INTEGRATION]
 
     auto to_cosine() const -> metal::float3x3 {
         const metal::float3x3 surface = basis(normal, axis);
@@ -254,54 +307,65 @@ struct Microfacets {
 
 struct Glints {
     float2 place = float2(0.0F);
-    float2 footprint = float2(0.0F);
+    metal::float2x2 footprint = metal::float2x2(0.0F);
     float density = 0.0F;
     float roughness = 0.0F;
 
     static constexpr constant float finest = 0x1p-10F;
+    static constexpr constant int orientations = 8;
 
     auto operator()(const float3, const float) const -> float { return 1.0F; }
 
     auto operator()(const Microfacets facets, const float3 half_vector, const float radius) const -> float {
+        const float area = metal::abs(wedge(footprint[0], footprint[1]));
         const auto flashing = [&] {
             const float grain = metal::max3(2.0F * roughness * roughness, radius, finest);
             const float cosine = half_vector.z;
             const float chance = metal::min(facets.distribution(half_vector) * cosine * cosine * (cosine * cosine) * grain * grain, 1.0F);
+            const float expected = density * area * chance;
             const float2 slope = half_vector.xy / (cosine * grain);
-            const auto seen = [&](const float2 octave) {
-                const float2 width = metal::exp2(octave);
-                const float expected = density * width.x * width.y * chance;
-                const float empty = metal::exp(-expected);
-                const float occupied = removed_share(expected, empty);
-                const float spread = metal::sqrt(3.0F * metal::fdim(survival_integral(expected, empty), empty));
-                const float4 position(place / width - 0.5F, slope);
+
+            const auto counted = [&](const uint4 word, const float share) {
+                const float mean = expected * share;
+                const float empty = metal::exp(-mean);
+                const float survival = survival_integral(mean, empty);
+                const float spread = metal::sqrt(3.0F * metal::fdim(survival, empty));
+                const float2 draw = unit_draws(pcg(word)).xy;
+                return float(draw.x < removed_share(mean, empty)) * metal::fma(spread, 2.0F * draw.y - 1.0F, 1.0F) / survival;
+            };
+            const auto lattice = [&](const float3 scale, const float share) {
+                const uint heading = scale.y > 0.0F ? uint(int(scale.z) & (orientations - 1)) : 0U;
+                const float2 size = metal::exp2(scale.x) * float2(metal::exp2(scale.y), 1.0F);
+                const float4 position(place * rotation(float(heading) * M_PI_F / float(orientations)) / size - 0.5F, slope);
                 const uint4 cell = wrap_hash_cell<uint4>(metal::floor(position));
-                const uint4 salt(mixed_word(as_type<uint2>(octave)), 0U, 0U);
-                const auto count = [&](const uint4 offset) {
-                    const float2 draw = unit_draws(pcg((cell + offset) ^ salt)).xy;
-                    return float(draw.x < occupied) * metal::fma(spread, 2.0F * draw.y - 1.0F, 1.0F);
-                };
+                const uint4 salt(mixed_word(as_type<uint2>(scale.xy) ^ heading), 0U, 0U);
                 const float4 part = metal::saturate(smootherstep(metal::fract(position)));
                 const float2 upper = metal::max(part.xy, part.zw);
                 const float2 lower = metal::min(part.xy, part.zw);
                 const float2 middle(metal::min(upper.x, upper.y), metal::max(lower.x, lower.y));
                 const float4 cuts(metal::max(upper.x, upper.y), metal::max(middle.x, middle.y), metal::min(middle.x, middle.y), metal::min(lower.x, lower.y));
                 const float4 weights = cuts - float4(cuts.yzw, 0.0F);
-                const float total = fold(Steps<4U>(), (1.0F - cuts.x) * count(uint4(0U)), [&](const uint index, const float sum) {
-                    return metal::fma(weights[index], count(metal::select(uint4(0U), uint4(1U), part >= cuts[index])), sum);
+                return fold(Steps<4U>(), counted(cell ^ salt, share * (1.0F - cuts.x)), [&](const uint index, const float sum) {
+                    return sum + counted((cell + metal::select(uint4(0U), uint4(1U), part >= cuts[index])) ^ salt, share * weights[index]);
                 });
-                return safe_div(total, occupied, 1.0F);
             };
-            const float2 octave = metal::log2(footprint);
-            const float2 below = metal::floor(octave);
-            const float2 fraction = metal::saturate(smootherstep(octave - below));
-            return fold(Steps<4U>(), 0.0F, [&](const uint index, const float sum) {
-                const uint2 next(index & 1U, index >> 1U);
-                const float2 share = metal::select(1.0F - fraction, fraction, bool2(next));
-                return sum + (share.x * share.y > 0.0F ? share.x * share.y * seen(below + float2(next)) : 0.0F);
+
+            const float2 squares = footprint[0] * footprint[0] + footprint[1] * footprint[1];
+            const float2 lean(0.5F * (squares.x - squares.y), footprint[0].x * footprint[0].y + footprint[1].x * footprint[1].y);
+            const float longest = metal::sqrt(0.5F * (squares.x + squares.y) + metal::length(lean));
+            const float turn = metal::any(lean != 0.0F) ? 0.5F * M_1_PI_F * metal::precise::atan2(lean.y, lean.x) : 0.0F;
+            const float3 scale(metal::log2(area / longest), metal::max(metal::log2(longest * longest / area), 0.0F), turn * float(orientations));
+            const float3 below = metal::floor(scale);
+            const float3 fraction = metal::saturate(smootherstep(scale - below));
+            const float3 part(fraction.xy, below.y > 0.0F ? fraction.z : fraction.z * fraction.y);
+            const float3 cuts(metal::max3(part.x, part.y, part.z), metal::max(metal::min(part.x, part.y), metal::min(metal::max(part.x, part.y), part.z)), metal::min3(part.x, part.y, part.z));
+            const float3 weights = cuts - float3(cuts.yz, 0.0F);
+            const float total = fold(Steps<3U>(), lattice(below, 1.0F - cuts.x), [&](const uint index, const float sum) {
+                return weights[index] > 0.0F ? sum + lattice(below + float3(part >= cuts[index]), weights[index]) : sum;
             });
+            return safe_div(total, expected, 1.0F);
         };
-        return density > 0.0F && metal::all(footprint > 0.0F) && half_vector.z > finest ? flashing() : 1.0F;
+        return density > 0.0F && area > 0.0F && half_vector.z > finest ? flashing() : 1.0F;
     }
 };
 

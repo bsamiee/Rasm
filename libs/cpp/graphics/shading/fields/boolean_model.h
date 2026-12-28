@@ -2,10 +2,12 @@
 
 #ifdef __METAL_VERSION__
 #include "discs.h"
-#include "gradient_noise.h"
+#include "gathering.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/surfaces/location.h"
+#include "noise.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -32,8 +34,27 @@ struct Strewing {
     float location = 0.0F;
     float deviation = 0.0F;
     float stray = 0.0F;
+    float reach = 0.0F;
+    float coherence = 0.0F;
 
     auto sizes() const -> Distribution { return Distribution({{}, law, location, deviation, least, 1.0F, 0U}); }
+
+    auto moments() const -> float2 {
+        const auto uniform = [&] { return (1.0F + least) * float2(1.0F, 1.0F + least * least) * float2(1.0F / 3.0F, 0.25F) + float2(least * least / 3.0F, 0.0F); };
+        return law == metal_distribution_code_uniform ? uniform() : sizes().mean([](const float size) { return size * size * float2(1.0F, size); });
+    }
+
+    auto room() const -> float { return reach * coherence > 0.0F ? 2.0F : 1.0F; }
+
+    auto within(const uint visits, const Surface_location at) const -> Strewing {
+        const float area = moments().x;
+        const float3 margin = at.span();
+        const uint side = 1U + Steps<strewn_visits>(metal::ceil((1.0F + stray + metal::max(margin.x, margin.y) / size) / cell_width)).count;
+        const uint cells = side * side;
+        const uint layers = metal::clamp(Steps<most_levels>(metal::ceil(room() * share / area)).count, 1U, metal::max(visits / (2U * cells + 2U), 1U));
+        const uint members = metal::min(strewn_members, (visits / layers - 2U) / cells);
+        return with<&Strewing::share, &Strewing::ratio, &Strewing::levels>(*this, metal::min(share, float(members * layers) * disc * area / room()), 1.0F, layers);
+    }
 };
 
 struct Strewn_level {
@@ -46,7 +67,7 @@ struct Strewn_level {
     auto hidden() const -> float { return 1.0F - seen * seen; }
 
     auto covered() const -> Dual<2> {
-        const float area = shading::removed_share(share);
+        const float area = -expm1(-share);
         return {area * (1.0F - seen), float2(0.0F), metal::float2x2(0.0F), area * (1.0F - area) * hidden()};
     }
 
@@ -73,9 +94,7 @@ static inline auto strewn(const Strewing law, const Surface_location at, const u
     const Steps<Strewing::most_levels> levels(law.levels);
     const bool spaced = law.spacing > 0.0F;
     const Distribution sizes = law.sizes();
-    const auto [area, volume] = law.law == metal_distribution_code_uniform
-                                    ? (1.0F + law.least) * float2(1.0F, 1.0F + law.least * law.least) * float2(1.0F / 3.0F, 0.25F) + float2(law.least * law.least / 3.0F, 0.0F)
-                                    : sizes.mean([](const float size) { return size * size * float2(1.0F, size); });
+    const auto [area, volume] = law.moments();
     const float filled = L > 2 ? Strewing::sphere * volume : Strewing::disc * area;
     const float2 steps = metal::log2(float2(law.ratio, law.falloff));
     const float widest = 0.5F * volume / area;
@@ -109,7 +128,7 @@ static inline auto strewn(const Strewing law, const Surface_location at, const u
         const float share = (spaced ? filled * unrolled<0, L>(1.0F, [&](const int, const float held) { return held * side / law.spacing; }) : law.share / whole) * shrunk.y;
         const Strewn_level sieve{share, size, noise_visibility(pixel / size), widest * size, spread};
         const float count = share / filled;
-        const uint members = Steps<strewn_members>(metal::ceil(count)).count;
+        const uint members = Steps<strewn_members>(metal::ceil(law.room() * count)).count;
         const auto reach = sieve.seen > 0.0F ? (0.5F * size * widened + margin) / side : metal::vec<float, L>(0.0F);
         const auto lattice = lattice_at(lanes_of<L, float>([&](const int axis) { return at.point[axis] / side; }) - reach);
         const Cell_window<L> window{metal::vec<int, L>(0), metal::vec<uint, L>(lattice.local + 2.0F * reach) + 1U};
@@ -129,12 +148,17 @@ static inline auto strewn(const Strewing law, const Surface_location at, const u
                 const float4 own = unit_draws(pcg(words));
                 const float radius = 0.5F * open.sieve.size * sizes(draw.w);
                 const float edge = radius * widened;
-                const auto painted = [&] {
+                const auto gathered = [&] {
+                    const float2 center = at.point.xy - float2(offset[0], offset[1]);
+                    return law.coherence > 0.0F ? gathered_draw(own.x, center, float2(law.reach), law.coherence, float2(0.0F), branch(field, Strewing::most_levels)) : own.x;
+                };
+                const auto painted = [&](const float rank) {
                     const float inverse = 1.0F / radius;
                     const auto axes = Dual_vector<L, 2>::made([&](const int axis) { return Dual<2>(offset[axis] * inverse, float2(at.dx[axis], at.dy[axis]) * inverse); });
-                    return Laid{laid.held, paint(laid.drawn, Strewn<L>{axes, radius, float4(own.x / open.chance, own.yzw), words})};
+                    return Laid{laid.held, paint(laid.drawn, Strewn<L>{axes, radius, float4(rank / open.chance, own.yzw), words})};
                 };
-                return own.x < open.chance && distance < edge * edge ? painted() : laid;
+                const float rank = distance < edge * edge ? gathered() : 1.0F;
+                return rank < open.chance ? painted(rank) : laid;
             };
             return distance < reach * reach ? reached() : laid;
         };

@@ -13,7 +13,7 @@ import PyOpenColorIO
 from rasm.rasters.color.processors import converted, processor
 from rasm.rasters.files.buffers import applied
 from rasm.records.faults import Outcome
-from rasm.records.fields import Case
+from rasm.records.structs import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

@@ -2,6 +2,7 @@
 
 #include "finish.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/flow.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/grain.h"
@@ -10,7 +11,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_vein_generations = 5, material_fleck_kinds = 2, material_fleck_levels = 4 };
+enum { material_vein_generations = 6, material_rock_motions = 2, material_fleck_kinds = 2, material_fleck_levels = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,6 +20,8 @@ typedef struct ROLE(substance, 0.3F) material_ground {
     material_variation grading MEANING("Change of the impurity from layer to layer");
     material_constituent matrix MEANING("Mineral of the body");
     material_constituent impurity MEANING("Mineral dispersed in it");
+    material_constituent clast MEANING("Body of the pieces broken from another bed, that of the rest where it states none");
+    float clasts PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pieces broken from that bed") USUAL(0.0F, 0.4F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean share of the impurity");
     float clouding PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of that share between clouds");
     float cloud PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Size of the largest cloud");
@@ -58,16 +61,16 @@ typedef struct ROLE(finish, 0.3F) material_flecks {
 
 typedef struct material_vein {
     material_fractures fractures;
-    uint32_t carried PARAMETER(parameter_unit_one, 0, 1, "1 for a vein that opened before the rock moved and moved with it");
-    material_grain grain MEANING("Crystals of its filling, of size 0 where they are too fine to tell apart");
+    material_grain grain MEANING("Crystals of its filling, long ones standing across the set, of size 0 where they are too fine to tell apart");
+    uint32_t after PARAMETER(parameter_unit_one, 0, material_rock_motions, "Motions of the rock that were over when it opened, the later ones carrying it along");
 } material_vein;
 
 typedef struct ROLE(substance, 1.5F) material_veined {
     material_slabs slabs;
-    material_flow flow MEANING("Motion of the rock");
+    material_flow motions MEANING("Motions of the rock, oldest first")[material_rock_motions];
     material_ground ground;
     material_flecks flecks[material_fleck_kinds];
-    material_vein veins[material_vein_generations];
+    material_vein veins MEANING("Generations of veins, oldest first, each crossing the ones before it")[material_vein_generations];
     material_stone_finish finish;
     STAGE
 } material_veined;
@@ -75,6 +78,13 @@ typedef struct ROLE(substance, 1.5F) material_veined {
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
 
 struct Overlay {
     float3 color = 0.0F;
@@ -153,10 +163,12 @@ template <typename Flecks>
 static inline auto ground_section(const material_ground& ground, const Surface_location at, const uint element, const Dual<2> strain, const Overlay above, const Flecks flecks, const Stone_tool& tool)
     -> Overlay {
     constexpr uint crystals = 2U;
+    const bool foreign = ground.clasts > 0.0F && element != 0U && unit_draws(pcg(uint4(element, ground.seed, 0U, 0U))).y < ground.clasts;
+    const material_constituent matrix = foreign && ground.clast.stated() ? ground.clast : ground.matrix;
     const auto read = [&](const Surface_location point, const Overlay specks) {
         const Dual<2> fraction = ground.concentration(point, element, strain);
-        const auto body = fraction.value > 0.0F ? mingled(ground.matrix, ground.impurity, fraction.value) : ground.matrix;
-        return specks.over(body, 1.0F, mix(ground.matrix.relief, ground.impurity.relief, fraction));
+        const auto body = fraction.value > 0.0F ? mixed<Mixing::intimate>(matrix, ground.impurity, fraction.value) : matrix;
+        return specks.over(body, 1.0F, mix(matrix.relief, ground.impurity.relief, fraction));
     };
     const Overlay specks = flecks(at);
     const Overlay face = read(at, specks);
@@ -167,7 +179,7 @@ static inline auto ground_section(const material_ground& ground, const Surface_l
             const Surface_location point{at.point + depth * inward, at.dx, at.dy};
             return read(point, flecks(point)).constituent();
         };
-        const material_constituent body = mingled(below(laguerre_nodes.x), below(laguerre_nodes.y), laguerre_weights.y);
+        const material_constituent body = mixed(below(laguerre_nodes.x), below(laguerre_nodes.y), laguerre_weights.y);
         return with<&material_constituent::color, &material_constituent::free_path, &material_constituent::scattering>(skin, body.color, body.free_path, body.scattering);
     };
     const material_constituent rock = ground.clarity > 0.0F ? translucent() : skin;
@@ -181,7 +193,7 @@ static inline auto ground_section(const material_ground& ground, const Surface_l
 
 inline auto material_ground::operator()(const Surface_state held) const -> Surface_state {
     const Overlay rock = ground_section(*this, held.stock, held.element, held.strain.field(), Overlay{}, [](const Surface_location) { return Overlay{}; }, Stone_tool{});
-    return held.with<&Surface_state::surface, &Surface_state::constituent>(surfaced(rock.constituent(), held.surface), 0U).raised(rock.rise);
+    return held.with<&Surface_state::surface, &Surface_state::constituent>(rock.constituent().surface(held.surface), 0U).raised(rock.rise);
 }
 
 // --- [FLECKS]
@@ -235,7 +247,7 @@ inline auto material_flecks::cover(const Surface_location at) const -> Dual<2> {
 
 inline auto material_flecks::operator()(const Surface_state held) const -> Surface_state {
     const Dual<2> area = cover(held.stock);
-    return held.replaced(surfaced(body, held.surface), area * opacity, 1U).raised(area * body.relief);
+    return held.replaced(body.surface(held.surface), area * opacity, 1U).raised(area * body.relief);
 }
 
 // --- [VEINS]
@@ -246,46 +258,51 @@ inline auto material_veined::operator()(const Surface_state held) const -> Surfa
     struct Descent {
         Overlay above;
         Surface_location stock;
-        uint element;
         Dual<2> strain;
-        bool resting;
+        uint element;
+        uint motions;
     };
 
     const Surface_state sawn = slabs(held);
     const Stone_tool tool = Stone_tool::on(finish, sawn);
-    const auto unmoved = [&](const Descent at) {
-        const Flowed before = flow.undone(at.stock);
-        return Descent{at.above, before.stock, at.element, at.strain + before.strain, true};
+    const auto moves = [&](const uint motion) { return motions[motion].shear.spacing > 0.0F || motions[motion].folds[0].octaves + motions[motion].folds[1].octaves > 0U; };
+    const auto restored = [&](const Descent& at, const uint after) {
+        return fold(Steps<material_rock_motions>(metal::subsat(at.motions, after)), at, [&](const uint, const Descent& later) {
+            const uint motion = later.motions - 1U;
+            const Flowed before = moves(motion) ? motions[motion].undone(later.stock) : Flowed{later.stock, Dual<2>()};
+            return Descent{later.above, before.stock, later.strain + before.strain, later.element, motion};
+        });
     };
     const Descent rock = fold(
         Steps<material_vein_generations>(),
-        Descent{Overlay{}, sawn.stock, sawn.element, sawn.strain.field(), false},
+        Descent{Overlay{}, sawn.stock, sawn.strain.field(), sawn.element, material_rock_motions},
         [&](const uint age, const Descent younger) {
             const auto& vein = veins[uint(material_vein_generations) - 1U - age];
             const auto& set = vein.fractures;
             const auto crossed = [&] {
-                const Descent at = vein.carried > uint(younger.resting) ? unmoved(younger) : younger;
+                const Descent at = restored(younger, vein.after);
                 const Fractured found = fractures(set, at.stock);
                 const Filled laid = filled(set, found);
                 const Overlay bordered = at.above.over(laid.residue, laid.margin, 0.0F, 1.0F, tool.plain());
                 const auto sparry = [&] {
-                    const Crystal lump = crystal(vein.grain, Strata_point::framed(metal::float3x3(1.0F), at.stock), branch(set.network.seed, spar));
+                    const auto axes = set.network.attitude();
+                    const Crystal lump = crystal(vein.grain, Strata_point::framed(metal::float3x3(axes[1], axes[0], axes[2]), at.stock), branch(set.network.seed, spar));
                     return bordered.over(grained(vein.grain, lump, laid.body), laid.share, lump.relief(), laid.opacity, tool.grain(vein.grain, lump, at.stock));
                 };
                 const Overlay above = vein.grain.size > 0.0F && laid.share.value > 0.0F ? sparry() : bordered.over(laid.body, laid.share, 0.0F, laid.opacity, tool.plain());
                 return Descent{
                     with<&Overlay::kept, &Overlay::rise>(above, above.kept * laid.kept, above.rise + at.above.exposed * laid.rise),
                     found.stock,
-                    set.network.divides() ? found.piece : at.element,
                     at.strain,
-                    at.resting
+                    set.network.divides() ? found.piece : at.element,
+                    at.motions
                 };
             };
             return set.network.active() ? crossed() : younger;
         },
         [](const Descent at) { return at.above.open(); });
     const auto grounded = [&] {
-        const Descent at = rock.resting ? rock : unmoved(rock);
+        const Descent at = restored(rock, 0U);
         const auto flecked = [&](const Surface_location below) {
             return fold(Steps<material_fleck_kinds>(), Overlay{}, [&](const uint index, const Overlay fleck) {
                 const auto& kind = flecks[index];
@@ -296,7 +313,7 @@ inline auto material_veined::operator()(const Surface_state held) const -> Surfa
     };
     const Overlay whole = rock.above.open() ? grounded() : rock.above;
     const uint kind = uint(rock.above.transmittance < 0.5F);
-    const auto exposed = sawn.with<&Surface_state::surface, &Surface_state::constituent>(surfaced(whole.constituent(), held.surface), kind).raised(whole.rise);
+    const auto exposed = sawn.with<&Surface_state::surface, &Surface_state::constituent>(whole.constituent().surface(held.surface), kind).raised(whole.rise);
     return tool.applied(finish, exposed, whole.cut);
 }
 

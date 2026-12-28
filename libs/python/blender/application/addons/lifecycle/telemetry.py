@@ -17,13 +17,13 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.trace import Status, StatusCode
-
-from rasm.addons.registration.acquisitions import EventListeners
-from rasm.datablocks.errors import report_level
-from rasm.records.faults import Fault, Faults, Outcome, Reason
 from rasm.telemetry.entries import logger, unhandled
 from rasm.telemetry.export import ManualSpanProcessor, provider
 from rasm.telemetry.otlp import Collector
+
+from rasm.addons.registration.acquisitions import EventListeners
+from rasm.datablocks.errors import report
+from rasm.records.faults import Fault, Faults, Outcome, Reason
 from rasm.telemetry.process import instrumented
 from rasm.telemetry.settings import LogSettings
 
@@ -165,7 +165,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
                     detail = {"exc_info": cause}
                 case _:
                     detail = {}
-            self.logger.error("Callback failed", report=report_level(fault), message=message, **detail)
+            self.logger.error("Callback failed", report=report(fault)[0], message=message, **detail)
 
     def settled[T](self, result: Outcome[T], /) -> Option[T]:
         """Log faults and retain only the successful value."""

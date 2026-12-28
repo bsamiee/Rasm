@@ -11,6 +11,10 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.editors.drawing.rectangles import Rect
+from rasm.editors.images.views import framed
+from rasm.image_data.color.views import working_space
+from rasm.image_data.sources.tags import Tag
 import scipy
 
 from rasm.addons.input.gestures import Travel
@@ -23,18 +27,13 @@ from rasm.compositing.effects.records import CompositorRecord, Prepared, Stage, 
 from rasm.compositing.operations import filters
 from rasm.compositing.operations.coordinates import dimensions, shorter, uv_mapped
 from rasm.compositing.operations.filters import blurred, convolved, highlight, HIGHLIGHTS
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.ids.ownership import Ownership, Saved
-from rasm.datablocks.ids.references import Handle
-from rasm.datablocks.rna.conditions import Setting
+from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import rna_definition, root_in
-from rasm.editors.drawing.rectangles import Rect
+from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.editors.elements.gizmos.groups import Gizmo, GizmoGroup
 from rasm.editors.elements.gizmos.shapes import Drag, Shape
-from rasm.editors.images.views import framed
-from rasm.image_data.color.views import working_space
-from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Generated
 from rasm.nodes.expressions.choices import switched
 from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, vector, xyz
@@ -45,12 +44,13 @@ from rasm.rasters.geometry.apertures import Pupil
 from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.noise import Specks
 from rasm.records.faults import Outcome, typed
-from rasm.records.stores import content_hash
+from rasm.records.fields import Identifier
+from rasm.records.hashes import content_hash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-KERNELS: Final = Ownership(kind=bpy.types.Image, key="pupil_kernel", saved=Saved.USED)
-DIRT_FIELDS: Final = Ownership(kind=bpy.types.Image, key="lens_dirt", saved=Saved.USED)
+KERNELS: Final = Ownership(kind=bpy.types.Image, key="pupil_kernel", persistence=Persistence.USED)
+DIRT_FIELDS: Final = Ownership(kind=bpy.types.Image, key="lens_dirt", persistence=Persistence.USED)
 THRESHOLD, SMOOTHNESS = HIGHLIGHTS.inputs
 SCATTER: Final = Socket(key="scatter", kind=bpy.types.NodeSocketFloatFactor, description="Share of scene light spread into bloom", default_value=0.7 * 0.15**1.5)
 SIZE: Final = Socket(key="size", kind=bpy.types.NodeSocketFloatFactor, description="Widest bloom level over greater frame side", default_value=0.28125)
@@ -69,7 +69,7 @@ COLOR: Final = Socket(key="color", kind=bpy.types.NodeSocketColor, description="
 HALO_HIGHLIGHTS: Final = InterfacePanel.of("highlights", HIGHLIGHTS.defaulted({THRESHOLD.key: 2.0, SMOOTHNESS.key: 1.0}), description="Light reaching film base")
 RING_SEGMENTS: Final = 64
 RING_VERTICES: Final = tuple((cos(tau * step / RING_SEGMENTS), sin(tau * step / RING_SEGMENTS)) for step in range(RING_SEGMENTS + 1))
-ACTIVE_NODE_GIZMO: Final = Setting(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=rna_definition(bpy.types.SpaceImageEditor).properties["show_gizmo_active_node"]), accepted=(True,))
+ACTIVE_NODE_GIZMO: Final = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=rna_definition(bpy.types.SpaceImageEditor).properties["show_gizmo_active_node"]), accepted=(True,))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -108,7 +108,7 @@ class Bloom(CompositorRecord, frozen=True, kw_only=True):
 class BloomRingGizmoGroup(msgspec.Struct, frozen=True, kw_only=True):
     """Image Editor radius handle for the active Bloom entry."""
 
-    key: Key = "bloom_ring"
+    key: Identifier = "bloom_ring"
 
     def acquisitions(self, identity: Identity) -> Acquisitions:
         """Returns the gizmo group binding one circular drag ring to the active Bloom entry."""
@@ -203,7 +203,7 @@ def pupil_kernel(pupil: Pupil, config: PyOpenColorIO.Config, rasters: tuple[Rast
 
 def read_bloom_ring(identity: Identity, context: bpy.types.Context) -> Outcome[Option[tuple[bpy.types.Scene, bpy.types.SceneCompositorEffect, float, Rect]]]:
     """Reads the active Bloom entry's size and the displayed Image Editor frame rectangle."""
-    match root_in(bpy.types.Scene, context), root_in(bpy.types.Region, context):
+    match context_member(context, bpy.types.Scene).to_option(), context_member(context, bpy.types.Region).to_option():
         case Some(scene), Some(region) if (frame := framed(region)).width > 0.0 and frame.height > 0.0:
             return (
                 option
@@ -229,7 +229,7 @@ def drag_bloom_ring(identity: Identity, _gizmo: bpy.types.Gizmo, context: bpy.ty
     def bound(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, initial: float, frame: Rect) -> Drag:
         center_x, center_y = frame.center
         extent = max(frame.width, frame.height)
-        owner, name, address = Handle.of(scene), entry.name, entry.as_pointer()
+        owner, name, address = IdReference.of(scene), entry.name, entry.as_pointer()
 
         def write(value: float) -> Outcome[None]:
             return (

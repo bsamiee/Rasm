@@ -12,9 +12,9 @@ import msgspec
 import numpy
 from scipy.ndimage import gaussian_filter
 
-from rasm.datablocks.errors import attempt
-from rasm.datablocks.ids.blocks import copied_block, kept_block, retained
-from rasm.datablocks.ids.marks import identifier
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.blocks import build_id, copy_id
+from rasm.datablocks.ids.ownership import property_identifier
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.snapshots.restoration import temporary
 from rasm.materials.baking.positions import surface_domain, SurfaceDomain, SurfaceSpace
@@ -23,6 +23,7 @@ from rasm.materials.surfaces.fields import REFERENCE_WHITE, SurfaceFields
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.nodes.trees.editing import emptied
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.transactions import commit
 from rasm.textures.materials.library import Design, Material, MaterialBake, TILE_TEXELS
 from rasm.textures.materials.maps import MaterialMaps, PITCH
 
@@ -146,17 +147,17 @@ class MappedMaterial(msgspec.Struct, frozen=True, eq=False):
                         held, terms["surface"], namespace, displacement=terms["displacement"], thickness=terms.get("thickness"), method="BUMP" if edge is None else "BOTH", scope=Some(rollback)
                     )
                 )
-                return retained(applied if receiver is None else applied.bind(lambda made: attempt(receiver, _diced, rollback, receiver, made, namespace, edge)), rollback)
+                return commit(applied if receiver is None else applied.bind(lambda made: bpy_call(receiver, _diced, rollback, receiver, made, namespace, edge)), rollback)
 
         match into, receiver:
             case None, _:
-                return kept_block(attempt(name, bpy.data.materials.new, name), lambda made: emptied(made).bind(lambda _: shaded(made)))
+                return build_id(bpy_call(name, bpy.data.materials.new, name), lambda made: emptied(made).bind(lambda _: shaded(made)))
             case bpy.types.Material(), bpy.types.Object(data=data) if (
                 into.library is not None
                 or into.users > 1 + into.use_fake_user
                 or (data is not None and data.users > 1 and any(slot.link == "DATA" and slot.material == into for slot in receiver.material_slots))
             ):
-                return kept_block(copied_block(into), shaded)
+                return build_id(copy_id(into), shaded)
             case bpy.types.Material(), _:
                 return shaded(into)
 
@@ -188,7 +189,7 @@ def baked_material(
 
 def _diced(scope: ExitStack, receiver: bpy.types.Object, material: bpy.types.Material, namespace: str, edge: float | None, /) -> bpy.types.Material:
     """Uses the finest spacing requested by any slot and keeps ownership across modifier renames."""
-    key = identifier(namespace, "surface_displacement")
+    key = property_identifier(namespace, "surface_displacement")
     lengths = (edge if held == material else held.get(key) for slot in receiver.material_slots if (held := slot.material) is not None)
     spacing = min((length for length in lengths if length is not None and length > 0.0), default=None)
     uid = receiver.get(key)

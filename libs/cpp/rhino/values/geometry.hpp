@@ -37,8 +37,6 @@ static_assert(Same_layout<rhino_plane, ON_Plane> && offsetof(rhino_plane, xaxis)
 static_assert(Same_layout<rhino_xform, ON_Xform> && offsetof(rhino_xform, xform) == offsetof(ON_Xform, m_xform));
 static_assert(Same_layout<rhino_circle, ON_Circle> && offsetof(rhino_circle, radius) == offsetof(ON_Circle, radius));
 static_assert(Same_layout<rhino_arc, ON_Arc> && offsetof(rhino_arc, angle) == sizeof(ON_Circle));
-static_assert(
-    Same_layout<rhino_ellipse, ON_Ellipse> && offsetof(rhino_ellipse, radius1) == offsetof(ON_Ellipse, radius) && offsetof(rhino_ellipse, radius2) == offsetof(ON_Ellipse, radius) + sizeof(double));
 static_assert(Same_layout<rhino_sphere, ON_Sphere> && offsetof(rhino_sphere, radius) == offsetof(ON_Sphere, radius));
 static_assert(Same_layout<rhino_cylinder, ON_Cylinder> && offsetof(rhino_cylinder, height1) == offsetof(ON_Cylinder, height)
               && offsetof(rhino_cylinder, height2) == offsetof(ON_Cylinder, height) + sizeof(double));
@@ -72,11 +70,6 @@ private:
 
     rhino_cancellation asked_;
     ON_Terminator terminator_{};
-};
-
-struct Geometry_batch {
-    const void* _Nonnull span;
-    std::unique_ptr<ON_Geometry> (*_Nonnull extract)(const void* _Nonnull, std::size_t) noexcept;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -157,12 +150,6 @@ inline auto arc_of(const rhino_arc& arc) -> std::expected<ON_Arc, Rhino_error> {
     });
 }
 
-inline auto ellipse_of(const rhino_ellipse& ellipse) -> std::expected<ON_Ellipse, Rhino_error> {
-    return plane_of(ellipse.plane).and_then([&ellipse](const ON_Plane& plane) {
-        return filled(ON_Ellipse{}, Rhino_error::invalid, [&](ON_Ellipse& decoded) { return decoded.Create(plane, ellipse.radius1, ellipse.radius2); });
-    });
-}
-
 inline auto sphere_of(const rhino_sphere& sphere) -> std::expected<ON_Sphere, Rhino_error> {
     return plane_of(sphere.plane).and_then([radius = sphere.radius](const ON_Plane& plane) {
         ON_Sphere decoded;
@@ -197,9 +184,9 @@ inline auto mesh_parameters_of(std::optional<const rhino_mesh_parameters&> param
             built.SetMinimumEdgeLength(stated.minimum_edge_length);
             built.SetMaximumEdgeLength(stated.maximum_edge_length);
             built.SetGridAspectRatio(stated.grid_aspect_ratio);
-            built.SetGridAngleRadians(stated.grid_angle);
+            built.SetGridAngleRadians(stated.grid_angle_radians);
             built.SetGridAmplification(stated.grid_amplification);
-            built.SetRefineAngleRadians(stated.refine_angle);
+            built.SetRefineAngleRadians(stated.refine_angle_radians);
             built.SetGridMinCount(stated.grid_min_count);
             built.SetGridMaxCount(stated.grid_max_count);
             built.SetTextureRange(stated.texture_range);
@@ -251,18 +238,6 @@ inline auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::
     return traverse(geometry, [](const ON_Geometry* element) static { return as<ON_Light>(element); });
 }
 
-extern "C" {
-
-#pragma clang assume_nonnull begin
-
-static inline void* _Nullable take_geometry_row(const void* _Nonnull const batch, std::size_t index) noexcept {
-    const auto& rows = *static_cast<const Geometry_batch* _Nonnull>(batch);
-    return rows.extract(rows.span, index).release();
-}
-
-#pragma clang assume_nonnull end
-}
-
 template <One_of<rhino_rows, rhino_owned_rows> Receiver, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
 auto deliver_owned(const Receiver& receiver, std::ranges::contiguous_range auto&& rows, std::span<std::unique_ptr<Geometry>, Extent> copies) -> std::expected<void, Rhino_error> {
     const std::span metadata{rows};
@@ -274,12 +249,11 @@ auto deliver_owned(const Receiver& receiver, std::ranges::contiguous_range auto&
                 return std::expected<void, Rhino_error>{};
             },
             [&](const rhino_owned_rows& owned) {
-                const auto extract = [](const void* _Nonnull const span, std::size_t index) static noexcept -> std::unique_ptr<ON_Geometry> {
-                    const auto& slots = *static_cast<const std::span<std::unique_ptr<Geometry>, Extent>* _Nonnull>(span);
-                    return index < slots.size() ? std::move(slots[index]) : nullptr;
+                constexpr auto take = [](const void* _Nonnull batch, std::size_t index) static noexcept -> void* _Nullable {
+                    const auto& slots = *static_cast<const std::span<std::unique_ptr<Geometry>, Extent>* _Nonnull>(batch);
+                    return index < slots.size() ? std::unique_ptr<ON_Geometry>{std::move(slots[index])}.release() : nullptr;
                 };
-                const Geometry_batch batch{&copies, extract};
-                return outcome_of(owned.receive(owned.context, static_cast<const void*>(metadata.data()), metadata.size(), &batch, take_geometry_row));
+                return outcome_of(owned.receive(owned.context, static_cast<const void*>(metadata.data()), metadata.size(), &copies, take));
             }
         }(receiver);
     });

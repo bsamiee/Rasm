@@ -80,7 +80,8 @@ typedef struct ROLE(finish, 0.05F) material_hairs {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/relief.h"
-#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/surfaces/microflake.h"
 
 struct Cloth_layer {
@@ -379,20 +380,6 @@ struct Fiber_course {
     float dye;
     float drift;
     float variance;
-};
-
-struct Lattice_repeat {
-    float2 count;
-    float2 pitch;
-
-    static auto fitted(const float2 period, const float2 pitch, const float2 unit) -> Lattice_repeat {
-        const float2 count = metal::select(float2(0.0F), unit * metal::max(metal::round(period / (pitch * unit)), 1.0F), period > 0.0F);
-        return {count, metal::select(pitch, period / metal::max(count, 1.0F), count > 0.0F)};
-    }
-
-    auto wrapped(const float2 index) const -> float2 { return metal::select(index, index - count * metal::floor(index / metal::max(count, 1.0F)), count > 0.0F); }
-
-    auto key(const float2 index, const uint field, const uint stream) const -> uint4 { return pcg(uint4(as_type<uint2>(int2(wrapped(index))), field, stream)); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

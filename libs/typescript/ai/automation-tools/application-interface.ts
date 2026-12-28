@@ -162,11 +162,11 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
     }
 
     resolveVisible(address: Ref | string) {
-        const visible = (outline: InterfaceOutline) => Option.filter(Result.getSuccess(outline.resolve(address)), ({ live }) => live).pipe(Option.map((node) => ({ node, outline })));
+        const visible = (outline: InterfaceOutline) => Result.flatMap(outline.resolve(address), (node) => node.live ? Result.succeed({ node, outline }) : Result.fail(AutomationError.of({ _tag: 'notOpen' }, String(address))));
         return Effect.flatMap(this.current(), (current) =>
-            Option.match(Option.flatMap(current, visible), {
+            Option.match(Option.flatMap(current, (outline) => Result.getSuccess(visible(outline))), {
                 onSome: Effect.succeed,
-                onNone: () => this.read().pipe(Effect.flatMap((outline) => Effect.fromOption(visible(outline), () => AutomationError.of({ _tag: 'notOpen' }, String(address))))),
+                onNone: () => this.read().pipe(Effect.flatMap((outline) => Effect.fromResult(visible(outline)))),
             }),
         );
     }

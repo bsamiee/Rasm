@@ -3,6 +3,7 @@
 #include <stdckdint.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <concepts>
 #include <cstddef>
@@ -40,13 +41,6 @@ struct Overloaded : Cases..., std::ranges::range_adaptor_closure<Overloaded<Case
 
 template <typename... Cases>
 Overloaded(Cases...) -> Overloaded<Cases...>;
-
-struct Strided_bounds {
-    std::size_t rows;
-    std::size_t row_bytes;
-    std::size_t stride;
-    std::size_t total_bytes;
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -108,10 +102,6 @@ inline auto bytes_of(const void* _Nullable first [[clang::lifetimebound]], std::
     return elements_of(static_cast<const std::byte*>(first), length);
 }
 
-inline auto writable_bytes_of(void* _Nullable first [[clang::lifetimebound]], std::size_t length) noexcept -> std::expected<std::span<std::byte>, Rhino_error> {
-    return elements_of(static_cast<std::byte*>(first), length);
-}
-
 template <std::ranges::input_range Factors, std::integral Count = std::ranges::range_value_t<Factors>>
     requires std::integral<std::ranges::range_value_t<Factors>>
 constexpr auto product_of(Factors&& factors, Count seed = 1) -> std::expected<Count, Rhino_error> {
@@ -119,18 +109,6 @@ constexpr auto product_of(Factors&& factors, Count seed = 1) -> std::expected<Co
         return held.and_then([factor](Count value) { return filled(Count{}, Rhino_error::out_of_range, [value, factor](Count& product) { return !ckd_mul(&product, value, factor); }); });
     };
     return std::ranges::fold_left(std::forward<Factors>(factors), std::expected<Count, Rhino_error>{seed}, multiply);
-}
-
-constexpr auto strided_bounds(std::size_t rows, std::size_t width, std::size_t element_size, std::size_t row_stride, std::size_t buffer_length) noexcept -> std::expected<Strided_bounds, Rhino_error> {
-    const auto limit = row_stride == 0UZ ? std::numeric_limits<std::size_t>::max() : row_stride;
-    return require(element_size != 0UZ && width <= limit / element_size, Rhino_error::invalid).and_then([=] {
-        const auto row_bytes = width * element_size;
-        const auto stride = row_stride == 0UZ ? row_bytes : row_stride;
-        const bool empty = rows == 0UZ || row_bytes == 0UZ;
-        return require(empty || (row_bytes <= buffer_length && rows - 1UZ <= (buffer_length - row_bytes) / stride), Rhino_error::out_of_range).transform([=] {
-            return Strided_bounds{.rows = rows, .row_bytes = row_bytes, .stride = stride, .total_bytes = empty ? 0UZ : (rows - 1UZ) * stride + row_bytes};
-        });
-    });
 }
 
 template <typename Left, std::size_t LeftSize, typename Right, std::size_t RightSize>
@@ -175,11 +153,9 @@ constexpr auto traverse(Rows&& rows, Decode decode) -> std::expected<std::vector
 
 // --- [AGGREGATES]
 
-constexpr auto all() noexcept -> std::expected<void, Rhino_error> { return {}; }
-
-template <typename Value, typename... Values>
-constexpr auto all(const std::expected<Value, Rhino_error>& first, const std::expected<Values, Rhino_error>&... rest) noexcept -> std::expected<void, Rhino_error> {
-    return first ? all(rest...) : std::unexpected{first.error()};
+template <typename... Values>
+constexpr auto all(const std::expected<Values, Rhino_error>&... parts) noexcept -> std::expected<void, Rhino_error> {
+    return each(std::array<std::expected<void, Rhino_error>, sizeof...(Values)>{parts.transform([](const auto&...) static noexcept {})...}, std::identity{});
 }
 
 template <typename Build, typename... Values>

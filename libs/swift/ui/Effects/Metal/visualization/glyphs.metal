@@ -5,11 +5,12 @@
 #include "graphics/effects/visualization.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/signed_distance.h"
-#include "graphics/shading/random/hash.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/bezier.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
-#include "graphics/vector/bezier.h"
 #include "graphics/vector/coverage.h"
 #include "graphics/vector/strokes.h"
 #include "pigment.h"
@@ -233,7 +234,7 @@ static inline auto shaded(const shader_glyph_solid record, const Glyph_site site
         const auto lit = [&] {
             const float2 slope = site.field.slope(site.at - sweep.reached * toward, pixel);
             const float open = 1.0F - record.occlusion * sweep.reached / depth;
-            return premultiply(float4(open * toned(record.wall.rgb, float3(slope, 0.0F)), record.wall.a), field_coverage(sweep.nearest, pixel));
+            return premultiply(float4(open * toned(record.wall.rgb, float3(slope, 0.0F)), record.wall.a), shape_coverage(sweep.nearest, pixel));
         };
         return sweep.nearest < 0.5F * pixel ? lit() : float4(0.0F);
     };
@@ -250,13 +251,13 @@ static inline auto shaded(const shader_glyph_solid record, const Glyph_site site
             return toned(record.face.rgb, normal) + light.reflected(normal, record.refractive_index, form.slope_variance);
         };
         const bool solid = record.height != 0.0F && record.bevel > 0.0F;
-        return premultiply(float4(solid ? raised() : record.face.rgb, record.face.a), field_coverage(site.distance, pixel));
+        return premultiply(float4(solid ? raised() : record.face.rgb, record.face.a), shape_coverage(site.distance, pixel));
     };
     const float shade = record.shadow_feather > 0.0F ? sdf_analytic_shadow(site.field(site.at - record.shadow_offset), record.shadow_feather) : 0.0F;
-    const float4 behind = blend_normal_premul(premultiply(record.shadow, shade), premultiply(record.glow, glow(record.halo, site.distance)));
-    const float4 body = depth > 0.0F ? blend_normal_premul(behind, walled()) : behind;
-    const float4 front = site.distance < 0.5F * pixel ? blend_normal_premul(body, faced()) : body;
-    return blend_normal_premul(front, premultiply(record.outline, field_stroke(site.distance, record.outline_width, pixel)));
+    const float4 behind = source_over(premultiply(record.shadow, shade), premultiply(record.glow, glow(record.halo, site.distance)));
+    const float4 body = depth > 0.0F ? source_over(behind, walled()) : behind;
+    const float4 front = site.distance < 0.5F * pixel ? source_over(body, faced()) : body;
+    return source_over(front, premultiply(record.outline, outline_coverage(site.distance, record.outline_width, pixel)));
 }
 
 // --- [NEON]
@@ -276,18 +277,18 @@ static inline auto shaded(const shader_glyph_neon record, const Glyph_site site,
         return metal::mix(1.0F, metal::mix(draw(tick), draw(tick + 1), smootherstep(metal::fract(record.turns))), record.flicker);
     };
     const float power = record.power * (record.flicker > 0.0F ? flickered() : 1.0F);
-    const float open = field_coverage(-gap, pixel);
+    const float open = shape_coverage(-gap, pixel);
     const float glass = metal::max(record.radius, pixel);
     const float across = metal::min(tube / glass, 1.0F);
     const float chord = metal::sqrt((1.0F - across) * (1.0F + across));
     const float gas = across < 1.0F ? open * record.radius / glass * metal::powr(chord, record.gas_falloff) : 0.0F;
-    const float core = open * field_stroke(tube, 2.0F * record.radius * record.core_share, pixel);
+    const float core = open * outline_coverage(tube, 2.0F * record.radius * record.core_share, pixel);
     const float bounce = record.wall_halo.radius > 0.0F ? record.wall_light * glow(record.wall_halo, metal::abs(site.field(site.at - record.wall_offset))) : 0.0F;
     const float bloom = record.bloom_gain * metal::mix(record.bloom_at_break, 1.0F, open) * glow(record.bloom_halo, tube);
     const auto emitted = [](const float4 color, const float amount) { return color.rgb * (color.a * amount); };
     const float3 light = power * (emitted(record.wall, bounce) + emitted(record.bloom, bloom) + emitted(record.gas, record.gas_gain * gas) + emitted(record.core, record.core_gain * core));
     const float filled = metal::saturate((core * record.core.a + gas * record.gas.a * record.gas_opacity) * metal::saturate(power));
-    return float4(light, metal::max(filled, optical_coverage(record.luminous_opacity * metal::max3(light.r, light.g, light.b))));
+    return float4(light, metal::max(filled, -expm1(-record.luminous_opacity * metal::max3(light.r, light.g, light.b))));
 }
 
 // --- [INK]
@@ -303,7 +304,7 @@ static inline auto shaded(const shader_glyph_ink record, const Glyph_site site, 
         const float paper = gradient_noise(at, branch(record.seed, 1U)) * noise_visibility(footprint);
         const float center = metal::saturate(-2.0F * site.distance / width);
         const float kept = metal::saturate(record.settled_deposit + record.paper_grain * paper - record.center_depletion * center);
-        return premultiply(record.color, field_coverage(site.distance - reach * fibers, site.pixel) * record.density * metal::mix(1.0F, kept, record.paper_height));
+        return premultiply(record.color, shape_coverage(site.distance - reach * fibers, site.pixel) * record.density * metal::mix(1.0F, kept, record.paper_height));
     };
     return site.distance < reach + site.pixel ? soaked() : float4(0.0F);
 }

@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Media;
+using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
@@ -73,7 +74,7 @@ internal closed record LayoutNode {
             return View is View.Mark { Figure: Figure.Label label }
                 ? plot.Map(frame => {
                     using SKPath path = Outline.Built(builder => label.Along.Edges(builder, frame,
-                        new Pen(Style[StyleLength.Stroke], Style[StyleLength.Spacing]) { Icon = Style[StyleLength.Icon] }));
+                        new Pen(Style[LengthProperty.Stroke], Style[LengthProperty.Spacing]) { Icon = Style[LengthProperty.Icon] }));
                     float outset = Typeset.PathOutset + Overhang;
                     return path.IsEmpty ? box : Joined(box, SKRect.Inflate(path.Bounds, outset, outset));
                 }).IfNone(box)
@@ -131,7 +132,7 @@ internal closed record LayoutNode {
         }
     }
 
-    internal float Inset => View.Style.Role.IsSome ? Style[StyleLength.Inset] : 0f;
+    internal float Inset => View.Style.Role.IsSome ? Style[LengthProperty.Inset] : 0f;
 
     private float Overhang => View.Style.Role.IsSome || View.Traced.IsSome ? Style.Overhang : 0f;
 
@@ -196,6 +197,10 @@ internal closed record LayoutNode {
 
     internal bool Visible => Alpha > 0f;
 
+    internal bool Enabled => !Style.Phase.Has(StyleState.Disabled);
+
+    internal Option<Drop> Drop => View.Behavior.Drop.Filter(_ => Enabled);
+
     internal bool HasBackground => View.Style.Role.IsSome && View.AcceptsBackground && (!Style.Fills.IsEmpty || !Style.Strokes.IsEmpty);
 
     internal bool ClipsContent => View.Style.Role.IsSome && Style.Cascaded.Clip.Exists(static clip => clip is Clipping.Content);
@@ -251,10 +256,10 @@ internal closed record LayoutNode {
             Option<float> inside = children.Choose(static child => child.Settled.Bind(static held => held.Rounded))
                 .Fold(Option<float>.None, static (radius, next) => Some(radius.Fold(next, float.Max)));
             Rounding rounding = Cascade.Theme.Theme.Rounding;
-            float radius = (View.Style.Role.IsSome, Style.Shape, Style.Cascaded.Lengths.ContainsKey(StyleLength.Radius)) switch {
+            float radius = (View.Style.Role.IsSome, Style.Shape, Style.Cascaded.Lengths.ContainsKey(LengthProperty.Radius)) switch {
                 (false, _, _) => 0f,
                 (true, Shape.Capsule, _) => float.Min(Frame.Width, Frame.Height) / 2f,
-                (true, _, true) => Style[StyleLength.Radius],
+                (true, _, true) => Style[LengthProperty.Radius],
                 (true, _, false) => rounding.Most.Map(Cascade.Theme.Points)
                     .Fold(inside.Map(value => value + Inset).IfNone(() => rounding.Share * Cascade.Theme.Control), float.Min),
             };
@@ -263,7 +268,7 @@ internal closed record LayoutNode {
                 => NodePlace.Absolute(child.View.Style.Transform.Map(turn => child.Turned(turn, child.Frame.Location).MapRect(box)).IfNone(box), Frame.Location);
 
             SKRect ink = Ink(plot);
-            float touch = Style[StyleLength.Reach] + Style.HalfStroke;
+            float touch = Style[LengthProperty.Reach] + Style.HalfStroke;
             (SKRect Reach, SKRect Touch) spilled = children.Filter(child => !Clips(child.View))
                 .Fold((Reach: ink, Touch: SKRect.Inflate(ink, touch, touch)), (held, child) => (
                 Joined(held.Reach, Projected(child, child.SubtreeBounds)),

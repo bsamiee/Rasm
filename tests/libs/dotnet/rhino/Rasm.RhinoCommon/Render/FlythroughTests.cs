@@ -1,6 +1,6 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Sessions;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
 using Rhino.Display;

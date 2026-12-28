@@ -1,3 +1,5 @@
+#include "overlays.h"
+
 #include <RhinoSdkRenderOverlays.h>
 
 #include <algorithm>
@@ -19,7 +21,6 @@
 #include "rhino/values/pixels.h"
 #include "rhino/values/pixels.hpp"
 #include "rhino/values/threads.hpp"
-#include "windows.h"
 #include "windows.hpp"
 
 namespace rhino::render {
@@ -79,9 +80,9 @@ auto overlay(const ON_3dmView& view,
         });
 }
 
-auto read_overlay(const rhino_render_overlay& spec, const rhino_pixels& output, std::optional<ON_2iSize> extent) -> std::expected<void, values::Rhino_error> {
+auto read_overlay(const rhino_render_overlay& spec, const rhino_pixels& output) -> std::expected<void, values::Rhino_error> {
     return values::require_main_thread().and_then([&] {
-        return values::build_from(std::bind_back(overlay, extent.value_or(ON_2iSize{output.region.width, output.region.height}), output),
+        return values::build_from(std::bind_back(overlay, ON_2iSize{spec.width, spec.height}, output),
             view_of(spec.view),
             values::document_of(spec.document),
             values::display_attributes_of(spec.mode),
@@ -93,11 +94,7 @@ auto read_overlay(const rhino_render_overlay& spec, const rhino_pixels& output, 
 }
 
 extern "C" rhino_status rhino_render_overlay_read(const rhino_render_overlay* overlay, const rhino_pixels* pixels) noexcept {
-    return values::boundary(std::bind_back(read_overlay, std::nullopt), values::borrowed(overlay), values::borrowed(pixels));
-}
-
-extern "C" rhino_status rhino_render_overlay_crop_read(const rhino_render_overlay* overlay, int32_t width, int32_t height, const rhino_pixels* pixels) noexcept {
-    return values::boundary(std::bind_back(read_overlay, ON_2iSize{width, height}), values::borrowed(overlay), values::borrowed(pixels));
+    return values::boundary(read_overlay, values::borrowed(overlay), values::borrowed(pixels));
 }
 
 }

@@ -310,7 +310,7 @@ static inline auto coverage(const Dual<2> distance) -> float {
 Specialize only what changes the operation or its argument layout. Keep live values in the bound record.
 
 ```metal
-#define INSTANTIATE_KERNEL(name, form, ...) template [[host_name(name)]] [[kernel]] decltype(form<__VA_ARGS__>) form<__VA_ARGS__>
+#define INSTANTIATE(name, stage, form, ...) template [[host_name(name)]] [[stage]] decltype(form<__VA_ARGS__>) form<__VA_ARGS__>
 
 constant bool masked [[function_constant(0)]];
 
@@ -325,10 +325,10 @@ template <auto& Step>
     out.write(metal::mix(color, Step(color), masked ? mask.read(at).r : 1.0F), at);
 }
 
-INSTANTIATE_KERNEL("inverted", pass, inverted);
+INSTANTIATE("inverted", kernel, pass, inverted);
 ```
 
-- Use one declaration form per entry point kind and give exported template instantiations distinct `[[host_name]]` values
+- Use one macro for every kind of entry point, the stage its argument, and give exported template instantiations distinct `[[host_name]]` values
 - Use `inline` external linkage for template operations that appear in exported instantiations
 - Mark optional bindings and their reads with the same function constant. Specialize `masked` to remove both
 - Give a SwiftUI stitchable variant its own entry point when the operation requires a different static specialization
@@ -337,14 +337,14 @@ INSTANTIATE_KERNEL("inverted", pass, inverted);
 
 MSL extends C++17, and these forms fail to compile with warnings as errors:
 
-| [INDEX] | [REFUSED]                                       | [REPLACEMENT]                                         |
-| :-----: | :---------------------------------------------- | :---------------------------------------------------- |
-|  [01]   | Base class, virtual function                    | Member holding the shared part, callable record       |
-|  [02]   | `concept`, `requires`                           | Case overloads, `metal::enable_if_t`                  |
-|  [03]   | `consteval`, defaulted `operator==`             | `constexpr`, named comparison                         |
-|  [04]   | `pack...[I]`, template head on a lambda         | `metal::integer_sequence` through a function template |
-|  [05]   | Lambda at program scope or as template argument | Function or callable struct                           |
-|  [06]   | `static` variable in a function                 | `constexpr constant` at program scope                 |
+| [INDEX] | [REFUSED]                                       | [REPLACEMENT]                                   |
+| :-----: | :---------------------------------------------- | :---------------------------------------------- |
+|  [01]   | Base class, virtual function                    | Member holding the shared part, callable record |
+|  [02]   | `concept`, `requires`                           | Case overloads, `metal::enable_if_t`            |
+|  [03]   | `consteval`                                     | `constexpr`                                     |
+|  [04]   | `pack...[I]`                                    | `metal::integer_sequence` on a template lambda  |
+|  [05]   | Lambda at program scope or as template argument | Function or callable struct                     |
+|  [06]   | `static` variable in a function                 | `constexpr constant` at program scope           |
 
 ## [09]-[SMELLS]
 

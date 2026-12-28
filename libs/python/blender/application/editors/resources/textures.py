@@ -13,7 +13,7 @@ import gpu
 import numpy
 from numpy.typing import NDArray
 
-from rasm.datablocks.errors import attempt, HostReason
+from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.records.faults import Fault, Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -80,7 +80,7 @@ def image_texture(image: bpy.types.Image, /) -> Option[gpu.types.GPUTexture]:
 
 def ensure_gpu() -> Outcome[None]:
     """Initializes the headless GPU context ONLY in background mode; never calls `gpu.init()` in GUI mode."""
-    return catch(gpu.init, exception=SystemError)().map_error(partial(Fault.of, HostReason.REFUSED, "gpu.init")) if bpy.app.background else Ok(None)
+    return catch(gpu.init, exception=SystemError)().map_error(partial(Fault.of, BlenderReason.REFUSED, "gpu.init")) if bpy.app.background else Ok(None)
 
 
 def uploaded(
@@ -104,7 +104,7 @@ def uploaded(
                 texture.update(data)
                 return texture
 
-    return ensure_gpu().bind(lambda _: attempt(gpu.types.GPUTexture, transfer))
+    return ensure_gpu().bind(lambda _: bpy_call(gpu.types.GPUTexture, transfer))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -7,11 +7,11 @@ import shlex
 import subprocess
 import sys
 
-from expression import Error, fst, Ok
+from expression import Error, Ok
 from expression.extra.result import catch
 from wakepy import keep
 
-from rasm.records.faults import Fault, Outcome, paired, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ def awake[T](operation: Callable[[], Outcome[T]], /) -> Outcome[T]:
         unheld = partial(Fault.of, Reason.FAILED, mode.result.mode_name if mode.result.method is None else mode.result.method.name)
         answer = operation() if mode.active else Error(unheld(mode.result.get_failure_text(style="inline")))
         release = stack.pop_all().close
-    return paired(answer, catch(release, exception=RuntimeError)().map_error(unheld)).map(fst)
+    return combined(answer, catch(release, exception=RuntimeError)().map_error(unheld)).map(lambda first, _: first)
 
 
 def shutdown() -> Outcome[None]:

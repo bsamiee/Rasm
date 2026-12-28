@@ -144,12 +144,12 @@ internal import simd
         return (scatter, centers, sky)
     }
 
-    public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let colors = colors(in: context)
-        let drawn = record(in: size, pixels: SIMD2(Float(size.width), Float(size.height)), context: context, colors: colors.count)
+    public func draw(in frame: EffectFrame) -> EffectDraw {
+        let colors = colors(in: frame.context)
+        let drawn = record(in: frame.bounds.size, pixels: SIMD2(Float(frame.bounds.size.width), Float(frame.bounds.size.height)), context: frame.context, colors: colors.count)
         let record = shader_starfield(stars: drawn.stars.coverage, clusters: drawn.clusters?.coverage ?? .init(), sky: drawn.sky, colors: UInt32(colors.count))
-        let reach = stars.needsLight || clusters?.places.needsLight == true ? size : .zero
-        return EffectDraw(ProceduralFunction.starfield, record, colors: colors, images: stars.pictures(in: size, with: clusters?.places), reach: reach)
+        let reach = stars.needsLight || clusters?.places.needsLight == true ? frame.bounds.size : .zero
+        return EffectDraw(ProceduralFunction.starfield, record, colors: colors, images: stars.pictures(in: frame.bounds.size, with: clusters?.places), reach: reach)
     }
 
     private func placement(in size: CGSize) -> Scatter {
@@ -170,34 +170,33 @@ internal import simd
 
     // --- [ENCODING]
 
-    public func encode(
-        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) {
-        let pictures = stars.pictures(in: context.size(of: destination), with: clusters?.places)
+    public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let pictures = stars.pictures(in: frame.bounds.size, with: clusters?.places)
         try RenderingError.require(pictures.dropFirst().allSatisfy { $0 == pictures.first }, .requiredInput)
-        try encode(
-            source: source, destination: destination, context: context, session: session, into: &graph, starMasks: .shared(image, for: stars), clusterMasks: .shared(image, for: clusters?.places))
+        try encode(textures, starMasks: .shared(image, for: stars), clusterMasks: .shared(image, for: clusters?.places), in: frame, into: &graph)
     }
 
     public func encode(
-        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph, starMasks: PlacementMasks = .init(),
-        clusterMasks: PlacementMasks = .init()
+        _ textures: EffectTextures, starMasks: PlacementMasks = .init(), clusterMasks: PlacementMasks = .init(), in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) {
-        try destination.requireExtent(of: [source])
+        let source = try textures.content()
+        try textures.destination.requireExtent(of: [source])
         let starInputs = try starMasks.inputs(for: stars)
         let clusterInputs = try clusterMasks.inputs(for: clusters?.places)
-        let colors = colors(in: context)
+        let colors = colors(in: frame.context)
         let drawn = record(
-            in: context.size(of: destination), pixels: SIMD2(Float(source.width), Float(source.height)), context: context, colors: colors.count, starMasks: starMasks, clusterMasks: clusterMasks)
+            in: frame.bounds.size, pixels: SIMD2(Float(source.width), Float(source.height)), context: frame.context, colors: colors.count, starMasks: starMasks, clusterMasks: clusterMasks)
         let elementFields = try Self.coverages(
-            drawn.stars, inputs: starInputs, at: \.stars.population.elements, source: source, context: context, session: session.instance(ObjectIdentifier(Self.self)), graph: &graph)
-        let clusterFields = try drawn.clusters.map { record throws(RenderingError) in
-            try Self.coverages(
-                record, inputs: clusterInputs, at: \.stars.population.clusters, source: source, context: context, session: session.instance(ObjectIdentifier(Clustering.self)), graph: &graph)
-        } ?? []
-        let table = try GeneratedLayer.table(colors, in: context, for: source.pixelFormat, on: graph.commandQueue.device)
-        try GeneratedLayer.encode(Self.self, over: source, into: destination, context: context, session: session, graph: &graph, composite: .init(alpha: .sourceAtop)) { layer throws(RenderingError) in
-            try drawn.sky.passes(coloring: table, attaching: elementFields + clusterFields, into: layer)
+            drawn.stars, inputs: starInputs, at: \.stars.population.elements, source: source, context: frame.context, session: textures.session.instance(ObjectIdentifier(Self.self)), graph: &graph)
+        let clusterFields =
+            try drawn.clusters.map { record throws(RenderingError) in
+                try Self.coverages(
+                    record, inputs: clusterInputs, at: \.stars.population.clusters, source: source, context: frame.context, session: textures.session.instance(ObjectIdentifier(Clustering.self)),
+                    graph: &graph)
+            } ?? []
+        let table = try GeneratedLayer.table(colors, in: frame.context, for: source.pixelFormat, on: graph.commandQueue.device)
+        try GeneratedLayer.encode(Self.self, over: source, into: textures.destination, context: frame.context, session: textures.session, graph: &graph, composite: .init(alpha: .sourceAtop)) {
+            layer throws(RenderingError) in try drawn.sky.passes(coloring: table, attaching: elementFields + clusterFields, into: layer)
         }
     }
 

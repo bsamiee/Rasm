@@ -6,7 +6,7 @@ using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Objects;
+using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Xunit;
@@ -67,11 +67,11 @@ public sealed class IterationTests {
     public Task SameTypedSharedInputsStayDistinctAcrossIterationsAndAreReadAgainOnTheNextSolution()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Stations>(Garden.TreeFromList([2, -3, 5]), Garden.TreeFromArrays([[4], [3]]), Garden.TreeFromList([11]))
-            from first in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from first in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => Assert.Equal([25, -10, 46], Definition.Output<int>(graph.Component).AllItems))
             from changed in DocumentEdit.Apply(graph.Document, ("Change", "Scale"),
                 new DocumentEdit.Assign(graph.Component.Parameters.Input(1), Garden.TreeFromList([-2])))
-            from second in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from second in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from refreshed in IO.lift(() => Assert.Equal([7, 17, 1], Definition.Output<int>(graph.Component).AllItems))
             select unit).Bracket());
 

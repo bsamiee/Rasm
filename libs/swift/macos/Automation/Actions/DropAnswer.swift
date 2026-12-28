@@ -50,6 +50,7 @@ enum DropAnswer: Equatable, Sendable {
             .success(outcome.with { accepted in
                 accepted.proof = .accepted
                 accepted.tried.removeAll { $0.failure == .noChangeSeen }
+                accepted.observationFailure = [accepted.observationFailure].compactMap(\.self).first { $0 != .noChangeSeen }
             })
         case (.settled(accepted: true), .success): confirmed
         }

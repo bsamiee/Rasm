@@ -1,7 +1,6 @@
 #pragma once
 
 #include "emulsions.h"
-#include "graphics/shading/parameter.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

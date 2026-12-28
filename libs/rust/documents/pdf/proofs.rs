@@ -28,10 +28,7 @@ pub mod text;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const MAX_TILE: NonZero<u16> = {
-    let alignment = match Tile::WIDTH > Tile::HEIGHT { true => Tile::WIDTH, false => Tile::HEIGHT };
-    NonZero::new(u16::MAX - (alignment - 1)).unwrap()
-};
+const MAX_TILE: NonZero<u16> = NonZero::new(1 << u16::MAX.ilog2()).unwrap();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

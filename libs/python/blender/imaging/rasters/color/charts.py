@@ -20,7 +20,7 @@ from rasm.rasters.color.processors import basis, converted, matrix, WorkingSpace
 from rasm.rasters.geometry.frames import Homography, Quad, StMap
 from rasm.rasters.geometry.panoramas import PanoramaView
 from rasm.records.faults import Outcome
-from rasm.records.fields import Case, Frozen
+from rasm.records.structs import ArrayRecord, Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -116,7 +116,7 @@ SPYDERCHECKR_24_PATCHES: Final[tuple[tuple[str, tuple[float, float, float]], ...
 # --- [CHARTS]
 
 
-class ChartData(Frozen, frozen=True, kw_only=True, eq=False):
+class ChartData(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Published color chart reference chromaticities, illuminant xy, and printed grid shape."""
 
     name: str

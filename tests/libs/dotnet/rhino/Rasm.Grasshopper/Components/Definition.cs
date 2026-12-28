@@ -2,8 +2,7 @@ using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
-using Rasm.Grasshopper.Data;
-using Rasm.Grasshopper.Objects;
+using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon.Documents.Host;
 using Xunit;
 

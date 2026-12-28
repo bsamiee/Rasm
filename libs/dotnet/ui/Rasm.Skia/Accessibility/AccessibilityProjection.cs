@@ -132,7 +132,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
             : layout.Children.Count is 1 ? merged
             : new Accessible { Label = merged.Label, Help = merged.Help, Shortcut = merged.Shortcut, LabelledBy = merged.LabelledBy, Live = merged.Live };
         bool row = semanticRole.Exists(role => role.IsGridRow(metadata));
-        bool gridContainer = semanticRole == Some(AccessRole.Grid) || (semanticRole == Some(AccessRole.Tree) && metadata.IsSome);
+        bool gridContainer = semanticRole == Some(AccessRole.Grid) || metadata.Exists(static grid => grid.IsContainer);
         HashMap<Seq<Key>, AccessGrid> cells = layout.View is View.Grid arranged && (gridContainer || row)
             && layout.Members.Exists(static member => member.View.Spoken.Grid.ForAll(static grid => grid.RowIndex.IsNone || grid.ColumnIndex.IsNone))
             ? toHashMap(from placed in Lattice.Of(layout, arranged).Cells

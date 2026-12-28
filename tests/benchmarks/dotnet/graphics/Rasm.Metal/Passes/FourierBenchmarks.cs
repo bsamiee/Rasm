@@ -4,6 +4,7 @@ using Metal;
 using Rasm.Benchmarking;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Frames;
 
 namespace Rasm.Metal.Benchmarks.Passes;
 

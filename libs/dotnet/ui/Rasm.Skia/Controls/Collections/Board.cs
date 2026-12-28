@@ -94,10 +94,7 @@ public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> 
 
     private View Placed(TilePosition cell, SKSize footprint, QuantityFormat format, bool selected) {
         Item<T> face = Face(cell.Item).In(format.Culture);
-        Snapshot<T> held = new([cell.Item], (property, edit) => Edited.Map(edited => edited(cell.Key, edit)).IfNone(() => IO.fail<Unit>(Fault.Of(SkiaReason.Derived, property.Key)))) {
-            Format = format,
-            Locked = Edited.IsNone ? [new Key.Path([])] : [],
-        };
+        Snapshot<T> held = Keyed.Held(Seq(cell.Item), format, Edited.Map<Func<Edit<T>, IO<Unit>>>(edited => edit => edited(cell.Key, edit)));
         return CollectionView<T>.Card(face, held, CollectionView<T>.Bodied(face, held, cell.Key, Layout, Relaid, Pictures),
             None, Pictures, Some<View>(new Text(face.Name) { Role = TypeRole.Label }), footprint: Some(footprint)) with {
             BoxSizing = BoxSizing.Content with {

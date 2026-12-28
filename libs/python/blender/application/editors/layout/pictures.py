@@ -11,18 +11,18 @@ from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import numpy
 from numpy.typing import NDArray
+from rasm.editors.drawing.handlers import Refresh, refreshing
+from rasm.editors.drawing.programs import PROGRAMS
+from rasm.editors.resources.previews import PREVIEWS
+from rasm.editors.resources.theme import Metrics
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Tier
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.datablocks.rna.paths import Struct
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.handlers import Refresh, refreshing
 from rasm.editors.drawing.offscreen import Offscreen
-from rasm.editors.drawing.programs import PROGRAMS
 from rasm.editors.layout.rows import ConditionalRow, RowDraw
-from rasm.editors.resources.previews import PREVIEWS
-from rasm.editors.resources.theme import Metrics
 from rasm.editors.screens.areas import AreaRef, Located
 from rasm.records.faults import Outcome
 
@@ -115,7 +115,7 @@ class Picture[S](ConditionalRow, frozen=True, kw_only=True, dict=True):
             lambda found: found.map(lambda state: Offscreen(width=width, height=height).drawn(canvas, partial(self.paint, state)).map(Some)).default_value(Ok(NOTHING))
         )
 
-    def shown(self, identity: Identity, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+    def shown(self, identity: Identity, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Reads cached `icon_id` from `PREVIEWS` (zero `Offscreen` draws or GPU allocations in `draw()`) and enqueues missing previews on `Scheduler`."""
         metrics = Metrics.read(context)
         previews = PREVIEWS[identity]

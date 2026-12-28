@@ -150,7 +150,7 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
         return slot + 1U < style.columns && present(joint) ? Series_nearest{next, beside.nearer(joined())} : beside;
     }).offset;
     const float line = present(offset) ? Mark::around(offset, 0.5F * style.width).area() : 0.0F;
-    return blend_normal_premul(style.fill_opacity > 0.0F ? filled() : float4(0.0F), premultiply(style.line, line));
+    return source_over(style.fill_opacity > 0.0F ? filled() : float4(0.0F), premultiply(style.line, line));
 }
 
 [[fragment]] auto waveform_strip(const float4 position [[position]], const device shader_series_column* const columns [[buffer(0)]], constant shader_waveform_style& style [[buffer(1)]]) -> float4 {
@@ -174,7 +174,7 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
         const auto leveled = [](const float height, const float reach) { return Mark{metal::abs(height) - reach, 2.0F * reach, float2(0.0F, 1.0F)}.area(); };
         const float peaks = envelope ? leveled(point.y, half_size.y) : Mark::of(rounded_box(half_size, metal::min(half_size.x, half_size.y)), point).area();
         const float loudness = leveled(at.y - 0.5F * style.viewport.y, 0.5F * style.viewport.y * metal::sqrt(level.z));
-        const float4 tint = metal::mix(style.remaining, style.played, field_coverage(at.x - style.viewport.x * style.playhead, 1.0F));
+        const float4 tint = metal::mix(style.remaining, style.played, shape_coverage(at.x - style.viewport.x * style.playhead, 1.0F));
         return premultiply(tint, peaks * metal::mix(1.0F - style.rms_contrast, 1.0F, loudness));
     };
     return bar.finite_count > 0U ? shaded() : float4(0.0F);
@@ -263,7 +263,7 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
         }
     };
     const Mark mark = drawn();
-    return blend_normal_premul(input.fill * mark.area(), input.outline * mark.outlined(input.outline_width).area());
+    return source_over(input.fill * mark.area(), input.outline * mark.outlined(input.outline_width).area());
 }
 
 // --- [TREEMAPS]

@@ -13,15 +13,15 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.editors.resources.previews import filled_u8
+from rasm.editors.resources.theme import Color, display_color, Metrics, Theme
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Tier
 from rasm.addons.registration.declarations import Acquisitions, Declaration
 from rasm.addons.registration.resources import Resource
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.rna.paths import rna_definition
-from rasm.editors.resources.previews import filled_u8
-from rasm.editors.resources.theme import Color, display_color, Metrics, Theme
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.rna.structs import rna_definition
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 if TYPE_CHECKING:
@@ -57,7 +57,7 @@ class _IconSet:
             coverage = self.alpha(self.folder / master)
             return Ok(partial(self.tinted, repr((source, turned)), numpy.rot90(coverage) if turned is not None else coverage))
         except (OSError, RuntimeError, ValueError) as error:
-            return Error(Fault.of(HostReason.REFUSED, self.folder / source, error))
+            return Error(Fault.of(BlenderReason.REFUSED, self.folder / source, error))
 
     def tinted(self, source: str, coverage: NDArray[numpy.float32], color: Color, /) -> int:
         """Reuses immutable premultiplied preview pixels across every draw of a color variant."""

@@ -2,36 +2,10 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/primitives.h"
+#include "iteration.h"
+#include "special_functions.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-// --- [COMPONENT_TRAITS]
-
-template <int From, int To, typename T, typename Step>
-[[gnu::always_inline]] static inline auto unrolled(const T held, const Step step) -> T {
-    if constexpr (From < To) {
-        return unrolled<From + 1, To>(step(From, held), step);
-    } else {
-        return held;
-    }
-}
-
-template <typename T, typename Lane, int... Axis>
-[[gnu::always_inline]] static inline auto lanes_of(const Lane lane, metal::integer_sequence<int, Axis...>) -> metal::vec<T, sizeof...(Axis)> {
-    return {T(lane(Axis))...};
-}
-
-template <int L, typename T, typename Lane>
-[[gnu::always_inline]] static inline auto lanes_of(const Lane lane) -> metal::vec<T, L> {
-    return lanes_of<T>(lane, metal::make_integer_sequence<int, L>{});
-}
-
-template <int L>
-[[gnu::always_inline]] static inline auto highest_lane(const metal::vec<float, L> held) -> int {
-    return unrolled<1, L>(0, [&](const int axis, const int peak) { return held[axis] > held[peak] ? axis : peak; });
-}
-
-// --- [DUAL_NUMBERS]
 
 template <int N>
 struct Dual {
@@ -283,6 +257,12 @@ struct Dual_vector {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ELEMENTARY_FUNCTIONS]
+
+template <int N>
+[[gnu::always_inline]] static inline auto expm1(const Dual<N>& a) -> Dual<N> {
+    const float level = metal::exp(a.value);
+    return a.mapped(expm1(a.value, level), level, level);
+}
 
 template <int N>
 [[gnu::always_inline]] static inline auto log(const Dual<N>& a) -> Dual<N> {

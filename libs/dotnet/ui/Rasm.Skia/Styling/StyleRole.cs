@@ -117,12 +117,4 @@ public sealed class StyleRole {
     public static readonly StyleRole Status = new(Icon);
     public static readonly StyleRole Sorter = new(Icon);
     public static readonly StyleRole Grip = new(Icon);
-
-    public static Seq<StyleRole> Declared { get; } = [
-        Window, Accent, Panel, Toolbar, Strip, Actions, Header, Section, Tab, TabList, Switcher, Card, Body, Dialog, Sheet, Sheets, Hud, Scrim, Popover, Tooltip, Tag, Menu, Well, Flex,
-        Button, Field, Toggle, Switch, Segment, Chip, Indicator, Divider, Scrollbar, Track, Span, Handle, EdgeHandle, Needle, Stop, Ring, Spinner, Selection, FocusRing, ChosenFill,
-        Label, Title, Headline, Caption, Placeholder, Quiet, Code, OverlayCaption, Keycap, Badge, Mark, Stat, Emphasis, Strong, Link,
-        ListRow, Sentence, FieldRow, Cell, Gutter, Line, Lane, Port, Wire, Group, Grid, GridFine, Series, Trace, Tick, Crosshair, Readout, Legend,
-        Icon, Chevron, Checkmark, Dismiss, Magnifier, Add, Subtract, Overflow, Revert, Pin, Visibility, Lock, Status, Sorter, Grip,
-    ];
 }

@@ -26,13 +26,13 @@ from rasm.compositing.effects.commands import Choice
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import Entry
 from rasm.compositing.sequencer.assets import save_effect
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import retained, tracked
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import Ownership
-from rasm.datablocks.rna.conditions import AllOf, Present, Setting
+from rasm.datablocks.rna.conditions import AllOf, Equals, Present
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import choices, EnumItem
-from rasm.datablocks.rna.paths import id_data, rna, RnaPath, Struct, struct_at
+from rasm.datablocks.rna.enums import enum_items, EnumItem
+from rasm.datablocks.rna.paths import rna, RnaPath
+from rasm.datablocks.rna.structs import BpyStruct, owning_id, struct_at
 from rasm.datablocks.rna.writes import written
 from rasm.editors.elements.menus import Append, Dropdown, Menu
 from rasm.editors.layout.buttons import Opens, operator_button
@@ -43,7 +43,8 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.rasters.color.processors import called
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason, typed
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
+from rasm.records.transactions import commit, remove_on_exit
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -66,7 +67,7 @@ class StripHolder(Enum):
 class StripChoice(Choice):
     """Effect placement on active sequencer strip."""
 
-    placement: Annotated[str, bpy.props.EnumProperty(name="Placement", items=choices((holder.name, bpy.path.display_name(holder.name.lower()), holder.value) for holder in StripHolder))]
+    placement: Annotated[str, bpy.props.EnumProperty(name="Placement", items=enum_items((holder.name, bpy.path.display_name(holder.name.lower()), holder.value) for holder in StripHolder))]
 
 
 class EffectStripPlacement(msgspec.Struct, frozen=True, kw_only=True):
@@ -99,7 +100,7 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Places effects on Sequencer strips or modifiers and saves effect assets."""
 
     active: ClassVar[Descriptor[bpy.types.PointerProperty]] = Descriptor.of(bpy.types.Context, ACTIVE_STRIP_PATH, bpy.types.PointerProperty)
-    placeable: ClassVar[AllOf] = Present(descriptor=active) & ~Setting(
+    placeable: ClassVar[AllOf] = Present(descriptor=active) & ~Equals(
         descriptor=Descriptor(root=bpy.types.Context, owner=ACTIVE_STRIP_PATH, prop=bpy.types.Strip.bl_rna.properties["type"]), accepted=("SOUND",)
     )
     rows: EffectCatalog
@@ -121,9 +122,9 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def choices(self, identity: Identity, _owner: StripChoice, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
         """Native choices from the actual sequencer scene, logging seed failures."""
-        return option.of_optional(context).bind(identity.telemetry.reported(self.standalone)).map(lambda rows: choices((row.kind, row.title, row.description) for row in rows)).default_value(())
+        return option.of_optional(context).bind(identity.telemetry.reported(self.standalone)).map(lambda rows: enum_items((row.kind, row.title, row.description) for row in rows)).default_value(())
 
-    def menu_drawn(self, identity: Identity, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+    def menu_drawn(self, identity: Identity, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws the scene's standalone effects after their seed and pass requirements resolve."""
         identity.telemetry.faulted(
             self.standalone(context).bind(lambda rows: accumulated(operator_button(layout, identity, Placement(self.placing, {"kind": row.kind}), {"text": row.title}) for row in rows))
@@ -133,7 +134,7 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns effects available in the workspace's Sequencer scene."""
         return (
             struct_at(context, Strips.active.owner, bpy.types.SequenceEditor)
-            .bind(lambda struct: id_data(bpy.types.Scene, struct))
+            .bind(lambda struct: owning_id(struct, bpy.types.Scene))
             .to_result_with(partial(Fault.of, Reason.ABSENT, context.workspace, member=rna(ACTIVE_STRIP_PATH[1:])))
             .bind(self.rows.standalone)
         )
@@ -150,11 +151,13 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def built(found: tuple[bpy.types.Scene, bpy.types.SequenceEditor, bpy.types.Strip], effect: CompositorEffect) -> Outcome[Answer]:
             scene, editor, strip = found
             placement: Outcome[bpy.types.Strip | EffectStripPlacement] = Ok(strip) if StripHolder[call.properties.placement] is StripHolder.MODIFIER else EffectStripPlacement.over(editor, strip)
-            return joined(partial(placed_effect, call.identity, scene, effect), effect.seeded(scene).map(Entry), placement).map(
-                lambda _: Done(notes=(("INFO", f"Added {effect.title} to {strip.name}"),))
+            return (
+                combined(effect.seeded(scene).map(Entry), placement)
+                .bind(partial(placed_effect, call.identity, scene, effect))
+                .map(lambda _: Done(notes=(("INFO", f"Added {effect.title} to {strip.name}"),)))
             )
 
-        return joined(built, target, offered)
+        return combined(target, offered).bind(built)
 
     def acquisitions(self, _identity: Identity) -> Acquisitions:
         """Returns strip group ownerships, placement command, its menu in the stock strip modifier add menu, and asset save command."""
@@ -188,7 +191,7 @@ def placed_effect(
             definition = msgspec.structs.replace(group, key=owner.key, interface=interface)
             return install_group(definition, identity.manifest.id, of=Some(scene), scope=held)
 
-        return retained(
+        return commit(
             called(PyOpenColorIO.GetCurrentConfig, effect.kind)
             .bind(lambda config: effect.grouped(identity, scene, record, config, scope=held))
             .bind(installed)
@@ -207,16 +210,16 @@ def placed_compositor(group: bpy.types.NodeTree, target: bpy.types.Strip | Effec
             case EffectStripPlacement(strips=strips, channel=channel, start=start, length=length, inputs=inputs):
                 first, second = (*inputs, None, None)[:2]
                 made_strip = catch(strips.new_effect, exception=RuntimeError)(title, "COMPOSITOR", channel, start, length=length, input1=first, input2=second)
-                created: Outcome[CompositorStripHolder] = tracked(rollback, strips.remove, made_strip.map_error(partial(Fault.of, HostReason.REFUSED, strips))).bind(
+                created: Outcome[CompositorStripHolder] = remove_on_exit(rollback, strips.remove, made_strip.map_error(partial(Fault.of, BlenderReason.REFUSED, strips))).bind(
                     partial(typed, bpy.types.CompositorStrip, strips)
                 )
             case bpy.types.Strip():
                 modifiers = target.modifiers
                 made_modifier = catch(modifiers.new, exception=RuntimeError)(name=title, type="COMPOSITOR")
-                created = tracked(rollback, modifiers.remove, made_modifier.map_error(partial(Fault.of, HostReason.REFUSED, target))).bind(
+                created = remove_on_exit(rollback, modifiers.remove, made_modifier.map_error(partial(Fault.of, BlenderReason.REFUSED, target))).bind(
                     partial(typed, bpy.types.SequencerCompositorModifierData, target)
                 )
-        return retained(created.bind(lambda holder: written(holder, ("node_group",), group).map(lambda _: holder)), rollback, scope)
+        return commit(created.bind(lambda holder: written(holder, ("node_group",), group).map(lambda _: holder)), rollback, scope)
 
 
 def sequencer_compositor_groups(scene: bpy.types.Scene) -> tuple[tuple[CompositorStripHolder, bpy.types.NodeTree], ...]:

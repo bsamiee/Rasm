@@ -179,12 +179,6 @@ public actor PipelineLibrary {
         }
     }
 
-    package nonisolated var unusedFunctionNames: Set<String> {
-        let computed = computeCache.keys.flatMap { [$0.function] + $0.linkage.functions }
-        let rendered = renderCache.keys.flatMap(\.functions)
-        return functionNames.subtracting(computed).subtracting(rendered)
-    }
-
     // --- [ARCHIVES]
 
     func flushArchive(to archives: PipelineArchives) throws(RenderingError) {

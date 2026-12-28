@@ -93,7 +93,7 @@ public sealed class SolidBooleanTests {
         using Brep cutter = new Box(new BoundingBox(0, -2, -1, 3, 8, 4)).ToBrep();
         Assert.NotNull(cutter);
         using Shapes<Brep> result = await RhinoHost.RunAsync(new SolidBoolean(SetOperation.Difference)
-            .Run(ModelGrid.Model, new Operands<Brep>([erased, wall], [cutter])));
+            .Run(ModelGrid.Model, new Operands<Brep>([erased, wall], Seq(cutter))));
         Assert.Equal(Seq(Seq(1), Seq(1)), result.Sources);
         Assert.Equal(Seq(0), Assert.Single(result.Findings.OfType<Finding.Unused>()).Inputs);
         Assert.Equal(2, result.Values.Count);
@@ -119,7 +119,7 @@ public sealed class SolidBooleanTests {
             using Brep two = right.ToBrep();
             Assert.NotNull(two);
             using Shapes<Brep> split = await RhinoHost.RunAsync(new SolidBoolean(SetOperation.Split) { Planar = Plane.WorldYZ }
-                .Run(ModelGrid.Model, new Operands<Brep>([source], [one, two])));
+                .Run(ModelGrid.Model, new Operands<Brep>([source], Seq(one, two))));
             Assert.Equal(Seq(Seq(0), Seq(0), Seq(0)), split.Sources);
             Assert.Equal(3, split.Values.Count);
             Assert.All(split.Values.Take(2).OrderBy(static part => part.GetBoundingBox(accurate: true).Min.Y), (part, index) => {

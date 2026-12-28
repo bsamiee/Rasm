@@ -25,8 +25,6 @@ namespace {
 constexpr auto constant_bytes = 1UZ << 18U;
 constexpr auto constant_alignment = 16UZ;
 constexpr auto inline_limit = 4UZ << 10U;
-constexpr scheduling_pace least_pace{.command = 0.0F, .share = 0.05F, .patience = 0.1F};
-constexpr scheduling_pace most_pace{.command = 0.1F, .share = 1.0F, .patience = 60.0F};
 constexpr MTLStages work_stages = MTLStageDispatch | MTLStageBlit | MTLStageAccelerationStructure;
 constexpr MTL4VisibilityOptions every_write = MTL4VisibilityOptionDevice | MTL4VisibilityOptionResourceAlias;
 
@@ -100,9 +98,9 @@ auto clamp_pace_value(float value, float least, float most) -> float { return st
 auto normalized_pace(scheduling_pace pace) -> scheduling_pace {
     const auto& given = pace.command > 0.0F ? pace : scheduling_pace_shared;
     return {
-        .command = clamp_pace_value(given.command, least_pace.command, most_pace.command),
-        .share = clamp_pace_value(given.share, least_pace.share, most_pace.share),
-        .patience = clamp_pace_value(given.patience, least_pace.patience, most_pace.patience)
+        .command = clamp_pace_value(given.command, scheduling_pace_least.command, scheduling_pace_most.command),
+        .share = clamp_pace_value(given.share, scheduling_pace_least.share, scheduling_pace_most.share),
+        .timeout = clamp_pace_value(given.timeout, scheduling_pace_least.timeout, scheduling_pace_most.timeout)
     };
 }
 
@@ -635,11 +633,11 @@ auto Schedule::record(std::invocable auto operation) -> std::expected<void, Fail
         auto result = contain(operation);
         const auto failed = [&] {
             abandon();
-            const bool pending = completion_result_.use_count() > 1 && result.error().cause != Cause::endless;
+            const bool pending = completion_result_.use_count() > 1 && result.error().cause != Cause::timed_out;
             const auto completion = pending ? claim().and_then([&] { return release(0UZ); }) : std::expected<void, Failure>{};
             turn_.reset();
             const bool outstanding = !completion && completion_result_.use_count() > 1;
-            return drained(result, outstanding ? failure(Cause::endless, completion.error().message) : completion);
+            return drained(result, outstanding ? failure(Cause::timed_out, completion.error().message) : completion);
         };
         return !result && (turn_ || completion_result_.use_count() > 1) ? failed() : std::move(result);
     };
@@ -659,9 +657,9 @@ auto Schedule::claim() -> std::expected<void, Failure> {
             const auto unclaimed = [&] { return machine_.owner_ == std::thread::id{}; };
             const auto interrupted = [&] {
                 return failure(
-                    Cause::failed, timeline_.stop.stop_requested() ? "GPU scheduling was cancelled" : std::format("another schedule of this machine kept its command open for {} s", pace_.patience));
+                    Cause::failed, timeline_.stop.stop_requested() ? "GPU scheduling was cancelled" : std::format("another schedule of this machine kept its command open for {} s", pace_.timeout));
             };
-            return machine_.available_.wait_for(held, timeline_.stop, std::chrono::duration<double>{pace_.patience}, unclaimed) ? std::expected<void, Failure>{} : interrupted();
+            return machine_.available_.wait_for(held, timeline_.stop, std::chrono::duration<double>{pace_.timeout}, unclaimed) ? std::expected<void, Failure>{} : interrupted();
         };
         const bool reentered = dispatch_get_specific(&machine_) != nullptr || machine_.owner_ == thread;
         return (reentered ? failure(Cause::invalid, "a schedule already owns this machine on the calling thread") : wait()).transform([&] {
@@ -701,7 +699,7 @@ auto Schedule::begin() -> std::expected<void, Failure> {
             const std::stop_callback wake{timeline_.stop, [&] { cancelled.release(); }};
             return !cancelled.try_acquire_for(remaining) && timeline_.now() >= machine_.resume_after_;
         };
-        const bool ready = remaining <= std::chrono::steady_clock::duration::zero() || (remaining <= steady_duration(static_cast<double>(pace_.patience)) && wait());
+        const bool ready = remaining <= std::chrono::steady_clock::duration::zero() || (remaining <= steady_duration(static_cast<double>(pace_.timeout)) && wait());
         const bool stopped = timeline_.stop.stop_requested();
         const auto* const reason = stopped ? "GPU scheduling was cancelled" : "the previous GPU commands are still within their pacing interval";
         return ready && !stopped ? reset() : failure(Cause::failed, reason);
@@ -727,7 +725,7 @@ auto Schedule::submit(bool settled) -> std::expected<void, Failure> {
                 dispatch_semaphore_signal(frame->gpu_completed);
             });
         }];
-        const bool overlap = !settled && frame->encoder != nil && pace_.share >= most_pace.share;
+        const bool overlap = !settled && frame->encoder != nil && pace_.share >= scheduling_pace_most.share;
         [frame->encoder barrierAfterStages:work_stages beforeQueueStages:MTLStageAll visibilityOptions:every_write];
         [frame->encoder endEncoding];
         [frame->resident commit];
@@ -748,7 +746,7 @@ auto Schedule::submit(bool settled) -> std::expected<void, Failure> {
         });
         machine_.last_queue_ = queue_;
         ++machine_.submitted_count_;
-        const bool accepted = dispatch_group_wait(frame->commit_returned, deadline_after(static_cast<double>(pace_.patience))) == 0 && frame->commit_result;
+        const bool accepted = dispatch_group_wait(frame->commit_returned, deadline_after(static_cast<double>(pace_.timeout))) == 0 && frame->commit_result;
         return release(accepted && overlap ? Machine::max_pending_buffers : 0UZ);
     };
     return frame_ == nullptr ? std::expected<void, Failure>{} : settle(Machine::max_pending_buffers).and_then(send);
@@ -760,7 +758,7 @@ auto Schedule::release(std::size_t remaining) -> std::expected<void, Failure> {
 }
 
 auto Schedule::settle(std::size_t remaining) -> std::expected<void, Failure> {
-    const auto patience = static_cast<double>(pace_.patience);
+    const auto patience = static_cast<double>(pace_.timeout);
     const auto land = [&](Machine::Command_slot& frame) {
         const auto took = frame.seconds.value_or(0.0);
         const auto outcome = frame.error != nil ? failure(frame.error, "the GPU stopped") : frame.commit_result;
@@ -791,10 +789,12 @@ auto Schedule::settle(std::size_t remaining) -> std::expected<void, Failure> {
         const auto until = wait && left > 0.0 ? deadline_after(left) : DISPATCH_TIME_NOW;
         const bool completed = dispatch_group_wait(frame.commit_returned, until) == 0 && (!frame.commit_result || dispatch_semaphore_wait(frame.gpu_completed, until) == 0);
         frame.timed_out = !completed && (wait || left <= 0.0);
-        return frame.timed_out ? failure(Cause::endless, std::format("a command has remained the oldest outstanding GPU work for {} s", pace_.patience))
+        return frame.timed_out ? failure(Cause::timed_out, std::format("a command has remained the oldest outstanding GPU work for {} s", pace_.timeout))
                : completed     ? land(frame)
                                : std::expected<void, Failure>{};
-    }).and_then([&] { return machine_.submissions_revoked_ ? failure(Cause::endless, "the system takes no more GPU work from this process after repeated faults") : std::expected<void, Failure>{}; });
+    }).and_then([&] {
+        return machine_.submissions_revoked_ ? failure(Cause::timed_out, "the system takes no more GPU work from this process after repeated faults") : std::expected<void, Failure>{};
+    });
     return drained(*completion_result_, landed);
 }
 

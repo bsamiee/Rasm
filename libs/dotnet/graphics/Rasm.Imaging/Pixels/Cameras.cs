@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using MathNet.Numerics;
+using Rasm.Imaging.Shading;
 using UnitsNet;
 
 namespace Rasm.Imaging.Pixels;
@@ -35,6 +36,15 @@ public sealed partial class LensFocus {
                 focalLength > UnitsNet.Length.Zero && focusDistance > focalLength && QuantityValue.IsFinite(focusDistance.Value) && fNumber is > 0d and < double.PositiveInfinity,
                 ImagingReason.Range, (focalLength, focusDistance, fNumber))
             .Map(_ => new LensFocus(focalLength, focusDistance, fNumber));
+
+    public static Fin<LensFocus> Blurring(Projection view, UnitsNet.Length focusDistance, double blur)
+        => Validated(UnitsNet.Length.FromMeters(double.Min(0.05d, (double)focusDistance.Meters / 8d)), focusDistance, 1d)
+            .Bind(focus => Validated(focus.FocalLength, focusDistance, CameraTypes.lens_f_number(focus.Optics(view), (float)blur)));
+
+    public Lens_focus Optics(Projection view) => new() {
+        focal_length = (float)FocalLength.Meters, f_number = (float)FNumber, distance = (float)FocusDistance.Meters,
+        sensor_height = (float)FocalLength.Meters * (view is Projection.Rectilinear flat ? flat.Window.Size.Y : 1f),
+    };
 }
 
 [ComplexValueObject]

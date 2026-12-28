@@ -7,8 +7,8 @@ from expression import Error, Ok
 import msgspec
 
 from rasm.compositing.effects.installation import CompositorEffect
-from rasm.datablocks.ids.marks import Key
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -17,7 +17,7 @@ from rasm.records.faults import Fault, Outcome, Reason
 class Phase(msgspec.Struct, frozen=True, kw_only=True):
     """Run of ranked effects in processing order under its key, each member one rank, the add menu filing them under the key's display name."""
 
-    key: Key
+    key: Identifier
     members: tuple[CompositorEffect | tuple[CompositorEffect, ...], ...]
 
     @property
@@ -29,17 +29,17 @@ class Phase(msgspec.Struct, frozen=True, kw_only=True):
 class StageBorder(msgspec.Struct, frozen=True, kw_only=True):
     """Ordering invariant refusing drops or moves that place any trailing effect before any leading effect."""
 
-    leading: frozenset[Key]
-    trailing: frozenset[Key]
+    leading: frozenset[Identifier]
+    trailing: frozenset[Identifier]
     description: str = ""
 
-    def crosses(self, order: Sequence[Key]) -> bool:
+    def crosses(self, order: Sequence[Identifier]) -> bool:
         """Returns whether any trailing key precedes any leading key in `order`."""
         lead_max = max((index for index, key in enumerate(order) if key in self.leading), default=-1)
         trail_min = min((index for index, key in enumerate(order) if key in self.trailing), default=len(order))
         return trail_min < lead_max
 
-    def check(self, order: Sequence[Key], subject: object) -> Outcome[None]:
+    def check(self, order: Sequence[Identifier], subject: object) -> Outcome[None]:
         """Refuses `order` when a trailing effect crosses ahead of a leading effect."""
         return Error(Fault.of(Reason.OUTSIDE, subject, tuple(order), member=self.description or "stage border")) if self.crosses(order) else Ok(None)
 

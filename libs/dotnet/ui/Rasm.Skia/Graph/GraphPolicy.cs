@@ -1,5 +1,4 @@
 using System.Numerics;
-using QuikGraph.Algorithms;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Plotting;
 
@@ -23,16 +22,16 @@ public closed record GraphEdit {
 
     public sealed record MoveRelays(Key WireId, Seq<Vector2> Relays) : GraphEdit;
 
-    public sealed record ToggleNodeCollapse(Key NodeKey, bool Collapsed) : GraphEdit;
+    public sealed record CollapseNode(Key NodeKey, bool Collapsed) : GraphEdit;
 
-    public sealed record ToggleGroupCollapse(Key FrameKey, bool Collapsed) : GraphEdit;
+    public sealed record CollapseGroup(Key FrameKey, bool Collapsed) : GraphEdit;
 }
 
 public sealed record GraphPolicy {
     public bool Acyclic { get; init; }
     public bool AllowSelfLinks { get; init; }
     public DuplicateEdgePolicy Duplicates { get; init; } = DuplicateEdgePolicy.AllowDistinctPorts;
-    public Func<Port, Port, bool> Accepts { get; init; } = static (output, input) => output.Type.Ordinal == input.Type.Ordinal;
+    public Func<Port, Port, bool> Accepts { get; init; } = static (output, input) => output.Type.Key == input.Type.Key;
 
     public Fin<GraphSnapshot> Preflight(GraphSnapshot snapshot, GraphEdit edit)
         => edit switch {
@@ -48,12 +47,12 @@ public sealed record GraphPolicy {
                                          select snapshot with {
                                              Wires = snapshot.Wires.Map(wire => wire.Identity == move.WireId ? wire with { Relays = move.Relays.Strict() } : wire).Strict(),
                                          },
-            GraphEdit.ToggleNodeCollapse collapse => snapshot.FindNode(collapse.NodeKey)
+            GraphEdit.CollapseNode collapse => snapshot.FindNode(collapse.NodeKey)
                 .ToFin(Fault.Of(SkiaReason.Missing, collapse.NodeKey))
                 .Map(_ => snapshot with {
                     Nodes = snapshot.Nodes.Map(node => node.Key == collapse.NodeKey ? node with { Collapsed = collapse.Collapsed } : node).Strict(),
                 }),
-            GraphEdit.ToggleGroupCollapse collapse => snapshot.FindFrame(collapse.FrameKey)
+            GraphEdit.CollapseGroup collapse => snapshot.FindFrame(collapse.FrameKey)
                 .ToFin(Fault.Of(SkiaReason.Missing, collapse.FrameKey))
                 .Map(_ => snapshot with {
                     Frames = snapshot.Frames.Map(frame => frame.Key == collapse.FrameKey ? frame with { Collapsed = collapse.Collapsed } : frame).Strict(),
@@ -84,22 +83,15 @@ public sealed record GraphPolicy {
                    forbid: static pair => !pair.existing.Exists(wire => wire.From.Node == pair.candidate.From.Node && wire.To.Node == pair.candidate.To.Node),
                    allowDistinctPorts: static pair => !pair.existing.Exists(wire => wire.From == pair.candidate.From && wire.To == pair.candidate.To),
                    allowParallel: static _ => true), SkiaReason.Repeated, candidate)
-               let inputs = target.Port.Cardinality
-               let retained = inputs switch {
-                   PortCardinality.Single => existing.Filter(wire => wire.To != candidate.To).Strict(),
-                   PortCardinality.Unlimited or PortCardinality.Bounded => existing,
-               }
-               from output in Fault.Unless(source.Port.Cardinality.Allows(retained.Count(wire => wire.From == candidate.From)), SkiaReason.Range, candidate.From)
-               from input in Fault.Unless(inputs.Allows(retained.Count(wire => wire.To == candidate.To)), SkiaReason.Range, candidate.To)
+               let retained = target.Port.Limit == Some(1) ? existing.Filter(wire => wire.To != candidate.To).Strict() : existing
+               from output in Fault.Unless(source.Port.Accepts(retained.Count(wire => wire.From == candidate.From)), SkiaReason.Range, candidate.From)
+               from input in Fault.Unless(target.Port.Accepts(retained.Count(wire => wire.To == candidate.To)), SkiaReason.Range, candidate.To)
                let wires = retained.Add(candidate)
                let preservesOrder = !Acyclic || (candidate.From.Node != candidate.To.Node && (
                    !replaced && retained.Count == existing.Count && snapshot.IsAcyclic
                        ? snapshot.ShortestPath(candidate.To.Node, candidate.From.Node, CancellationToken.None).IsNone
-                       : IsAcyclic(snapshot.Nodes, wires)))
+                       : (snapshot with { Wires = wires }).IsAcyclic))
                from ordered in Fault.Unless(preservesOrder, SkiaReason.Order, candidate)
                select snapshot with { Wires = wires };
     }
-
-    public static bool IsAcyclic(Seq<GraphNode> nodes, Seq<Wire> wires)
-        => GraphSnapshot.ProjectGraph(nodes, wires).IsDirectedAcyclicGraph();
 }

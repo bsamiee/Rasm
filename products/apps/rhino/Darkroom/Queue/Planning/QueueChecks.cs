@@ -1,21 +1,20 @@
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Runs;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Render.Sessions;
-using Rasm.RhinoCommon.Render.Settings;
-using Rasm.RhinoCommon.UI.Notices;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Editing;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
-using Rhino.Render;
 using Rhino;
+using Rhino.Render;
 
 namespace Darkroom.Queue.Planning;
 
@@ -59,7 +58,7 @@ internal static class QueueChecks {
             .Select(static group => (group.Key, string.Join(Environment.NewLine, group.Distinct(StringComparer.Ordinal)))));
 
     internal static IO<RenderFindings> Preflight(RhinoDoc doc, RenderQueue queue)
-        => from settings in DarkroomSettings.Stored.Read.Map(static settings => settings.Queue)
+        => from settings in PlugInSettings.Stored.Read.Map(static settings => settings.Queue)
            from job in QueueJob.Of(doc, queue)
            from plan in QueuePlan.Inspect(doc, job, settings)
            from found in Find(plan, job, queue.Target, settings)
@@ -75,7 +74,7 @@ internal static class QueueChecks {
             .. RenderCheck.Standard(without: without + s_perView + s_renderer + Seq(StandardCheck.Space)
                 + Conversions.Present(target is QueueTarget.JobFile, StandardCheck.AutoSaveOff).ToSeq()),
             new RenderCheck(plan => IO.lift(() => Conversions.Present(job.Entries.IsEmpty,
-                new RenderFinding(CheckGrade.Refusal, Fault.Of(DarkroomReason.NoActiveEntries, plan.Document.Name))).ToSeq()).OnMainThread),
+                new RenderFinding(CheckGrade.Refusal, Fault.Of(FinishingReason.NoActiveEntries, plan.Document.Name))).ToSeq()).OnMainThread),
             .. target switch {
                 QueueTarget.Here => Seq(Linked(None)),
                 QueueTarget.JobFile { Folder: var folder } => [Linked(Some(folder)), Roomy(folder)],
@@ -101,9 +100,9 @@ internal static class QueueChecks {
         => included.Filter(check => !excluded.Exists(held => held == check)).Map(check => check.Check(settings.DiskReserve));
 
     private static Remedy TurnOff(RhinoDoc doc, QueuedRender entry)
-        => new(DarkroomWords.Write(LocalText.Culture, "Check.TurnOff"),
-            RenderQueue.Of(doc).Write(new Commit<RenderQueue>(DarkroomWords.Write(LocalText.Culture, "Undo.View.Off", ("view", entry.Label)),
-                queue => queue.Entries.Find(held => held.Id == entry.Id).ToFin(Fault.Of(DarkroomReason.Missing, entry.Id))
+        => new(Wording.Write(LocalText.Culture, "Check.TurnOff"),
+            RenderQueue.Of(doc).Write(new Commit<RenderQueue>(Wording.Write(LocalText.Culture, "Undo.View.Off", ("view", entry.Label)),
+                queue => queue.Entries.Find(held => held.Id == entry.Id).ToFin(Fault.Of(FinishingReason.Missing, entry.Id))
                     .Map(held => queue.Replaced(held with { Active = false })))));
 
     private static IO<Seq<RenderFinding>> Paths(QueuePlan plan, QueueJob job)
@@ -174,7 +173,7 @@ internal static class QueueChecks {
             Job = Some(index),
             Asset = Some(path),
             Grade = CheckGrade.Refusal,
-            Reason = Error.New(DarkroomWords.Write(LocalText.Culture, "Notice.View.Missing",
+            Reason = Error.New(Wording.Write(LocalText.Culture, "Notice.View.Missing",
                 ("view", entry.Label), ("file", file), ("owner", finding.Owner.IfNone(name))), finding.Reason),
             Remedy = finding.Remedy.Map(remedy => remedy with { Run = remedy.Run >> Relinked(doc, path, file) }),
         };
@@ -184,21 +183,21 @@ internal static class QueueChecks {
         => (from folder in IO.lift(() => (Conversions.Present(Utilities.FindFile(doc, path)) || Conversions.Present(Utilities.FindFile(doc, file)))
                  .Bind(static found => FilePath.From(found).ToOption()).Map(static found => found.Folder))
             from shown in folder.Traverse(placed => new Notice.Toast(doc, new ViewportSet.One(new ViewportTarget.Active()),
-                DarkroomWords.Write(LocalText.Culture, "Check.Relinked", ("file", file), ("folder", placed.To()))).Show()).As()
+                Wording.Write(LocalText.Culture, "Check.Relinked", ("file", file), ("folder", placed.To()))).Show()).As()
             select unit).OnMainThread;
 
     // --- [HANDOFF]
 
     internal static IO<Unit> Saved
         => IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments()).Filter(static open => open.Modified && Conversions.Present(open.Path).IsSome).Strict())
-            .Bind(static open => open.MapM(static doc => Exchange.Write(doc, new WriteTarget.Save())))
+            .Bind(static open => open.MapM(static doc => doc.Write(new DocumentFile())))
             .Map(static _ => unit)
             .OnMainThread;
 
     private static RenderCheck Untitled { get; } = new(static _ => IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments())
         .Filter(static open => open.Modified && Conversions.Present(open.Path).IsNone)
-        .Map(static open => new RenderFinding(CheckGrade.Refusal, Fault.Of(DarkroomReason.Edited, open.RuntimeSerialNumber)) {
-            Remedy = Some(new Remedy(DarkroomWords.Write(LocalText.Culture, "Check.SaveTitled"), Saved)),
+        .Map(static open => new RenderFinding(CheckGrade.Refusal, Fault.Of(FinishingReason.Edited, open.RuntimeSerialNumber)) {
+            Remedy = Some(new Remedy(Wording.Write(LocalText.Culture, "Check.SaveTitled"), Saved)),
         }).Strict()).OnMainThread);
 
     private static RenderCheck Linked(Option<OutputFolder> folder)
@@ -214,12 +213,12 @@ internal static class QueueChecks {
                 LinkedModel.Stored { Path: var path } => Some(path.To()),
                 LinkedModel.Opened or LinkedModel.Missing => None,
             })).Distinct()
-            select folder.ToSeq().Bind(destination => left.Map(path => new RenderFinding(CheckGrade.Caution, Fault.Of(DarkroomReason.Uncopied, path)) {
-                Remedy = Some(new Remedy(DarkroomWords.Write(LocalText.Culture, "Check.CopyBeside"), Copied(plan.Document, destination, path))),
+            select folder.ToSeq().Bind(destination => left.Map(path => new RenderFinding(CheckGrade.Caution, Fault.Of(FinishingReason.Uncopied, path)) {
+                Remedy = Some(new Remedy(Wording.Write(LocalText.Culture, "Check.CopyBeside"), Copied(plan.Document, destination, path))),
             })) + Conversions.Present(
                 links.Graph.EdgeCount > 0 && model.LinkedInstanceDefinitionUpdate is LinkedInstanceDefinitionUpdateStyle.Prompt,
-                new RenderFinding(CheckGrade.Refusal, Fault.Of(DarkroomReason.Unattended, LinkedInstanceDefinitionUpdateStyle.Prompt)) {
-                    Remedy = Some(new Remedy(DarkroomWords.Write(LocalText.Culture, "Check.AutoUpdateBlocks"),
+                new RenderFinding(CheckGrade.Refusal, Fault.Of(FinishingReason.Unattended, LinkedInstanceDefinitionUpdateStyle.Prompt)) {
+                    Remedy = Some(new Remedy(Wording.Write(LocalText.Culture, "Check.AutoUpdateBlocks"),
                         IO.lift(() => ignore(plan.Document.LinkedInstanceDefinitionUpdate = LinkedInstanceDefinitionUpdateStyle.AlwaysUpdate)).OnMainThread)),
                 }).ToSeq());
 

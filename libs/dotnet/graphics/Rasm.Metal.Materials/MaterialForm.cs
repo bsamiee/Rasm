@@ -160,20 +160,52 @@ public static class MaterialForm {
 
     // --- [UNITS]
 
-    private static Scale Unit(parameter_unit unit)
-        => unit switch {
-            parameter_unit.one => Scale.Free,
+    private static Scale Unit(parameter_unit unit) {
+        return unit switch {
+            parameter_unit.one or parameter_unit.drawing => Scale.Free,
             parameter_unit.meter => Scale.Length,
             parameter_unit.micrometer => Scale.Of(LengthUnit.Micrometer),
             parameter_unit.per_meter => new Scale(new Notation.Spatial(-1)),
             parameter_unit.per_square_meter => new Scale(new Notation.Spatial(-2)),
             parameter_unit.radian => Scale.Angle,
-            parameter_unit.year => Scale.Of(DurationUnit.Year365),
-            parameter_unit.kelvin => Scale.Of(TemperatureUnit.Kelvin),
-            parameter_unit.candela_per_square_meter => Scale.Of(LuminanceUnit.CandelaPerSquareMeter),
             parameter_unit.second => Scale.Of(DurationUnit.Second),
+            parameter_unit.year => Scale.Of(DurationUnit.Year365),
             parameter_unit.hertz => Scale.Of(FrequencyUnit.Hertz),
+            parameter_unit.per_second => Scale.Of(FrequencyUnit.PerSecond),
+            parameter_unit.meter_per_second => Scale.Of(SpeedUnit.MeterPerSecond),
+            parameter_unit.millimeter_per_hour => Scale.Of(SpeedUnit.MillimeterPerHour),
+            parameter_unit.meter_per_second_squared => Scale.Of(AccelerationUnit.MeterPerSecondSquared),
+            parameter_unit.square_meter_per_second => Scale.Of(KinematicViscosityUnit.SquareMeterPerSecond),
+            parameter_unit.radian_per_second => Scale.Of(RotationalSpeedUnit.DegreePerSecond),
+            parameter_unit.kilogram_per_meter => Scale.Of(LinearDensityUnit.MilligramPerMeter),
+            parameter_unit.kilogram_per_square_meter => Scale.Of(AreaDensityUnit.GramPerSquareMeter),
+            parameter_unit.kilogram_per_cubic_meter => Scale.Of(DensityUnit.KilogramPerCubicMeter),
+            parameter_unit.kilogram_per_meter_to_the_fourth => Named("kg/m⁴"),
+            parameter_unit.square_meter_per_kilogram => Named("m²/kg"),
+            parameter_unit.milligram_per_square_meter_day => Named("mg/(m²·d)"),
+            parameter_unit.newton_per_meter => Scale.Of(ForcePerLengthUnit.NewtonPerMeter),
+            parameter_unit.newton_per_cubic_meter => Scale.Of(SpecificWeightUnit.NewtonPerCubicMeter),
+            parameter_unit.pascal => Scale.Of(PressureUnit.Pascal),
+            parameter_unit.pascal_second => Scale.Of(DynamicViscosityUnit.PascalSecond),
+            parameter_unit.kelvin => Scale.Of(TemperatureUnit.Kelvin),
+            parameter_unit.per_kelvin => Named("1/K"),
+            parameter_unit.joule => Scale.Of(EnergyUnit.Joule),
+            parameter_unit.joule_per_square_meter => Scale.Of(IrradiationUnit.JoulePerSquareMeter),
+            parameter_unit.joule_per_kilogram => Scale.Of(SpecificEnergyUnit.JoulePerKilogram),
+            parameter_unit.joule_per_kilogram_kelvin => Scale.Of(SpecificEntropyUnit.JoulePerKilogramKelvin),
+            parameter_unit.watt_per_square_meter => Scale.Of(IrradianceUnit.WattPerSquareMeter),
+            parameter_unit.watt_per_cubic_meter => Scale.Of(PowerDensityUnit.WattPerCubicMeter),
+            parameter_unit.watt_per_steradian => Named("W/sr"),
+            parameter_unit.watt_per_square_meter_steradian => Named("W/(m²·sr)"),
+            parameter_unit.watt_per_cubic_meter_steradian => Named("W/(m³·sr)"),
+            parameter_unit.candela_per_square_meter => Scale.Of(LuminanceUnit.CandelaPerSquareMeter),
+            parameter_unit.stop => new Scale(new Notation.Number(1) { Signed = true, Suffix = " EV" }),
+            parameter_unit.short_side => Scale.Of(RatioUnit.Percent),
+            parameter_unit.pixel => Named("px"),
         };
+
+        static Scale Named(string symbol) => new(new Notation.Number { Suffix = $" {symbol}" });
+    }
 
     private static double Factor(parameter_unit unit) => unit is parameter_unit.micrometer or parameter_unit.year ? Unit(unit).Notation.DeltaToBase(1d) : 1d;
 

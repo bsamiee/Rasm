@@ -9,7 +9,7 @@ from msgspec import Struct
 from rasm.nodes.interfaces.sockets import socket_at
 from rasm.nodes.trees.editing import active_output, group_tree
 from rasm.nodes.trees.links import endpoints, links_of
-from rasm.records.trees import gathered, reached
+from rasm.records.traversal import grouped, reachable
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -42,14 +42,14 @@ def nested[T: bpy.types.NodeTree](roots: Iterable[T], *, muted: bool = True) -> 
     def groups(tree: T, /) -> Iterable[T]:
         return (child for node in tree.nodes if muted or not node.mute for child in group_tree(node).to_list() if isinstance(child, type(tree)))
 
-    return tuple(reached(roots, groups))
+    return tuple(reachable(roots, groups))
 
 
 def feeds(trees: Iterable[bpy.types.NodeTree], /) -> Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, bpy.types.NodeSocket], ...]]:
     """Index sources of valid, unmuted links in native sibling order for a fixed topology."""
     live = (link for tree in trees for link in tree.links if link.is_valid and not link.is_muted)
     ordered = sorted(live, key=lambda link: link.multi_input_sort_id, reverse=True)
-    return MappingProxyType(gathered((target, (source, outlet)) for source, outlet, _, target in map(endpoints, ordered)))
+    return MappingProxyType(grouped((target, (source, outlet)) for source, outlet, _, target in map(endpoints, ordered)))
 
 
 def upstream(inputs: Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, bpy.types.NodeSocket], ...]] | None = None, /) -> Callable[[SocketOccurrence], tuple[SocketOccurrence, ...] | None]:
@@ -87,7 +87,7 @@ def predecessors(tree: bpy.types.NodeTree, /) -> Mapping[bpy.types.Node, tuple[b
 
 
 def _adjacent(tree: bpy.types.NodeTree, edges: Iterable[tuple[bpy.types.Node, bpy.types.Node]], /) -> Mapping[bpy.types.Node, tuple[bpy.types.Node, ...]]:
-    return MappingProxyType({**dict.fromkeys(tree.nodes, ()), **gathered(dict.fromkeys(edges))})
+    return MappingProxyType({**dict.fromkeys(tree.nodes, ()), **grouped(dict.fromkeys(edges))})
 
 
 def successors(tree: bpy.types.NodeTree, /, *, accepts: Callable[[bpy.types.NodeLink], bool] = lambda _link: True) -> Mapping[bpy.types.Node, tuple[bpy.types.Node, ...]]:
@@ -99,7 +99,7 @@ def dependent_trees[T: bpy.types.NodeTree](changed: Iterable[bpy.types.ID], kind
     """Find changed trees and the node trees that use the changed IDs, directly or through groups."""
     roots = tuple(dict.fromkeys(changed))
     users = bpy.data.user_map(key_types={"NODETREE", *(block.id_type for block in roots)}, value_types={"NODETREE"}) if roots else {}
-    return tuple(tree for tree in reached(roots, lambda block: users.get(block, ())) if isinstance(tree, kind))
+    return tuple(tree for tree in reachable(roots, lambda block: users.get(block, ())) if isinstance(tree, kind))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

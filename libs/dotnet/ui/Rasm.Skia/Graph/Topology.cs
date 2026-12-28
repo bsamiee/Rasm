@@ -14,12 +14,17 @@ namespace Rasm.Skia.Graph;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Port(Key Key, DataSeries Type) {
+public sealed record PortType(Key Key) {
+    public Option<ColorValue> Color { get; init; }
+}
+
+public sealed record Port(Key Key, PortType Type) {
     public Option<string> Name { get; init; }
     public Option<PortDirection> Direction { get; init; }
-    public PortCardinality Cardinality { get; init; } = new PortCardinality.Single();
+    public Option<int> Limit { get; init; } = 1;
     public PortSide Side { get; init; } = PortSide.Auto;
-    public WireDataStyle DataStyle { get; init; } = WireDataStyle.Item;
+
+    internal bool Accepts(int connected) => Limit.ForAll(most => connected < most);
 }
 
 public sealed record Socket(Key Node, Key Port);
@@ -29,7 +34,8 @@ public sealed record Wire(Socket From, Socket To) {
     public Seq<Vector2> Relays { get; init; }
     public Option<string> Label { get; init; }
     public Option<RouteMode> Routing { get; init; }
-    public WireDataStyle DataStyle { get; init; } = WireDataStyle.Item;
+    public Option<string> Description { get; init; }
+    public HashSet<StyleState> States { get; init; }
     public float HitWidth { get; init; }
     public float Clearance { get; init; }
 
@@ -88,28 +94,6 @@ public sealed partial class PortDirection {
     public bool CanEmit { get; }
 }
 
-public closed record PortCardinality {
-    public sealed record Single : PortCardinality;
-
-    public sealed record Unlimited : PortCardinality;
-
-    public sealed record Bounded : PortCardinality {
-        public int Max { get; }
-
-        internal Bounded(int max) => Max = max;
-    }
-
-    public bool Allows(int existingCount)
-        => this switch {
-            Single => existingCount is < 1,
-            Unlimited => true,
-            Bounded bounded => existingCount < bounded.Max,
-        };
-
-    public static Fin<PortCardinality> AtMost(int max)
-        => Fault.Unless(max >= 1, SkiaReason.Range, max).Map<PortCardinality>(_ => new Bounded(max));
-}
-
 [SmartEnum]
 public sealed partial class PortSide {
     public static readonly PortSide Auto = new();
@@ -123,15 +107,6 @@ public sealed partial class PortSide {
             leading: -Vector2.UnitX, trailing: Vector2.UnitX, top: -Vector2.UnitY, bottom: Vector2.UnitY);
 }
 
-[SmartEnum]
-public sealed partial class WireDataStyle {
-    public static readonly WireDataStyle Item = new();
-    public static readonly WireDataStyle List = new();
-    public static readonly WireDataStyle Tree = new();
-    public static readonly WireDataStyle Graft = new();
-    public static readonly WireDataStyle Flatten = new();
-}
-
 public sealed record GraphSnapshot(long Revision, Seq<GraphNode> Nodes, Seq<Wire> Wires, Seq<NodeFrame> Frames) {
     private sealed class TopologyIndex {
         internal ILookup<Key, GraphNode> Nodes { get; }
@@ -140,6 +115,7 @@ public sealed record GraphSnapshot(long Revision, Seq<GraphNode> Nodes, Seq<Wire
         internal ILookup<Key, NodeFrame> Frames { get; }
         internal ILookup<Socket, Wire> BySocket { get; }
         internal ILookup<Key, Wire> ByNode { get; }
+        internal HashMap<Key, uint> Types { get; }
         internal Lazy<IBidirectionalGraph<Key, SEquatableEdge<Key>>> Graph { get; }
         internal Lazy<bool> Acyclic { get; }
 
@@ -153,8 +129,16 @@ public sealed record GraphSnapshot(long Revision, Seq<GraphNode> Nodes, Seq<Wire
             Frames = snapshot.Frames.ToLookup(static frame => frame.Key);
             BySocket = Incidence(snapshot.Wires, static socket => socket);
             ByNode = Incidence(snapshot.Wires, static socket => socket.Node);
-            Graph = new(() => ProjectGraph(snapshot.Nodes, snapshot.Wires).ToArrayBidirectionalGraph());
+            Types = toHashMap(snapshot.Nodes.Bind(static node => node.Slots.Map(static slot => slot.Port.Type.Key)).Distinct().Map(static (type, index) => (type, (uint)index)));
+            Graph = new(() => Projected(snapshot).ToArrayBidirectionalGraph());
             Acyclic = new(() => Graph.Value.IsDirectedAcyclicGraph());
+        }
+
+        private static BidirectionalGraph<Key, SEquatableEdge<Key>> Projected(GraphSnapshot snapshot) {
+            HashSet<Key> keys = toHashSet(snapshot.Nodes.Map(static node => node.Key));
+            ILookup<Key, SEquatableEdge<Key>> edges = snapshot.Wires.Filter(wire => keys.Contains(wire.From.Node) && keys.Contains(wire.To.Node))
+                .Map(static wire => new SEquatableEdge<Key>(wire.From.Node, wire.To.Node)).Distinct().ToLookup(static edge => edge.Source);
+            return snapshot.Nodes.Map(static node => node.Key).Distinct().ToBidirectionalGraph(key => edges[key], allowParallelEdges: false);
         }
 
         private static ILookup<T, Wire> Incidence<T>(Seq<Wire> wires, Func<Socket, T> endpoint) where T : notnull
@@ -197,13 +181,6 @@ public sealed record GraphSnapshot(long Revision, Seq<GraphNode> Nodes, Seq<Wire
     public Option<Seq<SEquatableEdge<Key>>> ShortestPath(Key from, Key to, CancellationToken cancellationToken = default)
         => Graph.ShortestPath(from, to, cancellationToken: cancellationToken);
 
-    internal static BidirectionalGraph<Key, SEquatableEdge<Key>> ProjectGraph(Seq<GraphNode> nodes, Seq<Wire> wires) {
-        HashSet<Key> keys = toHashSet(nodes.Map(static node => node.Key));
-        ILookup<Key, SEquatableEdge<Key>> edges = wires.Filter(wire => keys.Contains(wire.From.Node) && keys.Contains(wire.To.Node))
-            .Map(static wire => new SEquatableEdge<Key>(wire.From.Node, wire.To.Node)).Distinct().ToLookup(static edge => edge.Source);
-        return nodes.Map(static node => node.Key).Distinct().ToBidirectionalGraph(key => edges[key], allowParallelEdges: false);
-    }
-
     // --- [LOOKUP]
 
     public Option<GraphNode> FindNode(Key key) => toSeq(Index.Nodes[key]).Head;
@@ -223,4 +200,6 @@ public sealed record GraphSnapshot(long Revision, Seq<GraphNode> Nodes, Seq<Wire
     public Seq<Wire> ConnectedToNode(Key nodeKey) => toSeq(Index.ByNode[nodeKey]).Strict();
 
     public int Degree(Key nodeKey) => Index.ByNode[nodeKey].Count();
+
+    internal DataSeries Series(PortType type) => new(Index.Types.Find(type.Key).IfNone(0u)) { Color = type.Color };
 }

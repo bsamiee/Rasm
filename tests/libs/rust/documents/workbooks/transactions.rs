@@ -1,12 +1,13 @@
 use core::assert_matches;
 
 use chrono::DateTime;
-use formualizer_common::{DateSystem, date_to_serial_for};
-use rasm_workbooks::formulas::{Evaluation, Formula};
 use formualizer_common::LiteralValue::{self, Empty, Int, Text};
+use formualizer_common::{DateSystem, date_to_serial_for};
 use futures::executor::block_on;
 use futures::stream;
-use rasm_workbooks::{Field, FieldId, FieldKind, ModelError, RecordId, Sheet, SheetId, Workbook, WorkbookId, Workspace};
+use indexmap::{IndexMap, IndexSet};
+use rasm_workbooks::formulas::{Evaluation, Formula};
+use rasm_workbooks::{Field, FieldId, FieldKind, Link, ModelError, Record, RecordId, Sheet, SheetId, Workbook, WorkbookId, Workspace};
 use uuid::Uuid;
 
 use crate::errors::Failure;
@@ -63,6 +64,84 @@ fn keyed_upserts_return_aligned_identities_and_distinguish_omit_clear_and_empty(
     assert_matches!(data.upsert(CODE, [[(NOTE, Empty)]], || second), Err(ModelError::Key { field: CODE, row: 0 }));
     assert_matches!(data.upsert(NOTE, [[(CODE, Int(1))]], || second), Err(ModelError::NotUnique(NOTE)));
     assert_eq!(data.snapshot(), previous);
+    Ok(())
+}
+
+#[test]
+fn merged_values_are_readable_before_final_key_and_required_field_resolution() -> Result<(), Failure> {
+    let mut data = queue()?;
+    let [first, second] = [7, 8].map(|id| RecordId(Uuid::from_u128(id)));
+    let patch = |code, note| Record { sheet: INTAKE, values: [(CODE, code), (NOTE, note)].into(), links: IndexMap::new() };
+    data.edit(|draft| {
+        draft.merge(first, patch(Int(1), Empty))?;
+        draft.insert(INTAKE, second, [])?;
+        draft.set(second, CODE, Int(2))
+    })?;
+    let prior = data.clone();
+    let changed = data.edit(|draft| {
+        draft.set(first, RANK, Text("temporary".into()))?;
+        draft.merge(first, patch(Empty, Text("routed".into())))?;
+        assert_eq!(draft.record(first)?.values[&CODE], Empty);
+        draft.set(first, RANK, Int(10))?;
+        draft.set(first, CODE, LiteralValue::Number(2.0))?;
+        draft.merge(second, patch(Int(1), Empty))
+    })?;
+    assert_eq!(changed.cells, IndexMap::from([(CODE, IndexSet::from([first, second])), (NOTE, IndexSet::from([first, second]))]));
+    assert_eq!(data.find(CODE, Int(1))?, Some(second));
+    assert_eq!(data.find(CODE, Int(2))?, Some(first));
+    assert_eq!(data.value(first, NOTE)?, &Text("routed".into()));
+    assert_eq!(data.value(second, NOTE)?, &Empty);
+    assert_eq!(prior.value(first, NOTE)?, &Empty);
+    assert_eq!(prior.find(CODE, Int(1))?, Some(first));
+
+    let noop = data.edit(|draft| {
+        draft.merge(second, patch(LiteralValue::Number(1.0), Empty))?;
+        draft.move_to(second, 0)?;
+        draft.move_to(second, 1)
+    })?;
+    assert!(noop.cells.is_empty() && noop.reordered.is_empty());
+    let before = data.snapshot();
+    assert_matches!(data.edit(|draft| draft.merge(first, patch(Empty, Empty))), Err(ModelError::Required { record, field: CODE }) if record == first);
+    assert_matches!(data.edit(|draft| draft.set_links(second, NOTE, [])), Err(ModelError::ExpectedLink(NOTE)));
+    assert_eq!(data.snapshot(), before);
+    Ok(())
+}
+
+#[test]
+fn removing_a_target_prunes_retained_and_new_links_before_enforcing_cardinality() -> Result<(), Failure> {
+    let mut data = queue()?;
+    let teams = SheetId(Uuid::from_u128(7));
+    let owner = FieldId(Uuid::from_u128(8));
+    let reviewers = FieldId(Uuid::from_u128(9));
+    let [retiring, active, first, second] = [10, 11, 12, 13].map(|id| RecordId(Uuid::from_u128(id)));
+    data.revise(|snapshot| {
+        let sheets = &mut snapshot.books[0].sheets;
+        sheets.insert(teams, Sheet::new("Teams", []));
+        sheets[&INTAKE].fields.extend([
+            (owner, Field { required: true, ..Field::new("Owner", FieldKind::Link { sheet: teams, many: false }) }),
+            (reviewers, Field::new("Reviewers", FieldKind::Link { sheet: teams, many: true })),
+        ]);
+    })?;
+    data.edit(|draft| {
+        draft.insert(teams, retiring, [])?;
+        draft.insert(teams, active, [])?;
+        draft.insert(INTAKE, first, [(CODE, Int(1))])?;
+        draft.insert(INTAKE, second, [(CODE, Int(2))])?;
+        draft.link(first, owner, retiring)?;
+        draft.link(second, owner, active)?;
+        draft.set_links(first, reviewers, [retiring, active])
+    })?;
+    assert_matches!(data.edit(|draft| draft.remove(retiring)), Err(ModelError::Required { record, field }) if record == first && field == owner);
+    assert_eq!(data.related(retiring, &Link::Reverse(owner).into())?, [first]);
+    let changed = data.edit(|draft| {
+        draft.remove(retiring)?;
+        draft.link(second, owner, retiring)?;
+        draft.merge(first, Record { sheet: INTAKE, values: IndexMap::new(), links: [(owner, vec![retiring, active])].into() })
+    })?;
+    assert_eq!(changed.removed, IndexSet::from([retiring]));
+    assert_eq!(changed.cells, IndexMap::from([(owner, IndexSet::from([first])), (reviewers, IndexSet::from([first]))]));
+    assert_eq!(data.record(first)?.links[&reviewers], [active]);
+    assert_eq!(data.related(active, &Link::Reverse(owner).into())?, [first, second]);
     Ok(())
 }
 

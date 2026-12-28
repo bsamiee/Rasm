@@ -12,6 +12,9 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Block, seq
 import msgspec
 import PyOpenColorIO
+from rasm.editors.resources.icons import Icons
+from rasm.editors.resources.theme import CLEAR
+from rasm.image_data.color.views import viewed
 
 from rasm.addons.commands.operators import Command
 from rasm.addons.commands.placements import Placement, PopupKind, PopupTarget
@@ -31,10 +34,9 @@ from rasm.compositing.stacks.commands import add_effect_to_layer, add_mask, edit
 from rasm.compositing.stacks.layers import Edit, EFFECTS, LayerStack, OWNERSHIP, StackLayer, StackTarget, TITLE
 from rasm.compositing.stacks.registration import LayerStacks
 from rasm.compositing.stacks.service import LayerRow, LayerStackService, Selection
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.ids.references import Handle
-from rasm.datablocks.rna.enums import IconedItem, titled
-from rasm.datablocks.rna.paths import id_data, root_in, rooted, Struct
+from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.rna.enums import IconedItem
+from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id
 from rasm.datablocks.rna.writes import written
 from rasm.editors.elements.menus import Dropdown, Menu, Submenus
 from rasm.editors.elements.panels import Panel
@@ -46,9 +48,6 @@ from rasm.editors.layout.members import Member
 from rasm.editors.layout.presets import Listing
 from rasm.editors.layout.rows import Layout, realized, RowContent, RowDraw
 from rasm.editors.layout.sections import Section
-from rasm.editors.resources.icons import Icons
-from rasm.editors.resources.theme import CLEAR
-from rasm.image_data.color.views import viewed
 from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.ownership import owned
@@ -57,15 +56,17 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.documents import Document
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
+from rasm.records.names import label
 from rasm.render_sessions.delivery.exports import Layering
 from rasm.render_sessions.editors.effects import node_editors
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-ADD_LAYER_KEY: Final[Key] = "add_layer"
-ADD_EFFECT_KEY: Final[Key] = "layer_effect_add"
-SPECIALS_KEY: Final[Key] = f"{OWNERSHIP.key}_specials"
+ADD_LAYER_KEY: Final[Identifier] = "add_layer"
+ADD_EFFECT_KEY: Final[Identifier] = "layer_effect_add"
+SPECIALS_KEY: Final[Identifier] = f"{OWNERSHIP.key}_specials"
 UNPICKED: Final = "NONE"
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -91,7 +92,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [DECLARATIONS]
 
-    def build_preset[S: msgspec.Struct](self, key: Key, structure: type[S], stock: Mapping[str, Valued[S]] = MappingProxyType({})) -> Preset[Valued[S]]:
+    def build_preset[S: msgspec.Struct](self, key: Identifier, structure: type[S], stock: Mapping[str, Valued[S]] = MappingProxyType({})) -> Preset[Valued[S]]:
         """Presets of one generic structure over the offered records, with its input values."""
         return Preset(key=key, decoder=msgspec.json.Decoder(GenericAlias(Valued, (GenericAlias(structure, (self.stacks.rows.form,)),))), stock=stock)
 
@@ -147,7 +148,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Item rows of the unpicked state under the clear icon, then the stack presets."""
         preset = self.preset
         sources = preset.listed(identity)
-        scene = id_data(bpy.types.Scene, owner)
+        scene = owning_id(owner, bpy.types.Scene)
 
         def icon(stem: str) -> int:
             return self.tile.bind(lambda tile: scene.bind(lambda held: preset.read(sources[stem]).to_option().bind(lambda read: tile(identity, held, stem, read)))).default_value(0)
@@ -177,10 +178,12 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     scope.callback(self.picking_guard.reset, self.picking_guard.set(True))
                     return accumulated((written(pick, ("look",), key), written(pick, ("strength",), strength))).map(lambda fields: changed or any(field.is_some() for field in fields))
 
-            desired = Ok(False) if key == UNPICKED else joined(lambda stack, preset: stack.looked(scene, preset, strength, context), self.stacks.bound(identity), self.preset.loaded(identity, key))
-            return joined(lambda changed, pick: selected(pick, changed=changed), desired, self.looking.read(identity, scene))
+            desired = (
+                Ok(False) if key == UNPICKED else combined(self.stacks.bound(identity), self.preset.loaded(identity, key)).bind(lambda stack, preset: stack.looked(scene, preset, strength, context))
+            )
+            return combined(desired, self.looking.read(identity, scene)).bind(lambda changed, pick: selected(pick, changed=changed))
 
-        return rooted(bpy.types.Scene, context).bind(applied)
+        return context_member(context, bpy.types.Scene).bind(applied)
 
     @contextmanager
     def picking(self, identity: Identity) -> Generator[Changed]:
@@ -196,11 +199,11 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 .map(lambda wrote: Some(f"Look {bpy.path.display_name(pick.look)}") if wrote else NOTHING)
             )
 
-        def write(handle: Handle[bpy.types.Scene]) -> Outcome[Option[str]]:
-            return handle.resolve().bind(lambda scene: joined(partial(applied, scene), self.looking.read(identity, scene), self.stacks.bound(identity)))
+        def write(handle: IdReference[bpy.types.Scene]) -> Outcome[Option[str]]:
+            return handle.resolve().bind(lambda scene: combined(self.looking.read(identity, scene), self.stacks.bound(identity)).bind(partial(applied, scene)))
 
         with identity.scheduler.deferred(write) as deferred:
-            yield lambda owner, _context: None if self.picking_guard.get() else id_data(bpy.types.Scene, owner).map(lambda scene: deferred(Handle.of(scene))).to_optional()
+            yield lambda owner, _context: None if self.picking_guard.get() else owning_id(owner, bpy.types.Scene).map(lambda scene: deferred(IdReference.of(scene))).to_optional()
 
     # --- [DOCUMENTS]
 
@@ -211,11 +214,8 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def document(self, identity: Identity, scene: bpy.types.Scene, frame: Multilayer, depth: Depth) -> Outcome[Document]:
         """Layered document of the scene's head stack at a saved frame, formed through the stack view, else the scene's."""
-        return joined(
-            lambda stacking, view, config: documents.document(stacking, config, view.default_with(lambda: viewed(scene)), scene, frame, depth),
-            self.stacks.bound(identity),
-            self.view(identity, scene),
-            processors.called(PyOpenColorIO.GetCurrentConfig, frame.path),
+        return combined(self.stacks.bound(identity), self.view(identity, scene), processors.called(PyOpenColorIO.GetCurrentConfig, frame.path)).bind(
+            lambda stacking, view, config: documents.document(stacking, config, view.default_with(lambda: viewed(scene)), scene, frame, depth)
         )
 
     # --- [CONTROLS]
@@ -241,12 +241,12 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             return read(context).map(lambda held: tuple(equal(held, value) for value in values))
 
-        def valued_item[T](pick: Callable[[Selection], Outcome[tuple[T, Key]]], context: bpy.types.Context) -> Outcome[Valued[T]]:
+        def valued_item[T](pick: Callable[[Selection], Outcome[tuple[T, Identifier]]], context: bpy.types.Context) -> Outcome[Valued[T]]:
             return stacking.selected(context).bind(
                 lambda held: pick(held).bind(lambda found: captured(stacking.identity, held.entry, found[1]).map(lambda values: Valued(found[0], values=values, prefix=found[1])))
             )
 
-        def last(held: Selection) -> Outcome[tuple[Entry, Key]]:
+        def last(held: Selection) -> Outcome[tuple[Entry, Identifier]]:
             return held.layer.bind(
                 lambda found: Block.of_seq(tuple(zip(found.effects, found.places))[-1:]).try_head().to_result_with(partial(Fault.of, Reason.ABSENT, found.name, member=item_key(EFFECTS)))
             )
@@ -290,23 +290,21 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def drawn(self, identity: Identity) -> Outcome[RowDraw]:
         """Returns the draw of the layer list, then the selected layer's source, inputs, node editors, and effect panels."""
         return self.stacks.bound(identity).bind(
-            lambda stacking: combined(
-                partial(partial, self.editor_drawn, stacking),
-                self.layer_list(stacking).drawn(identity),
-                realized((Opens(target=PopupTarget(ADD_EFFECT_KEY, PopupKind.MENU), icon=Some("ADD")),), identity),
+            lambda stacking: combined(self.layer_list(stacking).drawn(identity), realized((Opens(target=PopupTarget(ADD_EFFECT_KEY, PopupKind.MENU), icon=Some("ADD")),), identity)).map(
+                partial(partial, self.editor_drawn, stacking)
             )
         )
 
     def layer_list(self, stacking: LayerStackService) -> ItemList[bpy.types.PropertyGroup, LayerRow]:
         """Layer list top first with visibility, solo, and matte columns and edit side buttons."""
 
-        def pressing(edit: Edit, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+        def pressing(edit: Edit, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
             stacking.identity.telemetry.faulted(stacking.selected(context).bind(lambda held: self.draw_edit_button(layout, stacking.identity, edit, StackTarget(layer=held.active))))
 
-        def spaced(layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context) -> None:
+        def spaced(layout: bpy.types.UILayout, _holder: BpyStruct, _context: bpy.types.Context) -> None:
             layout.separator(type="SPACE")
 
-        def toggles(layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context) -> None:
+        def toggles(layout: bpy.types.UILayout, holder: BpyStruct, _context: bpy.types.Context) -> None:
             layout.prop(holder, "visible", text="", icon="HIDE_OFF", toggle=1)
             layout.prop(holder, "solo", text="", icon="SOLO_ON", toggle=1)
             layout.prop(holder, "matte", text="", icon="MOD_MASK", toggle=1)
@@ -316,7 +314,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             collection=Member(
                 root=bpy.types.NodeTree,
                 path=(stacking.layer_rows.name, "layers"),
-                reach=Some(lambda context: root_in(bpy.types.Scene, context).bind(lambda scene: stacking.head(scene).to_option()).map(lambda held: held[1])),
+                reach=Some(lambda context: context_member(context, bpy.types.Scene).to_option().bind(lambda scene: stacking.head(scene).to_option()).map(lambda held: held[1])),
             ),
             active=Some(Member(root=bpy.types.Screen, path=(stacking.view.name, "active"), reach=Some(lambda context: option.of_optional(context.screen)))),
             cells=(toggles,),
@@ -337,7 +335,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Draws the icon button of one edit over a target."""
         return operator_button(layout, identity, Placement(self.operating[identity][edit_layer], {**msgspec.to_builtins(target), "action": edit.name}), {"text": "", "icon": edit.value})
 
-    def editor_drawn(self, stacking: LayerStackService, listing: RowDraw, adding: RowDraw, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+    def editor_drawn(self, stacking: LayerStackService, listing: RowDraw, adding: RowDraw, layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws the layer list top first, then the selected layer's source, inputs, node editors, and effect panels."""
         identity = stacking.identity
         operators = self.operating[identity]
@@ -353,8 +351,8 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def detail(held: Selection, layer: StackLayer) -> None:
             nodes, sockets, places = owned(held.tree, identity.manifest.id), input_sockets(InterfaceKeys.of(held.tree, identity.manifest.id)), layer.places
 
-            def widgets(target_layout: bpy.types.UILayout, prefix: Key, inner: tuple[Key, ...]) -> None:
-                def shown(key: Key) -> bool:
+            def widgets(target_layout: bpy.types.UILayout, prefix: Identifier, inner: tuple[Identifier, ...]) -> None:
+                def shown(key: Identifier) -> bool:
                     return key.startswith(f"{prefix}_") and not any(key.startswith(f"{nested}_") for nested in inner)
 
                 node_editors(target_layout, (node for key, node in nodes.items() if shown(key)))
@@ -364,10 +362,10 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     if shown(key) and not socket.hide_in_modifier
                 )
 
-            def effected(call: tuple[StackTarget, Key, Entry]) -> None:
+            def effected(call: tuple[StackTarget, Identifier, Entry]) -> None:
                 at, place, entry = call
                 header, body = layout.panel(f"{place}_{held.tree.session_uid}", default_closed=False)
-                header.label(text=titled(type(entry.record)))
+                header.label(text=label(type(entry.record).__name__))
                 edits_row(header, at)
                 match body:
                     case bpy.types.UILayout() as inner:
@@ -423,10 +421,13 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def draw_presets(stacking: LayerStackService, creating: Command, listings: tuple[tuple[Listed, RowDraw], ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+def draw_presets(stacking: LayerStackService, creating: Command, listings: tuple[tuple[Listed, RowDraw], ...], layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
     """Draws the preset listing of each held stack, layer, or effect, or New Stack when no stack exists."""
     stacking.identity.telemetry.faulted(
-        rooted(bpy.types.Scene, context).bind(stacking.head).map(lambda _: None).or_else_with(lambda _: operator_button(layout, stacking.identity, Placement(creating), {"text": creating.title}))
+        context_member(context, bpy.types.Scene)
+        .bind(stacking.head)
+        .map(lambda _: None)
+        .or_else_with(lambda _: operator_button(layout, stacking.identity, Placement(creating), {"text": creating.title}))
     )
     seq.iter(lambda draw: draw(layout, holder, context))(draw for listing, draw in listings if listing.current(context).is_ok())
 

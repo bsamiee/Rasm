@@ -11,6 +11,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.color.views import viewed
+from rasm.image_data.pixels.conversion import read
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.file_browser import Save
@@ -18,15 +20,12 @@ from rasm.addons.commands.operators import Operator
 from rasm.addons.commands.results import Done
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.conditions import Job
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import case_choices, choices
-from rasm.datablocks.rna.paths import rooted
-from rasm.datablocks.rna.values import converted_value, Value
-from rasm.image_data.color.views import viewed
-from rasm.image_data.pixels.conversion import read
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.rna.values import Value
 from rasm.rasters.color.processors import basis, converted
 from rasm.rasters.color.viewing import captured_scene_source, converted_image, DisplayView
 from rasm.rasters.files.buffers import Depth
@@ -35,15 +34,16 @@ from rasm.rasters.files.formats import Compression, Format, Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.rasters.geometry.lenses import Optics
-from rasm.records.faults import Fault, joined, Outcome, Reason
+from rasm.records.faults import combined, converted_value, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.render_sessions.capture.frames import CompletedRender, RenderSource
 from rasm.render_sessions.capture.results import RENDER_ORIGINS
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-IDLE: Final = Job(kind="RENDER")
+IDLE: Final = ~JobRunning(kind="RENDER")
 
-DEPTHS: Final = choices((depth.name, depth.name, "") for depth in Depth)
+DEPTHS: Final = enum_items((depth.name, depth.name, "") for depth in Depth)
 
 WRITERS: Final = MappingProxyType({row.name: row for row in Format.writable()})
 
@@ -70,13 +70,13 @@ class Still(CameraView):
         bpy.props.EnumProperty(
             name="Source",
             description="Image the still writes",
-            items=choices(item for item in Descriptor.of(bpy.types.Image, ("type",), bpy.types.EnumProperty).prop.enum_items if item.identifier in {"RENDER_RESULT", "COMPOSITING"}),
+            items=enum_items(item for item in Descriptor.of(bpy.types.Image, ("type",), bpy.types.EnumProperty).prop.enum_items if item.identifier in {"RENDER_RESULT", "COMPOSITING"}),
         ),
     ]
     format: Annotated[
         str,
         bpy.props.EnumProperty(
-            name="Format", description="File format the still writes", items=choices((row.name, f"{row.name} (.{row.extensions[0]})", "") for row in WRITERS.values()), default="png"
+            name="Format", description="File format the still writes", items=enum_items((row.name, f"{row.name} (.{row.extensions[0]})", "") for row in WRITERS.values()), default="png"
         ),
     ]
     depth: Annotated[str, bpy.props.EnumProperty(name="Depth", description="Storage of each channel", items=DEPTHS)]
@@ -85,7 +85,7 @@ class Still(CameraView):
     ]
     save_as_render: Annotated[bool, bpy.props.BoolProperty(name="Save as Render", description="Apply view, exposure, and gamma to unformed source", default=True)]
     use_compression: Annotated[bool, bpy.props.BoolProperty(name="Use Compression", description="Write the chosen compression, writer default when off")]
-    compression: Annotated[str, bpy.props.EnumProperty(name="Compression", description="Writer compression at its defaults", items=case_choices(Compression))]
+    compression: Annotated[str, bpy.props.EnumProperty(name="Compression", description="Writer compression at its defaults", items=enum_items(Compression))]
 
 
 class Sheet(bpy.types.PropertyGroup):
@@ -97,7 +97,7 @@ class Sheet(bpy.types.PropertyGroup):
 class Layering(msgspec.Struct, frozen=True, kw_only=True):
     """Layered TIFF export of the document a builder makes of the saved frame, its command keyed `export_<key>`."""
 
-    key: Key
+    key: Identifier
     document: Callable[[Identity, bpy.types.Scene, Multilayer, Depth], Outcome[Document]]
 
     def command(self, selected: Callable[[Identity, bpy.types.Context], Outcome[CompletedRender]]) -> Operator[Sheet]:
@@ -112,7 +112,7 @@ class Layering(msgspec.Struct, frozen=True, kw_only=True):
                     lambda source: (
                         source.scene
                         .map(lambda handle: handle.resolve())
-                        .default_with(lambda: rooted(bpy.types.Scene, call.context))
+                        .default_with(lambda: context_member(call.context, bpy.types.Scene))
                         .bind(lambda scene: self.document(call.identity, scene, source.file, Depth[call.properties.depth]))
                         .bind(lambda document: document.written(target, source.config))
                     )
@@ -171,10 +171,10 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             def formed(raw: RenderSource) -> Outcome[Done]:
                 interchange = PyOpenColorIO.ROLE_INTERCHANGE_SCENE
-                program = source.source_encoding.filter_with(option.is_some, lambda _: Fault.of(HostReason.REQUIRED, "color encoding for Linear Raw DNG"))
+                program = source.source_encoding.filter_with(option.is_some, lambda _: Fault.of(BlenderReason.REQUIRED, "color encoding for Linear Raw DNG"))
                 pixels = source.source(view=call.properties.selected_view).bind(lambda file: program.bind(lambda encoding: converted_image(source.config, interchange, file, source=encoding)))
                 view = option.of_optional(raw.view).to_result_with(partial(Fault.of, Reason.ABSENT, source.file.path, member="captured source exposure"))
-                return joined(written, pixels, view, raw.optics, basis(source.config, interchange))
+                return combined(pixels, view, raw.optics, basis(source.config, interchange)).bind(written)
 
             return source.raw.to_result_with(partial(Fault.of, Reason.ABSENT, source.file.path, member="raw render source")).bind(formed)
 
@@ -217,19 +217,19 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 formation = (
                     Ok(source.view)
                     if source.scene.is_some()
-                    else rooted(bpy.types.Scene, call.context).map(lambda scene: Some(viewed(scene)))
+                    else context_member(call.context, bpy.types.Scene).map(lambda scene: Some(viewed(scene)))
                     if program.is_some()
                     and source.config.getCanonicalName(file.colorspace) in source.config.getColorSpaceNames(PyOpenColorIO.SEARCH_REFERENCE_SPACE_SCENE, PyOpenColorIO.COLORSPACE_ALL)
                     else Ok(NOTHING)
                 )
                 return formation.bind(lambda view: image(file, program, view))
 
-            return joined(selected, source.read(view=properties.selected_view), source.encoding)
+            return combined(source.read(view=properties.selected_view), source.encoding).bind(selected)
 
         def native(scene: bpy.types.Scene) -> Outcome[ImageFile]:
             def opened(viewer: bpy.types.Image) -> Outcome[ImageFile]:
                 space = config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR if viewer.use_view_as_render else PyOpenColorIO.ROLE_DATA).getName()
-                return joined(image, read(viewer, space), captured_scene_source(config, space), Ok(Some(viewed(scene)) if viewer.use_view_as_render else NOTHING))
+                return combined(read(viewer, space), captured_scene_source(config, space), Ok(Some(viewed(scene)) if viewer.use_view_as_render else NOTHING)).bind(image)
 
             return option.of_optional(scene.viewer_image).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="viewer_image")).bind(opened)
 
@@ -239,7 +239,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case _, Some(view):
                 return Error(Fault.of(Reason.OUTSIDE, properties.source, Some(view), member="owned render for camera view selection"))
             case _:
-                source = rooted(bpy.types.Scene, call.context).bind(native)
+                source = context_member(call.context, bpy.types.Scene).bind(native)
         return source.bind(
             lambda file: selected_compression(properties).bind(
                 lambda compression: file.written(target, Storage(depth=Depth[properties.depth], compression=compression), call.identity.manifest.stamp, config)

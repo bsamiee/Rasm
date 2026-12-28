@@ -1,6 +1,8 @@
 #include <metal_stdlib>
 
 #include "drafting.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/lines.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
 

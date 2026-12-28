@@ -1,11 +1,11 @@
 #pragma once
 
-#include "graphics/shading/fields/signed_distance.h"
-#include "graphics/shading/random/hash.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/scatter.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/fields/scatter.h"
+#include "graphics/shading/random/hash.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
@@ -151,30 +151,30 @@ static inline auto bolt_subfork(const Bolt_path parameters, const int index) -> 
     return grown(index) && (primary || grown(parent)) ? primary ? trunk_branch(index) : twig_branch() : Bolt_subfork{};
 }
 
-static inline auto bolt_nearer(const Field_sample first, const Field_sample second) -> Field_sample {
+static inline auto bolt_nearer(const Shape_sample<float> first, const Shape_sample<float> second) -> Shape_sample<float> {
     return second.distance < first.distance || (second.distance == first.distance && second.width > first.width) ? second : first;
 }
 
-static inline auto bolt_corona(const Field_sample stroke, const float reach) -> float {
+static inline auto bolt_corona(const Shape_sample<float> stroke, const float reach) -> float {
     const float away = metal::max(stroke.distance, 0.0F);
     return stroke.width > 0.0F && reach > 0.0F ? stroke.width / (stroke.width + away) * metal::fast::exp(-away / reach) : 0.0F;
 }
 
-[[gnu::always_inline]] static inline auto shape_coverages(const Shape_layer style, const Field_sample shape, const float growth) -> float2 {
-    const auto coverage = [&](const float offset) { return field_coverage(shape, offset + growth, style.band); };
+[[gnu::always_inline]] static inline auto shape_coverages(const Shape_layer style, const Shape_sample<float> shape, const float growth) -> float2 {
+    const auto coverage = [&](const float offset) { return shape_coverage(shape, offset + growth, style.band); };
     const float fill = coverage(0.0F);
     const float inner = style.outline_offset == 0.0F ? fill : coverage(style.outline_offset);
     return float2(fill, style.outline_width > 0.0F ? coverage(style.outline_offset + style.outline_width) - inner : 0.0F);
 }
 
-[[gnu::always_inline]] static inline auto shape_banded(const Shape_layer style, const Field_sample shape) -> bool {
+[[gnu::always_inline]] static inline auto shape_banded(const Shape_layer style, const Shape_sample<float> shape) -> bool {
     const float margin = metal::abs(style.roughness) + style.band * 0.5F;
     const float outer = style.outline_offset + style.outline_width;
     return style.roughness != 0.0F && shape.distance >= metal::min(style.outline_offset, 0.0F) - margin && shape.distance <= metal::max(outer, 0.0F) + margin;
 }
 
-[[gnu::always_inline]] static inline auto shape_coverages(const Shape_layer style, const Field_sample field, const float2 point, const uint key, const float pixel = 0.0F) -> float2 {
-    const Field_sample shape = style.inverted != 0U ? field_inverted(field) : field;
+[[gnu::always_inline]] static inline auto shape_coverages(const Shape_layer style, const Shape_sample<float> field, const float2 point, const uint key, const float pixel = 0.0F) -> float2 {
+    const Shape_sample<float> shape = style.inverted != 0U ? shape_inverted(field) : field;
     const auto gated = [&] {
         const float frequency = style.roughness_frequency;
         return metal::saturate(basis_sample(style.gate, float4(frequency * point, 0.0F, 0.0F), key, metal::abs(frequency) * pixel).value);
@@ -182,5 +182,5 @@ static inline auto bolt_corona(const Field_sample stroke, const float reach) -> 
     return shape_coverages(style, shape, shape_banded(style, shape) ? -style.roughness * (2.0F * gated() - 1.0F) : 0.0F);
 }
 
-static inline auto shape_paint(const float2 coverage, const float4 fill, const float4 ink) -> float4 { return blend_normal_premul(premultiply(fill, coverage.x), premultiply(ink, coverage.y)); }
+static inline auto shape_paint(const float2 coverage, const float4 fill, const float4 ink) -> float4 { return source_over(premultiply(fill, coverage.x), premultiply(ink, coverage.y)); }
 #endif

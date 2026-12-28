@@ -271,7 +271,7 @@ public closed record CommandInput {
 
     public Option<CommandProperties> Properties { get; init; }
 
-    public static CommandInput Editing<TState>(RhinoInterface<TState> view) where TState : notnull {
+    public static CommandInput Editing<TState>(PanelDefinition<TState> view) where TState : notnull {
         Seq<Property<TState>> properties = Property.Derived<TState>();
         HostView.Panel panel = view.Panel;
         return new Document(run => run.Mode switch {

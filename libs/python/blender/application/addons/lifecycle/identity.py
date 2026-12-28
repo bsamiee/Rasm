@@ -12,21 +12,22 @@ from typing import Final
 from uuid import NAMESPACE_URL, uuid5
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, Ok, Option
 from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.lifecycle.scheduler import Scheduler
 from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.registration.acquisitions import EventListeners
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.marks import identifier, Key, prefix
-from rasm.datablocks.rna.paths import addon_preferences, root_in, Struct
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.ownership import property_identifier
+from rasm.datablocks.rna.structs import addon_preferences, BpyStruct
 from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-FORMS: Final[Mapping[type[Struct], str]] = MappingProxyType({
+FORMS: Final[Mapping[type[BpyStruct], str]] = MappingProxyType({
     **{
         base: f"{{ID}}_{infix}_{{key}}"
         for base, infix in (
@@ -59,7 +60,7 @@ class Manifest(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def prefix(self) -> str:
         """Prefix of every property, record, and command identifier the extension declares."""
-        return prefix(self.id)
+        return property_identifier(self.id, "")
 
     @property
     def stamp(self) -> Mapping[str, str]:
@@ -86,7 +87,7 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             manifest = Error(Fault.of(Reason.UNREADABLE, package, error, member="blender_manifest.toml"))
         folder = (
             catch(bpy.utils.extension_path_user, exception=ValueError)(package, create=True)
-            .map_error(partial(Fault.of, HostReason.UNREGISTERED, package))
+            .map_error(partial(Fault.of, BlenderReason.UNREGISTERED, package))
             .filter(bool, Fault.of(Reason.UNWRITABLE, package, "host created no user folder"))
             .map(Path)
         )
@@ -96,14 +97,14 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             telemetry = Telemetry(package, directory, extension=held.id, version=held.version, events=events)
             return cls(package=package, manifest=held, folder=directory, telemetry=telemetry, scheduler=Scheduler(telemetry.logged, events=events), listeners=events)
 
-        return combined(built, manifest, folder)
+        return combined(manifest, folder).map(built)
 
     @property
     def installed(self) -> Path:
         """Loaded extension directory for Blender APIs that take filesystem paths."""
         return Path(getfile(sys.modules[self.package])).parent
 
-    def name(self, base: type[Struct], key: Key, /) -> str:
+    def name(self, base: type[BpyStruct], key: Identifier, /) -> str:
         """Derive the registered class name for a Blender type."""
         match base:
             case bpy.types.RenderEngine:
@@ -116,9 +117,9 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             case _:
                 return FORMS[base].format(ID=self.manifest.id.upper(), id=self.manifest.id.lower(), key=key, BASE=base.__name__)
 
-    def identifier(self, key: Key, /) -> str:
+    def identifier(self, key: Identifier, /) -> str:
         """Qualify the key with the extension identity."""
-        return identifier(self.manifest.id, key)
+        return property_identifier(self.manifest.id, key)
 
     def owns(self, identifier: str, /) -> bool:
         """Whether an identifier takes the manifest prefix, a property, record, or command the extension declares."""
@@ -126,7 +127,7 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def preferences[T: bpy.types.AddonPreferences](self, kind: type[T], /) -> Option[T]:
         """Reads the extension's add-on preferences as kind (`bpy.types.AddonPreferences` for any), Nothing while disabled or holding another class."""
-        return root_in(bpy.types.Preferences, bpy.context).bind(lambda preferences: addon_preferences(preferences, self.package)).bind(lambda held: Some(held) if isinstance(held, kind) else NOTHING)
+        return addon_preferences(bpy.context, self.package, kind).to_option()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

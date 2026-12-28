@@ -23,8 +23,13 @@ typedef struct ROLE(substance, 0.1F) material_mail {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -88,7 +93,7 @@ inline auto material_mail::operator()(const Surface_state held) const -> Surface
             return portion.value > 0.0F ? standing() : with<&Ring_hit::outside, &Ring_hit::ridge>(before, edge, metal::max(before.ridge, axis.value - outside.value));
         });
         const float metal_area = (math_tau * radius + 0.25F * lap * gauge) * metal::cos(lean) * gauge;
-        const float covered = shading::removed_share(metal_area / (step.x * step.y));
+        const float covered = -expm1(-metal_area / (step.x * step.y));
         const float wall = covered * (metal::atanh(flank) / flank - 1.0F);
         const bool met = found.outside.value < 0.0F;
         const float opacity = held.surface.opacity * (seen > 0.0F ? metal::mix(covered, coverage(found.outside).value, seen) : covered);

@@ -8,21 +8,21 @@ from typing import TYPE_CHECKING
 import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
+from rasm.editors.drawing.programs import PROGRAMS
+from rasm.editors.resources.theme import Metrics
+from rasm.editors.screens.regions import tag_regions
 
 from rasm.addons.lifecycle.callbacks import DepsgraphHandler, Subscription, UnitHandler
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Handlers, scoped, Tier
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.addons.settings.attachments import Attachment
-from rasm.datablocks.evaluation.updates import Change, updated
-from rasm.datablocks.rna.conditions import AllOf, Setting
+from rasm.datablocks.evaluation.updates import UpdateKind, when_updated
+from rasm.datablocks.rna.conditions import AllOf, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import root_in, Struct
+from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.editors.drawing.canvas import Canvas, DrawType
-from rasm.editors.drawing.programs import PROGRAMS
-from rasm.editors.resources.theme import Metrics
 from rasm.editors.screens.areas import AreaQuery, Located
-from rasm.editors.screens.regions import tag_regions
 from rasm.records.faults import accumulated, Outcome
 
 if TYPE_CHECKING:
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type DrawCallback = Callable[[Option[tuple[int, int]]], None]
-type Refresh = tuple[type[Struct] | Attachment[bpy.types.PropertyGroup], str] | HandlerRefresh | Signal
+type Refresh = tuple[type[BpyStruct] | Attachment[bpy.types.PropertyGroup], str] | HandlerRefresh | Signal
 
 
 class HandlerRefresh(msgspec.Struct, frozen=True, kw_only=True):
@@ -39,7 +39,7 @@ class HandlerRefresh(msgspec.Struct, frozen=True, kw_only=True):
 
     handlers: Handlers
     ids: tuple[type[bpy.types.ID], ...] = ()
-    changes: Option[Change] = NOTHING
+    changes: Option[UpdateKind] = NOTHING
 
 
 class Signal:
@@ -113,7 +113,7 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
             if self.respect_overlays
             else NOTHING
         )
-        area = switch.map(lambda descriptor: msgspec.structs.replace(self.area, shows=Some(AllOf(conditions=(*self.area.shows.to_list(), Setting(descriptor=descriptor)))))).default_value(self.area)
+        area = switch.map(lambda descriptor: msgspec.structs.replace(self.area, shows=Some(AllOf(conditions=(*self.area.shows.to_list(), Equals(descriptor=descriptor)))))).default_value(self.area)
         overlay = msgspec.structs.replace(self, area=area)
         held, callback = overlay.acquired(identity, region=Some(self.region))
         match self.cursor:
@@ -133,7 +133,7 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
 
 
 def invalidate(area: Option[AreaQuery], region: "Option[rna_enums.RegionTypeItems]", *, refresh_popup: bool = False) -> None:
-    windows = (window for manager in root_in(bpy.types.WindowManager, bpy.context).to_list() for window in manager.windows)
+    windows = (window for manager in context_member(bpy.context, bpy.types.WindowManager).to_option().to_list() for window in manager.windows)
     tag_regions(area.map(lambda query: query.located(windows)).default_value(()), region_type=region, refresh_popup=refresh_popup)
 
 
@@ -165,11 +165,11 @@ def refreshing(identity: Identity, refreshes: tuple[Refresh, ...], refreshed: Ca
                     case HandlerRefresh(handlers=handlers, ids=()):
                         return Ok(UnitHandler(handlers=handlers, body=deferring).held(identity))
                     case HandlerRefresh(handlers=handlers, ids=ids, changes=changes):
-                        return Ok(DepsgraphHandler(handlers=handlers, body=partial(updated, ids, deferring, changes=changes)).held(identity))
+                        return Ok(DepsgraphHandler(handlers=handlers, body=when_updated(ids, deferring, changes=changes)).held(identity))
                     case Signal() as signal:
                         return Ok(signal.followed(refreshed))
                     case (owner, member):
-                        form: Outcome[type[Struct]] = owner.bound(identity).map(lambda attached: attached.form) if isinstance(owner, Attachment) else Ok(owner)
+                        form: Outcome[type[BpyStruct]] = owner.bound(identity).map(lambda attached: attached.form) if isinstance(owner, Attachment) else Ok(owner)
                         return form.bind(
                             lambda kind: Descriptor.resolve(kind, (member,), bpy.types.Property).map(
                                 lambda descriptor: Subscription(owner=kind, setting=descriptor.prop, body=refreshed).held(identity)

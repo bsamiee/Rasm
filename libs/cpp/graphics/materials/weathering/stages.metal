@@ -1,3 +1,4 @@
+#include "damp.h"
 #include "exposure.h"
 #include "frost.h"
 #include "graphics/materials/program.h"
@@ -19,6 +20,7 @@ MATERIAL_STAGE(material_dust);
 // --- [ENVIRONMENTAL_EXPOSURE]
 
 MATERIAL_STAGE(material_weathering);
+MATERIAL_STAGE(material_rising_damp);
 MATERIAL_STAGE(material_frost);
 MATERIAL_STAGE(material_growth);
 MATERIAL_STAGE(material_leaks);

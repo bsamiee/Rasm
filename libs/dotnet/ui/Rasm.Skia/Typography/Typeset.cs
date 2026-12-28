@@ -9,13 +9,6 @@ namespace Rasm.Skia.Typography;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record CaretGeometry(SKRect Primary, Option<SKRect> Secondary, int Line, bool IsRtl, float Baseline);
-
-internal readonly record struct TextHit(int Offset, bool Trailing, CaretAffinity Affinity, int Line, int OverOffset) {
-    internal static TextHit Empty { get; } = new(0, Trailing: false, CaretAffinity.Leading, 0, -1);
-    internal bool IsInside => OverOffset >= 0;
-}
-
 internal sealed class TextSource(string text, TextDirection baseDirection, Shaping shaping, CultureInfo culture, Seq<(int Start, int Length, TextStyle Style)> styles) {
     private readonly Lazy<Seq<int>> _words = new(() => text.Length is 0 ? [] : shaping.WordBreaks(text, culture));
     private readonly Lazy<Seq<int>> _graphemes = new(() => Shaping.GraphemeBreaks(text));
@@ -125,11 +118,11 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
             return (Over(x, paragraph, contentEnd) || Beside(x)).Map(hit => {
                 int point = int.Min(hit.Index, contentEnd);
                 CaretAffinity affinity = hit.Trailing || (point == End && !HardBreak) ? CaretAffinity.Trailing : CaretAffinity.Leading;
-                return new TextHit(point, hit.Trailing, affinity, 0, hit.Over);
-            }).IfNone(TextHit.Empty with { Offset = Start });
+                return new TextHit(point, hit.Trailing, affinity, 0) { Character = hit.Over };
+            }).IfNone(() => new TextHit(Start, Trailing: false, CaretAffinity.Leading, 0));
         }
 
-        private Option<(int Index, int Over, bool Trailing)> Over(float x, Paragraph paragraph, int contentEnd)
+        private Option<(int Index, Option<int> Over, bool Trailing)> Over(float x, Paragraph paragraph, int contentEnd)
             => Runs.Find(held => held.Run.Kind is not RunKind.Ellipsis && x >= held.X && x < held.X + held.Run.Width).Bind(held => {
                 ReadOnlySpan<int> graphemes = paragraph.DisplayBoundaries;
                 int[] edges = [held.Run.Start, .. graphemes[Paragraph.Past(graphemes, held.Run.Start)..Paragraph.Past(graphemes, held.Run.End - 1)], held.Run.End];
@@ -137,17 +130,17 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
                     .Map(index => (From: edges[index - 1], To: edges[index], Lead: held.X + held.Run.Caret(edges[index - 1]), Trail: held.X + held.Run.Caret(edges[index])))
                     .Find(cell => x >= float.Min(cell.Lead, cell.Trail) && x < float.Max(cell.Lead, cell.Trail))
                     .Map(cell => (x < float.Lerp(cell.Lead, cell.Trail, 0.5f)) == (held.Run.Direction is TextDirection.LTR) || cell.From >= contentEnd
-                        ? (cell.From, cell.From, false) : (cell.To, cell.From, true));
+                        ? (cell.From, Some(cell.From), false) : (cell.To, Some(cell.From), true));
             });
 
-        private Option<(int Index, int Over, bool Trailing)> Beside(float x)
+        private Option<(int Index, Option<int> Over, bool Trailing)> Beside(float x)
             => Runs.Filter(static held => held.Run.Kind is not RunKind.Ellipsis)
                 .Map(held => {
                     bool before = (x < held.X) == (held.Run.Direction is TextDirection.LTR);
                     return (Index: before ? held.Run.Start : held.Run.End, Distance: float.Abs((x < held.X ? held.X : held.X + held.Run.Width) - x), Trailing: !before);
                 })
                 .AsEnumerable().OrderBy(static edge => edge.Distance)
-                .Select(static edge => Some((edge.Index, -1, edge.Trailing))).FirstOrDefault();
+                .Select(static edge => Some((edge.Index, Option<int>.None, edge.Trailing))).FirstOrDefault();
 
         internal static (float Baseline, float Height) Measure(IEnumerable<Run> runs, (float Baseline, float Height) fallback)
             => runs.Aggregate(fallback, static (size, run) => {
@@ -193,25 +186,24 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
 
     private Lazy<float> PathCache => field ??= new(() => GlyphGeometry.PathOutset(this));
 
+    internal TextDirection DirectionAt(int sourceOffset) => paragraph.DirectionAt(paragraph.ToDisplay(sourceOffset));
+
     internal Option<float> At(Baseline baseline)
         => Lines.At(baseline.Line.GetOffset(Lines.Count)).Map(line => line.Baseline - paragraph.CapHeight * (float)baseline.Rise);
 
     internal Option<int> PartAt(SKPoint local)
         => Parts.IsEmpty
             ? None
-            : HitTest(local).OverOffset switch {
-                >= 0 and var over => Source.StyleAt(over).Bind(static style => style.Part),
-                _ => None,
-            };
+            : HitTest(local).Character.Bind(Source.StyleAt).Bind(static style => style.Part);
 
-    internal CaretGeometry CaretAt(int index, CaretAffinity affinity = CaretAffinity.Leading)
+    internal TextCaret CaretAt(int index, CaretAffinity affinity = CaretAffinity.Leading)
         => CaretAtDisplay(paragraph.ToDisplay(index), affinity);
 
-    private CaretGeometry CaretAtDisplay(int displayOffset, CaretAffinity affinity) {
+    private TextCaret CaretAtDisplay(int displayOffset, CaretAffinity affinity) {
         int offset = int.Clamp(displayOffset, 0, paragraph.DisplayText.Length);
         float box = float.IsFinite(width) ? width : Size.Width;
         if (Lines.IsEmpty)
-            return new CaretGeometry(SKRect.Create(Paragraph.Lean * box, 0f, 0f, Paragraph.EmptyLineMetrics.Height), None, 0,
+            return new TextCaret(SKRect.Create(Paragraph.Lean * box, 0f, 0f, Paragraph.EmptyLineMetrics.Height), None, 0,
                 Source.BaseDirection is TextDirection.RTL, Paragraph.EmptyLineMetrics.Baseline);
         int lineIndex = System.Array.BinarySearch(_lineEnds.Value, offset) switch {
             < 0 and var after => int.Min(~after, Lines.Count - 1),
@@ -227,7 +219,7 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
             CaretAffinity.Trailing => (trailing, leading),
         };
         (float x, bool rtl) = (primary | alternate).IfNone(() => (Paragraph.LeanAt(line.Start) * (box - line.Width), Paragraph.DirectionAt(line.Start) is TextDirection.RTL));
-        return new CaretGeometry(Frame(x), alternate.Filter(edge => edge.Rtl != rtl && edge.X != x).Map(edge => Frame(edge.X)), lineIndex, rtl, line.Baseline);
+        return new TextCaret(Frame(x), alternate.Filter(edge => edge.Rtl != rtl && edge.X != x).Map(edge => Frame(edge.X)), lineIndex, rtl, line.Baseline);
 
         SKRect Frame(float at) => SKRect.Create(at, line.Y, 0f, line.Metrics.Height);
         (float X, bool Rtl) AnchorOf((Run Run, float X) held)
@@ -262,28 +254,27 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
 
     internal TextHit HitTest(SKPoint at) {
         if (Lines.IsEmpty)
-            return TextHit.Empty;
+            return new TextHit(0, Trailing: false, CaretAffinity.Leading, 0);
         int index = int.Min(Paragraph.Past(_lineBottoms.Value, at.Y), Lines.Count - 1);
         Line line = Lines[index];
         TextHit hit = line.HitTest(at.X, paragraph);
         return hit with {
             Offset = TextSource.GraphemeAt(Source.GraphemeBoundaries, paragraph.ToSource(hit.Offset), after: hit.Trailing),
             Line = index,
-            OverOffset = at.Y >= line.Y && at.Y < line.Bottom && hit.OverOffset >= 0
-                ? TextSource.GraphemeAt(Source.GraphemeBoundaries, paragraph.ToSource(hit.OverOffset)) : -1,
+            Character = hit.Character.Filter(_ => at.Y >= line.Y && at.Y < line.Bottom)
+                .Map(over => TextSource.GraphemeAt(Source.GraphemeBoundaries, paragraph.ToSource(over))),
         };
     }
 
-    internal (int Start, int End) LineRange(int sourceOffset, CaretAffinity affinity) {
-        Line line = Lines[CaretAt(sourceOffset, affinity).Line];
-        return (paragraph.ToSource(line.Start), paragraph.ToSource(line.ContentEnd(paragraph.DisplayText)));
-    }
+    internal (int Start, int End) LineRange(int sourceOffset, CaretAffinity affinity) => SourceRange(Lines[CaretAt(sourceOffset, affinity).Line]);
+
+    internal (int Start, int End) SourceRange(Line line) => (paragraph.ToSource(line.Start), paragraph.ToSource(line.ContentEnd(paragraph.DisplayText)));
 
     internal (int Offset, CaretAffinity Affinity) StepVisual(int sourceOffset, CaretAffinity affinity, bool moveRight) {
         if (Lines.IsEmpty)
             return (0, CaretAffinity.Leading);
         int displayOffset = paragraph.ToDisplay(sourceOffset);
-        CaretGeometry current = CaretAtDisplay(displayOffset, affinity);
+        TextCaret current = CaretAtDisplay(displayOffset, affinity);
         List<(int Offset, CaretAffinity Affinity, float X)> stops = VisualStops(current.Line);
         int at = stops.FindIndex(stop => stop.Offset == displayOffset && stop.Affinity == affinity) switch {
             < 0 => Enumerable.Range(0, stops.Count).MinBy(index => float.Abs(stops[index].X - current.Primary.Left)),

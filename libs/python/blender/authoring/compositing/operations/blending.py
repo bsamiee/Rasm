@@ -9,9 +9,9 @@ import msgspec
 import psdtags
 import PyOpenColorIO
 
-from rasm.compositing.color.transforms import COLOR_INPUT, straight, with_alpha
+from rasm.compositing.color.transforms import straight, with_alpha
+from rasm.compositing.effects.entries import COLOR_INPUT
 from rasm.compositing.operations.masks import input_socket, mask_coverage, masked
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.expressions.choices import menu, switched
 from rasm.nodes.expressions.placement import group_input, place_group
@@ -23,11 +23,12 @@ from rasm.nodes.interfaces.menus import MenuItems
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import Outcome
+from rasm.records.fields import Identifier
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-BLEND: Final[Key] = "blend"
-MASKS_KEY: Final[Key] = "masks"
+BLEND: Final[Identifier] = "blend"
+MASKS_KEY: Final[Identifier] = "masks"
 FORMULAS: Final = Descriptor.of(bpy.types.ShaderNodeMix, ("blend_type",), bpy.types.EnumProperty).prop
 MODE: Final = Socket(
     key="mode", name="Blend", kind=bpy.types.NodeSocketMenu, description="Mix node formula mixing result with base", default_value=FORMULAS.enum_items["MIX"].name, items=MenuItems.of(FORMULAS).items
@@ -76,7 +77,7 @@ def photoshop(name: str) -> psdtags.PsdBlendMode:
             return psdtags.PsdBlendMode[identifier]
 
 
-def mixed_back(key: Key, base: Term, result: Term, mode: Term, mask_weight: Term) -> Outcome[Expr]:
+def mixed_back(key: Identifier, base: Term, result: Term, mode: Term, mask_weight: Term) -> Outcome[Expr]:
     """Places the shared mix-back group under the stored key `<key>_mixback`."""
     return mixback().map(lambda group: place_group(group, {MIX_BASE.key: base, MIX_RESULT.key: result, MODE.key: mode, MIX_WEIGHT.key: mask_weight}, COLOR_INPUT.key).keyed(f"{key}_mixback"))
 

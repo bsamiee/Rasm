@@ -12,16 +12,16 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
+from rasm.editors.resources.icons import Icon
 
 from rasm.addons.commands.operators import Command, polled
 from rasm.addons.commands.placements import idname, Placement, PopupKind, PopupTarget
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Classes, hook_draw, Tier
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.operators import Operation, operator_type
+from rasm.datablocks.operators import operator_type, OperatorFunction
 from rasm.datablocks.rna.conditions import Condition, satisfied
-from rasm.datablocks.rna.paths import rna_definition, Struct, subclass
+from rasm.datablocks.rna.structs import bpy_type, BpyStruct, rna_definition
 from rasm.datablocks.rna.values import Scalar
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.elements.panels import Panel, PanelCopy
@@ -30,9 +30,9 @@ from rasm.editors.layout.members import Member
 from rasm.editors.layout.presets import Captured, Listing
 from rasm.editors.layout.rows import Layout, layout_method, native_row, realized, RowContent, RowDraw
 from rasm.editors.layout.stores import Store
-from rasm.editors.resources.icons import Icon
 from rasm.records.faults import accumulated, combined, Outcome
-from rasm.records.fields import label
+from rasm.records.fields import Identifier
+from rasm.records.names import label
 
 if TYPE_CHECKING:
     import _bpy_types
@@ -54,7 +54,7 @@ class Dropdown(msgspec.Struct, frozen=True, kw_only=True):
 class Submenus(msgspec.Struct, frozen=True, kw_only=True):
     """Menu rows grouped in first-appearance order. A single group draws inline."""
 
-    entries: tuple[tuple[Key, RowContent], ...]
+    entries: tuple[tuple[Identifier, RowContent], ...]
     search: bool = False
 
 
@@ -74,7 +74,7 @@ class Pie(msgspec.Struct, frozen=True, kw_only=True):
 class Menu(msgspec.Struct, frozen=True, kw_only=True):
     """Registered dropdown, grouped menu, or radial menu."""
 
-    key: Key
+    key: Identifier
     description: str
     body: Dropdown | Submenus | Pie
     title: Option[str] = NOTHING
@@ -103,7 +103,7 @@ class Menu(msgspec.Struct, frozen=True, kw_only=True):
         search = not isinstance(self.body, Pie) and self.body.search
         match self.body:
             case Submenus(entries=entries):
-                groups: defaultdict[Key, list[RowContent]] = defaultdict(list)
+                groups: defaultdict[Identifier, list[RowContent]] = defaultdict(list)
                 for group, row in entries:
                     groups[group].append(row)
                 submenus = (
@@ -128,7 +128,7 @@ class Menu(msgspec.Struct, frozen=True, kw_only=True):
         name = idname(identity, self.target)
         search_menu = Placement(bpy.ops.wm.search_single_menu, {"menu_idname": name})
 
-        def searched(layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+        def searched(layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
             if layout.operator_context == "EXEC_REGION_WIN":
                 identity.telemetry.faulted(operator_button(layout, identity, search_menu, {"text": "Search...", "icon": "VIEWZOOM"}))
                 layout.separator()
@@ -182,7 +182,7 @@ class PresetMenu[T: msgspec.Struct = Snapshot](msgspec.Struct, frozen=True, kw_o
 class Header(msgspec.Struct, frozen=True, kw_only=True):
     """Editor header with collapsible menus and extension rows."""
 
-    key: Key
+    key: Identifier
     space: "rna_enums.SpaceTypeItems"
     rows: tuple[RowContent, ...]
     menus: "Option[type[bpy.types.Menu | _bpy_types.Menu] | Menu]" = NOTHING
@@ -194,17 +194,17 @@ class Header(msgspec.Struct, frozen=True, kw_only=True):
 
         def built() -> Outcome[tuple[type, ...]]:
             name = identity.name(bpy.types.Header, self.key)
-            menus = accumulated(subclass(bpy.types.Menu, idname(identity, menu.target)) if isinstance(menu, Menu) else Ok(menu) for menu in self.menus.to_list())
+            menus = accumulated(bpy_type(bpy.types.Menu, idname(identity, menu.target)) if isinstance(menu, Menu) else Ok(menu) for menu in self.menus.to_list())
 
             def classed(draw: RowDraw, held: "tuple[type[bpy.types.Menu | _bpy_types.Menu], ...]") -> tuple[type, ...]:
-                def shown(layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+                def shown(layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
                     if satisfied(self.condition, context):
                         seq.iter(lambda menu: menu.draw_collapsible(context, layout))(held)
                         draw(layout, holder, context)
 
                 return (type(name, (bpy.types.Header,), {"bl_idname": name, "bl_space_type": self.space, "bl_region_type": self.region, "draw": layout_method(shown)}),)
 
-            return combined(classed, realized(self.rows, identity), menus)
+            return combined(realized(self.rows, identity), menus).map(classed)
 
         return (*acquired_rows((*self.menus.to_list(), *self.rows)), (Tier.INTERFACE, Classes(build=built)))
 
@@ -212,7 +212,7 @@ class Header(msgspec.Struct, frozen=True, kw_only=True):
 class ContextMenu(msgspec.Struct, frozen=True, kw_only=True):
     """Native context menu scoped to a hovered property, operator, pointer type, or condition."""
 
-    hovered: type[Struct] | Member | Command | Operation | Condition
+    hovered: type[BpyStruct] | Member | Command | OperatorFunction | Condition
     menu: type[UI_MT_button_context_menu | UI_MT_list_item_context_menu] = UI_MT_button_context_menu
 
     def pointing(self, identity: Identity) -> Outcome[Callable[[bpy.types.Context], bool]]:
@@ -244,20 +244,20 @@ class Append(msgspec.Struct, frozen=True, kw_only=True):
         match self.target:
             case Panel() as panel:
                 dependencies = (panel,)
-                kind = partial(subclass, bpy.types.Panel, idname(identity, panel.target()))
+                kind = partial(bpy_type, bpy.types.Panel, idname(identity, panel.target()))
             case Panel() as panel, PanelCopy() as copy:
                 dependencies = (panel,)
-                kind = partial(subclass, bpy.types.Panel, idname(identity, panel.target(copy)))
+                kind = partial(bpy_type, bpy.types.Panel, idname(identity, panel.target(copy)))
             case ContextMenu(menu=stock) as hovered:
                 dependencies = acquired_rows((hovered.hovered,))
                 pointing = partial(hovered.pointing, identity)
                 kind = partial(Ok, stock)
             case Menu() as menu:
                 dependencies = (menu,)
-                kind = partial(subclass, bpy.types.Menu, idname(identity, menu.target))
+                kind = partial(bpy_type, bpy.types.Menu, idname(identity, menu.target))
             case Header(key=key) as header:
                 dependencies = (header,)
-                kind = partial(subclass, bpy.types.Header, identity.name(bpy.types.Header, key))
+                kind = partial(bpy_type, bpy.types.Header, identity.name(bpy.types.Header, key))
             case native:
                 dependencies = acquired_rows((native,))
                 kind = partial(Ok, native)
@@ -280,7 +280,7 @@ class Append(msgspec.Struct, frozen=True, kw_only=True):
 
                 stack.callback(hook_draw(kind, shown, prepend=self.prepend))
 
-            yield combined(installed, target(), realized(self.rows, identity), pointing())
+            yield combined(target(), realized(self.rows, identity), pointing()).map(installed)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

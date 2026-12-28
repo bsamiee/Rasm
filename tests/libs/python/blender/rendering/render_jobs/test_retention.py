@@ -1,5 +1,6 @@
 """Receipt ownership and removal across shared and nested inventories."""
 
+import os
 from pathlib import Path
 
 from expression import Ok
@@ -8,6 +9,7 @@ import msgspec
 
 from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import RenderQueue
+from rasm.render_jobs.queues.leases import leased
 from rasm.render_jobs.queues.progress import Ending, Progress
 from rasm.render_jobs.workers.commands import HostCommands
 from rasm.testing.outcomes import settled
@@ -28,7 +30,7 @@ def test_expired_queue_removes_only_its_snapshot_receipts(local_queue: RenderQue
 
     seq.iter(output)((snapshot, unrelated))
     changed = msgspec.structs.replace(local_queue, jobs=(producer, msgspec.structs.replace(producer, file=str(unrelated))))
-    path = host.files.path(changed.stem, RunFile.QUEUE)
+    path = host.files.inventory(changed.stem).path
     settled(host.files.recorded(changed))
 
     assert host.files.pruned(lambda keys: tuple(key for key in keys if key != changed.stem)) == Ok(None)
@@ -70,28 +72,35 @@ def test_completed_queue_does_not_retain_another_completed_queues_receipts(local
     assert snapshot.is_file()
 
 
-def test_cleared_deletes_only_the_named_runs_files(local_queue: RenderQueue, host: HostCommands) -> None:
-    """Clearing a finished stem deletes its queue, progress, and log files while keeping sibling runs intact."""
+def test_clear_deletes_a_runs_inventory_and_folder_alone(local_queue: RenderQueue, host: HostCommands) -> None:
+    """Clearing a finished run takes its rotated logs with it and leaves other runs and files standing."""
     stem = local_queue.stem
     scene = host.files.folder / f"{stem}.blend"
     scene.write_bytes(b"artist scene")
-    notes = host.files.folder / f"{stem}.log.notes"
-    notes.write_text("artist notes", encoding="utf-8")
-    rotations = tuple(host.files.folder / f"{stem}.log.{suffix}" for suffix in ("1", "2026-12-01_12-30-00.2.gz", "rotate.12345678"))
-    annotations = tuple(host.files.folder / f"{stem}.log.{suffix}" for suffix in ("2026-12-01", "2026-02-31_12-30-00", "rotate.notes"))
-    seq.iter(Path.touch)((*rotations, *annotations))
-    other_stem = "a" * 32
-    kept = host.files.path(other_stem, RunFile.LOG)
-    kept.write_text("kept", encoding="utf-8")
-    host.files.path(stem, RunFile.LOG).write_text("gone", encoding="utf-8")
-    host.files.path(stem, RunFile.PROGRESS).write_text("{}", encoding="utf-8")
+    log, kept = (host.files.path(key, RunFile.LOG) for key in (stem, "a" * 32))
+    for path in (log, log.with_name("render.log.2026-12-01_12-30-00.2.gz"), kept):
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
 
     assert host.files.clear(stem) == Ok(None)
-    assert not host.files.path(stem, RunFile.QUEUE).exists()
-    assert not host.files.path(stem, RunFile.PROGRESS).exists()
-    assert not host.files.path(stem, RunFile.LOG).exists()
+    assert not host.files.inventory(stem).path.exists()
+    assert not log.parent.exists()
     assert scene.read_bytes() == b"artist scene"
-    assert notes.read_text(encoding="utf-8") == "artist notes"
-    assert not any(map(Path.exists, rotations))
-    assert all(map(Path.exists, annotations))
-    assert kept.read_text(encoding="utf-8") == "kept"
+    assert kept.is_file()
+
+
+def test_pruning_offers_the_last_written_run_first_and_leaves_a_held_one(local_queue: RenderQueue, host: HostCommands) -> None:
+    """A caller keeping the newest runs reads them in order, and a run whose supervisor lives stays whatever it keeps."""
+    held, stale = local_queue.stem, "b" * 32
+    host.files.path(stale, RunFile.LOG).parent.mkdir()
+    os.utime(host.files.path(stale, RunFile.LOG).parent, (0, 0))
+    offered: list[tuple[str, ...]] = []
+
+    def none(keys: tuple[str, ...]) -> tuple[str, ...]:
+        offered.append(keys)
+        return ()
+
+    assert leased(host.files.lease(held), lambda: host.files.pruned(none)) == Ok(None)
+    assert offered == [(held, stale)]
+    assert host.files.inventory(held).path.is_file()
+    assert not host.files.path(stale, RunFile.LOG).parent.exists()

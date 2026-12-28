@@ -9,15 +9,15 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.rasters.errors import RasterReason
 
 from rasm.rasters.color.colorimetry import st2084_eotf
 from rasm.rasters.color.processors import basis, GRAY, WorkingSpace
-from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import unassociated
-from rasm.rasters.geometry.frames import Region
-from rasm.rasters.geometry.units import Percent
+from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import Fault, Outcome
-from rasm.records.fields import Frozen, Unit
+from rasm.records.fields import Percent, Unit
+from rasm.records.structs import ArrayRecord
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -30,7 +30,7 @@ class Extent(msgspec.Struct, frozen=True, kw_only=True):
     white: float
 
 
-class ClippedCounts(Frozen, frozen=True, kw_only=True, eq=False):
+class ClippedCounts(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Per-channel and union clipped pixel counts and percentages over covered samples."""
 
     channels: NDArray[numpy.intp]
@@ -60,7 +60,7 @@ class ClippedCounts(Frozen, frozen=True, kw_only=True, eq=False):
         return 100.0 * self.high_union_count / self.covered_count if self.covered_count else 0.0
 
 
-class Samples(Frozen, frozen=True, kw_only=True, eq=False):
+class Samples(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Straight RGB, float64 working luminance, and pixel coverage."""
 
     floor: ClassVar[float] = 1e-5
@@ -129,8 +129,8 @@ class Meter(msgspec.Struct, frozen=True, kw_only=True):
     low: Percent = 0.0
     high: Percent = 100.0
     center_weight: Unit = 0.0
-    middle: Region = Region(left=0.25, bottom=0.25, right=0.75, top=0.75)
-    region: Region = Region()
+    middle: Rectangle = Rectangle(left=0.25, bottom=0.25, right=0.75, top=0.75)
+    region: Rectangle = Rectangle()
 
     def stops(self, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[Option[float]]:
         """Returns stops to scene gray in explicit `working` space, or absence without weighted samples."""
@@ -178,7 +178,7 @@ class Reach(msgspec.Struct, frozen=True, kw_only=True):
         return Ok(cls(quantile=quantile, magnitude=magnitude, gain=gain, peak=peak_val, hotspot=hotspot))
 
 
-class TileTones(Frozen, frozen=True, kw_only=True, eq=False):
+class TileTones(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Per-tile luminance quantiles (10th, 50th, 90th percentile), mean luminance, and coverage share over a grid."""
 
     means: NDArray[numpy.float64]

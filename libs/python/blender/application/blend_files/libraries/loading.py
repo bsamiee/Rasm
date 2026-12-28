@@ -11,10 +11,10 @@ from typing import Protocol, TypedDict, TypeIs, Unpack
 import bpy
 from expression import Error, NOTHING, Ok, Option, option
 import msgspec
-
 from rasm.blend_files.storage.paths import absolute_path
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.references import collection_name, STORES
+
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.references import collection_name, ID_COLLECTIONS
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -88,7 +88,9 @@ def inspected(path: Path) -> Generator[Outcome[bpy.types.BlendData]]:
     path = Path(bpy.path.abspath(str(path))).absolute()
 
     def selected(source: LibraryContents) -> dict[type[bpy.types.ID], tuple[str, ...]]:
-        return {kind: source.collections[store] for kind, store in STORES.items() if issubclass(kind, bpy.types.ID) and not issubclass(kind, bpy.types.WorkSpace) and store in source.collections}
+        return {
+            kind: source.collections[store] for kind, store in ID_COLLECTIONS.items() if issubclass(kind, bpy.types.ID) and not issubclass(kind, bpy.types.WorkSpace) and store in source.collections
+        }
 
     with bpy.data.temp_data(filepath="") as data:
         yield loaded(path, selected, data=data, link=True).map(lambda _: data)
@@ -98,7 +100,7 @@ def inventory(path: Path, /, *, kinds: Iterable[type[bpy.types.ID]] | None = Non
     """Reads metadata and names without importing data-blocks."""
     path = Path(bpy.path.abspath(str(path))).absolute()
     try:
-        stores = STORES.values() if kinds is None else {collection_name(kind) for kind in kinds}
+        stores = ID_COLLECTIONS.values() if kinds is None else {collection_name(kind) for kind in kinds}
         with bpy.data.temp_data(filepath="") as data, _library(data.libraries.load, str(path), assets_only=assets_only) as (source, _):
             return Ok(_contents(source, path, stores))
     except StopIteration as error:
@@ -116,7 +118,7 @@ def loaded[T: bpy.types.ID](
     absent = partial(Fault.of, Reason.ABSENT, path)
     try:
         with _library(data.libraries.load, str(path), **load) as (source, target):
-            rows = [(kind, collection_name(kind), tuple(names)) for kind, names in selection(_contents(source, path, STORES.values())).items()]
+            rows = [(kind, collection_name(kind), tuple(names)) for kind, names in selection(_contents(source, path, ID_COLLECTIONS.values())).items()]
             requests: defaultdict[str, dict[str, None]] = defaultdict(dict)
             for _, store, names in rows:
                 requests[store].update(dict.fromkeys(names))
@@ -159,7 +161,7 @@ def reloaded(library: bpy.types.Library, path: Option[Path] = NOTHING) -> Outcom
     except (OSError, RuntimeError, ValueError) as error:
         if request != original:
             library.filepath = original
-        return Error(Fault.of(HostReason.REFUSED, request, error))
+        return Error(Fault.of(BlenderReason.REFUSED, request, error))
     return option.of_optional(next((held for held in bpy.data.libraries if held.is_archive == archive and absolute_path(held, held.filepath) == destination), None)).to_result_with(
         lambda: Fault.of(Reason.ABSENT, request, member=bpy.types.Library.__name__)
     )

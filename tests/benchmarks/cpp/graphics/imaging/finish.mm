@@ -114,7 +114,7 @@ auto picture_damage(const Compute_harness& harness, const benchmark::State& stat
 
 auto jpeg(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     return harness.upload(std::views::single(Jpeg_parameters{.quality = 25, .color = jpeg_color_code_ratio420})).and_then([&](id<MTLBuffer> record) {
-        return filter_of(harness, extent_of(state), {.entry = "jpeg_generation", .buffers = {{.index = 0, .buffer = record}}}, {.alpha = metal_pixel_alpha_premultiplied});
+        return filter_of(harness, extent_of(state), {.entry = "imaging_jpeg", .buffers = {{.index = 0, .buffer = record}}}, {.alpha = metal_pixel_alpha_premultiplied});
     });
 }
 

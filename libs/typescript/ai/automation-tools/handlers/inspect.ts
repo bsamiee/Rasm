@@ -70,10 +70,11 @@ const inspectNative = Effect.fnUntraced(function* (target: ApplicationInterface,
     const { query, parameterized, inspection } = parameters;
     const projection = query ?? (parameterized === undefined ? { inspection: inspection ?? {} } : { parameterized });
     const answer = yield* client.query({ instance: target.watched.instance, query: { root, ...projection } });
+    const location = { ...Struct.pick(answer, ['visited', 'limits']), ...(root._tag === 'point' && Struct.omit(root, ['_tag'])) };
     return yield* Match.value(projection).pipe(
-        Match.when(Predicate.hasProperty('inspection'), () => Effect.map(Effect.flatMap(Effect.fromNullishOr(answer.inspection), showInspection), (capture) => ({ inspection: { ...capture, ...Struct.pick(answer, ['visited', 'limits']), ...(root._tag === 'point' && Struct.omit(root, ['_tag'])) } }))),
-        Match.when(Predicate.hasProperty('parameterized'), () => Effect.map(Effect.fromNullishOr(answer.parameterized), (parameterized) => ({ parameterized }))),
-        Match.orElse(() => Effect.succeed({ query: Struct.pick(answer, ['matches', 'visited', 'limits']) })),
+        Match.when(Predicate.hasProperty('inspection'), () => Effect.map(Effect.flatMap(Effect.fromNullishOr(answer.inspection), showInspection), (capture) => ({ inspection: { ...capture, ...location } }))),
+        Match.when(Predicate.hasProperty('parameterized'), () => Effect.map(Effect.fromNullishOr(answer.parameterized), (result) => ({ parameterized: { ...result, ...location } }))),
+        Match.orElse(() => Effect.succeed({ query: { matches: answer.matches, ...location } })),
     );
 });
 
@@ -93,16 +94,23 @@ const awaitChange = Effect.fnUntraced(function* (target: ApplicationInterface, b
         );
     const isChanged = ({ read: outline }: ReadAfterEvent) => Option.match(before, { onNone: () => isShown(outline), onSome: (prior) => outline.sequence > prior.sequence && !sameElements(outline.tree, prior.tree) });
     const change = yield* Effect.gen(function* () {
-        const [wakes, pending] = yield* Effect.all([Queue.sliding<void>(1), Ref.make(Option.none<InstanceEvent>())]);
+        const empty = { event: Option.none<InstanceEvent>(), changed: false };
+        const [wakes, pending] = yield* Effect.all([Queue.dropping<void>(1), Ref.make(empty)]);
         yield* Stream.merge(
             client.events.pipe(Stream.filter((event) => event.instance === instance && event.change._tag !== 'started'), Stream.map(Option.some)),
             client.follow(instance).pipe(Stream.map(Option.map(Struct.get('state'))), Stream.changesWith(sameState), Stream.drop(1), Stream.map(() => Option.none<InstanceEvent>())),
         ).pipe(
-            Stream.runForEach((wake) => Ref.update(pending, (current) => Option.orElse(wake, () => current)).pipe(Effect.andThen(Queue.offer(wakes, undefined)))),
+            Stream.runForEach((wake) => Ref.update(pending, ({ event, changed }) => ({ event: Option.orElse(Option.filter(wake, (next) => !Option.exists(event, (previous) => previous.sequence > next.sequence)), () => event), changed: changed || Option.isNone(wake) })).pipe(Effect.andThen(Queue.offer(wakes, undefined)))),
             Effect.forkScoped({ startImmediately: true }),
         );
-        return yield* Stream.concat(Stream.succeed(Option.none()), Stream.fromQueue(wakes).pipe(Stream.mapEffect(() => Ref.getAndSet(pending, Option.none())))).pipe(
-            Stream.filterEffect((wake) => Effect.map(Ref.get(latest), (last) => !Option.exists(wake, ({ sequence }) => Option.exists(last, (answer) => sequence <= answer.read.sequence)))),
+        const changes = Stream.fromQueue(wakes).pipe(
+            Stream.mapEffect(() => Effect.all([Ref.getAndSet(pending, empty), Ref.get(latest)])),
+            Stream.filterMap(([{ event, changed }, last]) => {
+                const newer = Option.filter(event, ({ sequence }) => !Option.exists(last, (answer) => sequence <= answer.read.sequence));
+                return Result.fromOption(Option.liftPredicate(newer, (wake) => changed || Option.isSome(wake)), Function.constVoid);
+            }),
+        );
+        return yield* Stream.concat(Stream.succeed(Option.none()), changes).pipe(
             Stream.mapEffect(attempt),
             Stream.filterMap(Result.fromOption(Function.constVoid)),
             Stream.filter(isChanged),

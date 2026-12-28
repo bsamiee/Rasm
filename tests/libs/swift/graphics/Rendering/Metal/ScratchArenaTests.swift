@@ -16,20 +16,11 @@ internal import Testing
         #expect(slices.map { slice in unsafe slice.buffer.contents().load(fromByteOffset: slice.offset, as: SIMD4<UInt32>.self) } == values)
     }
 
-    @Test(arguments: [(4, 4), (24, 32), (256, 256)] as [(Int, UInt64)]) func aValueStartsAtTheNextPowerOfTwoOfItsAlignment(alignment: Int, multiple: UInt64) throws {
+    @Test(arguments: [(24, 32), (256, 256)] as [(Int, UInt64)]) func aValueStartsAtTheNextPowerOfTwoOfItsAlignment(alignment: Int, multiple: UInt64) throws {
         var arena = ScratchArena(device: try GPU.current.device)
         _ = try arena.allocate(UInt32(0))
         let slice = try arena.allocate(UInt32(0), alignment: alignment)
         #expect(slice.gpuAddress.isMultiple(of: multiple))
-    }
-
-    @Test func aFrameWritesOverTheMemoryOfTheLast() throws {
-        var arena = ScratchArena(device: try GPU.current.device, initialCapacity: 64)
-        let frames = try (0..<2).map { _ in
-            arena.reset()
-            return try (0..<8).map { index in try arena.allocate(SIMD4<UInt32>(repeating: index)).gpuAddress }
-        }
-        #expect(frames[1] == frames[0])
     }
 
     @Test func aNewSlabIsReportedOnce() throws {

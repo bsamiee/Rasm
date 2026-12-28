@@ -42,7 +42,7 @@ public class MeshClashesBenchmarks {
                 : IO.pure(Seq<Mesh>())
             select originals + copies;
         _scope = RhinoBenchHost.OpenSession(setup, (meshes, cancellation) => {
-            _clashes = new MeshClashes(ModelGrid.Model.Absolute) { MaximumEvents = Meshes }.Run(new Sets<Mesh>.Within(meshes));
+            _clashes = new MeshClashes(ModelGrid.Model.Absolute) { MaximumEvents = Meshes }.Run(new Operands<Mesh>(meshes));
             ulong expected = Digest(meshes, RhinoBenchHost.Run(_clashes, cancellation));
             _verify = _clashes.Bind(found => IO.lift(() => DigestValidator.RequireEqual(nameof(Find), expected, Digest(meshes, found))));
         }, Cancellation).Scope;

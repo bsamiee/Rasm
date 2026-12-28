@@ -1,5 +1,6 @@
 #include "brick.h"
 #include "glaze.h"
+#include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/program.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

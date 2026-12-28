@@ -12,11 +12,10 @@ from mathutils import Vector
 import msgspec
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.ownership import Ownership, Saved
+from rasm.datablocks.errors import BlenderReason, bpy_call
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import assigned, written
 from rasm.materials.overrides import Clay, shaded
 from rasm.nodes.expressions.lowering import lower_expressions
 from rasm.nodes.expressions.terms import Expr
@@ -25,7 +24,7 @@ from rasm.nodes.interfaces.sockets import socket_at
 from rasm.nodes.trees.editing import active_output, created, group_set, group_tree, tree_of
 from rasm.nodes.trees.links import endpoints, linked_sockets
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_sessions.capture.results import intermediate
 from rasm.render_sessions.previews.capture import Readback
 from rasm.render_sessions.previews.compositor import Staging
@@ -35,8 +34,8 @@ from rasm.render_sessions.thumbnails.targets import PreviewTarget, RenderKind
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-CLAY: Final = Ownership(kind=bpy.types.Material, key="preview_clay", saved=Saved.NEVER)
-SWATCH: Final = Ownership(kind=bpy.types.Material, key="preview_swatch", saved=Saved.NEVER)
+CLAY: Final = Ownership(kind=bpy.types.Material, key="preview_clay", persistence=Persistence.RUNTIME)
+SWATCH: Final = Ownership(kind=bpy.types.Material, key="preview_swatch", persistence=Persistence.RUNTIME)
 
 CLAY_AIM: Final = Vector((0.3, -0.6, 0.9)).normalized().to_track_quat("Z", "Y").to_euler()
 
@@ -55,12 +54,12 @@ def _node(tree: bpy.types.NodeTree, name: str) -> Outcome[bpy.types.Node]:
 
 def _copied[T: bpy.types.ID](identity: Identity, block: T, copies: ExitStack) -> Outcome[T]:
     """Copies a block under the preview route ownership for the copies' scope."""
-    refused = partial(Fault.of, HostReason.REFUSED, block)
+    refused = partial(Fault.of, BlenderReason.REFUSED, block)
 
     def built() -> Outcome[T]:
         return catch(block.copy, exception=RuntimeError)().map_error(refused).bind(lambda copied: option.of_optional(copied).to_result_with(refused))
 
-    return Ownership(kind=type(block), key="preview_route", saved=Saved.NEVER, single=False).made(identity.manifest.id, built, scope=Some(copies))
+    return Ownership(kind=type(block), key="preview_route", persistence=Persistence.RUNTIME, single=False).acquire(identity.manifest.id, built, scope=Some(copies))
 
 
 def rendered(identity: Identity, preview: PreviewScene, target: PreviewTarget, size: int, lighting: PreviewLighting, world: Graph) -> Outcome[Readback]:
@@ -101,10 +100,8 @@ def _swatched(identity: Identity, target: PreviewTarget) -> Outcome[bpy.types.Ma
         )
 
     desired = editor.held().bind(lambda root: editor.tree(root).to_result_with(partial(Fault.of, Reason.ABSENT, editor, member=target.node))).bind(partial(_node, name=target.node)).bind(graph)
-    return joined(
-        lambda material, graph: tree_of(material).bind(lambda tree: reconcile_tree(graph, tree, identity.manifest.id)).map(lambda _: material),
-        SWATCH.created(identity.manifest.id, bpy.data.materials.new, "Swatch"),
-        desired,
+    return combined(SWATCH.acquire(identity.manifest.id, lambda: bpy_call("Swatch", bpy.data.materials.new, "Swatch")), desired).bind(
+        lambda material, graph: tree_of(material).bind(lambda tree: reconcile_tree(graph, tree, identity.manifest.id)).map(lambda _: material)
     )
 
 
@@ -119,7 +116,7 @@ def _clayed(identity: Identity, copies: ExitStack, target: PreviewTarget) -> Out
                 socket_at(node.inputs, "Material").bind(lambda socket: written(socket, ("default_value",), material)),
             )).map(lambda _: None)
 
-        return joined(connected, active_output(group), created(group, bpy.types.GeometryNodeSetMaterial))
+        return combined(active_output(group), created(group, bpy.types.GeometryNodeSetMaterial)).bind(connected)
 
     def prepared(copied: bpy.types.Object, group: bpy.types.NodeTree, material: bpy.types.Material) -> Outcome[bpy.types.Object]:
         modifiers = copied.modifiers
@@ -132,8 +129,8 @@ def _clayed(identity: Identity, copies: ExitStack, target: PreviewTarget) -> Out
             _exposed(identity, copies, target, group).bind(lambda socket: material_set(group, socket, material)),
         )).map(lambda _: copied)
 
-    clay = CLAY.created(identity.manifest.id, bpy.data.materials.new, "Clay").bind(lambda mat: shaded(mat, Clay(), identity))
-    return joined(prepared, editor.item.resolve().bind(lambda item: _copied(identity, item, copies)), editor.held().bind(lambda tree: _copied(identity, tree, copies)), clay)
+    clay = CLAY.acquire(identity.manifest.id, lambda: bpy_call("Clay", bpy.data.materials.new, "Clay")).bind(lambda mat: shaded(mat, Clay(), identity))
+    return combined(editor.item.resolve().bind(lambda item: _copied(identity, item, copies)), editor.held().bind(lambda tree: _copied(identity, tree, copies)), clay).bind(prepared)
 
 
 def _exposed(identity: Identity, copies: ExitStack, target: PreviewTarget, root: bpy.types.NodeTree) -> Outcome[bpy.types.NodeSocket]:

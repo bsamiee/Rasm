@@ -40,7 +40,7 @@ public enum ColorGradeEffect: Sendable {
         public var gamutCompress: CGFloat = 0.25
         public var onset: CGFloat = 0.65
 
-        public func drawing(in _: CGSize, context _: EffectContext) -> ColorDrawing {
+        public func drawing(in _: EffectFrame) -> ColorDrawing {
             let primary = Primary_parameters(gain: gain, gamma: held(gamma, 0.25...4))
             let share = held(gamutCompress, 0...1)
             let threshold = 1 + (held(onset, 0...0.999) - 1) * share
@@ -58,7 +58,7 @@ public enum ColorGradeEffect: Sendable {
         public var saturation: Float = 1
         public var vibrance: Float = 0
 
-        public func drawing(in _: CGSize, context _: EffectContext) -> ColorDrawing {
+        public func drawing(in _: EffectFrame) -> ColorDrawing {
             var record = Primary_parameters(gain: SIMD3(repeating: held(highlightGain, 0.25...3)), gamma: held(midtoneGamma, 0.25...4))
             record.lift = .init(repeating: Float(shadowLift))
             record.preserve_hue = held(preserveHue, 0...1)
@@ -76,7 +76,7 @@ public enum ColorGradeEffect: Sendable {
         public var master: [SIMD3<Float>] = []
         public var preserveHue: Float = 0
 
-        public func drawing(in _: CGSize, context _: EffectContext) -> ColorDrawing {
+        public func drawing(in _: EffectFrame) -> ColorDrawing {
             let rows = [red, green, blue, master].map { points in
                 let knots = points.lazy.filter(\.isFinite).uniqued(on: \.x).sorted { left, right in left.x < right.x }
                 return [SIMD4(Float(knots.count), 0, 0, 0)] + knots.map { SIMD4($0, 0) }
@@ -95,7 +95,7 @@ public enum ColorGradeEffect: Sendable {
         public var keptColor: Float = 0
         public var extended: Bool = false
 
-        public func drawing(in _: CGSize, context _: EffectContext) -> ColorDrawing {
+        public func drawing(in _: EffectFrame) -> ColorDrawing {
             let (tone, color, extended, cube) = (min(max(keptTone, 0), 1), min(max(keptColor, 0), 1), extended, cube)
             let record = Cube_parameters(
                 interpolation: cube.interpolation, size: UInt32(cube.size), domain_minimum: .init(cube.minimum), domain_maximum: .init(cube.maximum), lattice: .init(), volume: .init(),
@@ -130,7 +130,7 @@ public enum ColorGradeEffect: Sendable {
         public var bias: Float = 0
         public var inverted: Bool = false
 
-        public func drawing(in _: CGSize, context _: EffectContext) -> ColorDrawing {
+        public func drawing(in _: EffectFrame) -> ColorDrawing {
             switch input {
             case .scene(let transfer) where mixAmount > 0: drawn(in: transfer.space)
             case .scene, .display: .unchanged
@@ -138,28 +138,22 @@ public enum ColorGradeEffect: Sendable {
         }
 
         private func drawn(in space: shader_working_space) -> ColorDrawing {
-            let formed = { (name: String, step: ColorDrawing.Step, stops: Float) in
+            let formed = { (step: ColorDrawing.Step, name: String, stops: Float) in
                 let gain = exp2(held(exposureEV, -24...24) + stops)
                 let range = Range_parameters(gain: gain, offset: bias * gain, low: -.infinity, high: .infinity)
                 return ColorDrawing("range_\(name)", in: space, share: held(mixAmount, 0...1), steps: [.init(range), step])
             }
             let toned = { (hue: Float) in Tone_curve_parameters(preserve_hue: min(max(hue, 0), 1), inverted: inverted ? 1 : 0) }
             switch curve {
-            case .aces(let hue):
-                let record = toned(hue)
-                return formed("aces_fitted", .init(record) { _ in .acesFitted(record) }, 0)
-            case .pbrNeutral:
-                let record = toned(0)
-                return formed("pbr_neutral", .init(record) { _ in .pbrNeutral(record) }, 0)
-            case .reinhard(let hue): return formed(Tone_curve_parameters.function, .init(toned(hue)), 0)
+            case .aces(let hue): return formed(.init(tone_curve_aces_fitted(toned(hue))), Tone_curve_rational_parameters.function, 0)
+            case .pbrNeutral: return formed(.init(toned(0)), Tone_curve_parameters.function, 0)
+            case .reinhard(let hue): return formed(.init(tone_curve_reinhard(toned(hue), .infinity)), Tone_curve_rational_parameters.function, 0)
             case .filmic(let white, let shoulder, let linear, let angle, let toe, let numerator, let denominator, let hue, let stops):
-                let record = Tone_curve_hable_parameters(
-                    statistic: .init(), tone_curve: toned(hue), white: max(white, .leastNormalMagnitude), a: shoulder, b: linear, c: angle, d: max(toe, .ulpOfOne), e: numerator,
-                    f: max(denominator, .ulpOfOne))
-                return formed(Tone_curve_hable_parameters.function, .init(record), stops)
+                let record = tone_curve_hable(toned(hue), shoulder, linear, angle, max(toe, .ulpOfOne), numerator, max(denominator, .ulpOfOne), max(white, .leastNormalMagnitude))
+                return formed(.init(record), Tone_curve_rational_parameters.function, stops)
             case .bt2390(let source, let peak, let white, let black, let knee):
                 let record = Eetf_parameters(source: source, peak: peak, black: min(max(black, 0), 1), knee_offset: knee, signal: Dynamic_range_parameters(white: white, peak: peak))
-                return source > 0 && peak > 0 && white > 0 ? formed(Eetf_parameters.function, .init(record), 0) : .unchanged
+                return source > 0 && peak > 0 && white > 0 ? formed(.init(record), Eetf_parameters.function, 0) : .unchanged
             }
         }
     }
@@ -177,26 +171,24 @@ public enum ColorGradeEffect: Sendable {
             let spacing = edge > .ulpOfOne ? edge : .ulpOfOne
             let references = min(max(2, ((range.upperBound - range.lowerBound) / spacing).rounded(.up) + 1), 64)
             return Local_tone(
-                luminance: .init(Gamut.sRGB.luminanceWeights), pivot: log2(0.18), contrast: SIMD2(1, 1), lift: .zero, reach: 2,
+                light: .init(Gamut.sRGB.luminanceWeights), pivot: log2(0.18), contrast: SIMD2(1, 1), lift: .zero, reach: 2,
                 detail: SIMD2(1 - min(max(shadows, 0), 1), 1 - min(max(highlights, 0), 1)), edge: spacing, noise: max(noise, 0), first_reference: range.lowerBound,
-                reference_spacing: (range.upperBound - range.lowerBound) / (references - 1), references: UInt32(references), gain: held(clarity, -1...2), coarsest: 0, measured_air: 0, veil_level: 0,
-                veil_power: 1, haze: .init(air: .init(.one), strength: 0, minimum_transmission: 1, air_tolerance: 0))
+                reference_spacing: (range.upperBound - range.lowerBound) / (references - 1), references: UInt32(references), levels: 0, base: 0, equalization: .init(), haze: .init())
         }
 
-        public func draw(in _: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = Nearby_tone(tone: tone, radius: radius.isFinite ? Float(max(0, radius)) : 0)
+        public func draw(in _: EffectFrame) -> EffectDraw {
+            let record = Nearby_tone(tone: tone, radius: radius.isFinite ? Float(max(0, radius)) : 0, gain: held(clarity, -1...2))
             return EffectDraw(ColorFunction.tone, record, reach: .square(record.radius))
         }
 
-        public func encode(
-            source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) {
-            let levels = max(1, Int(log2(max(1, radius / context.pixelLength)).rounded()))
+        public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+            let source = try textures.content()
+            let levels = max(1, Int(log2(max(1, radius / frame.context.pixelLength)).rounded()))
             var local = ImageLocalTone(gains: Array(repeating: held(clarity, -1...2), count: levels))
             (local.edge, local.noise, local.range) = (max(edge, .ulpOfOne), max(noise, 0), range)
             local.detail = SIMD2(1 - min(max(shadows, 0), 1), 1 - min(max(highlights, 0), 1))
-            try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
-                try local.passes(from: input, into: output)
+            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+                input, output, _ throws(RenderingError) in try local.passes(from: input, into: output)
             }
         }
     }
@@ -218,8 +210,8 @@ public enum ColorGradeEffect: Sendable {
 
         public var authoredColors: Set<Color> { .stated(tintColor) }
 
-        public func drawing(in _: CGSize, context: EffectContext) -> ColorDrawing {
-            let light = tintColor.map(context.resolveLinearSRGB) ?? .zero
+        public func drawing(in frame: EffectFrame) -> ColorDrawing {
+            let light = tintColor.map(frame.context.resolveLinearSRGB) ?? .zero
             let share = tintColor == nil ? 0 : held(tintAmount, 0...1)
             let open: Float = 128
             let within = Hue_weight_parameters(
@@ -252,7 +244,7 @@ public enum ColorGradeEffect: Sendable {
             self.lightness = lightness
         }
 
-        public func drawing(in _: CGSize, context _: EffectContext) -> ColorDrawing {
+        public func drawing(in _: EffectFrame) -> ColorDrawing {
             let span = lightness.upperBound - lightness.lowerBound
             let record = Ramp_parameters(
                 luminance: .init(Gamut.sRGB.luminanceWeights), offset: offset, darkest: lightness.lowerBound, lightest: lightness.upperBound, colors: .init(), opacity: .init())
@@ -273,8 +265,8 @@ public enum ColorGradeEffect: Sendable {
 
         public var authoredColors: Set<Color> { .stated(color) }
 
-        public func drawing(in _: CGSize, context: EffectContext) -> ColorDrawing {
-            let tone = context.resolveColor(color, fallback: \.accent, opacity: min(max(opacity, 0), 1))
+        public func drawing(in frame: EffectFrame) -> ColorDrawing {
+            let tone = frame.context.resolveColor(color, fallback: \.accent, opacity: min(max(opacity, 0), 1))
             let light = EffectContext.convertLinearDisplayP3(tone, to: space == .signal ? .sRGB : .extendedLinearSRGB)
             let record = Color_fill(color: SIMD4(light.x * light.w, light.y * light.w, light.z * light.w, light.w), blending: space.blending(mode), seed: seed)
             return ColorDrawing(Color_fill.function, in: space == .signal ? .signal : .linear, steps: [.init(record)])
@@ -292,15 +284,17 @@ public enum ColorGradeEffect: Sendable {
 
         public var authoredColors: Set<Color> { [color] }
 
-        public func drawing(in size: CGSize, context: EffectContext) -> ColorDrawing {
-            let light = context.resolveLinearSRGB(color)
-            let diagonal = Float(hypot(size.width, size.height)) / 2
-            let window = SIMD2(Float(size.width), Float(size.height) * held(roundness, 0.25...2)) / max(diagonal, .leastNormalMagnitude)
+        public func drawing(in frame: EffectFrame) -> ColorDrawing {
+            let light = frame.context.resolveLinearSRGB(color)
+            let diagonal = Float(hypot(frame.bounds.size.width, frame.bounds.size.height)) / 2
+            let window = SIMD2(Float(frame.bounds.size.width), Float(frame.bounds.size.height) * held(roundness, 0.25...2)) / max(diagonal, .leastNormalMagnitude)
             let lens = Lens(
                 projection: metal_projection_parameters(
-                    kind: .rectilinear, upright: 1, width: UInt32(max(1, size.width / context.pixelLength)), height: UInt32(max(1, size.height / context.pixelLength)), across: .clamp, down: .clamp,
+                    kind: .rectilinear, upright: 1, width: UInt32(max(1, frame.bounds.size.width / frame.context.pixelLength)),
+                    height: UInt32(max(1, frame.bounds.size.height / frame.context.pixelLength)), across: .clamp, down: .clamp,
                     center: SIMD2((0.5 - Float(center.x)) * window.x, (Float(center.y) - 0.5) * window.y), size: window, has_distortion: 0, distortion: .init(), sweep: 0, focal_ratio: 0,
-                    panini: .zero, alpha: 0), focus: .init(), pupil: Lens_pupil(iris: Aperture(roundness: 1).record, axial_color: 0, spherical: 0, barrel: held(barrel, 0...1), swirl: 0))
+                    panini: .zero, alpha: 0), focus: .init(), pupil: Lens_pupil(iris: Aperture(roundness: 1).record, axial_color: 0, spherical: 0, coma: 0, astigmatism: 0, barrel: held(barrel, 0...1), swirl: 0),
+                exposure: .init())
             let record = Lens_vignette(color: .init(), lens: lens, opacity: held(strength, 0...1) * light.w, strength: Float(max(0, reach)), highlights: held(highlights, 0...1))
             let table = ColorDrawing.Table([[SIMD4(light.x, light.y, light.z, 1)]])
             return ColorDrawing(
@@ -323,8 +317,8 @@ public enum ColorGradeEffect: Sendable {
 
         public var authoredColors: Set<Color> { [keyColor] }
 
-        public func drawing(in _: CGSize, context: EffectContext) -> ColorDrawing {
-            let screen = context.resolveLinearSRGB(keyColor)
+        public func drawing(in frame: EffectFrame) -> ColorDrawing {
+            let screen = frame.context.resolveLinearSRGB(keyColor)
             let record = Chroma_key(
                 screen: .init(x: screen.x, y: screen.y, z: screen.z), strength: held(strength, 0...1), width: held(tolerance, 0...1), softness: held(softness, 0...1), chroma_onset: chroma.lowerBound,
                 chroma_full: chroma.upperBound, spill: held(spill, 0...1), spill_width: held(spillWidth, 0...1), spill_softness: held(spillSoftness, 0...1),
@@ -360,26 +354,26 @@ public enum ColorGradeEffect: Sendable {
 
         private var radius: Float { Float(contourRadius).isFinite ? Float(max(0, contourRadius)) : 0 }
 
-        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let matte = matte(in: context)
+        public func draw(in frame: EffectFrame) -> EffectDraw {
+            let matte = matte(in: frame.context)
             switch mode {
             case .threshold: return ColorDrawing(Threshold_matte.function, in: .linear, steps: [.init(matte)]).inline
             case .edgeContour:
                 let step = ColorDrawing.Step(Edge_matte(matte: matte, reach: radius)) { _ in ImageColorStep(matte) }
-                return EffectDraw(ColorFunction.edges, shader_color_view(space: .linear, share: 1), payload: step.bytes, reach: .square(radius * Float(context.pixelLength)))
+                return EffectDraw(ColorFunction.edges, shader_color_view(space: .linear, share: 1), payload: step.bytes, reach: .square(radius * Float(frame.context.pixelLength)))
             }
         }
 
-        public func encode(
-            source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) {
-            let matte = matte(in: context)
+        public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+            let source = try textures.content()
+            let matte = matte(in: frame.context)
             switch mode {
             case .threshold:
-                try ColorDrawing(Threshold_matte.function, in: .linear, steps: [.init(matte)]).encode(source: source, destination: destination, context: context, session: session, into: &graph)
+                try ColorDrawing(Threshold_matte.function, in: .linear, steps: [.init(matte)]).encode(
+                    source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph)
             case .edgeContour:
                 let edges = Edge_matte(matte: matte, reach: radius)
-                try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, _ in
+                try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) { input, output, _ in
                     [Pass("edge_matte", bindings: Pass.bindings([output, input], buffers: [.value(edges)]), library: .rendering)]
                 }
             }

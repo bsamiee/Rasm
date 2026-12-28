@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/aperture.h"
+#include "aperture.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/color/spectra.h"
@@ -58,8 +58,8 @@ typedef struct Diffraction_spread {
     metal_working_gamut gamut;
 } Diffraction_spread;
 
-static_assert(sizeof(Spread_block) == 16U && sizeof(Eye_spread) == 20U && sizeof(Defocus_spread) == 72U && sizeof(Diffraction_spread) == 120U);
-static_assert(__builtin_offsetof(Defocus_spread, radii) == 56U && __builtin_offsetof(Diffraction_spread, radius) == 40U && __builtin_offsetof(Diffraction_spread, gamut) == 48U);
+static_assert(sizeof(Spread_block) == 16U && sizeof(Eye_spread) == 20U && sizeof(Defocus_spread) == 80U && sizeof(Diffraction_spread) == 120U);
+static_assert(__builtin_offsetof(Defocus_spread, radii) == 64U && __builtin_offsetof(Diffraction_spread, radius) == 40U && __builtin_offsetof(Diffraction_spread, gamut) == 48U);
 
 #ifdef __METAL_VERSION__
 

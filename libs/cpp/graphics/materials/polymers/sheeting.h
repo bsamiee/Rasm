@@ -2,7 +2,7 @@
 
 #include "graphics/materials/paper/crumpling.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/solids.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -105,7 +105,7 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
         const float face = normal_reflectance(body.ior);
         const float gap = metal::sqrt(2.0F * face / (1.0F + face));
         const auto parted = with<&metal_surface_properties::ior>(held.surface, body.ior * (1.0F + gap) / (1.0F - gap));
-        const auto freed = [&] { return with<&metal_surface_properties::thin_wall>(filled(matte(dielectric_surface(float3(1.0F)), roughness), body, thickness), 1.0F); };
+        const auto freed = [&] { return with<&metal_surface_properties::thin_wall>(body.filling(dielectric_surface(float3(1.0F), roughness), thickness), 1.0F); };
         const auto stuck = [&] { return submerged(phase_mixed(held.surface, parted, lifted.value), body, roughness, thickness); };
         const Tooled_relief pulled = pulls.drawn<material_strand_candidates, Tooled_relief>(straight_guide(at, strip.direction));
         const auto sheet = roughened(loose > 0U ? freed() : stuck(), pulled.spread, at);

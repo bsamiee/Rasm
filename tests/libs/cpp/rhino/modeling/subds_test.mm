@@ -4,16 +4,20 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <ranges>
 #include <set>
+#include <span>
 #include <vector>
 
-#include "catch2/string_makers.hpp"
 #include "geometry.hpp"
-#include "rhino/library_session.hpp"
 #include "rhino/modeling/subds.h"
 #include "rhino/values/arguments.hpp"
+#include "rhino/values/buffers.h"
+#include "rhino_host/library_session.hpp"
+#include "testing/string_makers.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -23,20 +27,28 @@ TEST_CASE("A creased SubD box preserves its face identities through patch conver
     ON_SubD subd;
     REQUIRE(ON_SubD::CreateSubDBox(corners.data(), ON_SubDEdgeTag::Crease, 1U, 1U, 1U, &subd) != nullptr);
     SECTION("Every planar side has a NURBS patch with a matching face address") {
-        ON_SimpleArray<int> addresses;
-        test::Geometry_batch<ON_Geometry> surfaces;
-        REQUIRE(rhino_subd_patches_read(&subd, static_cast<std::uint8_t>(ON_SubD::NurbsSurfaceType::Large), &addresses, &surfaces.pieces) == rhino_status_done);
-        constexpr auto stride = 2U + ON_SubDComponentRegionIndex::IndexCapacity;
-        REQUIRE(surfaces.pieces.UnsignedCount() >= subd.FaceCount());
-        REQUIRE(addresses.UnsignedCount() == stride * surfaces.pieces.UnsignedCount());
-        const auto faces = addresses | std::views::stride(stride) | std::ranges::to<std::set>();
+        struct Patch {
+            unsigned face;
+            std::unique_ptr<ON_Geometry> surface;
+        };
+
+        std::vector<Patch> patches;
+        const rhino_owned_rows receiver{.context = &patches, .receive = [](void* context, const void* rows, std::size_t count, const void* batch, rhino_take_row take) static {
+                                            const std::span regions{static_cast<const rhino_subd_patch_region*>(rows), count};
+                                            static_cast<std::vector<Patch>*>(context)->append_range(std::views::indices(count) | std::views::transform([&](std::size_t index) {
+                                                return Patch{.face = regions[index].face.component, .surface = std::unique_ptr<ON_Geometry>{static_cast<ON_Geometry*>(take(batch, index))}};
+                                            }));
+                                            return rhino_status_done;
+                                        }};
+        REQUIRE(rhino_subd_patches_read(&subd, static_cast<std::uint8_t>(ON_SubD::NurbsSurfaceType::Large), receiver) == rhino_status_done);
+        const auto faces = patches | std::views::transform(&Patch::face) | std::ranges::to<std::set>();
         CHECK(faces.size() == subd.FaceCount());
-        std::ranges::for_each(faces, [&subd](int id) {
+        std::ranges::for_each(faces, [&subd](unsigned id) {
             CAPTURE(id);
-            CHECK(subd.FaceFromId(std::bit_cast<unsigned>(id)) != nullptr);
+            CHECK(subd.FaceFromId(id) != nullptr);
         });
-        std::ranges::for_each(surfaces.pieces, [](const ON_Geometry* surface) static {
-            const auto* nurbs = ON_NurbsSurface::Cast(surface);
+        std::ranges::for_each(patches, [](const Patch& patch) static {
+            const auto* nurbs = ON_NurbsSurface::Cast(patch.surface.get());
             REQUIRE(nurbs != nullptr);
             CHECK(nurbs->IsValid());
         });

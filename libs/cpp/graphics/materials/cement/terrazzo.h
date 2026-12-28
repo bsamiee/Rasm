@@ -4,7 +4,7 @@
 #include "graphics/materials/layouts/joints.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/fractures.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -31,6 +31,12 @@ typedef struct ROLE(substance, 0.5F) material_terrazzo {
 } material_terrazzo;
 
 #ifdef __METAL_VERSION__
+
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -69,7 +75,7 @@ inline auto material_terrazzo::operator()(const Surface_state substrate) const -
         const float3 poured_color = metal::mix(float3(binder.color), float3(alternate), alternation * float(ground.part % 2U));
         const Aggregate_sample air_pores = air.volume > 0.0F ? air.pores(at) : Aggregate_sample{};
         const Dual<2> open = air_pores.occupied_share();
-        const auto mixed = retoned(recolored(surfaced(binder), poured_color), uneven(cloud)(mottling));
+        const auto mixed = recolored(binder.surface(), poured_color * uneven(cloud)(mottling));
         const Particle_finish finish = polished(mixed, 1.0F, binder.relief - exposure.recess);
         const Surface_state cast = ground.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores>(finish.surface, 0U, open);
         return chips({cast, air_pores.relief + binder.relief + finish.relief}, {.settings = exposure, .clearance = -ground.edge}, abraded);
@@ -84,8 +90,8 @@ inline auto material_terrazzo::operator()(const Surface_state substrate) const -
             return other.with<&Surface_state::surface, &Surface_state::constituent>(finish.surface, 2U + index).raised(finish.relief + stone.relief);
         };
         const auto divider = [&] {
-            const material_constituent filling = stated(strip, binder);
-            const Particle_finish finish = polished(surfaced(filling), 1.0F, other.height - other.bed + filling.relief);
+            const material_constituent filling = strip.stated() ? strip : binder;
+            const Particle_finish finish = polished(filling.surface(), 1.0F, other.height - other.bed + filling.relief);
             return other.with<&Surface_state::surface, &Surface_state::constituent>(finish.surface, 2U + uint(material_particle_kinds)).raised(finish.relief + filling.relief);
         };
         return weights.x > 0.0F ? slab() : divider();

@@ -14,8 +14,9 @@ import PyOpenColorIO
 
 from rasm.rasters.color.processors import called, processor
 from rasm.rasters.files.luts import LutFormat
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
-from rasm.records.stores import committed, content_hash, files_copied
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.files import atomic_write, copy_files
+from rasm.records.hashes import content_hash
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -160,15 +161,12 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
                 pair for source, target in folders for pair in (((entry, target / entry.name) for entry in source.iterdir() if entry.name != name) if target == stage else ((source, target),))
             )
 
-        return joined(
+        return combined(called(authored, stage), accumulated(called(PyOpenColorIO.Config.CreateFromFile, path, str(path)) for path in self.sources)).bind(
             lambda authored_parts, configs: combined(
-                lambda config, *_: config,
                 called(merged, stage, authored_parts[0], configs),
-                copies(configs).map_error(partial(Fault.of, Reason.UNWRITABLE, stage)).bind(files_copied),
-                accumulated(committed(stage / name, text.encode()) for name, text in dict(authored_parts[1]).items()),
-            ),
-            called(authored, stage),
-            accumulated(called(PyOpenColorIO.Config.CreateFromFile, path, str(path)) for path in self.sources),
+                copies(configs).map_error(partial(Fault.of, Reason.UNWRITABLE, stage)).bind(copy_files),
+                accumulated(atomic_write(stage / name, text.encode()) for name, text in dict(authored_parts[1]).items()),
+            ).map(lambda config, *_: config)
         )
 
     def archived(self, base: PyOpenColorIO.Config, path: pathlib.Path) -> Outcome[pathlib.Path]:
@@ -177,7 +175,7 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Published path, or `FAILED` and `UNWRITABLE` faults.
         """
-        return committed(path, lambda stage: self.staged(base, stage.parent).bind(lambda config: called(config.archive, path, str(stage))))
+        return atomic_write(path, lambda stage: self.staged(base, stage.parent).bind(lambda config: called(config.archive, path, str(stage))))
 
     def installed(self, base: PyOpenColorIO.Config, folder: pathlib.Path) -> Outcome[pathlib.Path]:
         """Replaces `folder` whole with rows merged into `base` and their files.
@@ -186,7 +184,7 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
             Installed config path, or `FAILED` and `UNWRITABLE` faults.
         """
         name = f"{PyOpenColorIO.OCIO_CONFIG_DEFAULT_NAME}{PyOpenColorIO.OCIO_CONFIG_DEFAULT_FILE_EXT}"
-        return committed(folder, lambda stage: self.staged(base, stage).bind(lambda config: committed(stage / name, config.serialize().encode()))).map(lambda installed: installed / name)
+        return atomic_write(folder, lambda stage: self.staged(base, stage).bind(lambda config: atomic_write(stage / name, config.serialize().encode()))).map(lambda installed: installed / name)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

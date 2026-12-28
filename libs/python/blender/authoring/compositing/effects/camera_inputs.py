@@ -9,12 +9,12 @@ import OpenImageIO
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.effects.inputs import DerivedInputs, entry_values
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.interfaces.ports import Socket
-from rasm.rasters.geometry.frames import Region
+from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import Outcome, typed
+from rasm.records.fields import Identifier
 from rasm.render_outputs.framing.overscan import FrameSize
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -35,7 +35,7 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
     meters: float
 
     @property
-    def values(self) -> dict[Key, Value]:
+    def values(self) -> dict[Identifier, Value]:
         """Frame input values by socket key."""
         return {FRAME_ASPECT.key: self.aspect, FRAME_SCALE.key: self.scale, FRAME_METERS.key: self.meters}
 
@@ -63,12 +63,12 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
             )
         )
 
-    def window(self, spec: OpenImageIO.ImageSpec) -> tuple[Region, tuple[float, float]]:
+    def window(self, spec: OpenImageIO.ImageSpec) -> tuple[Rectangle, tuple[float, float]]:
         """Maps captured data window into original camera coordinates."""
         greater = max(spec.full_width * self.aspect, spec.full_height) * self.scale
         margin = (1.0 - self.scale) / 2.0
         return (
-            Region(
+            Rectangle(
                 left=(spec.x - spec.full_x - margin * spec.full_width) * self.aspect / greater,
                 bottom=(spec.full_y + spec.full_height - spec.y - spec.height - margin * spec.full_height) / greater,
                 right=(spec.x + spec.width - spec.full_x - margin * spec.full_width) * self.aspect / greater,

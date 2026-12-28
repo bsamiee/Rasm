@@ -5,15 +5,14 @@ from typing import Final, Protocol
 import bpy
 
 from rasm.datablocks.ids.scopes import Scope
-from rasm.datablocks.rna.enums import case_choices
-from rasm.datablocks.rna.values import converted_value
-from rasm.records.faults import Outcome
-from rasm.records.fields import Case
+from rasm.datablocks.rna.enums import enum_items
+from rasm.records.faults import converted_value, Outcome
+from rasm.records.structs import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 SCOPE_COLLECTION: Final = bpy.props.StringProperty(name="Collection", description="Collection whose objects a collection scope reaches")
-SCOPES: Final = case_choices(Scope)
+SCOPES: Final = enum_items(Scope)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

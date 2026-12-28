@@ -13,8 +13,8 @@ import msgspec
 
 from rasm.addons.commands.operators import Body
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import Fault, Outcome, Reason
 
 if TYPE_CHECKING:
@@ -78,7 +78,7 @@ class Folder(msgspec.Struct, frozen=True):
             return Ok(body.chose(operator, context, _selected_paths(operator.directory)))
 
         def opened(operator: _Browsed, context: bpy.types.Context, _event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
-            return rooted(bpy.types.WindowManager, context).map(lambda manager: manager.fileselect_add(operator)).map(lambda _: {"RUNNING_MODAL"})
+            return context_member(context, bpy.types.WindowManager).map(lambda manager: manager.fileselect_add(operator)).map(lambda _: {"RUNNING_MODAL"})
 
         return (_browser(body, base, _Browsed, chosen, opened, properties={"filter_folder": bpy.props.BoolProperty(default=True, options={"HIDDEN", "SKIP_SAVE"})}),)
 
@@ -102,7 +102,7 @@ class Save[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
                 )
             except (RuntimeError, TypeError) as error:
                 operator.confirmed_paths = ()
-                return Error(Fault.of(HostReason.REFUSED, operator.bl_idname, error))
+                return Error(Fault.of(BlenderReason.REFUSED, operator.bl_idname, error))
 
         def chosen(operator: _Saving, context: bpy.types.Context) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             approved, operator.confirmed_paths = operator.confirmed_paths, ()

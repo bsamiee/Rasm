@@ -12,30 +12,30 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.editors.drawing.charts import Layer
+from rasm.editors.drawing.handlers import HandlerRefresh
+from rasm.editors.images.render_viewer import editor_image
+from rasm.editors.images.views import framed, image_type, overlaid, RESULT
+from rasm.editors.resources.theme import Metrics
+from rasm.image_data.pixels.conversion import editor_view
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions, Declaration
 from rasm.addons.registration.resources import Resource
 from rasm.addons.settings.attachments import Attached, Attachment
-from rasm.datablocks.ids.ownership import Ownership, Saved
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.conditions import Condition
-from rasm.datablocks.rna.enums import enum_choices
-from rasm.datablocks.rna.paths import root_in
-from rasm.datablocks.snapshots.storage import Stored
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.charts import Layer
-from rasm.editors.drawing.handlers import HandlerRefresh
 from rasm.editors.drawing.state import mapped
-from rasm.editors.images.render_viewer import editor_image
-from rasm.editors.images.views import framed, image_type, overlaid, RESULT
-from rasm.editors.resources.theme import Metrics
-from rasm.image_data.pixels.conversion import editor_view
 from rasm.rasters.color.calibration import Colors, converted_colors
 from rasm.rasters.color.charts import ChartPlacement, PublishedChart
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.geometry.frames import Homography, Quad
 from rasm.rasters.geometry.panoramas import PanoramaView
-from rasm.records.faults import Fault, joined, Outcome
+from rasm.records.faults import combined, Fault, Outcome
 from rasm.render_sessions.previews.revisions import REVISIONS
 from rasm.render_sessions.previews.scheduling import PreviewQueue
 from rasm.render_sessions.review.history import RenderHistory
@@ -79,7 +79,7 @@ class ChartImage(bpy.types.PropertyGroup):
     """Chart over an image: whether it draws, the chart a placement positions, and its patch fill opacity, its placement and samples stored on the group."""
 
     shown: Annotated[bool, bpy.props.BoolProperty(name="Show Chart", description="Draw chart and handles over image", default=True)]
-    chart: Annotated[str, bpy.props.EnumProperty(name="Chart", description="Chart a placement positions", items=enum_choices(PublishedChart))]
+    chart: Annotated[str, bpy.props.EnumProperty(name="Chart", description="Chart a placement positions", items=enum_items(PublishedChart))]
     opacity: Annotated[float, bpy.props.FloatProperty(name="Opacity", description="Patch fill opacity", subtype="FACTOR", min=0.0, max=1.0, default=0.5)]
 
 
@@ -87,8 +87,8 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
     """Reference chart placement and sampling over images."""
 
     charts: ClassVar[Attachment[ChartImage]] = Attachment(key="chart", form=ChartImage, owner=bpy.types.Image)
-    placed: ClassVar[Stored[PlacedChart]] = Stored(name="placed", decoder=msgspec.msgpack.Decoder(PlacedChart))
-    views: ClassVar[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="chart_view", saved=Saved.USED)
+    placed: ClassVar[RecordProperty[PlacedChart]] = RecordProperty(name="placed", decoder=msgspec.msgpack.Decoder(PlacedChart))
+    views: ClassVar[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="chart_view", persistence=Persistence.USED)
     imaged: ClassVar[Condition] = RESULT | image_type(("IMAGE",))
 
     # --- [READS]
@@ -97,7 +97,7 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
         """Return the chart owner and the image shown in its viewer."""
 
         def pair(image: bpy.types.Image) -> tuple[bpy.types.Image, bpy.types.Image]:
-            owner = self.views.marked(identity.manifest.id, image).bind(lambda mark: mark.of).bind(lambda block: option.of_optional(try_downcast(bpy.types.Image, block)))
+            owner = self.views.tag(identity.manifest.id, image).bind(lambda mark: mark.source).bind(lambda block: option.of_optional(try_downcast(bpy.types.Image, block)))
             return owner.default_value(image), image
 
         return editor_image(context).map(pair)
@@ -154,7 +154,7 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
         """Returns patch layers keyed by the effective view and complete aligned placement."""
         context, config = bpy.context, PyOpenColorIO.GetCurrentConfig()
         cache, revisions = PATCHES[identity], REVISIONS[identity]
-        scene_key = root_in(bpy.types.Scene, context).map(lambda scene: (scene.session_uid, revisions.revision(scene))).default_value((0, 0))
+        scene_key = context_member(context, bpy.types.Scene).to_option().map(lambda scene: (scene.session_uid, revisions.revision(scene))).default_value((0, 0))
 
         def computed(shown: bpy.types.Image, opacity: float, placement: ChartPlacement, view: DisplayView) -> Outcome[Option[tuple[Layer, Layer]]]:
             key = (*scene_key, shown.session_uid, opacity, config.getCacheID(config.getCurrentContext()), view, placement)
@@ -167,7 +167,7 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
 
             target = placement.chart.values(config).bind(lambda colors: view.form(config, numpy.asarray(colors, dtype=numpy.float32)))
             plate = RenderHistory.image(identity, shown, config).bind(lambda file: view.form(config, file.rgba(), file.colorspace))
-            return joined(sampled, target, plate)
+            return combined(target, plate).bind(sampled)
 
         def layered(charted: tuple[bpy.types.Image, PlacedChart, Attached[ChartImage], bpy.types.Image]) -> Outcome[Option[tuple[Layer, Layer]]]:
             image, record, chart, shown = charted

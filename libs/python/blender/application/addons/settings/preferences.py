@@ -5,11 +5,11 @@ from typing import Annotated
 
 import bpy
 from expression import NOTHING, Option, Some
+from rasm.telemetry.otlp import Collector
 from structlog.stdlib import LEVEL_TO_NAME
 
-from rasm.datablocks.rna.enums import choices
-from rasm.records.fields import Retention
-from rasm.telemetry.otlp import Collector
+from rasm.datablocks.rna.enums import enum_items
+from rasm.records.history import Retention
 from rasm.telemetry.settings import LogSettings
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -26,7 +26,7 @@ class LogPreferences(bpy.types.PropertyGroup):
     level: Annotated[
         str,
         bpy.props.EnumProperty(
-            name="Level", description="Least severe entry logged", items=choices((name, name.title(), None) for _, name in sorted(LEVEL_TO_NAME.items())), default=LOG_DEFAULTS.level
+            name="Level", description="Least severe entry logged", items=enum_items((name, name.title(), None) for _, name in sorted(LEVEL_TO_NAME.items())), default=LOG_DEFAULTS.level
         ),
     ]
     size: Annotated[int, bpy.props.IntProperty(name="Size", description="Megabytes log file reaches before rotating", min=1, soft_max=1024, default=LOG_DEFAULTS.size >> 20)]

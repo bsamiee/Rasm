@@ -1,6 +1,5 @@
 using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Display.Modes;
-using Rasm.RhinoCommon.Display.Styles;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Skia.Editing;
 using Rasm.Traversals;

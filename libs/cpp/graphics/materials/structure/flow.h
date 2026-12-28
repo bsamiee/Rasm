@@ -25,6 +25,13 @@ typedef struct ROLE(finish, 1.0F) material_flow {
     material_attitude attitude MEANING("Direction of the bands and of the travel along them");
     uint32_t seed MEANING("Draw of the block");
 #ifdef __METAL_VERSION__
+
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+
     auto undone(const struct Surface_location at) const -> struct Flowed;
 #endif
     STAGE
@@ -49,8 +56,8 @@ inline auto material_flow::undone(const Surface_location at) const -> Flowed {
     const auto sheared = [&] {
         const Dual<3> level = flat.depth / shear.spacing;
         const float band = metal::floor(level.value);
-        const auto slipped = [&](const float index) { return index + shear.scatter * (drawn(int4(int(index), 0, 0, travels), seed).x - 0.5F); };
-        const float4 draw = drawn(int4(int(band), 0, 0, bands), seed);
+        const auto slipped = [&](const float index) { return index + shear.scatter * (unit_draws(int4(int(index), 0, 0, travels), seed).x - 0.5F); };
+        const float4 draw = unit_draws(int4(int(band), 0, 0, bands), seed);
         const float breadth = metal::min(shear.width / shear.spacing * lognormal(shear.spread, normal_quantile(draw.x)), 1.0F);
         const Dual<3> phase = saturate((level - band - (1.0F - breadth) * draw.y) / breadth);
         const float2 ends(slipped(band), slipped(band + 1.0F));

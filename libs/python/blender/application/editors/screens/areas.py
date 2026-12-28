@@ -11,9 +11,9 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 
-from rasm.datablocks.operators import called, Operation, Setting
+from rasm.datablocks.operators import call_operator, OperatorFunction, OperatorValue
 from rasm.datablocks.rna.conditions import Condition, satisfied
-from rasm.datablocks.rna.paths import rooted, Struct
+from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.records.faults import combined, Fault, Outcome, Reason
@@ -62,7 +62,9 @@ class Located(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def current(cls, context: bpy.types.Context) -> Outcome[Self]:
         """Returns context window, area, and region, accumulating absences of the first two."""
-        return combined(lambda window, area: cls(window=window, area=area, region=option.of_optional(context.region)), rooted(bpy.types.Window, context), rooted(bpy.types.Area, context))
+        return combined(context_member(context, bpy.types.Window), context_member(context, bpy.types.Area)).map(
+            lambda window, area: cls(window=window, area=area, region=option.of_optional(context.region))
+        )
 
     @classmethod
     def resolve(cls, ref: AreaRef, *, ui_type: Option[str] = NOTHING, region_address: int | None = None) -> Option[Self]:
@@ -103,8 +105,8 @@ class Located(msgspec.Struct, frozen=True, kw_only=True):
 
     def run(
         self,
-        operator: Operation | str,
-        properties: Mapping[str, Setting | set[str] | Option[Setting]] | None = None,
+        operator: OperatorFunction | str,
+        properties: Mapping[str, OperatorValue | set[str] | Option[OperatorValue]] | None = None,
         /,
         *,
         context: "rna_enums.OperatorContextItems" = "EXEC_DEFAULT",
@@ -112,7 +114,7 @@ class Located(msgspec.Struct, frozen=True, kw_only=True):
         accept: frozenset["rna_enums.OperatorReturnItems"] | None = None,
     ) -> Outcome[None]:
         """Runs an operator in the located context with the requested native status policy."""
-        invoke = called if accept is None else partial(called, accept=accept)
+        invoke = call_operator if accept is None else partial(call_operator, accept=accept)
         return invoke(operator, properties or {}, context=context, undo=undo, override=Some(self.override)).map(lambda _: None)
 
 
@@ -190,7 +192,7 @@ def reached[T](ref: Option[AreaRef], revert: Callable[[Located], Outcome[T]]) ->
     return ref.bind(Located.resolve).map(lambda at: revert(at).map(lambda _: None)).default_value(Ok(None))
 
 
-def retyped(kind: str, at: Located) -> Outcome[Option[Value | Struct]]:
+def retyped(kind: str, at: Located) -> Outcome[Option[Value | BpyStruct]]:
     """Switches the area to the requested native editor type under its override."""
     with at.override_region(None):
         return written(at.area, ("ui_type",), kind)

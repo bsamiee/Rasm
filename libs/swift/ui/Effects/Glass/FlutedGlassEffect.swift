@@ -28,16 +28,16 @@ public import SwiftUI
 
     public var degradesOnReduceTransparency: Bool { true }
 
-    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+    public func draw(in frame: EffectFrame) -> EffectDraw {
         let thickness = Float(max(depth, 0))
         let body = lighting.glass(
-            in: context, lens: glass.held, reflectance: pointwiseMax(reflectance, .zero) * min(max(highlight, 0), 1), transmission: .clear, thickness: thickness, lift: thickness,
+            in: frame.context, lens: glass.held, reflectance: pointwiseMax(reflectance, .zero) * min(max(highlight, 0), 1), transmission: .clear, thickness: thickness, lift: thickness,
             frost: Float(max(blur, 0)), opacity: min(max(strength, 0), 1))
         let record = shader_fluted_glass(
-            glass: body.record, across: angle.direction, contrast: SIMD2(textContrast.lowerBound, textContrast.upperBound), crown: min(max(crown, 0), 1), pitch: Float(max(pitch, context.pixelLength)),
-            phase: Float(phase.truncatingRemainder(dividingBy: 1)), legibility: min(max(preservesText, 0), 1), cross_blur: max(0, crossBlur), valley: min(max(valleyTransmittance, 0), 1),
-            shoulder: min(max(shoulder, 0), 1))
-        let reach = body.reach(minimum: record.legibility > 0 ? Float(context.pixelLength) : 0) { shift in hypot(shift, body.record.frost * record.cross_blur) }
+            glass: body.record, across: angle.direction, contrast: SIMD2(textContrast.lowerBound, textContrast.upperBound), crown: min(max(crown, 0), 1),
+            pitch: Float(max(pitch, frame.context.pixelLength)), phase: Float(phase.truncatingRemainder(dividingBy: 1)), legibility: min(max(preservesText, 0), 1), cross_blur: max(0, crossBlur),
+            valley: min(max(valleyTransmittance, 0), 1), shoulder: min(max(shoulder, 0), 1))
+        let reach = body.reach(minimum: record.legibility > 0 ? Float(frame.context.pixelLength) : 0) { shift in hypot(shift, body.record.frost * record.cross_blur) }
         return body.draw(GlassFunction.fluted, record, reach: reach)
     }
 }

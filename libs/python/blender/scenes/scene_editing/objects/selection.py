@@ -7,7 +7,7 @@ from expression import option
 from expression.collections import seq
 
 from rasm.datablocks.ids.scopes import Objects, Scenes, Scope, Selection, ViewLayers
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import combined, Fault, Outcome, Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -37,7 +37,7 @@ def targets(scope: Scope, context: bpy.types.Context) -> Outcome[tuple[tuple[bpy
         case Scenes(names=names) | ViewLayers(scenes=names):
             return ViewLayers(scenes=names).owners(context).map(reaching)
         case Selection() | Objects():
-            return combined(lambda owners, view_layer: tuple((item, (view_layer,)) for item in owners), scope.owners(context), rooted(bpy.types.ViewLayer, context))
+            return combined(scope.owners(context), context_member(context, bpy.types.ViewLayer)).map(lambda owners, view_layer: tuple((item, (view_layer,)) for item in owners))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

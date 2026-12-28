@@ -51,9 +51,8 @@ public sealed record EdgeSlideRequest<TGeometry>(TGeometry Geometry, Seq<Compone
         Asked<StageStep<EdgeSlide, T>> asked, EdgeSlider<TGeometry> slider, Option<BoundingBox> bounds, EdgeSlide slide, Func<(TGeometry Geometry, EdgeSlide Slide), IO<T>> answered)
         => Prompt.Of(asked.Text, new PointRequest {
             Guide = new Guide { Constraint = new GuideConstraint.OnGeometry(Geometry) { PicksOffGeometry = true }, DrawBounds = bounds },
-            Preview = Some((PointMove move) => new Widget(new WidgetPart(new Primitive.Built((move.At, slide), _ =>
-                slider.Track(slide, move.At).Map(static tracked => tracked.Map<GeometryBase>(static sample => sample.Geometry).ToSeq()))))),
-        }, pick => slider.Track(slide, pick.Point)
+        }.Previewed(move => new Widget(new WidgetPart(new Primitive.Built((move.At, slide), _ =>
+            slider.Track(slide, move.At).Map(static tracked => tracked.Map<GeometryBase>(static sample => sample.Geometry).ToSeq()))))), pick => slider.Track(slide, pick.Point)
             .Bind(tracked => IO.lift(tracked.ToFin(Fault.Of(RhinoReason.Declined, pick.Point))))
             .Bind(tracked => answered((tracked.Geometry, tracked.Slide))).Bind(static value => Done(value))) with {
             Options = asked.Options,

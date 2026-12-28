@@ -2,9 +2,10 @@
 
 #include "graphics/effects/marks.h"
 #include "graphics/effects/particles.h"
-#include "graphics/effects/simulation/neighbor_grid.h"
-#include "graphics/shading/random/hash.h"
+#include "graphics/effects/particles/flight.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/simulation/particles/neighbors.h"
 #include "particle_flow.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

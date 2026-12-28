@@ -7,10 +7,10 @@ import bpy
 from expression import NOTHING, Option
 import msgspec
 
-from rasm.datablocks.ids.marks import Key
 from rasm.nodes.expressions.regions import carried_zone, declared, projected, region_input, region_output, Terms, wired
 from rasm.nodes.expressions.terms import Expr, Term
 from rasm.nodes.interfaces.zones import ZoneSection
+from rasm.records.fields import Identifier
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -33,7 +33,7 @@ class ForeachResult[M: Terms, G: Terms](msgspec.Struct, frozen=True, kw_only=Tru
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def simulation_zone[S: Terms](state: S, body: Callable[[Expr, S], S], /, *, skip: Term = False, key: Option[Key] = NOTHING) -> S:
+def simulation_zone[S: Terms](state: S, body: Callable[[Expr, S], S], /, *, skip: Term = False, key: Option[Identifier] = NOTHING) -> S:
     """Carries a record through frame updates, the body reading the seconds since the last one, a field stored on the domain its annotation names, points without one."""
     pair = (bpy.types.GeometryNodeSimulationInput, bpy.types.GeometryNodeSimulationOutput)
     return carried_zone(pair, ZoneSection.STATE, state, ("Delta Time", bpy.types.NodeSocketFloat), body, key, final=(("Skip", skip),))
@@ -48,7 +48,7 @@ def foreach_zone[S: Terms, M: Terms, G: Terms](
     domain: "rna_enums.AttributeDomainItems" = "POINT",
     selection: Term = True,
     inspection_index: int = 0,
-    key: Option[Key] = NOTHING,
+    key: Option[Identifier] = NOTHING,
 ) -> ForeachResult[M, G]:
     """Applies a body on selected elements, which returns a record for the element and one of generated geometry, each followed by its fields."""
     entry = region_input(bpy.types.GeometryNodeForeachGeometryElementInput, key, ("Geometry", geometry), ("Selection", selection), *wired(ZoneSection.INPUT, fields))

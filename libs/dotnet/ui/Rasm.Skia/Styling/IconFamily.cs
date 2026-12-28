@@ -6,25 +6,25 @@ namespace Rasm.Skia.Styling;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record IconGlyph(Shape.Outlined Outline) {
-    public Option<IconSet> Set { get; init; }
-    public HashMap<StyleState, (Shape.Outlined Outline, Option<IconSet> Set)> States { get; init; }
+    public Option<IconGrid> Grid { get; init; }
+    public HashMap<StyleState, (Shape.Outlined Outline, Option<IconGrid> Grid)> States { get; init; }
 
     public static IconGlyph Of(string pathData, params Seq<(StyleState State, string Outline)> variants) => Validated(pathData, variants).ThrowIfFail();
 
     public static Fin<IconGlyph> Validated(string pathData, params Seq<(StyleState State, string Outline)> variants)
         => (Shape.Outlined.Validated(pathData),
                 variants.Traverse(static variant => Shape.Outlined.Validated(variant.Outline)
-                    .Map(outlined => (variant.State, (outlined, Option<IconSet>.None)))).As())
+                    .Map(outlined => (variant.State, (outlined, Option<IconGrid>.None)))).As())
             .Apply(static (outline, states) => new IconGlyph(outline) { States = toHashMap(states) }).As();
 
-    public Shape.Icon ShapeFor(IconSet fallback, Option<StyleState> state = default) {
-        (Shape.Outlined outline, Option<IconSet> set) = state.Bind(States.Find).IfNone((Outline, Set));
-        return new((set || Set).IfNone(fallback), outline);
+    public Shape.Icon ShapeFor(IconGrid fallback, Option<StyleState> state = default) {
+        (Shape.Outlined outline, Option<IconGrid> grid) = state.Bind(States.Find).IfNone((Outline, Grid));
+        return new((grid || Grid).IfNone(fallback), outline);
     }
 }
 
-public sealed record IconFamily(IconSet Set, HashMap<StyleRole, IconGlyph> Glyphs) {
-    public static IconFamily Lucide { get; } = new(IconSet.Lucide, [
+public sealed record IconFamily(IconGrid Grid, HashMap<StyleRole, IconGlyph> Glyphs) {
+    public static IconFamily Lucide { get; } = new(IconGrid.Lucide, [
         (StyleRole.Chevron, IconGlyph.Of(Regular.ChevronRight)),
         (StyleRole.Checkmark, IconGlyph.Of(Regular.Check, (StyleState.Mixed, Regular.Minus))),
         (StyleRole.Dismiss, IconGlyph.Of(Regular.X)),
@@ -44,21 +44,21 @@ public sealed record IconFamily(IconSet Set, HashMap<StyleRole, IconGlyph> Glyph
 
     public Option<Shape.Icon> ShapeFor(StyleRole role, Option<StyleState> state = default) {
         Seq<IconGlyph> lineage = role.Lineage.Choose(Glyphs.Find);
-        return state.Bind(mark => lineage.Find(glyph => glyph.States.ContainsKey(mark))).Map(glyph => glyph.ShapeFor(Set, state))
-            || lineage.Head.Map(glyph => glyph.ShapeFor(Set));
+        return state.Bind(mark => lineage.Find(glyph => glyph.States.ContainsKey(mark))).Map(glyph => glyph.ShapeFor(Grid, state))
+            || lineage.Head.Map(glyph => glyph.ShapeFor(Grid));
     }
 
     public IconFamily With(StyleRole role, IconGlyph glyph) => this with { Glyphs = Glyphs.AddOrUpdate(role, glyph) };
 
     public IconFamily Combine(IconFamily overrides) {
         return Glyphs.IsEmpty || ReferenceEquals(this, overrides) ? overrides
-            : new(overrides.Set, Glyphs.Map(glyph => Stamped(glyph, Set)).Union(
-                overrides.Glyphs.Map(glyph => Stamped(glyph, overrides.Set)),
+            : new(overrides.Grid, Glyphs.Map(glyph => Stamped(glyph, Grid)).Union(
+                overrides.Glyphs.Map(glyph => Stamped(glyph, overrides.Grid)),
                 Merge: static (_, under, over) => over with { States = under.States.Union(over.States, Merge: static (_, _, next) => next) }));
 
-        static IconGlyph Stamped(IconGlyph glyph, IconSet fallback) {
-            Option<IconSet> set = glyph.Set.IfNone(fallback);
-            return glyph with { Set = set, States = glyph.States.Map(variant => (variant.Outline, variant.Set || set)) };
+        static IconGlyph Stamped(IconGlyph glyph, IconGrid fallback) {
+            Option<IconGrid> grid = glyph.Grid.IfNone(fallback);
+            return glyph with { Grid = grid, States = glyph.States.Map(variant => (variant.Outline, variant.Grid || grid)) };
         }
     }
 }

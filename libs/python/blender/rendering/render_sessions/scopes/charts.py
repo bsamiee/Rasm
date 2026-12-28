@@ -4,10 +4,10 @@ from expression import NOTHING, Option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-
 from rasm.editors.drawing.charts import Chart, GRID, Label, Layer, ruled, stop_histogram_chart, TRACE, vectorscope_chart
 from rasm.editors.drawing.fonts import Align
 from rasm.editors.resources.theme import Metrics
+
 from rasm.rasters.analysis.scopes import Chromaticity, density_trace, StopHistogram, Vectorscope
 from rasm.rasters.color.colorimetry import diagram_extent, spectral_locus
 from rasm.rasters.color.processors import WorkingSpace

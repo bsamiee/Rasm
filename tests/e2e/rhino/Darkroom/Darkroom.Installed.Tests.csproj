@@ -7,7 +7,8 @@
 
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
-        <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
+        <RhinoInProcess>false</RhinoInProcess>
+        <SupportedPlatforms>macOS</SupportedPlatforms>
 
         <MetalValidation>true</MetalValidation>
     </PropertyGroup>
@@ -15,7 +16,6 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
-        <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="RhinoCommon" />

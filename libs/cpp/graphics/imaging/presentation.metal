@@ -1,8 +1,9 @@
+#include "graphics/shading/camera.h"
+#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/instantiation.h"
-#include "graphics/shading/color/perceptual.h"
-#include "graphics/shading/camera.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #include "presentation.h"
@@ -258,16 +259,16 @@ template <typename Target, typename Source>
     transfer_pixel(output, source, [](const float4 pixel, const uint2) { return pixel; });
 }
 
-INSTANTIATE_KERNEL("present_copy", present_copy, metal::texture2d<float, metal::access::write>, metal::texture2d<float, metal::access::read>);
-INSTANTIATE_KERNEL("present_copy_array", present_copy, metal::texture2d_array<float, metal::access::write>, metal::texture2d_array<float, metal::access::read>);
+INSTANTIATE("present_copy", kernel, present_copy, metal::texture2d<float, metal::access::write>, metal::texture2d<float, metal::access::read>);
+INSTANTIATE("present_copy_array", kernel, present_copy, metal::texture2d_array<float, metal::access::write>, metal::texture2d_array<float, metal::access::read>);
 
 template <typename Target, typename Source>
 [[kernel]] void present_convert(Target output [[texture(0)]], Source source [[texture(1)]], constant Present_color& color [[buffer(0)]]) {
     transfer_pixel(output, source, [&](const float4 pixel, const uint2 at) { return converted(pixel, color, at); });
 }
 
-INSTANTIATE_KERNEL("present_convert", present_convert, metal::texture2d<float, metal::access::write>, metal::texture2d<float, metal::access::read>);
-INSTANTIATE_KERNEL("present_convert_array", present_convert, metal::texture2d_array<float, metal::access::write>, metal::texture2d_array<float, metal::access::read>);
+INSTANTIATE("present_convert", kernel, present_convert, metal::texture2d<float, metal::access::write>, metal::texture2d<float, metal::access::read>);
+INSTANTIATE("present_convert_array", kernel, present_convert, metal::texture2d_array<float, metal::access::write>, metal::texture2d_array<float, metal::access::read>);
 
 [[stitchable]] auto pixel_conversion(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
     return converted(color, parameters_of<Present_color>(step), position);

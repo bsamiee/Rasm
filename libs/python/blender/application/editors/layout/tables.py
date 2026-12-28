@@ -12,7 +12,8 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions
 from rasm.datablocks.ids.scopes import Scoped
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import Native, rna_definition, RnaPath, Struct, subclass
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import bpy_type, BpyStruct, rna_definition, RnaOwner
 from rasm.editors.layout.containers import split
 from rasm.editors.layout.members import marked
 from rasm.editors.layout.rows import ConditionalRow, realized, RowContent, RowDraw
@@ -26,7 +27,7 @@ class SettingsTable(ConditionalRow, frozen=True, kw_only=True):
 
     scope: Scoped
     settings: tuple[RnaPath, ...]
-    compound: tuple[tuple[type[Struct], Callable[[bpy.types.UILayout, Native, str], None]], ...] = ()
+    compound: tuple[tuple[type[BpyStruct], Callable[[bpy.types.UILayout, RnaOwner, str], None]], ...] = ()
     action: Option[Callable[[Identity, Descriptor], Outcome[RowDraw]]] = NOTHING
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
@@ -38,7 +39,7 @@ class SettingsTable(ConditionalRow, frozen=True, kw_only=True):
             action = accumulated(build(identity, setting) for build in self.action.to_list())
             match setting.prop:
                 case bpy.types.PointerProperty(fixed_type=bpy.types.Struct() as schema):
-                    kind = subclass(bpy.types.bpy_struct, schema.identifier).to_option()
+                    kind = bpy_type(bpy.types.bpy_struct, schema.identifier).to_option()
                     editor = kind.bind(lambda actual: option.of_optional(next((draw for expected, draw in self.compound if issubclass(actual, expected)), None)))
                 case _:
                     editor = NOTHING
@@ -46,12 +47,14 @@ class SettingsTable(ConditionalRow, frozen=True, kw_only=True):
 
         named = option.of_optional(rna_definition(owner_type).name_property).to_result_with(lambda: Fault.of(Reason.ABSENT, owner_type, member="name_property"))
         settings = accumulated(Descriptor.resolve(owner_type, path, bpy.types.Property) for path in self.settings).map(lambda found: tuple(leaf for each in found for leaf in each.leaves(kinds)))
-        return combined(partial(partial, self.shown, identity), named, settings.bind(lambda found: accumulated(map(celled, found))))
+        return combined(named, settings.bind(lambda found: accumulated(map(celled, found)))).map(partial(partial, self.shown, identity))
 
-    def shown(self, identity: Identity, name: bpy.types.StringProperty, held: tuple[tuple[Descriptor, RowDraw], ...], layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+    def shown(
+        self, identity: Identity, name: bpy.types.StringProperty, held: tuple[tuple[Descriptor, RowDraw], ...], layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context
+    ) -> None:
         """Draws owner names over one row of cells per setting across the scope's owners."""
 
-        def drawn_table(owners: tuple[Struct, ...]) -> None:
+        def drawn_table(owners: tuple[BpyStruct, ...]) -> None:
             heads = grid(layout, len(owners))[1]
             seq.iter(lambda owner: heads.label(text=getattr(owner, name.identifier), translate=False))(owners)
 
@@ -77,7 +80,7 @@ class Tree(ConditionalRow, frozen=True, kw_only=True):
         """Returns the tree draw over the paths read each redraw."""
         return Ok(partial(self.shown, identity))
 
-    def shown(self, identity: Identity, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+    def shown(self, identity: Identity, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws every path prefix once in order, indented by depth."""
 
         def drawn_tree(paths: tuple[PurePath, ...]) -> None:
@@ -94,7 +97,7 @@ class Tree(ConditionalRow, frozen=True, kw_only=True):
         seq.iter(drawn_tree)(identity.telemetry.settled(self.paths(context)).to_list())
 
 
-class TreeTable[L: Struct, C: Struct](ConditionalRow, frozen=True, kw_only=True):
+class TreeTable[L: BpyStruct, C: BpyStruct](ConditionalRow, frozen=True, kw_only=True):
     """Tree rows indented by depth under the column owners' names."""
 
     tree: Callable[[bpy.types.Context], tuple[tuple[str, ...], tuple[tuple[int, L, tuple[Option[C], ...]], ...]]]
@@ -114,7 +117,7 @@ class TreeTable[L: Struct, C: Struct](ConditionalRow, frozen=True, kw_only=True)
         """Realizes the marks once into the tree draw."""
         return realized(self.marks, identity).map(lambda marks: partial(self.shown, identity, marks))
 
-    def shown(self, identity: Identity, marks: RowDraw, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+    def shown(self, identity: Identity, marks: RowDraw, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws column owner names, then each branch with its cells."""
         owners, branches = self.tree(context)
         heads = grid(layout, len(owners))[1]
@@ -152,7 +155,7 @@ def grid(layout: bpy.types.UILayout, columns: int) -> tuple[bpy.types.UILayout, 
 
 
 def setting_cell(
-    setting: Descriptor, editor: Callable[[bpy.types.UILayout, Native, str], None] | None, action: tuple[RowDraw, ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context
+    setting: Descriptor, editor: Callable[[bpy.types.UILayout, RnaOwner, str], None] | None, action: tuple[RowDraw, ...], layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context
 ) -> None:
     """Places compact actions beside a native field or above a compound control."""
     owners = setting.owner_of(context, Some(holder)).to_list()
@@ -164,7 +167,7 @@ def setting_cell(
             seq.iter(lambda draw: draw(line, holder, context))(action)
         case _:
 
-            def edited(owner: Native) -> None:
+            def edited(owner: RnaOwner) -> None:
                 seq.iter(lambda draw: draw(layout.row(align=True), holder, context))(action)
                 editor(layout, owner, name)
 

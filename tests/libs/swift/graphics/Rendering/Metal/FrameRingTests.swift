@@ -1,40 +1,11 @@
 internal import AsyncAlgorithms
 internal import Concurrency
-internal import Dispatch
 internal import Fixtures
-internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import TestSupport
 internal import Testing
 
 @testable internal import Rendering
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-extension FrameRing {
-    static func alone(on device: any MTLDevice, limit: Duration = .seconds(3), scratch: ScratchArena.Configuration = .standard) throws(RenderingError) -> FrameRing {
-        try FrameRing(device: device, configuration: Configuration(commandLimit: limit, scratch: scratch), access: GPUAccess())
-    }
-
-    func held<Value>(by gate: any MTLSharedEvent, _ body: () async throws -> Value) async throws -> Value {
-        let opened = gate.signaledValue + 1
-        commandQueue.waitForEvent(gate, value: opened)
-        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .seconds(1)) { gate.signaledValue = max(gate.signaledValue, opened) }
-        defer { gate.signaledValue = opened }
-        return try await body()
-    }
-
-    func faulted(after limit: Duration, behind gate: any MTLSharedEvent, _ refused: () async throws -> Void = {}) async throws {
-        try await held(by: gate) {
-            let command = try await submit { _ in }
-            await #expect(throws: RenderingError.renderTimedOut(limit)) { try await command.completion() }
-            try await refused()
-        }
-        let answered = await AsyncTimerSequence(interval: .milliseconds(10), clock: .continuous).prefix(200).contains { _ in inFlightCount == 0 }
-        try #require(answered, "The queue never answered a command it was free to start")
-        try await recoverFromFault()
-    }
-}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -51,14 +22,14 @@ extension FrameRing {
         _ = try await ring.submit { _ in }.completion()
     }
 
-    @Test func threeFramesInFlightKeepTheirOwnMemoryAndLeaveNoneBehind() async throws {
+    @Test func threeFramesInFlightKeepTheirOwnMemoryAndTheNextThreeTakeItOver() async throws {
         let device = try GPU.current.device
         let ring = try FrameRing.alone(on: device, scratch: ScratchArena.Configuration(initialCapacity: 256))
         let gate = try #require(device.makeSharedEvent())
         let count = 512
         let outputs = try (0..<3).map { _ in try device.output(of: UInt32.self, count: count) }
-        let allocated = try await Array(
-            (0..<100).async.map { round in
+        let held = try await Array(
+            (0..<8).async.map { round in
                 let numbers = outputs.indices.map { UInt32(round * outputs.count + $0) }
                 let frames = try await ring.held(by: gate) {
                     let frames = try await Array(
@@ -74,8 +45,49 @@ extension FrameRing {
                 }
                 try await frames.async.forEach { frame in _ = try await frame.completion() }
                 #expect(try outputs.map { output in try Set(output.values(UInt32.self, count: count)) } == numbers.map { [$0] })
-                return device.currentAllocatedSize
+                return ring.residency.persistentUsage.bytes
             })
-        #expect(allocated[99] <= allocated[2])
+        #expect(held[1] >= UInt64(outputs.count * count * MemoryLayout<UInt32>.stride))
+        #expect(held[7] == held[1])
+    }
+
+    // --- [ORDER]
+
+    @Test func aFrameIsSentAfterTheEventItWaitsForAndSignalsTheNext() async throws {
+        let device = try GPU.current.device
+        let ring = try FrameRing(device: device)
+        let event = try #require(device.makeSharedEvent())
+        let source = try device.buffer([UInt32(0)])
+        let target = try device.buffer([UInt32(0)])
+        let executor = ManualExecutor()
+        let frame = Task(executorPreference: executor) {
+            try await ring.submit(waitingFor: [QueueEventWait(event: event, value: 1)], signaling: [QueueEventSignal(event: event, value: 2)]) { graph throws(RenderingError) in
+                try graph.computePass { pass in pass.copy(from: source, sourceOffset: 0, to: target, destinationOffset: 0, size: 4) }
+            }.completion()
+        }
+        executor.runUntilIdle()
+        #expect(ring.inFlightCount == 0)
+        unsafe source.contents().storeBytes(of: 0xA7A7_A7A7, as: UInt32.self)
+        event.signaledValue = 1
+        executor.release()
+        _ = try await frame.value
+        _ = try await ring.submit(waitingFor: [QueueEventWait(event: event, value: 2)]) { _ in }.completion()
+        let copied = try target.values(UInt32.self, count: 1)
+        #expect(copied == [0xA7A7_A7A7])
+    }
+
+    @Test func aFrameGivesUpOnAnEventNobodySignals() async throws {
+        let device = try GPU.current.device
+        let ring = try FrameRing(device: device)
+        let event = try #require(device.makeSharedEvent())
+        await #expect(throws: RenderingError.dependencyTimedOut(1)) { try await ring.submit(waitingFor: [QueueEventWait(event: event, value: 1, timeout: .milliseconds(1))]) { _ in } }
+    }
+
+    @Test func theSubmissionOfAnotherRingIsRefused() async throws {
+        let device = try GPU.current.device
+        let (ring, other) = (try FrameRing(device: device), try FrameRing(device: device))
+        let submission = try await ring.submit { _ in }
+        await #expect(throws: RenderingError.unmet(.sameRing)) { try await other.awaitCompletion(submission) }
+        _ = try await ring.awaitCompletion(submission)
     }
 }

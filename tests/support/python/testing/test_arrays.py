@@ -5,7 +5,7 @@ import hashlib
 import numpy
 import pytest
 
-from rasm.testing.arrays import digest_array, swatch_row, synthetic_hdr_grid, uniform_rgba
+from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
@@ -43,34 +43,12 @@ def test_array_digest_covers_fixed_width_records_without_repacking() -> None:
     assert digest_array(records) == hashlib.blake2b(f"{records.shape}:{layout}".encode() + expected_bytes, digest_size=8).hexdigest()
 
 
-def test_uniform_and_swatch_arrays_preserve_color_and_alpha() -> None:
-    """RGBA premultiplication applies alpha to RGB alone; swatches are repeated across rows."""
-    numpy.testing.assert_array_equal(uniform_rgba((0.5, 1.0, 2.0), alpha=0.25, shape=(1, 2), premultiply=True), [[[0.125, 0.25, 0.5, 0.25]] * 2])
-    swatches = swatch_row(((0.25, 0.5, 1.0), (1.0, 0.0, 0.5)), rows=2)
-    numpy.testing.assert_array_equal(swatches, [[[0.25, 0.5, 1.0], [1.0, 0.0, 0.5]]] * 2)
-    swatches[0, 0] = 0.0
-    numpy.testing.assert_array_equal(swatches[1, 0], (0.25, 0.5, 1.0))
-
-
-def test_hdr_grid_is_seeded_and_honors_layout_channel_and_subnormal_controls() -> None:
-    """Layout selects storage independently of radiance, coverage and numeric stress."""
-    height, width = 17, 13
-    actual = synthetic_hdr_grid(height, width, channels=4, seed=21, edge_alpha=0.25, strided=True, denormal=True)
-    dense = synthetic_hdr_grid(height, width, channels=4, seed=21, edge_alpha=0.25, denormal=True)
-    ordinary = synthetic_hdr_grid(height, width, channels=4, seed=21, edge_alpha=0.25)
-    assert actual.shape == (height, width, 4)
-    assert actual.dtype == numpy.float32
-    assert dense.flags.c_contiguous
-    assert not actual.flags.c_contiguous
-    shadow = actual[:2, :1, :3].view(numpy.uint32)
-    assert numpy.all((shadow > 0) & (shadow < 1 << 23))
-    assert actual[0, 0, 3] == 0.25
-    assert actual[8, 6, 3] == 1.0
-    numpy.testing.assert_array_equal(actual.view(numpy.uint32), dense.view(numpy.uint32))
-    numpy.testing.assert_array_equal(actual[4:8, 3:6, :3], ordinary[4:8, 3:6, :3] * numpy.float32(6.5))
-    numpy.testing.assert_array_equal(actual[..., 3], ordinary[..., 3])
-    numpy.testing.assert_array_equal(actual[..., :3].view(numpy.uint32), synthetic_hdr_grid(height, width, seed=21, denormal=True).view(numpy.uint32))
-    reseeded = synthetic_hdr_grid(height, width, channels=4, seed=22, edge_alpha=0.25, strided=True, denormal=True)
-    numpy.testing.assert_array_equal(actual[..., 3], reseeded[..., 3])
-    numpy.testing.assert_array_equal(actual[..., :2], reseeded[..., :2])
-    assert not numpy.array_equal(actual[..., 2], reseeded[..., 2])
+def test_hdr_grid_scales_one_seeded_plate_and_stays_opaque() -> None:
+    """Channels and gain leave the gradients alone, and only the blue noise follows the seed."""
+    plate = synthetic_hdr_grid(17, 13, channels=4, seed=21)
+    assert (plate.shape, plate.dtype) == ((17, 13, 4), numpy.float32)
+    numpy.testing.assert_array_equal(plate[..., 3], 1.0)
+    numpy.testing.assert_array_equal(plate[..., :3], synthetic_hdr_grid(17, 13, gain=1.0, seed=21) * numpy.float32(2.0))
+    reseeded = synthetic_hdr_grid(17, 13, seed=22)
+    numpy.testing.assert_array_equal(plate[..., :2], reseeded[..., :2])
+    assert not numpy.array_equal(plate[..., 2], reseeded[..., 2])

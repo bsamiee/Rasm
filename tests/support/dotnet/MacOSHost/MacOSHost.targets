@@ -1,4 +1,5 @@
 <Project>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Runtime">
@@ -18,6 +19,14 @@
         <ItemGroup>
             <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" PublishFolderType="Assembly"
                 Condition="'%(ResolvedFileToPublish.TargetPath)' == '$(AssemblyName).testconfig.json' or ('%(Extension)' == '.dylib' and '%(ResolvedFileToPublish.PathInPackage)' != '' and '%(ResolvedFileToPublish.PublishFolderType)' == '')" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="DeduplicatePreparedAssemblies" AfterTargets="_PrepareAssembliesForPreparation" BeforeTargets="_ExecutePrepareAssemblies" Condition="'$(BenchHost)' != ''">
+        <ItemGroup>
+            <_UniquePreparedAssemblies Include="@(_AssembliesToPrepare->Distinct())" />
+            <_AssembliesToPrepare Remove="@(_AssembliesToPrepare)" />
+            <_AssembliesToPrepare Include="@(_UniquePreparedAssemblies)" />
         </ItemGroup>
     </Target>
 </Project>

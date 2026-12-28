@@ -13,6 +13,8 @@ from bl_ui.space_view3d import VIEW3D_HT_header
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
+from rasm.editors.images.views import RESULT
+from rasm.editors.resources.icons import Icon
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
@@ -24,15 +26,14 @@ from rasm.addons.registration.declarations import acquired_rows, Declaration
 from rasm.addons.settings.attachments import Attachment
 from rasm.compositing.effects.entries import Enabled
 from rasm.compositing.effects.records import Entry
-from rasm.datablocks.rna.conditions import Condition, Setting
+from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.enums import enum_choices
-from rasm.datablocks.rna.paths import rna_definition, root_in, rooted, Struct
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
 from rasm.datablocks.rna.values import Scalar
+from rasm.datablocks.rna.writes import assigned
 from rasm.editors.elements.menus import Append
 from rasm.editors.elements.panels import Panel, PanelCopy, Sidebar
-from rasm.editors.images.views import RESULT
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.containers import aligned
 from rasm.editors.layout.controls import Collapsible, Property
@@ -40,7 +41,6 @@ from rasm.editors.layout.members import bound, LocatedMembers, Member
 from rasm.editors.layout.rows import Keywords, Layout, native_row, realized, RowContent, RowDraw
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.text import Label
-from rasm.editors.resources.icons import Icon
 from rasm.editors.screens.areas import Located
 from rasm.editors.screens.arrangements import Arrangement, Editor, EditorState
 from rasm.materials.designs.documents import DesignRows
@@ -70,9 +70,9 @@ if TYPE_CHECKING:
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-VIEW_SPACE: Final = Setting(descriptor=Descriptor.of(bpy.types.SpaceView3D, ("type",), bpy.types.EnumProperty), accepted=(VIEW3D_HT_header.bl_space_type,))
-COMPOSITOR_SPACE: Final = Setting(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(rna_definition(bpy.types.CompositorNodeTree).identifier,))
-BORDER_ENABLED: Final = Setting(descriptor=Descriptor.of(bpy.types.Scene, ("render", "use_border"), bpy.types.BoolProperty))
+VIEW_SPACE: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceView3D, ("type",), bpy.types.EnumProperty), accepted=(VIEW3D_HT_header.bl_space_type,))
+COMPOSITOR_SPACE: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(rna_definition(bpy.types.CompositorNodeTree).identifier,))
+BORDER_ENABLED: Final = Equals(descriptor=Descriptor.of(bpy.types.Scene, ("render", "use_border"), bpy.types.BoolProperty))
 EFFECT_MENU: Final = effect_chain.rows.commands.menu
 daylight: Final = SceneSun()
 SIDEBAR_TAB: Final = EditorState.of(bpy.types.Region, {("active_panel_category",): CATEGORY}, Some("UI"))
@@ -103,15 +103,15 @@ class WorkflowSlot(Enum):
 class WorkflowStrip(bpy.types.PropertyGroup):
     """Active modality tab of the unified Darkroom strip on one screen."""
 
-    mode: Annotated[str, bpy.props.EnumProperty(name="Strip", items=enum_choices(StripMode))]
+    mode: Annotated[str, bpy.props.EnumProperty(name="Strip", items=enum_items(StripMode))]
 
 
 class ModelAvailable(Condition, frozen=True, kw_only=True):
     """Holds when the active Image Editor area also retains a 3D View space."""
 
     @override
-    def holds(self, context: bpy.types.Context, item: Option[Struct] = NOTHING) -> bool:
-        return any(isinstance(space, bpy.types.SpaceView3D) for area in root_in(bpy.types.Area, context).to_list() for space in area.spaces)
+    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+        return any(isinstance(space, bpy.types.SpaceView3D) for area in context_member(context, bpy.types.Area).to_option().to_list() for space in area.spaces)
 
     @property
     @override
@@ -128,7 +128,7 @@ class ProofReady(Condition, frozen=True, kw_only=True, eq=False):
     identity: Identity
 
     @override
-    def holds(self, context: bpy.types.Context, item: Option[Struct] = NOTHING) -> bool:
+    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
         return proof_capture(self.identity, context).is_some()
 
     @property
@@ -162,7 +162,7 @@ def clipped_badge(identity: Identity, context: bpy.types.Context) -> Iterable[st
 
 def framing_pixels(framed: Framed, context: bpy.types.Context) -> Iterable[str]:
     """Shows the output width and height in pixels."""
-    return (f"{width} x {height} px" for scene in root_in(bpy.types.Scene, context).to_list() for width, height in (framed.read(scene).pixels(),))
+    return (f"{width} x {height} px" for scene in context_member(context, bpy.types.Scene).to_option().to_list() for width, height in (framed.read(scene).pixels(),))
 
 
 def files_sentence(identity: Identity, context: bpy.types.Context) -> Iterable[str | Keywords]:
@@ -184,7 +184,7 @@ def files_sentence(identity: Identity, context: bpy.types.Context) -> Iterable[s
 
 def arrange_editor(call: Call[Empty], *steps: Outcome[EditorState | Editor]) -> Outcome[Answer]:
     """Queues the live editor updates in order through one arrangement."""
-    return combined(lambda at, updates: Arrangement(at=at, steps=updates), Located.current(call.context), accumulated(steps)).bind(call.identity.scheduler.queued).map(lambda _: Done())
+    return combined(Located.current(call.context), accumulated(steps)).map(lambda at, updates: Arrangement(at=at, steps=updates)).bind(call.identity.scheduler.queued).map(lambda _: Done())
 
 
 @Operator.of(Empty, condition=Some(VIEW_SPACE | IMAGE_SPACE | COMPOSITOR_SPACE), icon=Some("IMAGE_DATA"), options=frozenset())
@@ -234,7 +234,7 @@ def toggle_difference_proof(call: Call[Empty]) -> Outcome[Answer]:
                     )
                 )
 
-    return rooted(bpy.types.Scene, call.context).bind(toggled)
+    return context_member(call.context, bpy.types.Scene).bind(toggled)
 
 
 # --- [LAYOUTS]
@@ -403,7 +403,7 @@ def strip_pages(extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]], /) ->
     }
 
 
-def draw_strip(pages: Mapping[str, RowDraw], members: LocatedMembers, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context, /) -> None:
+def draw_strip(pages: Mapping[str, RowDraw], members: LocatedMembers, layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context, /) -> None:
     """Draws the selector and page from the same bound screen member."""
     _, (settings, field) = members[0]
     aligned(layout).prop(settings, field, expand=True)

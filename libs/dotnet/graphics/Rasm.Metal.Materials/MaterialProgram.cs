@@ -8,7 +8,7 @@ using Rasm.Imaging.Materials;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Materials;
@@ -38,8 +38,8 @@ public sealed record MaterialGiven {
 
 public sealed record MaterialPasses {
     public Option<Relief_relaxation> Relaxation { get; init; }
-    public Option<Relief_exposure> Exposure { get; init; }
-    public Option<Relief_weathering> Weathering { get; init; }
+    public Option<Relief_sky_view> Exposure { get; init; }
+    public Option<Relief_erosion> Weathering { get; init; }
     public Option<material_wash> Wash { get; init; }
     public Option<material_grouping> Grouping { get; init; }
     public Option<(material_outline Outline, IMTLTexture Mask)> Outline { get; init; }
@@ -206,12 +206,12 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
         };
         return new MaterialBaking(new material_placement { texel = (float)pitch.Meters, turn = Quaternion.Identity }) {
             Atlas = atlas, Edges = (edge, edge), Overlap = overlap,
-            Passes = _weathered switch { true => new() { Exposure = Some(default(Relief_exposure)), Finest = shortest / 1024d }, false => new() },
+            Passes = _weathered switch { true => new() { Exposure = Some(default(Relief_sky_view)), Finest = shortest / 1024d }, false => new() },
         };
     }
 
-    public IO<MaterialMaps> Read(PassEncoder encoder, PixelExtent extent, MaterialBaking baking, Seq<material_property> properties)
-        => IO.lift(() => Library.Compatible(encoder.Device)).Bind(_ => Read(encoder.Textures, extent, baking, properties, properties));
+    public IO<MaterialMaps> Read(MetalRenderer renderer, PixelExtent extent, MaterialBaking baking, Seq<material_property> properties)
+        => IO.lift(() => Library.Compatible(renderer.Device)).Bind(_ => Read(renderer.Textures, extent, baking, properties, properties));
 
     public IO<MaterialMaps> Read(PixelExtent extent, MaterialBaking baking, TextureProfile profile)
         => (from requested in IO.lift(profile.Properties)
@@ -338,8 +338,8 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
                     texture = (void*)(nint)plane.Texture.Handle, property = plane.Property, least = plane.Least, most = plane.Most,
                 })];
                 Relief_relaxation relaxation = baking.Passes.Relaxation.IfNone(default(Relief_relaxation));
-                Relief_exposure exposure = baking.Passes.Exposure.IfNone(default(Relief_exposure));
-                Relief_weathering weathering = baking.Passes.Weathering.IfNone(default(Relief_weathering));
+                Relief_sky_view exposure = baking.Passes.Exposure.IfNone(default(Relief_sky_view));
+                Relief_erosion weathering = baking.Passes.Weathering.IfNone(default(Relief_erosion));
                 material_wash wash = baking.Passes.Wash.IfNone(default(material_wash));
                 material_grouping grouping = baking.Passes.Grouping.IfNone(default(material_grouping));
                 material_outline outline = baking.Passes.Outline.Map(static held => held.Outline with { mask = (void*)(nint)held.Mask.Handle }).IfNone(default(material_outline));

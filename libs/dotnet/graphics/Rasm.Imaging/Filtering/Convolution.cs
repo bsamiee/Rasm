@@ -64,9 +64,12 @@ public closed record ImageFilter {
         public float Reach { get; init; } = 2f;
         public float Edge { get; init; } = 1f;
         public float Noise { get; init; } = 0.02f;
+        public float Pivot { get; init; } = Tone.Metering.MiddleGray;
+        [Description("Halvings of the picture whose averages decide the tone of an area, 0 for each pixel alone. Follows the size of the picture when empty")]
+        public Option<int> Base { get; init; }
+        public Option<ToneEqualization> Equalization { get; init; }
         public Option<HazeRemoval> Haze { get; init; }
     }
-    public sealed record Equalized(int Columns, int Rows, LevelRange Range, float Limit, float Amount, Gamut Working) : ImageFilter;
     public sealed record Extremum(double Radius, ExtremumShape Shape) : ImageFilter;
     public sealed record NoiseReduction(float Luminance, float Chroma, int Levels, Option<(float Shot, float Read)> Profile = default) : ImageFilter {
         public float SmoothShare { get; init; } = 0.25f;
@@ -150,13 +153,20 @@ public readonly record struct HatchLayer(
     [property: Description("Share of the width the thinnest strokes lack")][property: Range(0f, 1f)] float Thinning = 0.45f,
     [property: Description("Share of a stroke over which it narrows to its ends")][property: Range(0f, 1f)] float Taper = 0.4f);
 
+public sealed record ToneEqualization(
+    int Columns, int Rows,
+    [property: Description("Stops around middle gray the histogram covers")] LevelRange Range,
+    [property: Description("Greatest gain in contrast")] float Limit,
+    [property: Description("Share of the equalized level taken")] float Amount);
+
 public sealed record HazeRemoval(float Strength, Option<Vector3> Air = default) {
     public float MinimumTransmission { get; init; } = 0.1f;
     public float AirTolerance { get; init; } = 0.25f;
     [Description("Share of the light that comes from the air, where the picture alone does not have to tell")]
     public Option<PixelPass> Veil { get; init; }
+    [Description("Halvings of the picture over which like light shares one haze, 0 to take a given veil as it is. Follows the size of the picture when empty")]
+    public Option<int> VeilLevel { get; init; }
     public float VeilPower { get; init; } = 4f;
-    public double VeilShare { get; init; } = 1d / 64d;
     public float Spread { get; init; } = 0.07f;
     public float Selectivity { get; init; } = 1f;
     public float Smoothness { get; init; } = 0.1f;

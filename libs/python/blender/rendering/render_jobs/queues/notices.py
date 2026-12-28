@@ -5,7 +5,7 @@ import datetime
 from email.utils import parsedate_to_datetime
 from typing import ClassVar, override
 
-from expression import Error, Ok, option
+from expression import Error, NOTHING, Nothing, Ok, Option, option, Some
 from expression.extra.result import catch
 import httpx2
 import msgspec
@@ -13,7 +13,8 @@ from opentelemetry.instrumentation.httpx import HTTPX2ClientInstrumentor
 from tenacity import retry_if_result, RetryCallState, Retrying, stop_after_attempt, stop_before_delay, wait_exponential_jitter
 
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.render_jobs.queues.progress import Forecast
+from rasm.render_jobs.queues.inventory import RenderQueue
+from rasm.render_jobs.queues.progress import Ending, Forecast, Progress
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -44,7 +45,7 @@ class Listener(msgspec.Struct, frozen=True, kw_only=True):
     topic: str | None = None
 
 
-class Posted(msgspec.Struct, frozen=True, kw_only=True):
+class _Posted(msgspec.Struct, frozen=True, kw_only=True):
     """Notice case base holding the ntfy priority and tags a case leaves at their defaults, its message the case template over the case fields."""
 
     priority: ClassVar[int] = 3
@@ -54,10 +55,10 @@ class Posted(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def message(self) -> str:
         """Case template filled with the case fields, durations in whole seconds."""
-        return self.template.format_map({key: whole(value) if isinstance(value, datetime.timedelta) else value for key, value in msgspec.structs.asdict(self).items()})
+        return self.template.format_map({key: _whole(value) if isinstance(value, datetime.timedelta) else value for key, value in msgspec.structs.asdict(self).items()})
 
 
-class Started(Posted, frozen=True, kw_only=True):
+class Started(_Posted, frozen=True, kw_only=True):
     """Fresh run started."""
 
     tags = ("racehorse",)
@@ -66,7 +67,7 @@ class Started(Posted, frozen=True, kw_only=True):
     frames: int
 
 
-class Estimated(Posted, frozen=True, kw_only=True):
+class Estimated(_Posted, frozen=True, kw_only=True):
     """First forecast over every job."""
 
     tags = ("hourglass",)
@@ -76,10 +77,10 @@ class Estimated(Posted, frozen=True, kw_only=True):
     @override
     def message(self) -> str:
         """Time left and the local finish clock time."""
-        return f"{whole(self.forecast.left)} left{self.forecast.finish.map(lambda moment: f', done at {moment.astimezone():%H:%M}').default_value('')}"
+        return f"{_whole(self.forecast.left)} left{self.forecast.finish.map(lambda moment: f', done at {moment.astimezone():%H:%M}').default_value('')}"
 
 
-class Completed(Posted, frozen=True, kw_only=True):
+class Completed(_Posted, frozen=True, kw_only=True):
     """Run finished."""
 
     tags = ("white_check_mark",)
@@ -88,7 +89,7 @@ class Completed(Posted, frozen=True, kw_only=True):
     elapsed: datetime.timedelta
 
 
-class Cancelled(Posted, frozen=True, kw_only=True):
+class Cancelled(_Posted, frozen=True, kw_only=True):
     """Run stopped by user."""
 
     priority = 4
@@ -97,7 +98,7 @@ class Cancelled(Posted, frozen=True, kw_only=True):
     frames: int
 
 
-class Failed(Posted, frozen=True, kw_only=True):
+class Failed(_Posted, frozen=True, kw_only=True):
     """Run ended by fault."""
 
     priority = 5
@@ -107,7 +108,7 @@ class Failed(Posted, frozen=True, kw_only=True):
     reason: str
 
 
-class Test(Posted, frozen=True, kw_only=True):
+class Test(_Posted, frozen=True, kw_only=True):
     """Test post to listener."""
 
     template = "Render queue notifications configured"
@@ -116,6 +117,26 @@ class Test(Posted, frozen=True, kw_only=True):
 type Notice = Started | Estimated | Completed | Cancelled | Failed | Test
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def notice_of(queue: RenderQueue, prior: Option[Progress], progress: Progress, now: datetime.datetime, /) -> Option[Notice]:
+    """Returns the notice a change of progress calls for: a fresh start, the first forecast over every job, or the end of the run."""
+    frames = queue.frame_count - len(progress.remaining(queue))
+
+    def measured(held: Progress) -> bool:
+        return len({mark.job for mark in held.marks}) >= len(queue.jobs)
+
+    match prior, progress.ending:
+        case Nothing(), _:
+            return NOTHING if progress.marks else Some(Started(jobs=len(queue.jobs), frames=queue.frame_count))
+        case Some(held), None if measured(progress) and not measured(held):
+            return progress.forecast(queue, now).map(lambda forecast: Estimated(forecast=forecast))
+        case _, Ending.SUCCEEDED:
+            return Some(Completed(frames=frames, elapsed=progress.elapsed))
+        case _, Ending.CANCELLED:
+            return Some(Cancelled(frames=frames))
+        case _:
+            return NOTHING
 
 
 def published(listener: Listener, notice: Notice, *, client: httpx2.Client | None = None, transport: httpx2.BaseTransport | None = None) -> Outcome[None]:
@@ -129,7 +150,7 @@ def published(listener: Listener, notice: Notice, *, client: httpx2.Client | Non
     attempted = Retrying(
         stop=stop_after_attempt(6) | stop_before_delay(server.deadline.total_seconds()),
         retry=retry_if_result(lambda response: response.status_code in {httpx2.codes.TOO_MANY_REQUESTS, httpx2.codes.SERVICE_UNAVAILABLE}),
-        wait=awaited,
+        wait=_awaited,
         retry_error_callback=lambda state: state.outcome and state.outcome.result(),
     )
     managed = nullcontext(client) if client is not None else httpx2.Client(base_url=server.url, timeout=server.timeout.total_seconds(), transport=transport)
@@ -144,7 +165,7 @@ def published(listener: Listener, notice: Notice, *, client: httpx2.Client | Non
     return Ok(None)
 
 
-def awaited(state: RetryCallState, /) -> float:
+def _awaited(state: RetryCallState, /) -> float:
     """Returns the delay from Retry-After or the jittered exponential wait."""
     stated = option.of_optional(state.outcome).map(lambda outcome: outcome.result().headers.get("retry-after", "").strip()).default_value("")
     return (
@@ -156,11 +177,11 @@ def awaited(state: RetryCallState, /) -> float:
     )
 
 
-def whole(span: datetime.timedelta) -> datetime.timedelta:
+def _whole(span: datetime.timedelta) -> datetime.timedelta:
     """Truncates a duration down to whole seconds."""
     return span - span % datetime.timedelta(seconds=1)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Cancelled", "Completed", "Endpoint", "Estimated", "Failed", "Listener", "Notice", "Started", "Test", "published"]
+__all__ = ["Cancelled", "Completed", "Endpoint", "Estimated", "Failed", "Listener", "Notice", "Started", "Test", "notice_of", "published"]

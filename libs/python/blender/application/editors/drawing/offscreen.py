@@ -14,15 +14,15 @@ from mathutils import Matrix
 import msgspec
 import numpy
 from numpy.typing import NDArray
-
-from rasm.addons.registration.resources import Resource
-from rasm.datablocks.errors import attempt
-from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.framebuffer import captured, pixel_frame
 from rasm.editors.drawing.rectangles import Rect
-from rasm.editors.drawing.state import depth_tested
 from rasm.editors.resources.textures import ensure_gpu
 from rasm.editors.resources.theme import CLEAR
+
+from rasm.addons.registration.resources import Resource
+from rasm.datablocks.errors import bpy_call
+from rasm.editors.drawing.canvas import Canvas
+from rasm.editors.drawing.framebuffer import captured, pixel_frame
+from rasm.editors.drawing.state import depth_tested
 from rasm.editors.screens.areas import Located
 from rasm.records.faults import Outcome, typed
 
@@ -55,7 +55,7 @@ class Offscreen(msgspec.Struct, frozen=True, kw_only=True):
 
     def allocate(self) -> Outcome[gpu.types.GPUOffScreen]:
         """Allocates a native target. The recipient owns its release."""
-        return ensure_gpu().bind(lambda _: attempt(self, gpu.types.GPUOffScreen, self.width, self.height, format=self.format))
+        return ensure_gpu().bind(lambda _: bpy_call(self, gpu.types.GPUOffScreen, self.width, self.height, format=self.format))
 
     def drawn(self, canvas: Canvas, draw: Callable[[Canvas], None], *, data: gpu.types.Buffer | None = None) -> Outcome[NDArray[numpy.float32]]:
         """Draws a cleared pixel canvas under pixel projection with depth test off into an owned framebuffer, returning top-first RGBA."""
@@ -140,7 +140,7 @@ def render_viewport(
                 stack.callback(setattr, overlay, "show_overlays", overlay.show_overlays)
                 overlay.show_overlays = draw_overlays
             render = buffer.draw_view3d
-            return attempt(render, render, scene, view_layer, editor, region, view, projection, do_color_management=do_color_management, draw_background=draw_background)
+            return bpy_call(render, render, scene, view_layer, editor, region, view, projection, do_color_management=do_color_management, draw_background=draw_background)
 
     return typed(bpy.types.SpaceView3D, located.area, located.area.spaces.active).bind(lambda editor: located.region_of().bind(partial(painted, editor)))
 

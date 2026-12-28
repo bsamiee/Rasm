@@ -40,7 +40,7 @@ public sealed class StyleSetsTests {
                 ])
                 from section in SectionStyles.Table.Put(doc, Some<ComponentRef<SectionStyle>>(new ComponentRef<SectionStyle>.ByName("Obsolete section")), [
                     SectionStyles.SetHatch(doc, new ComponentRef<HatchPattern>.ById(hatch.Id)),
-                    SectionStyles.SetBoundary(doc, new LinetypeRef.Row(new ComponentRef<Linetype>.ById(line.Id))),
+                    SectionStyles.SetBoundary(doc, new ComponentRef<Linetype>.ById(line.Id)),
                 ])
                 let hatchId = hatch.Id
                 let lineId = line.Id

@@ -7,7 +7,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Settings;
 using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Frames;

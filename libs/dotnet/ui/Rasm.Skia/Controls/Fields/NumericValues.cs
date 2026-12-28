@@ -6,7 +6,6 @@ using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
@@ -115,7 +114,7 @@ internal sealed class NumericField<T>(Numbers<T> numbers, Bound<T> bound, Quanti
         => (Values.Bind(static shown => shown is [var held] ? Some(held) : None).Bind(Scale.LandmarkAt).Map(static mark => mark.Title) || Written).Map<View>(label => new View.Text(label) {
             Role = TypeRole.Value,
             MaxLines = 1,
-            Style = bound.Mixed ? new(StyleRole.Readout) { States = [StyleState.Mixed] } : Look.None,
+            Style = bound.Mixed ? new(StyleRole.Readout) { States = [StyleState.Mixed] } : ElementStyle.None,
         }).IfNone(Bound.Blank);
 
     internal View Entry
@@ -125,7 +124,7 @@ internal sealed class NumericField<T>(Numbers<T> numbers, Bound<T> bound, Quanti
             Side = UnitPoint.Center,
             Spoken = Reading.Described(bound, Accessible.Derived with {
                 Role = AccessRole.Button,
-                Label = Messages.Of(typeof(View).Assembly).Write(format.Culture, "Value.Edit", ("field", bound.Name)),
+                Label = Reading.Words.Write(format.Culture, "Value.Edit", ("field", bound.Name)),
                 Value = Spoken,
             }),
         } : Text;
@@ -148,7 +147,7 @@ internal sealed class NumericField<T>(Numbers<T> numbers, Bound<T> bound, Quanti
 
         Option<Error> Refusal(Seq<(double Number, Limit Stop)> limits)
             => limits.Choose(item => item.Stop.Refusal.Map(reason => Error.New(reason.Code,
-                Messages.Of(typeof(View).Assembly).Write(format.Culture, item.Number > item.Stop.At ? "Limit.Above" : "Limit.Below",
+                Reading.Words.Write(format.Culture, item.Number > item.Stop.At ? "Limit.Above" : "Limit.Below",
                     ("limit", format.Write(Scale.Notation, item.Stop.At))), reason))).Head;
 
         Fin<string> ClampedText(Seq<double> stops) {
@@ -172,16 +171,10 @@ internal sealed class NumericField<T>(Numbers<T> numbers, Bound<T> bound, Quanti
     // --- [DRAGGING]
 
     internal Part.Drag<T> Drag(Seq<int> channels, Func<double, Vector2> project, Func<Vector2, Gear, double> place, bool snaps) {
-        Grips<T> grips = FieldGrips.Fixed<T>(value => {
+        Grips<T> grips = Ticks.Stepping(FieldGrips.Fixed<T>(value => {
             Seq<double> values = numbers.Read(value).Strict();
             return channels.Choose(index => values.At(index).Map(number => new Grip(Grips.Keyed(index), project(Scale.Share(number)))));
-        }, (value, key, to, gear) => Adjust(value, key, (_, _) => place(to, gear))) with {
-            Incremented = Some<Func<T, Key, int, Gear, KeyModifiers, Option<T>>>((value, key, steps, gear, _) => Adjust(value, key, (current, _) => Ticks.Stepped(current, steps, gear))),
-            Endpoint = Some<Func<T, Key, int, Option<T>>>((value, key, sign) => Scale.Curve is ScaleCurve.Periodic ? None
-                : Adjust(value, key, (_, limits) => sign < 0 ? limits.Low : limits.High)),
-            Assigned = Some<Func<T, Key, double, Option<T>>>((value, key, target) => Adjust(value, key, (_, limits) =>
-                Scale.Nearest(target) is { Refusal.IsNone: true, At: var at } && at >= limits.Low && at <= limits.High ? at : double.NaN)),
-        };
+        }, (value, key, to, gear) => Adjust(value, key, (_, _) => place(to, gear))), Adjust);
         return new(bound, grips) {
             Fine = fine,
             Snaps = snaps,
@@ -245,6 +238,15 @@ internal sealed class Ticks(Scale scale, Option<Factor> fine, Option<double> neu
                 : scale.Moved(current, steps * Scale.Percent.Step * ((float)factor / gear.Factor), gear))
             .IfNone(() => Tuned(gear).Nudged(current, steps, gear));
 
+    internal Grips<T> Stepping<T>(Grips<T> grips, Func<T, Key, Func<double, (double Low, double High), double>, Option<T>> adjust) where T : notnull
+        => grips with {
+            Incremented = Some<Func<T, Key, int, Gear, KeyModifiers, Option<T>>>((value, key, steps, gear, _) => adjust(value, key, (current, _) => Stepped(current, steps, gear))),
+            Endpoint = Some<Func<T, Key, int, Option<T>>>((value, key, sign) => scale.Curve is ScaleCurve.Periodic ? None
+                : adjust(value, key, (_, limits) => sign < 0 ? limits.Low : limits.High)),
+            Assigned = Some<Func<T, Key, double, Option<T>>>((value, key, target) => adjust(value, key, (_, limits) =>
+                scale.Nearest(target) is { Refusal.IsNone: true, At: var at } && at >= limits.Low && at <= limits.High ? at : double.NaN)),
+        };
+
     private Scale Tuned(Gear gear)
         => fine.Filter(_ => gear == Gear.Fine && Discrete).Map(factor => scale with { Step = scale.Step * ((float)factor / gear.Factor) }).IfNone(scale);
 
@@ -266,14 +268,15 @@ internal sealed class Ticks(Scale scale, Option<Factor> fine, Option<double> neu
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class FieldGrips {
-    private static readonly StyleSheet s_hidden = new([(StyleRole.Handle, ViewStyle.Unpainted with { Lengths = [(StyleLength.Extent, new Metric.Controls(0f))] })]);
+    private static readonly StyleSheet s_hidden = new([(StyleRole.Handle, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Extent, new Metric.Controls(0f))] })]);
 
     internal static Grips<T> Fixed<T>(Func<T, Seq<Grip>> read, Func<T, Key, Vector2, Gear, Option<T>> place) where T : notnull
         => new(read, (value, targets, modifiers) => (targets.Fold(value, (held, target) =>
             place(held, target.Key, target.At, Gear.Adjusting(modifiers)).IfNone(held)), [])) {
-            Placed = (value, at, nearest, modifiers) => from key in nearest
-                                                        from moved in place(value, key, at, Gear.Adjusting(modifiers))
-                                                        select (moved, key),
+            Placed = Some<Func<T, Vector2, Option<Key>, KeyModifiers, Option<(T Value, Key Key)>>>((value, at, nearest, modifiers) =>
+                from key in nearest
+                from moved in place(value, key, at, Gear.Adjusting(modifiers))
+                select (moved, key)),
         };
 
     internal static Grips<T> Geared<T>(Grips<T> grips, Option<Vector2> divisions = default) where T : notnull {
@@ -285,7 +288,8 @@ internal static class FieldGrips {
                     At = Quantized(held.Find(grip => grip.Key == target.Key).Map(static grip => grip.At), target.At, modifiers),
                 }), modifiers);
             },
-            Placed = grips.Placeable ? (value, at, nearest, modifiers) => grips.Placed(value, Quantized(None, at, modifiers), nearest, modifiers) : grips.Placed,
+            Placed = grips.Placed.Map<Func<T, Vector2, Option<Key>, KeyModifiers, Option<(T Value, Key Key)>>>(place =>
+                (value, at, nearest, modifiers) => place(value, Quantized(None, at, modifiers), nearest, modifiers)),
         };
 
         Vector2 Quantized(Option<Vector2> from, Vector2 to, KeyModifiers modifiers)
@@ -306,7 +310,7 @@ internal static class FieldGrips {
             new View.Layers(
                 new View.Text(drag.Value.Name) { Role = TypeRole.Label, MaxLines = 1, VerticalAlignment = Fraction.Half },
                 (drag with { Ground = Some(CursorShape.Resizing(PhysicalAxis.Horizontal)) }).Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal)).Grown()) {
-                Style = Look.None with { States = drag.Value.Marks.Union(drag.Value.Settable ? [] : [StyleState.Disabled]), Rules = s_hidden },
+                Style = ElementStyle.None with { States = drag.Value.Marks.Union(drag.Value.Settable ? [] : [StyleState.Disabled]), Rules = s_hidden },
                 Behavior = Behavior.None with { Help = help },
             }, entry));
 }

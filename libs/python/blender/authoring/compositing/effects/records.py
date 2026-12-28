@@ -1,4 +1,4 @@
-"""Stored compositor effects and preparation inputs."""
+"""Compositor effects as records of their controls, with the blend an entry gives its result."""
 
 from abc import abstractmethod
 from collections.abc import Callable, Mapping
@@ -14,19 +14,20 @@ import PyOpenColorIO
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.operations.blending import Blend
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.records import decoded
 from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.integration import Estimate, Precision
 from rasm.records.faults import Outcome
-from rasm.records.fields import Case, Name
+from rasm.records.fields import Identifier, Name
+from rasm.records.structs import Case
 from rasm.render_outputs.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Prepared = OpenImageIO.ImageBuf | Estimate[OpenImageIO.ImageBuf] | Mapping[Key, Value] | tuple[Raster, Raster]
+type Prepared = OpenImageIO.ImageBuf | Estimate[OpenImageIO.ImageBuf] | Mapping[Identifier, Value] | tuple[Raster, Raster]
 
 
 class Mix(Enum):
@@ -53,10 +54,10 @@ class ResultOverBase(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Stage(msgspec.Struct, frozen=True, kw_only=True):
-    """Captured scene-linear image and evaluated inputs for one effect preparation step."""
+    """Captured scene-linear image, camera geometry and evaluated entry inputs for one view of a preparation."""
 
     identity: Identity
-    values: Mapping[Key, Value]
+    values: Mapping[Identifier, Value]
     config: PyOpenColorIO.Config
     image: OpenImageIO.ImageBuf
     rasters: tuple[Raster, Raster]
@@ -65,7 +66,11 @@ class Stage(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class CompositorRecord(Case, frozen=True, kw_only=True):
-    """Stored effect structure owning its graph and optional CPU and pass operations."""
+    """Compositor effect whose fields are its controls, each a socket of the effect's group.
+
+    A nested record is a panel. A field marked `Fixed`, a curve and a ramp shape the graph and take
+    no socket. The group stores those, and the entry's inputs hold the value of every control.
+    """
 
     @property
     def requested(self) -> Callable[[str], Outcome[PassRequest]] | None:
@@ -78,17 +83,17 @@ class CompositorRecord(Case, frozen=True, kw_only=True):
         return None
 
     @abstractmethod
-    def graph(self, shell: GraphInputs) -> Outcome[Expr | ResultOverBase]:
-        """Build the compositor output from the entering image and the effect inputs."""
+    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr | ResultOverBase]:
+        """Builds the compositor output from the entering image, each control of this record reading its socket."""
 
 
 class PassThrough(CompositorRecord, frozen=True, kw_only=True):
     """Compositor effect that preserves the incoming image."""
 
     @override
-    def graph(self, shell: GraphInputs) -> Outcome[Expr | ResultOverBase]:
-        """Use the incoming color as the effect output."""
-        return Ok(shell.color)
+    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr | ResultOverBase]:
+        """Uses the incoming color as the effect output."""
+        return Ok(inputs.color)
 
 
 class StagedEffect(PassThrough, frozen=True, kw_only=True):
@@ -103,7 +108,11 @@ class StagedEffect(PassThrough, frozen=True, kw_only=True):
 
     @abstractmethod
     def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
-        """Prepare the inputs for one evaluated view."""
+        """Prepares one evaluated view, each control of this record holding the value the entry has there."""
+
+    def prepared(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
+        """Reads the controls from the stage's evaluated inputs, then prepares the view."""
+        return decoded(self, stage.values).bind(lambda held: held.prepare(stage))
 
 
 @final

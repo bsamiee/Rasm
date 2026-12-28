@@ -5,6 +5,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/geometry.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/lobes.h"
 #include "graphics/shading/textures.h"
 #endif
@@ -139,15 +140,64 @@ static inline auto octahedral_wrapped(const float2 position) -> float2 {
 
 // --- [ENVIRONMENT]
 
+constexpr constant float2 sky_rise(-0.75F, 0.75F);
+constexpr constant float2 softbox_rise(-0.45F, 0.3F);
+
 static inline auto studio_radiance(const metal_studio studio, const float3 direction, const float spread = 0.0F) -> float3 {
-    constexpr float2 sky_rise(-0.75F, 0.75F);
-    constexpr float2 softbox_rise(-0.45F, 0.3F);
-    const float sky = metal::mix(studio.ground, 1.0F, metal::smoothstep(sky_rise.x, sky_rise.y, direction.z));
-    const float upright = metal::smoothstep(softbox_rise.x, softbox_rise.y, direction.z);
+    const float sky = metal::mix(studio.ground, 1.0F, metal::smoothstep(sky_rise.x - spread, sky_rise.y + spread, direction.z));
+    const float upright = metal::smoothstep(softbox_rise.x - spread, softbox_rise.y + spread, direction.z);
     const float2 away = metal::abs(direction.zx - float2(studio.horizon_height, studio.softbox_side));
-    const float2 glow = metal::exp(-away / metal::max(float2(studio.horizon_width, studio.softbox_width) + spread, FLT_MIN));
+    const float2 width(studio.horizon_width, studio.softbox_width);
+    const float2 blurred = metal::max(width + spread, FLT_MIN);
+    const float2 glow = width / blurred * metal::exp(-away / blurred);
     return sky * float3(studio.sky) + glow.x * float3(studio.horizon) + glow.y * upright * float3(studio.softbox);
 }
+
+struct Studio {
+    metal_studio held;
+    float4 turn = float4(0.0F, 0.0F, 0.0F, 1.0F);
+
+    auto reflected(const Mirror_lobe lobe) const -> float3 { return studio_radiance(held, rotated(turn, lobe.axis), lobe.slope()); }
+
+    auto irradiance(const float3 normal) const -> float3 {
+        const float3 facing = rotated(turn, normal);
+        const auto gathered = [](const float mean, const float along, const float squared) { return metal::max(mean + 2.0F * along + 0.625F * (3.0F * squared - mean), 0.0F); };
+        const auto sky = [&] {
+            constexpr float rise = 0.5F * (sky_rise.y - sky_rise.x);
+            return metal::mix(held.ground, 1.0F, metal::saturate(0.5F + (0.5F - 0.1F * rise * rise) * facing.z));
+        };
+        const auto horizon = [&] {
+            const float3 band = band_moments(held.horizon_height, held.horizon_width);
+            const float squared = facing.z * facing.z;
+            return gathered(band.x, band.y * facing.z, band.z * squared + 0.5F * (band.x - band.z) * (1.0F - squared));
+        };
+        const auto softbox = [&] {
+            constexpr float middle = 0.5F * (softbox_rise.x + softbox_rise.y);
+            constexpr float square = middle * middle + (softbox_rise.y - softbox_rise.x) * (softbox_rise.y - softbox_rise.x) / 20.0F;
+            const float3 band = band_moments(held.softbox_side, held.softbox_width);
+            const float radius = metal::max(metal::sqrt(metal::max(1.0F - held.softbox_side * held.softbox_side, 0.0F)), -softbox_rise.x);
+            const float shown = 0.5F - M_1_PI_F * middle / radius;
+            const float raised = M_1_PI_F * radius * band.x * (1.0F - 0.5F * square / (radius * radius));
+            const float around = band.x - band.z;
+            const float squared =
+                shown * band.z * facing.x * facing.x + around * (0.25F * facing.z * facing.z + (shown - 0.25F) * facing.y * facing.y) + 2.0F * held.softbox_side * raised * facing.x * facing.z;
+            return gathered(shown * band.x, shown * band.y * facing.x + raised * facing.z, squared);
+        };
+        return M_PI_F * (sky() * float3(held.sky) + horizon() * float3(held.horizon) + softbox() * float3(held.softbox));
+    }
+
+    static auto band_moments(const float center, const float width) -> float3 {
+        constexpr float farthest = 64.0F;
+        const float2 depth = metal::min(float2(1.0F - center, 1.0F + center) / metal::max(width, FLT_MIN), farthest);
+        const float2 left = metal::exp(-depth);
+        const float2 first = 1.0F - left * (1.0F + depth);
+        const float2 second = 2.0F - left * (2.0F + depth * (2.0F + depth));
+        const float whole = width * (2.0F - left.x - left.y);
+        const float leaning = width * width * (first.x - first.y);
+        const float spread = width * width * width * (second.x + second.y);
+        return 0.5F * float3(whole, center * whole + leaning, center * (center * whole + 2.0F * leaning) + spread);
+    }
+};
 
 struct Environment {
     metal_environment held;
@@ -224,7 +274,7 @@ struct Environment {
 struct Light {
     metal_light held;
 
-    static constexpr constant uint disc_sides = 24U;
+    static constexpr constant uint most_corners = 24U;
 
     struct Face {
         float3 middle;
@@ -315,17 +365,23 @@ struct Light {
         return distance > 0.0F && covered ? shone(face, at) : Light_sample::absent(direction);
     }
 
-    auto filled(const Face face, const metal::float3x3 to_cosine) const -> float {
+    template <typename To_cosine>
+    auto filled(const Face face, const float slope, const bool bends, const To_cosine to_cosine) const -> float {
         struct Outline {
             float flux;
             float3 leaving;
             float3 entering;
         };
 
-        const Steps<disc_sides> corners(round() ? disc_sides : 4U);
+        constexpr float fewest = 6.0F;
+        const float breadth = metal::max(metal::length(face.across), metal::length(face.up)) / metal::length(face.middle);
+        const auto corners = round() ? Steps<most_corners>(fewest + 2.0F * breadth / metal::max(slope, Mirror_lobe::narrowest)) : Steps<most_corners>(bends ? 8U : 4U);
         const float turn = math_tau / float(corners.count);
-        const float reach = round() ? metal::sqrt(turn / metal::sin(turn)) : M_SQRT2_F;
-        const auto corner = [&](const uint index) { return to_cosine * face.at(reach * bearing((float(index) + 0.5F) * turn)); };
+        const float first = round() || !bends ? 0.5F : 0.0F;
+        const auto corner = [&](const uint index) {
+            const float2 at = bearing((float(index) + first) * turn);
+            return to_cosine(face.at(round() ? metal::sqrt(turn / metal::sin(turn)) * at : at / metal::max(metal::abs(at.x), metal::abs(at.y))));
+        };
         const auto edge = [&](const float3 from, const float3 to) {
             const float3 swept = metal::cross(from, to);
             const float sine = metal::length(swept);
@@ -345,30 +401,37 @@ struct Light {
         return metal::saturate(-(outline.flux + edge(outline.leaving, outline.entering)) / math_tau);
     }
 
-    auto gathered(const float3 point, const metal::float3x3 to_cosine) const -> float3 {
-        const Face face = seen_from(point);
-        const float share = filled(face, to_cosine);
-        return share > 0.0F ? share * emitted(face, float2(0.0F), 1.0F) : float3(0.0F);
-    }
-
     template <typename Sparkle>
     auto reflected(const float3 point, const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
         const Face face = seen_from(point);
-        const float distance = metal::length(face.middle);
-        return sparkle(face.middle / distance, metal::sqrt(metal::length(face.normal())) / distance) * gathered(point, lobe.to_cosine());
+        const auto to_cosine = lobe.to_cosine();
+        const bool bends = lobe.index != 1.0F;
+        const float share = filled(face, lobe.slope(), bends, [&](const float3 direction) { return to_cosine * lobe.inward(direction); });
+        const auto shining = [&] {
+            const float distance = metal::length(face.middle);
+            const float escaped = bends ? metal::min(share / lobe.escaping().share, 1.0F) : share;
+            const float flashing = sparkle(lobe.inward(face.middle / distance), metal::sqrt(metal::length(face.normal())) / (distance * lobe.index));
+            return flashing * escaped * emitted(face, float2(0.0F), 1.0F);
+        };
+        return share > 0.0F ? shining() : float3(0.0F);
     }
 
-    auto irradiance(const float3 point, const float3 normal) const -> float3 { return M_PI_F * gathered(point, metal::transpose(basis(normal))); }
+    auto irradiance(const float3 point, const float3 normal) const -> float3 {
+        const Face face = seen_from(point);
+        const auto to_cosine = metal::transpose(basis(normal));
+        const float share = filled(face, 1.0F, false, [&](const float3 direction) { return to_cosine * direction; });
+        return share > 0.0F ? M_PI_F * share * emitted(face, float2(0.0F), 1.0F) : float3(0.0F);
+    }
 };
 
-template <uint Most = metal_most_lamps>
+template <uint Most = metal_most_lamps, typename Records = constant metal_light*>
 struct Lamps {
     struct Choice {
         Light_sample light;
         float strength;
     };
 
-    constant metal_light* held;
+    Records held;
     uint count;
 
     // --- [PROBABILITIES]
@@ -430,6 +493,29 @@ struct Lamps {
         return fold(Steps<Most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) { return sum + Light{held[lamp]}.irradiance(point, normal); });
     }
 };
+
+// --- [SURROUNDINGS]
+
+template <typename Room, typename Lights>
+struct Surroundings {
+    Room room;
+    Lights lamps;
+    float3 point;
+
+    template <typename Sparkle>
+    auto reflected(const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
+        const Mirror_lobe shown = lobe.leaving();
+        const float3 mirrored = room.reflected(shown);
+        const float weight = sparkle(lobe.axis, lobe.slope());
+        const auto flashed = [&] { return mirrored + (weight - 1.0F) * metal::fdim(mirrored, M_1_PI_F * room.irradiance(shown.axis)); };
+        return (weight == 1.0F ? mirrored : flashed()) + lamps.reflected(point, lobe, sparkle);
+    }
+
+    auto irradiance(const float3 normal) const -> float3 { return room.irradiance(normal) + lamps.irradiance(point, normal); }
+};
+
+template <typename Room, typename Lights>
+Surroundings(Room, Lights, float3) -> Surroundings<Room, Lights>;
 
 }
 #endif

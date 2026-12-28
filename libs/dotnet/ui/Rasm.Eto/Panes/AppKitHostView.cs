@@ -119,6 +119,16 @@ internal sealed class AppKitHostView : NSView {
 
     // --- [INPUT]
 
+    private static Option<KeyModifiers> Tabbed => Optional(NSApplication.SharedApplication.CurrentEvent).Bind(KeyGuardContext.Tabbed);
+
+    public override bool AcceptsFirstResponder() => Tabbed.IsSome && _host.Exists(host => host.Enterable(this));
+
+    public override bool BecomeFirstResponder() {
+        bool became = base.BecomeFirstResponder();
+        if (became) _host.Iter(host => Tabbed.Iter(shift => ignore(host.Entered(this, shift))));
+        return became;
+    }
+
     public override NSView? HitTest(CGPoint aPoint) {
         NSEvent? current = NSApplication.SharedApplication.CurrentEvent;
         Touches needed = current?.Type switch {

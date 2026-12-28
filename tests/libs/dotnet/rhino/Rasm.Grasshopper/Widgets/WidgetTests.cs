@@ -7,16 +7,18 @@ using Grasshopper2.Display;
 using Grasshopper2.Doc;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Objects;
-using Rasm.Grasshopper.Ports;
+using Rasm.Grasshopper.Files;
+using Rasm.Grasshopper.Parameters;
+using Rasm.Grasshopper.Solutions;
 using Rasm.Grasshopper.Tests.Components;
-using Rasm.Grasshopper.Types;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Styling;
+using Rhino;
+using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Widgets;
@@ -38,6 +40,15 @@ internal sealed class WidgetProbe : IDefined<ObjectDefinition> {
                 Placement = new Placement.Viewport(new ViewportWidget<WidgetState>(new WidgetDefinition<WidgetState>(static _ => Widget.Empty), TimeProvider.System)),
             }),
     };
+}
+
+internal sealed class Lantern : IDefined<ObjectDefinition> {
+    internal static Atom<Seq<int>> Lit { get; } = Atom(Seq<int>());
+
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0x6be1d0f4, 0x92a7, 0x4c3e, 0xa8, 0x5b, 0x1f, 0x70, 0xc6, 0x3d, 0x9e, 0x24),
+        static (int level) => new Previewed<int>(level, new Func<RhinoDoc, IO<Unit>>(_ => Scopes.Acquired(
+            Lit.SwapIO(held => held.Add(level)), _ => Lit.SwapIO(held => held.Filter(other => other != level)).Map(unit)).Map(unit))));
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -88,6 +99,36 @@ public sealed class WidgetTests(Fixtures fixtures) {
             }).OnMainThread
             select unit).Bracket());
 
+    // --- [PREVIEWS]
+
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task APreviewStaysUntilTheNextResultShowsAndLeavesWithAHiddenComponent() {
+        RhinoDoc model = await fixtures.TakeAsync(RhinoHost.Document);
+        await RhinoHost.RunAsync(RhinoHost.Native(
+            from graph in Definition.With<Lantern>(Garden.TreeFromList([1]))
+            let lit = HostEvent.Of(Lantern.Lit)
+            from seen in IO.lift(static () => Atom(Seq<Seq<int>>()))
+            from watched in lit.Subscribe(levels => ignore(seen.Swap(held => held.Add(levels))))
+            from activated in IO.lift(() => {
+                graph.Document.Display.Enabled = true;
+                graph.Document.Display.DrawMeshes = true;
+                graph.Document.State = DocumentState.Active;
+            })
+            from first in RhinoHost.Observed(lit.Choose(static levels => Conversions.Present(levels == Seq(1), unit)),
+                DocumentSolutions.Solve(graph.Document, model, SolutionMode.Headless).Map(unit))
+            from second in RhinoHost.Observed(lit.Choose(static levels => Conversions.Present(levels == Seq(2), unit)),
+                IO.lift(() => graph.Component.Parameters.Input(0).PersistentDataWeak = Garden.TreeFromList([2]))
+                    >> DocumentSolutions.Solve(graph.Document, model, SolutionMode.Headless).Map(unit))
+            from hidden in RhinoHost.Observed(lit.Choose(static levels => Conversions.Present(levels.IsEmpty, unit)),
+                IO.lift(() => graph.Component.Display = ObjectDisplay.Hidden).Map(unit))
+            from observed in IO.lift(() => {
+                Assert.Equal<Seq<int>>([[1], [1, 2], [2], []], seen.Value);
+                Assert.Empty(model.Objects.GetObjectList(ObjectType.AnyObject));
+            })
+            select unit));
+    }
+
     // --- [ASSIGNMENTS]
 
     [Fact]
@@ -107,7 +148,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             from stream in use(() => new MemoryStream(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null)))
             from reopened in new GrasshopperSource.Content(stream).Open(new Opening())
             let restored = Assert.IsType<ModularComponent>(reopened.Objects.Find(graph.Component.InstanceId), exactMatch: false)
-            from solved in Solutions.Solve(reopened, SolutionMode.Headless)
+            from solved in DocumentSolutions.Solve(reopened, SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Tree<double> output = Definition.Output<double>(restored);
                 Assert.Equal(paths, output.Paths);
@@ -124,17 +165,17 @@ public sealed class WidgetTests(Fixtures fixtures) {
             let link = Assert.Single(Assert.IsType<ModularComponent>(graph.Component, exactMatch: false).ModularInputs.OptionalParameters)
             from shown in DocumentEdit.Apply(graph.Document, ("Show", link.Nomen.Name), new DocumentEdit.Sides(graph.Component, new SideEdit.Show(link, Shown: true)))
             from assigned in DocumentEdit.Apply(graph.Document, ("Set", link.Nomen.Name), new DocumentEdit.Assign(link, Garden.TreeFromList([17d])))
-            from first in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from first in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from undo in IO.lift(() => {
                 Assert.Equal([34d, 14d], Definition.Output<double>(graph.Component).AllItems);
                 graph.Document.Undo.Undo();
             }).OnMainThread
-            from original in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from original in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from redo in IO.lift(() => {
                 Assert.Equal([4d, 14d], Definition.Output<double>(graph.Component).AllItems);
                 graph.Document.Undo.Redo();
             }).OnMainThread
-            from overridden in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from overridden in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => Assert.Equal([34d, 14d], Definition.Output<double>(graph.Component).AllItems))
             select unit).Bracket());
 

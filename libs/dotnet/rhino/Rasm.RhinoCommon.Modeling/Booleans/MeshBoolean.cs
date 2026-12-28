@@ -58,9 +58,9 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
         => Cutting.Options(conditions, () => new MeshBooleanOptions { RequestReport = true, ResolveSelfIntersections = ResolveSelfIntersections }).Bind(options =>
             (from answer in Scopes.Captured(Operation.Map<Func<(Mesh[] Meshes, Result Result, int[][] Map)>>(
                  union: () => (Mesh.CreateBooleanUnion(meshes.All, options, out Result result, out int[][] map), result, map),
-                 intersection: () => (Mesh.CreateBooleanIntersection(meshes.First, meshes.Second, options, out Result result, out int[][] map), result, map),
-                 difference: () => (Mesh.CreateBooleanDifference(meshes.First, meshes.Second, options, out Result result, out int[][] map), result, map),
-                 split: () => (Mesh.CreateBooleanSplit(meshes.First, meshes.Second, options, out Result result, out int[][] map), result, map)), static made => made.Meshes ?? [])
+                 intersection: () => (Mesh.CreateBooleanIntersection(meshes.First, meshes.Others, options, out Result result, out int[][] map), result, map),
+                 difference: () => (Mesh.CreateBooleanDifference(meshes.First, meshes.Others, options, out Result result, out int[][] map), result, map),
+                 split: () => (Mesh.CreateBooleanSplit(meshes.First, meshes.Others, options, out Result result, out int[][] map), result, map)), static made => made.Meshes ?? [])
              from complete in options.CancellationToken.Active
              let openCutEnds = Conversions.Rows(options.OpenCutEnds)
              let diagnostics = MeshCutting.Diagnostics(openCutEnds, Conversions.Present(options.TextLog.ToString()))
@@ -80,7 +80,7 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
              select shapes with { Findings = diagnostics + (answer.Result is Result.Success ? shapes.Unused(meshes.All.Count) : []) }).BracketFail()).Bracket();
 
     private IO<MeshBooleanShapes> Split(Conditions conditions, Operands<Mesh> meshes) {
-        MeshCut.ByMeshes cut = new(meshes.Second) { Cutting = Cutting };
+        MeshCut.ByMeshes cut = new(meshes.Others) { Cutting = Cutting };
         return Scopes.Transfer(meshes.First.Map((mesh, index) => cut.Run(conditions.Part(index, meshes.First.Count), mesh)))
             .Map(static rows => Shapes<Mesh>.Sourced(rows.Map(static row => row.Values), made => new MeshBooleanShapes(made) {
                 OpenCutEnds = rows.Bind(static row => row.OpenCutEnds).Strict(),
@@ -90,7 +90,7 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
 
     private static unsafe IO<MeshBooleanShapes> Completed(Conditions conditions, Operands<Mesh> meshes, rhino_mesh_boolean_kind kind, rhino_mesh_boolean settings)
         => (from first in MeshCombination.Pointed(meshes.First)
-            from second in MeshCombination.Pointed(meshes.Second)
+            from second in MeshCombination.Pointed(meshes.Others)
             from made in use(static () => new SimpleArrayMeshPointer())
             from token in cancelToken
             let read = Scopes.Captured(() => (
@@ -100,8 +100,8 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
                             rhino_mesh_boolean request = settings with { kind = kind, tolerance = conditions.Tolerances.MeshIntersection, cancellation = cancellation };
                             rhino_mesh_boolean_observer callbacks = observer with { log = &log };
                             return ModelingNative.rhino_mesh_boolean_create_reported((void*)first.ConstPointer(),
-                                meshes.Second.IsEmpty ? null : (void*)second.ConstPointer(), &request, (void*)made.NonConstPointer(), &facts, &callbacks, outcome);
-                        }, meshes.First, meshes.Second), token)),
+                                meshes.Others.IsEmpty ? null : (void*)second.ConstPointer(), &request, (void*)made.NonConstPointer(), &facts, &callbacks, outcome);
+                        }, meshes.First, meshes.Others), token)),
                 Meshes: made.ToNonConstArray() ?? []), static result => result.Meshes)
             from shapes in (from result in read
                             from complete in token.Active

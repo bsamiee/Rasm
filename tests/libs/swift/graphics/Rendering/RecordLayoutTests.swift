@@ -43,7 +43,7 @@ struct RecordLayoutTests {
         let filter = RecordLayout(of: Defocus_radius.self)
         let shape = RecordLayout(of: vector_shape.self)
         let expected = [
-            (filter, "focus.focal_length", MemoryLayout<Defocus_radius>.offset(of: \.focus)), (filter, "limit", MemoryLayout<Defocus_radius>.offset(of: \.limit)),
+            (filter, "lens.focus.focal_length", MemoryLayout<Defocus_radius>.offset(of: \.lens.focus)), (filter, "limit", MemoryLayout<Defocus_radius>.offset(of: \.limit)),
             (shape, "fill_rule", MemoryLayout<vector_shape>.offset(of: \.fill_rule)), (shape, "blend_mode", MemoryLayout<vector_shape>.offset(of: \.blend_mode))
         ]
         expected.forEach { layout, name, offset in #expect(layout.fields.first { $0.name == name }?.offset == offset, "\(name)") }
@@ -89,13 +89,9 @@ struct RecordLayoutTests {
         #expect(packed.refusal(of: host, count: 2, named: "origins") == .recordField(binding: "origins", host: nil, shader: "", offset: 12))
     }
 
-    @Test func takesAnAddressInTheFieldOfAHandle() {
+    @Test func findsTheAddressAnyElementHoldsInTheFieldOfAHandle() throws {
         let shader = RecordLayout(.members([("rows", 0, .init(.pointer)), ("count", 8, .init(.uint))]), stride: 16)
         #expect(shader.refusal(of: RecordLayout(of: Table.self), named: "table") == nil)
-    }
-
-    @Test func findsTheHandleOfEachElementUnlessItIsNull() throws {
-        let shader = RecordLayout(.members([("rows", 0, .init(.pointer)), ("count", 8, .init(.uint))]), stride: 16)
         let tables = [[Table(count: 1), Table(count: 2)], [Table(count: 1), Table(address: 1 << 40, count: 2)]]
         let held = try tables.map { rows in
             switch Pass.Argument.array(rows) {

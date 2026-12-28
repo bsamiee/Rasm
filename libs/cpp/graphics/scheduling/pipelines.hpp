@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Metal/MTLDataType.h>
+#import <Metal/MTLDataType.h>
 #include <objc/objc.h>
 
 #include <bitset>

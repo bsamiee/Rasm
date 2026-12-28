@@ -21,18 +21,20 @@ BenchmarkDotNet suites under `tests/benchmarks/dotnet/` measure .NET libraries h
 tests/
 ├── benchmarks/dotnet/
 │   ├── Directory.Build.props             # BenchmarkDotNet, Rasm.Benchmarking, generated-project settings
-│   ├── rhino/Directory.Build.props       # RhinoHost.props for every Rhino project
-│   └── <category>/<Assembly>/
-│       ├── <Assembly>.Benchmarks.csproj  # One per library assembly, BenchHost on hosted ones
+│   └── <category>/<Assembly>/            # Projects under rhino/ run in Rhino
+│       ├── <Assembly>.Benchmarks.csproj  # One per library assembly, with BenchHost for a Metal app
 │       ├── Program.cs                    # BenchmarkEntry.RunConsoleAsync for console hosts
 │       └── <Folder>/<Type>Benchmarks.cs  # One class per library type, folders as in libs/dotnet
 └── support/dotnet/
+    ├── Harness.props                     # LanguageExt.Core, and the harness of the host a project names
     ├── Rasm.Benchmarking/                # Profiles, diagnosers, seeded generator, digest validator
     ├── RhinoHost/                        # Rhino startup, display harness, Grasshopper 2 plug-in
     └── MacOSHost/                        # macOS app on Apple silicon, unhosted library elsewhere
 ```
 
+- Projects reference the library they measure and what their own sources name. The folder, the harness and `Rasm.Benchmarking` supply the rest
 - `Rasm.Benchmarking` references no host SDK, so Rhino helpers sit in `RhinoHost`
+- Metal projects build off macOS as libraries with their references and no source, so `nx affected` selects them on every system
 - Benchmark ids are full names, `<Namespace>.<Class>.<Method>(<Param>: <value>)`, and case records print a kebab id (`zip-f16-4aov-1920x1080`)
 
 | [INDEX] | [MEMBER]  | [NAME]                                             |
@@ -108,7 +110,7 @@ Each case names the production change that turns it red and the metric that show
 - `ArchiveDiff` `Since`: `Except` and `Contains` replace the hash sets (`wall_ns`)
 - `ArchiveGraph` `Of`: `Resolve` scans rows in place of the frozen dictionary and set (`wall_ns`)
 - `ObjectEdits`: `ObjectTarget.Ids` scans `GetObjectList` in place of memoized `FindId` (`wall_ns`)
-- `TopologyGraph` `Dual`: `Through` drops `memoUnsafe` (`wall_ns`)
+- `TopologyGraph` `Build`: `Through` drops `memoUnsafe` (`wall_ns`)
 - `SolidBoolean`: one difference call per cutter in place of one batched call (`wall_ns`)
 - `CloudEdit` `Normals`: normals compute sequentially in place of `AsParallel` (`wall_ns`)
 - `CageDefinition` `Refine`: `Lower` copies points in place of `MemoryMarshal.Cast` (`alloc_bytes`)
@@ -116,7 +118,7 @@ Each case names the production change that turns it red and the metric that show
 - `MeshClashes`: every item pair tests in place of the RTree-pruned pairs (`wall_ns`)
 - `Search` `Box`: rTree builds per region in place of once (`wall_ns`, `alloc_bytes`)
 - `Section` `Cut`: `PlaneIntersectionCache` builds per plane (`wall_ns`)
-- `ImplicitMesh` `Gyroid`: finite differences replace `DScalar3` gradients (`wall_ns`)
+- `ImplicitMesh` `Isosurface`: finite differences replace `DScalar3` gradients (`wall_ns`)
 - `MeshField` `Levels`: level lookup scans every cut in place of the `Above` binary search (`wall_ns`)
 - `AnalyticCurve`: separate `Sin` and `Cos` replace `SinCos` (`wall_ns`)
 - `BezierVolume`: new arrays replace `SpanOwner`, or per-component loops replace `TensorPrimitives` (`alloc_bytes`, `wall_ns`)
@@ -135,29 +137,29 @@ Each case names the production change that turns it red and the metric that show
 - `ImageFile` EXR cases: chunks decode serially or lose pooled scratch (`wall_ns`, `alloc_bytes`)
 - `Document`: layers lose `AsParallel` or allocate per row (`wall_ns`, `alloc_bytes`)
 - `LutFormat` text formats: writers split strings or build with `string.Create` in place of `TryFormat` (`alloc_bytes`, `wall_ns`)
-- `LutFormat` `Dds`: scalar RGB9E5 loop replaces the shared-exponent kernel (`wall_ns`)
+- `LutFormat` `DirectDrawSurface`: scalar RGB9E5 loop replaces the shared-exponent kernel (`wall_ns`)
 - `PixelFrame` `Copy`: rows copy serially (`wall_ns`)
 - `PixelFrame` `Samples`: rows allocate a `Vector4[]` each (`alloc_bytes`)
-- `PassEncoder` `FusedLook`: `Fuse` stops merging point passes or keeps the premultiply pair (`gpu_ns`)
-- `PassEncoder` `RetainedLook`: scratch textures allocate in place of coming from `TexturePool` (`live_bytes`, `wall_ns`)
-- `PassEncoder` `InteractiveTailEdit`: `Compiled` ignores the cached `TextureKey` (`gpu_ns`)
-- `PassEncoder` `LookWithLiveReadings`: each reading takes its own buffer (`wall_ns`, `gpu_ns`)
-- `PassGraph` `Compile`: compilation drops the `_digests` memo (`wall_ns`, `alloc_bytes`)
+- `MetalRenderer` `FusedLook`: `Fuse` stops merging point passes or keeps the premultiply pair (`gpu_ns`)
+- `MetalRenderer` `RetainedLook`: scratch textures allocate in place of coming from `TexturePool` (`live_bytes`, `wall_ns`)
+- `MetalRenderer` `InteractiveTailEdit`: `Compiled` ignores the cached `TextureKey` (`gpu_ns`)
+- `MetalRenderer` `LookWithLiveReadings`: each reading takes its own buffer (`wall_ns`, `gpu_ns`)
+- `PictureGraph` `Compile`: compilation drops the `_digests` memo (`wall_ns`, `alloc_bytes`)
 - `Filters` `GaussianPyramid`: gaussian blur stops decimating (`gpu_ns`)
 - `Filters` `BloomPyramid`: each level takes full-resolution scratch (`gpu_ns`, `live_bytes`)
 - `Filters` `LocalToneSurrounds`: surrounds sample at pitch 1 (`gpu_ns`)
 - `Filters` `BokehGather`: gathering always runs `GatherDirect` (`gpu_ns`)
-- `Fourier` `Direct`: small kernels stop taking `convolution` (`gpu_ns`)
-- `Fourier` `Fourier`: `GraphCache` compiles on every call (`wall_ns`)
-- `Quantization` `BlueNoisePoint`: noise texture decodes per dispatch (`wall_ns`, `alloc_bytes`)
-- `Quantization` `FloydSteinbergWavefront`: diffusion drops the wavefront tile (`gpu_ns`)
+- `Fourier` `Side` 15: small kernels stop taking `convolution` (`gpu_ns`)
+- `Fourier` `Side` 33: `GraphCache` compiles on every call (`wall_ns`)
+- `Quantization` without `DiffusesError`: noise texture decodes per dispatch (`wall_ns`, `alloc_bytes`)
+- `Quantization` with `DiffusesError`: diffusion drops the wavefront tile (`gpu_ns`)
 - `Sorting` `HorizontalSpans`: span sorting falls back to the MPSGraph sort (`gpu_ns`)
 - `Sorting` `TailQuantiles`: tail quantiles run a full sort (`gpu_ns`)
-- `Statistics` `HistogramStops`: `histogram_accumulate` votes straight into its device bins in place of threadgroup `held` (`gpu_ns`)
-- `Statistics` `HistogramFlat`: `histogram_vote` adds one vote per thread in place of one per SIMD-group (`gpu_ns`)
+- `Statistics` without `FlatExposure`: `histogram_accumulate` votes straight into its device bins in place of threadgroup `held` (`gpu_ns`)
+- `Statistics` with `FlatExposure`: `histogram_vote` adds one vote per thread in place of one per SIMD-group (`gpu_ns`)
 - `ErrorDiagnostics` `Unlistened`: `Span` drops the `HasListeners` check (`alloc_bytes`, `wall_ns`)
 - `ErrorDiagnostics` `PropagationOnly`: `Failed` ignores `IsAllDataRequested` (`alloc_bytes`)
-- `ErrorDiagnostics` `Recorded-512`: `Report` drops `Strict` on causes (`alloc_bytes`, `wall_ns`)
+- `ErrorDiagnostics` `Recorded` over 512 causes: `Report` drops `Strict` on causes (`alloc_bytes`, `wall_ns`)
 - `Layouts` `Open`: `Visible` stops windowing (`wall_ns`, `alloc_bytes`)
 - `Layouts` `PageDown`: rows rebuild in place of moving from `Prior` (`alloc_bytes`, `wall_ns`)
 - `Mount`: `Arranged` stops reusing `Prior` (`wall_ns`, `alloc_bytes`)

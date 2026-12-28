@@ -1,6 +1,7 @@
 """Preserve authored compositor entries, layer order, and scene settings."""
 
 from copy import replace
+from typing import Annotated
 
 import bpy
 from expression import NOTHING, Ok, Some
@@ -20,8 +21,7 @@ from rasm.compositing.stacks.layers import Adjustment, Edit, LayerStack, RenderP
 from rasm.compositing.stacks.registration import LayerStacks
 from rasm.datablocks.rna.units import parse_length
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.ports import Fixed
 from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
@@ -32,11 +32,13 @@ from rasm.testing.outcomes import refused, settled
 class _FirstEffect(PassThrough, frozen=True, kw_only=True):
     """Pointwise effect in the first phase."""
 
+    tint: Annotated[tuple[float, float, float, float], bpy.types.NodeSocketColor] = (0.5, 0.25, 0.1, 1.0)
+
 
 class _RivalA(PassThrough, frozen=True, kw_only=True):
     """Define the configurable member of a mutually exclusive phase."""
 
-    gain: float = 1.0
+    gain: Annotated[float, Fixed] = 1.0
 
 
 class _RivalB(PassThrough, frozen=True, kw_only=True):
@@ -48,7 +50,7 @@ class _TailEffect(PassThrough, frozen=True, kw_only=True):
 
 
 def _offered_bundle() -> tuple[SceneEffects, CompositorEffect, CompositorEffect, CompositorEffect, CompositorEffect]:
-    first = CompositorEffect(_FirstEffect, interface=Interface(inputs=(Socket(key="tint", kind=bpy.types.NodeSocketColor, default_value=(0.5, 0.25, 0.1, 1.0)),)), pointwise=True)
+    first = CompositorEffect(_FirstEffect, pointwise=True)
     rival_a = CompositorEffect(_RivalA, pointwise=True)
     rival_b = CompositorEffect(_RivalB, pointwise=True)
     tail = CompositorEffect(_TailEffect, holds=Holds(scene=Snapshot.of(bpy.types.Scene, {("render", "use_compositing"): True, ("render", "film_transparent"): True})))
@@ -64,6 +66,8 @@ def test_offered_effects_phase_rank_rivals_holds_and_ownership_modes(registered:
     offered, first, rival_a, rival_b, tail = _offered_bundle()
     active = registered((offered,))
 
+    shared_first, _ = first.ownerships
+    assert first.ownership(Entry(_FirstEffect(tint=(1.0, 0.0, 0.0, 1.0)))) == shared_first
     shared_own, personal_own = rival_a.ownerships
     assert rival_a.ownership(Entry(_RivalA())) == shared_own
     assert rival_a.ownership(Entry(_RivalA(gain=2.0))) == personal_own
@@ -72,7 +76,11 @@ def test_offered_effects_phase_rank_rivals_holds_and_ownership_modes(registered:
     scene.render.film_transparent = False
     tail_entry = settled(offered.placed(active, scene, tail, Entry(_TailEffect())))
     assert scene.render.film_transparent is True
-    first_entry = settled(offered.placed(active, scene, first, Entry(_FirstEffect())))
+    tinted = _FirstEffect(tint=(0.75, 0.5, 0.125, 1.0))
+    first_entry = settled(offered.placed(active, scene, first, Entry(tinted)))
+    assert settled(first.read(active, first_entry)).record == tinted
+    settled(entered(active, first_entry, {"tint": (0.25, 0.5, 0.75, 1.0)}))
+    assert settled(first.read(active, first_entry)).record == _FirstEffect(tint=(0.25, 0.5, 0.75, 1.0))
     rival_entry = settled(offered.placed(active, scene, rival_a, Entry(_RivalA())))
 
     scene.unit_settings.scale_length = 0.5

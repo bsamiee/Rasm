@@ -28,7 +28,7 @@ from rasm.blender_host.pixels import safe_label
 from rasm.blender_host.runner import extension_environment, GpuBackend, RunMode
 from rasm.blender_host.sampling import effect_evaluator, preview_sampler, PreviewSampler
 from rasm.blender_host.telemetry import datablock_counts, datablock_leaks, record_pre_teardown_peak, reset_peak
-from rasm.datablocks.operators import called, Setting
+from rasm.datablocks.operators import call_operator, OperatorValue
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled
 
@@ -51,7 +51,7 @@ type Registered = Callable[[tuple[RegistrationRow, ...]], Identity]
 class CallOp(Protocol):
     """Typed callable invoking a registered extension operator by identity, key, and parameters."""
 
-    def __call__(self, active: Identity, key: str, params: Mapping[str, Setting | set[str] | Option[Setting]] = ..., /) -> Outcome[frozenset[str]]:
+    def __call__(self, active: Identity, key: str, params: Mapping[str, OperatorValue | set[str] | Option[OperatorValue]] = ..., /) -> Outcome[frozenset[str]]:
         """Calls operator `key` registered under `active` with `params`."""
         ...
 
@@ -184,9 +184,9 @@ def registered(addon: ModuleType) -> Iterator[Registered]:
 def call_op() -> CallOp:
     """Invokes a registered extension operator by identity, key, and parameters."""
 
-    def invoke(active: Identity, key: str, params: Mapping[str, Setting | set[str] | Option[Setting]] = MappingProxyType({}), /) -> Outcome[frozenset[str]]:
+    def invoke(active: Identity, key: str, params: Mapping[str, OperatorValue | set[str] | Option[OperatorValue]] = MappingProxyType({}), /) -> Outcome[frozenset[str]]:
         operator = getattr(getattr(bpy.ops, active.manifest.id), key)
-        return called(operator, params)
+        return call_operator(operator, params)
 
     return invoke
 

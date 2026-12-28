@@ -7,9 +7,18 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/relief.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -233,9 +242,9 @@ inline auto material_glass_coating::operator()(const Surface_state held) const -
         const float bitten = 1.0F - smootherstep(0.0F, halo, -loss.depth.value);
         const float3 seen = metal::mix(float3(color), float3(spoiled), bitten);
         const float worn = metal::mix(roughness, spoiled_roughness, bitten);
-        const float3 passed = absorbed(medium_in(held.surface), 2.0F * behind * held.surface.thickness).rgb;
+        const float3 passed = material_medium::of(held.surface).transmitted(2.0F * behind * held.surface.thickness).rgb;
         const auto filmed = with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(held.surface, 1.0F, thickness, ior);
-        const auto enamel = matte(beneath(held.surface, seen * passed), metal::mix(worn, held.surface.roughness, behind));
+        const auto enamel = with<&metal_surface_properties::roughness>(beneath(held.surface, seen * passed), metal::mix(worn, held.surface.roughness, behind));
         const auto stopped = phase_mixed(enamel, metallic_beneath(held.surface, seen, worn, behind), metalness);
         const auto exposed = beneath(held.surface, float3(backing) * passed);
         const auto damaged = phase_mixed(stopped, exposed, gone);

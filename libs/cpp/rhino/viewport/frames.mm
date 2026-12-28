@@ -221,8 +221,6 @@ auto read_image(CRhinoDisplayPipeline& pipeline, const rhino_frame_image& image,
 
 }
 
-extern "C" rhino_status rhino_frame_read(void* pipeline, double tolerance, rhino_frame* frame) noexcept { return rhino_frame_inspect(pipeline, tolerance, frame, nullptr); }
-
 extern "C" rhino_status rhino_frame_inspect(void* pipeline, double tolerance, rhino_frame* frame, rhino_frame_pass* _Nullable pass) noexcept {
     std::ranges::fill(values::borrowed(pass), rhino_frame_pass{});
     return values::boundary(
@@ -336,13 +334,6 @@ extern "C" rhino_status rhino_frame_draw(void* pipeline, double tolerance, rhino
             });
         },
         values::borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
-}
-
-extern "C" rhino_status rhino_frame_draw_nested(void* pipeline, const rhino_frame_nested* nested) noexcept {
-    return values::boundary(
-        [](CRhinoDisplayPipeline& target, const rhino_frame_nested& request) static { return values::require_main_thread().and_then([&] { return draw_nested(target, request); }); },
-        values::borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)),
-        values::borrowed(nested));
 }
 
 extern "C" rhino_status rhino_frame_draw_captured(void* pipeline, const void* destination, bool refresh) noexcept {

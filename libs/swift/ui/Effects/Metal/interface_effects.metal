@@ -12,7 +12,7 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto composited(const Site at, const float4 overlay) -> half4 { return at.shown(blend_normal_premul(at.linear(at.color), overlay)); }
+static inline auto composited(const Site at, const float4 overlay) -> half4 { return at.shown(source_over(at.linear(at.color), overlay)); }
 
 static inline auto falloff(const float fraction, const float power) -> float { return coverage_falloff(1.0F - metal::smoothstep(0.0F, 1.0F, fraction), power); }
 
@@ -60,9 +60,9 @@ template <typename Material>
         const float3 toward = record.room.lamps > 0U ? lamps[0].direction.xyz : float3(0.0F, 0.0F, 1.0F);
         const float diffuse = metal::saturate(metal::dot(normal, toward)) / toward.z;
         const float4 body = float4(shape.material.rgb * diffuse, shape.material.a) * form.coverage;
-        const float4 rim = premultiply(record.rim_color, field_stroke(form.distance, record.rim, at.pixel) * light.edge(form.slope));
+        const float4 rim = premultiply(record.rim_color, outline_coverage(form.distance, record.rim, at.pixel) * light.edge(form.slope));
         const float3 gloss = record.relief > 0.0F ? form.coverage * shape.material.a * light.reflected(normal, record.index, form.slope_variance) : float3(0.0F);
-        return lit_matter(at.encoding, blend_normal_premul(blend_normal_premul(base, body), rim), gloss);
+        return lit_matter(at.encoding, source_over(source_over(base, body), rim), gloss);
     };
     return shape.weight > 0.0F ? lit() : at.color;
 }
@@ -98,8 +98,8 @@ struct Pointer_light {
     auto operator()(const Site at) const -> half4 {
         const float2 point = at.position - at.bounds.xy;
         const float distance = region_contour(point, {float4(0.0F, 0.0F, at.bounds.zw), record.radii}).distance;
-        const float border = field_stroke(distance, record.border, at.pixel);
-        const float fill = field_coverage(distance, at.pixel);
+        const float border = outline_coverage(distance, record.border, at.pixel);
+        const float fill = shape_coverage(distance, at.pixel);
         const float intensity = record.presence * falloff(metal::fast::length(point - record.position) / record.radius, record.falloff);
         return composited(at, premultiply(record.color, intensity * metal::mix(fill * record.fill, 1.0F, border)));
     }
@@ -130,7 +130,7 @@ struct Contrast_veil {
             const float factor = metal::saturate(safe_div(target - background, record.pole - background));
             const float gap = metal::min(background - record.dark, record.light - background);
             const float fade = record.softness > 0.0F ? metal::smoothstep(0.0F, record.softness, gap) : 1.0F;
-            return at.shown(blend_normal_premul(at.linear(current), premultiply(float4(float3(record.pole), 1.0F), metal::min(record.limit, factor) * fade)));
+            return at.shown(source_over(at.linear(current), premultiply(float4(float3(record.pole), 1.0F), metal::min(record.limit, factor) * fade)));
         };
         return background > record.dark && background < record.light ? veil() : current;
     }
@@ -158,8 +158,8 @@ struct Spotlight {
         const float outside = 1.0F - falloff(distance / metal::max(record.feather, at.pixel), record.falloff);
         const float3 resting = metal::mix(current.rgb, float3(rec709_luma(current.rgb)), record.desaturation * outside);
         const float rim = record.rim > 0.0F && distance > 0.0F ? falloff(distance / record.rim, record.falloff) : 0.0F;
-        const float4 dimmed = blend_normal_premul(float4(resting, current.a), premultiply(record.dim, outside));
-        return at.shown(blend_normal_premul(dimmed, premultiply(record.rim_color, rim)));
+        const float4 dimmed = source_over(float4(resting, current.a), premultiply(record.dim, outside));
+        return at.shown(source_over(dimmed, premultiply(record.rim_color, rim)));
     }
 
     [[gnu::always_inline]] auto operator()(const Source source) const -> half4 {
@@ -176,7 +176,7 @@ struct Selection_ants {
         const float distance = record.range > 0.0F ? (2.0F * sampled - 1.0F) * record.range : sampled;
         const float dash = metal::max(pixel, record.dash);
         const float second = shading::strip_coverage(((at.x + at.y) * M_SQRT1_2_F - record.phase) / (2.0F * dash), M_SQRT1_2_F * pixel / dash, 0.5F);
-        return field_stroke(distance, record.width, pixel) * metal::mix(premultiply(record.first), premultiply(record.second), second);
+        return outline_coverage(distance, record.width, pixel) * metal::mix(premultiply(record.first), premultiply(record.second), second);
     }
 
     auto operator()(const Site at) const -> half4 {
@@ -206,7 +206,7 @@ struct Voice_orb {
         const float radius = metal::max(at.pixel, 0.5F * metal::min(at.bounds.z, at.bounds.w) - record.rim);
         const float2 position = at.centered() / radius;
         const float distance = (metal::length(position) - 1.0F) * radius;
-        const float coverage = field_coverage(distance, at.pixel);
+        const float coverage = shape_coverage(distance, at.pixel);
         const float halo = record.color.a * record.halo_gain * (record.resting + record.level)
                            * sdf_analytic_shadow(metal::max(distance, 0.0F), metal::max(record.rim / float(shader_shadow_deviations), at.pixel)) * (1.0F - coverage);
         const auto body = [&]() -> Lit_matter {
@@ -227,7 +227,7 @@ struct Voice_orb {
         };
         const auto drawn = [&] {
             const Lit_matter orb = coverage > 0.0F ? body() : Lit_matter{float4(0.0F), float3(0.0F)};
-            return lit_matter(at.encoding, blend_normal_premul(at.linear(at.color), orb.matter), orb.light + halo * record.color.rgb);
+            return lit_matter(at.encoding, source_over(at.linear(at.color), orb.matter), orb.light + halo * record.color.rgb);
         };
         return coverage > 0.0F || halo > float(HALF_EPSILON) ? drawn() : at.color;
     }
@@ -242,7 +242,7 @@ struct Pixel_loupe {
         const Site site = at;
         const float pixel = site.pixel;
         const float2 local = site.position - site.bounds.xy;
-        const float coverage = field_coverage(region_contour(local, record.region).distance, pixel);
+        const float coverage = shape_coverage(region_contour(local, record.region).distance, pixel);
         const half4 current = at.center();
         const auto magnified = [&] {
             const float2 grid = (record.center + (local - record.anchor) / record.zoom) / pixel;
@@ -253,7 +253,7 @@ struct Pixel_loupe {
             const float2 edge = metal::min(fraction, 1.0F - fraction) * (pixel * record.zoom);
             const float line = (1.0F - metal::smoothstep(0.0F, pixel, metal::min(edge.x, edge.y))) * metal::smoothstep(record.onset.x, record.onset.y, record.zoom);
             const bool marked = metal::all(cell == metal::floor(record.center / pixel) + record.marked);
-            const float4 inside = blend_normal_premul(site.linear(color), premultiply(marked ? record.mark : record.grid, line));
+            const float4 inside = source_over(site.linear(color), premultiply(marked ? record.mark : record.grid, line));
             return site.shown(metal::mix(site.linear(current), inside, coverage));
         };
         return coverage > 0.0F && swiftui_contains(site.position, site.bounds) ? magnified() : current;
@@ -265,7 +265,7 @@ struct Liquid_level {
 
     auto operator()(const Site at) const -> half4 {
         const float2 point = at.position - at.bounds.xy;
-        const float mask = field_coverage(region_contour(point, record.region).distance, at.pixel);
+        const float mask = shape_coverage(region_contour(point, record.region).distance, at.pixel);
         const float amount = record.value;
         const auto filled = [&] {
             const float2 extent = metal::max(record.region.rectangle.zw, 1e-4F);
@@ -286,10 +286,10 @@ struct Liquid_level {
                 const float front = below(record.waves, record.phase, 1.0F);
                 const float behind = below(record.waves.yx, record.back_phase, record.back.x);
                 const float glow = record.crest * record.rim.a * metal::exp(metal::min(front, 0.0F) / metal::max(record.amplitude + record.meniscus, at.pixel));
-                const float4 far_layer = premultiply(record.top, record.back.y * field_coverage(behind, at.pixel));
-                const float4 near_layer = premultiply(float4(fill.rgb + record.rim.rgb * glow, fill.a), field_coverage(front, at.pixel));
-                const float4 rim = premultiply(record.rim, field_stroke(front, metal::max(at.pixel, 1.0F), at.pixel));
-                return blend_normal_premul(far_layer, blend_normal_premul(near_layer, rim));
+                const float4 far_layer = premultiply(record.top, record.back.y * shape_coverage(behind, at.pixel));
+                const float4 near_layer = premultiply(float4(fill.rgb + record.rim.rgb * glow, fill.a), shape_coverage(front, at.pixel));
+                const float4 rim = premultiply(record.rim, outline_coverage(front, metal::max(at.pixel, 1.0F), at.pixel));
+                return source_over(far_layer, source_over(near_layer, rim));
             };
             return composited(at, (amount < 1.0F ? liquid() : premultiply(fill)) * mask);
         };
@@ -304,13 +304,13 @@ struct Hold_fill {
         const float2 local = at.position - at.bounds.xy;
         const float distance = region_contour(local, record.region).distance;
         const float radial = metal::fast::length(local - record.press) - record.radius;
-        const float mask = field_coverage(distance, at.pixel);
-        const float fill = record.progress <= 0.0F ? 0.0F : record.progress >= 1.0F ? mask : field_coverage(metal::max(distance, radial), at.pixel);
+        const float mask = shape_coverage(distance, at.pixel);
+        const float fill = record.progress <= 0.0F ? 0.0F : record.progress >= 1.0F ? mask : shape_coverage(metal::max(distance, radial), at.pixel);
         const float active = float(record.progress > 0.0F && record.progress < 1.0F);
-        const float rim = active * field_stroke(radial, record.edge, at.pixel) * mask;
+        const float rim = active * outline_coverage(radial, record.edge, at.pixel) * mask;
         const float wake = record.wake.x > 0.0F ? active * metal::exp(-metal::max(-radial, 0.0F) / record.wake.x) * fill : 0.0F;
         const float4 body = float4(record.fill.rgb + record.rim.rgb * (record.wake.y * wake), record.fill.a);
-        return composited(at, blend_normal_premul(premultiply(body, fill), premultiply(record.rim, rim)));
+        return composited(at, source_over(premultiply(body, fill), premultiply(record.rim, rim)));
     }
 };
 
@@ -337,11 +337,11 @@ struct Scan_reveal {
                 const float2 fraction = metal::fract(coordinate);
                 const float2 grid = metal::min(fraction, 1.0F - fraction) * record.grid;
                 const float guide = 1.0F - metal::smoothstep(0.0F, at.pixel, metal::min(grid.x, grid.y));
-                return blend_normal_premul(premultiply(record.tint, tint), premultiply(record.color, guide * record.guides)) * decay;
+                return source_over(premultiply(record.tint, tint), premultiply(record.color, guide * record.guides)) * decay;
             };
             const float active = metal::smoothstep(0.0F, record.fade, 1.0F - record.progress);
             const float4 crest = premultiply(record.color, metal::saturate(band * (record.base + edge)));
-            return composited(at, blend_normal_premul(decay > 0.0F ? wake() : float4(0.0F), crest) * active);
+            return composited(at, source_over(decay > 0.0F ? wake() : float4(0.0F), crest) * active);
         };
         return record.progress > 0.0F && record.progress < 1.0F ? revealed() : at.color;
     }
@@ -374,5 +374,5 @@ INSTANTIATE_IMAGE_EFFECT("scan_reveal", half4, Scan_reveal);
     const float2 uv = center / float2(output.get_width(), output.get_height());
     const float4 backdrop = metal::is_null_texture(source) ? float4(0.0F) : display_decoded_premultiplied(source.sample(linear, uv), frame.encoding);
     const float4 edge = selection.edge(center * frame.pixel, distance.sample(linear, uv).r, frame.pixel);
-    output.write(display_encoded_premultiplied(blend_normal_premul(backdrop, edge), frame.encoding), pixel);
+    output.write(display_encoded_premultiplied(source_over(backdrop, edge), frame.encoding), pixel);
 }

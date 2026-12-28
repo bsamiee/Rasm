@@ -9,18 +9,18 @@ from typing import override
 
 import bpy
 from expression import Error, NOTHING, Option, Some
+from rasm.editors.resources.icons import Icon, Icons, IconValue, Widget
+from rasm.editors.resources.theme import CLEAR
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import Native, Struct
+from rasm.datablocks.rna.structs import BpyStruct, RnaOwner
 from rasm.editors.layout.members import At, bound, LocatedMembers, Member
 from rasm.editors.layout.rows import ConditionalRow, FUNCTIONS, Keywords, realized, RowContent, RowDraw
-from rasm.editors.resources.icons import Icon, Icons, IconValue, Widget
-from rasm.editors.resources.theme import CLEAR
-from rasm.records.faults import Fault, Outcome, paired, Reason
-from rasm.records.fields import label
+from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
+from rasm.records.names import label
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -60,7 +60,7 @@ class Property(Iconed, frozen=True, kw_only=True):
 
     target: Member
     search: Option[Member] = NOTHING
-    control: Callable[[bpy.types.UILayout, Native, str], None] | None = None
+    control: Callable[[bpy.types.UILayout, RnaOwner, str], None] | None = None
 
     @property
     @override
@@ -76,7 +76,7 @@ class Property(Iconed, frozen=True, kw_only=True):
             case control:
                 return bound(identity, (self.target,), lambda held, layout, _holder, _context: control(layout, *held[0][1]))
 
-    def shown(self, identity: Identity, icon: Option[IconValue], held: LocatedMembers, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context, /) -> None:
+    def shown(self, identity: Identity, icon: Option[IconValue], held: LocatedMembers, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context, /) -> None:
         """Draws the native edit control and qualified mixed-value label."""
         member, at = held[0]
         title = identity.telemetry.settled(self.target.labelled(member, context))
@@ -111,7 +111,7 @@ class Property(Iconed, frozen=True, kw_only=True):
 class Collapsible(ConditionalRow, frozen=True, kw_only=True):
     """Collapsible layout panel with open state in the region or a bound boolean."""
 
-    key: Option[Key] = NOTHING
+    key: Option[Identifier] = NOTHING
     prop: Option[Member] = NOTHING
     title: Option[str] = NOTHING
     header: tuple[RowContent, ...] = ()
@@ -129,9 +129,9 @@ class Collapsible(ConditionalRow, frozen=True, kw_only=True):
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
         """Realizes header and body draws for either `prop` or `key`."""
-        draws = paired(realized(self.header, identity), realized(self.rows, identity))
+        draws = combined(realized(self.header, identity), realized(self.rows, identity)).outcome
 
-        def property_panel(parts: tuple[RowDraw, RowDraw], held: LocatedMembers, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+        def property_panel(parts: tuple[RowDraw, RowDraw], held: LocatedMembers, layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
             descriptor, at = held[0]
             header = parts[0] if self.header else self.title.default_value(descriptor.prop.name)
             draw_panel((header, parts[1]), layout.panel_prop(*at), holder, context)
@@ -143,7 +143,7 @@ class Collapsible(ConditionalRow, frozen=True, kw_only=True):
         panel_key = self.key.value
         panel_id, title = identity.identifier(panel_key), self.title.default_with(lambda: label(panel_key))
 
-        def regional_panel(parts: tuple[RowDraw, RowDraw], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+        def regional_panel(parts: tuple[RowDraw, RowDraw], layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
             draw_panel((parts[0] if self.header else title, parts[1]), layout.panel(panel_id, default_closed=self.default_closed), holder, context)
 
         return draws.map(lambda parts: partial(regional_panel, parts))
@@ -152,7 +152,7 @@ class Collapsible(ConditionalRow, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def draw_panel(draws: tuple[RowDraw | str, RowDraw], layouts: tuple[bpy.types.UILayout | None, bpy.types.UILayout | None], holder: Struct, context: bpy.types.Context, /) -> None:
+def draw_panel(draws: tuple[RowDraw | str, RowDraw], layouts: tuple[bpy.types.UILayout | None, bpy.types.UILayout | None], holder: BpyStruct, context: bpy.types.Context, /) -> None:
     """Draws the header and open body of a native layout panel."""
     for draw, layout in zip(draws, layouts):
         if layout is None:

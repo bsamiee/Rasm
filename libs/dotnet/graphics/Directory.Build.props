@@ -1,0 +1,27 @@
+<Project>
+    <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+    <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
+
+    <ItemDefinitionGroup Label="Native Interface">
+        <BindingHeader Access="Public" />
+    </ItemDefinitionGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Native Interface" Condition="'$(InterfaceLibrary)' != ''">
+        <NativeLibrary Include="$(InterfaceLibrary)" />
+        <EmbeddedResource Include="$(NativeOutputRoot)xcode/$(InterfaceLibrary)/$(InterfaceLibrary).metallib" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="'$(EmbedMetalLibrary)' == '' and $([MSBuild]::IsOSPlatform('OSX'))" />
+    </ItemGroup>
+
+    <ItemGroup Label="Image Records">
+        <ImageRecord Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/motion_blur.h" MethodClassName="CameraTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/**/displays.h;$(NativeSources)imaging/**/emulsions.h;$(NativeSources)imaging/**/frame.h;$(NativeSources)imaging/**/panels.h;$(NativeSources)imaging/**/tubes.h;$(NativeSources)imaging/**/*signals.h;$(NativeSources)imaging/print/*.h" MethodClassName="MediaTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/color/blue_noise.h;$(NativeSources)imaging/procedural/shapes.h" MethodClassName="ProceduralTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/relief/*.h" MethodClassName="ReliefTypes" />
+    </ItemGroup>
+
+    <ItemGroup Label="Material Interface">
+        <MaterialInterface Include="$(NativeSources)materials/materials.h;$(NativeSources)materials/lighting.h;$(NativeSources)materials/preview.h" />
+    </ItemGroup>
+</Project>

@@ -15,6 +15,7 @@ namespace Rasm.Skia.Mounting;
 internal closed record PointerCapture {
     internal sealed record Part(Seq<Key> Owner, Seq<Key> Hit, Gesture.Press Press, Track Track) : PointerCapture(Owner, Hit) {
         internal bool Opened { get; init; }
+        internal bool Rested { get; init; }
         internal Seq<IO<Unit>> Released { get; init; }
         internal Option<Parts.Part.Select> Flow { get; init; }
 
@@ -196,7 +197,7 @@ internal closed record PointerCapture {
 
     private static Mount Dragged(Mount mount, Key pane, Part part, InputEvent.Pointer pointer, NodaTime.Duration now) {
         HitMap map = mount.Laid.Map;
-        float slop = map.Node(part.Owner).Map(static layout => layout.Style[StyleLength.Slop]).IfNone(0f);
+        float slop = map.Node(part.Owner).Map(static layout => layout.Style[LengthProperty.Slop]).IfNone(0f);
         Gesture.Press press = part.Press.Updated(pointer.At, pointer.Stylus, slop, now) with { Modifiers = pointer.Modifiers, Ended = pointer.Phase == EditPhase.Commit };
         return press switch {
             { Ended: true } => Released(),

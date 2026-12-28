@@ -9,7 +9,7 @@ class JobReason(StrEnum):
     """Queue ownership and worker failures."""
 
     LOCKED = "{subject} is locked by another {member}"
-    CANCELLED = "{subject} was cancelled ({member})"
+    CANCELLED = "{subject} was cancelled"
     UNREACHABLE = "{subject} cannot reach {member}"
 
 

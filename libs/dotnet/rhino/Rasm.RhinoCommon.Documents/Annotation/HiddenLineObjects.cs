@@ -120,9 +120,7 @@ public static class HiddenLineObjects {
 
     private static IO<ObjectAttributes> Styled(RhinoDoc doc, StrokeStyle style, ObjectAttributes attributes)
         => from held in use(attributes.Duplicate)
-           from linetype in (style.IsContinuous
-               ? (LinetypeRef)new LinetypeRef.Continuous()
-               : new LinetypeRef.Row(new ComponentRef<Linetype>.ByName(Linetypes.Name(style)))).Resolve(doc)
+           from linetype in (style.IsContinuous ? (LinetypeRef)BuiltInLinetype.Continuous : new ComponentRef<Linetype>.ByName(Linetypes.Name(style))).Resolve(doc)
            from styled in IO.lift(() => {
                (held.LinetypeSource, held.LinetypeIndex, held.PlotWeightSource, held.PlotWeight) =
                    (ObjectLinetypeSource.LinetypeFromObject, linetype, ObjectPlotWeightSource.PlotWeightFromObject, PlotWeight.Of(style.Width).ToHost());
@@ -190,15 +188,6 @@ public static class HiddenLineObjects {
     }
 
     private static void ApplyPlotWeight(ObjectAttributes held, double hostWeight)
-        => ignore(SectionPlotWeight.FromHost(hostWeight) switch {
-            SectionPlotWeight.FromObject => unit,
-            SectionPlotWeight.NoPlot => SetPlotWeight(held, -1d),
-            SectionPlotWeight.Default => SetPlotWeight(held, 0d),
-            SectionPlotWeight.Millimeters mm => SetPlotWeight(held, mm.Value),
-        });
-
-    private static Unit SetPlotWeight(ObjectAttributes held, double millimeters) {
-        (held.PlotWeightSource, held.PlotWeight) = (ObjectPlotWeightSource.PlotWeightFromObject, millimeters);
-        return unit;
-    }
+        => PlotWeight.FromSection(hostWeight).Iter(weight =>
+            (held.PlotWeightSource, held.PlotWeight) = (ObjectPlotWeightSource.PlotWeightFromObject, weight.ToHost()));
 }

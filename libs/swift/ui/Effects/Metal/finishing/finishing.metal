@@ -83,15 +83,7 @@ struct Tone_view {
 
     [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const half4 center = at.center();
-        const auto toned = [&] {
-            const float4 light = at.site.linear(center);
-            const auto level = [&](const float4 color) { return toning::light_level(unpremultiply_translucent(color).rgb, record.tone); };
-            const float stops = toning::nearby(level(light), record, [&](const float2 offset) {
-                const float4 color = at.site.linear(at.clamped(at.site.position + offset));
-                return float2(level(color), color.a);
-            });
-            return at.site.shown(float4(light.rgb * metal::exp2(stops), light.a));
-        };
+        const auto toned = [&] { return at.site.shown(toning::viewed(at.site.linear(center), record, [&](const float2 offset) { return at.site.linear(at.clamped(at.site.position + offset)); })); };
         return center.a > 0.0H ? toned() : center;
     }
 };

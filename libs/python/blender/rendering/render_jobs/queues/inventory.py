@@ -11,8 +11,9 @@ from expression import Option, option
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records.fields import Case, Count
-from rasm.records.stores import content_hash, ContentHash
+from rasm.records.fields import Count
+from rasm.records.hashes import content_hash, ContentHash
+from rasm.records.structs import Case
 from rasm.render_jobs.outputs import Output
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -71,7 +72,7 @@ class RenderFrames(Case, frozen=True, kw_only=True):
 
 
 class Job(msgspec.Struct, frozen=True, kw_only=True):
-    """Scene or view layer render over a frame range. A whole output commits every frame together."""
+    """Scene or view layer render over a frame range, each frame in square tiles of `tile` pixels a side when set. A whole output commits every frame together."""
 
     file: str
     digest: Annotated[bytes, msgspec.Meta(min_length=hashlib.sha256().digest_size, max_length=hashlib.sha256().digest_size)]
@@ -86,10 +87,10 @@ class Job(msgspec.Struct, frozen=True, kw_only=True):
     outputs: Mapping[Output, str]
     passes: tuple[str, ...]
     whole_output: bool = False
+    tile: Count | None = None
     prerequisites: tuple[Annotated[int, msgspec.Meta(ge=0)], ...] = ()
     raw_frames: tuple[int, ...] = ()
     raw_source: int | None = None
-    snapshot_root: str | None = None
     extension_render: bool = False
 
     @property
@@ -138,21 +139,20 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def key(self) -> ContentHash:
-        """Content hash preserving saved keys when optional job fields take their defaults."""
-        jobs = [
-            {
-                name: value
-                for name, value in msgspec.structs.asdict(job).items()
-                if (name not in {"whole_output", "extension_render"} or value) and (name not in {"raw_frames", "raw_source", "snapshot_root"} or value not in {(), None})
-            }
-            for job in self.jobs
-        ]
-        return content_hash(RenderQueue, {**msgspec.structs.asdict(self), "jobs": jobs})
+        """Content hash of every job and version."""
+        return content_hash(RenderQueue, self)
 
     @property
     def stem(self) -> str:
         """Hex key naming queue files and folders."""
         return self.key.hex()
+
+    @property
+    def raw_paths(self) -> tuple[Path, ...]:
+        """Raw frame folders beside this queue's own snapshots, leaving out a job file saved anywhere else."""
+        return tuple(
+            job.raw_path for part, job in enumerate(self.jobs) for file in (Path(job.file),) if job.raw_frames and file.match(f"snapshots/*/{part}_*.blend") and saved_key(file.parent.name).is_some()
+        )
 
     @property
     def steps(self) -> tuple[tuple[int, int], ...]:

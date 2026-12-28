@@ -37,14 +37,14 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
 
     public InterfaceControl Control { get; }
 
-    internal static IO<ShownInterface<TState>> Opened(RhinoInterface<TState> declared, RhinoDoc doc, StateSource<TState> state, Option<HostPanel> panel)
+    internal static IO<ShownInterface<TState>> Opened(PanelDefinition<TState> declared, RhinoDoc doc, StateSource<TState> state, Option<HostPanel> panel)
         => Scopes.Transfer(() => EnvIO.New(token: CancellationToken.None), scope => Acquired(declared, doc, state, panel).Scoped(scope));
 
     internal IO<Unit> Followed
         => Scopes.Acquired(_followers.SwapIO(static count => count + 1), _ =>
             _followers.SwapIO(static count => count - 1).Bind(left => when(left is 0, IO.lift(Dispose)).As()).OnMainThread).Map(static _ => unit);
 
-    private static IO<ShownInterface<TState>> Acquired(RhinoInterface<TState> declared, RhinoDoc doc, StateSource<TState> state, Option<HostPanel> panel)
+    private static IO<ShownInterface<TState>> Acquired(PanelDefinition<TState> declared, RhinoDoc doc, StateSource<TState> state, Option<HostPanel> panel)
         => from control in use(() => new InterfaceControl(declared.Clock, ViewportPaneHost.InterceptsKey(doc)))
            from hover in atomIO(Option<Key>.None)
            from sceneHover in atomIO(Option<Key>.None)

@@ -17,14 +17,14 @@ import gpu
 import msgspec
 import numpy
 from numpy.typing import NDArray
-
-from rasm.editors.drawing.canvas import Canvas
 from rasm.editors.drawing.controls import Control, RoundedRect
 from rasm.editors.drawing.fonts import Align, FontStyle
 from rasm.editors.drawing.rectangles import HitMap, Rect
+from rasm.editors.resources.theme import CLEAR, display_color
+
+from rasm.editors.drawing.canvas import Canvas
 from rasm.editors.images.views import framed
 from rasm.editors.resources.textures import uploaded
-from rasm.editors.resources.theme import CLEAR, display_color
 from rasm.editors.screens.areas import AreaRef, Located
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.scene_editing.viewport.capture import camera_frame

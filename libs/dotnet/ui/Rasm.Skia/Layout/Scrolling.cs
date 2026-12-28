@@ -61,13 +61,13 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
            let overflow = new Overflow(panes.Map(content => ScrollExtent(content, node.Axis)).Max(0f), node.Axis.Of(owner.ContentBox.Size))
            let stored = KeyOf(owner, node)
            let value = overflow.Clamped(offsets.Find(stored).IfNone(node.KeepsEnd ? float.PositiveInfinity : 0f))
-           let fade = owner.Style[StyleLength.EdgeFade]
+           let fade = owner.Style[LengthProperty.EdgeFade]
            select new Scroller(owner.Path, stored, node.Axis, value, overflow,
                ThumbRatio: thumb.Map(held => (overflow.Viewport - node.Axis.Of(held.Frame.Size)) switch {
                    > 0f and var travel => overflow.Max / travel,
                    _ => 0f,
                }).IfNone(1f),
-               Step: owner.Style[StyleLength.Spacing]) {
+               Step: owner.Style[LengthProperty.Spacing]) {
                Stops = node.Snap.Map(snap => toSeq((from pane in panes
                                                     from child in pane.Children
                                                     select overflow.Clamped(node.Axis.Of(pane.Frame.Location + child.Frame.Location - owner.ContentBox.Location)

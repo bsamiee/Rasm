@@ -141,7 +141,7 @@ internal static class Strokes {
         Fin<RationalQuadratic> Segment(double scale) => RationalQuadratic.Validated(
             new(Foot.Real * scale, 0d, 0d), new(0d, rise * (1d + 1d / weight) * scale, 0d), new(-Foot.Real * scale, 0d, 0d), weight);
         IO<Curve> Draw(Conditions conditions, Rhino.Geometry.Plane frame, double span)
-            => IO.lift(Segment(span)).Bind(segment => new CurveForm.Conic(segment).Single(conditions, frame));
+            => IO.lift(Segment(span)).Bind(segment => new CurveForm.Placed(segment).Single(conditions, frame));
 
         return double.IsFinite(center)
             ? new ProfileLine.Struck(ArcChain.Validated([new(new(0d, center), Foot, -2d * double.Atan(ratio))], ArchProfile.Tolerance).ThrowIfFail()) {
@@ -185,14 +185,14 @@ internal static class Strokes {
                 double x = 1d - along;
                 return (new Complex(-x / 2d, rise * (1d - x) * (1d + x)), new Complex(0.5d, 0.5d * slope * x));
             },
-            (conditions, frame, span) => new CurveFit.Parabola(ParabolaPoint.Vertex)
+            (conditions, frame, span) => new CurveFit.Primitive(CurvePrimitive.ParabolaFromVertex)
                 .Single(conditions, [frame.PointAt(Foot.Real * span, 0d), frame.PointAt(0d, rise * span), frame.PointAt(-Foot.Real * span, 0d)]),
             (first, last) => Length(1d - first) - Length(1d - last)));
     }
 
     public static ArchProfile Ellipse(double rise) {
         IO<Curve> Form(Conditions conditions, Rhino.Geometry.Plane frame, double span)
-            => new CurveForm.Elliptic(Foot.Real * span, rise * span) { Angles = new Interval(0d, double.Pi) }.Single(conditions, frame);
+            => new CurveForm.EllipticArc(Foot.Real * span, rise * span, new Interval(0d, double.Pi)).Single(conditions, frame);
 
         (Complex Point, Complex Tangent) At(double along) {
             (double sine, double cosine) = double.SinCosPi(along / 2d);

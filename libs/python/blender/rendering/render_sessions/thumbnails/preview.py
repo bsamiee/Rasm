@@ -10,6 +10,10 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
+from rasm.editors.drawing.handlers import Overlay, Signal
+from rasm.image_data.color.views import viewed
+from rasm.image_data.sources.files import loaded
+from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.file_browser import Save
@@ -20,13 +24,11 @@ from rasm.addons.input.keymaps import Chord, Keymap
 from rasm.addons.lifecycle.callbacks import DepsgraphHandler, UnitHandler
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.datablocks.evaluation.updates import updated
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.conditions import Condition, Present, Setting
+from rasm.datablocks.evaluation.updates import when_updated
+from rasm.datablocks.rna.conditions import Condition, Equals, Present
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import written
-from rasm.editors.drawing.handlers import Overlay, Signal
 from rasm.editors.elements.menus import Append
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.controls import Property
@@ -34,25 +36,22 @@ from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout, Row
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
-from rasm.editors.screens.areas import AreaQuery
-from rasm.image_data.color.views import viewed
-from rasm.image_data.sources.files import loaded
-from rasm.image_data.sources.tags import Tag
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.files.formats import Format, Storage
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
-from rasm.records.fields import Retention
-from rasm.records.stores import removed
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
+from rasm.records.files import remove_file
+from rasm.records.history import Retention
 from rasm.render_sessions.capture.results import INTERMEDIATES
 from rasm.render_sessions.previews.pending import PreviewJob
 from rasm.render_sessions.previews.runtime import PreviewScene
 from rasm.render_sessions.previews.scheduling import PreviewFeed, PreviewQueue
-from rasm.render_sessions.thumbnails.cache import NODE_STATES, NODE_TEXTURES, thumbnail_file, thumbnail_paths, THUMBNAIL_SUFFIXES
+from rasm.render_sessions.thumbnails.cache import THUMBNAIL_SUFFIX, THUMBNAILS
 from rasm.render_sessions.thumbnails.jobs import schedule_thumbnails
 from rasm.render_sessions.thumbnails.nodes import CLAY, lighting_for, rendered, SWATCH
 from rasm.render_sessions.thumbnails.overlay import NodeThumbnails
-from rasm.render_sessions.thumbnails.settings import NODE_EDITOR, NODE_PREVIEWS, NodePreviews
+from rasm.render_sessions.thumbnails.settings import NODE_EDITOR, NODE_EDITORS, NODE_PREVIEWS, NodePreviews
 from rasm.render_sessions.thumbnails.targets import Editor, PreviewTarget, SETTING, targets
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -75,7 +74,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     retention: Option[Callable[[Identity], Outcome[Retention]]] = NOTHING
     preview: PreviewScene = PreviewScene()
     signal: Signal = msgspec.field(default_factory=Signal)
-    key: ClassVar[Key] = NODE_PREVIEWS.key
+    key: ClassVar[Identifier] = NODE_PREVIEWS.key
     condition: ClassVar[Condition] = NODE_EDITOR
 
     # --- [COMMANDS]
@@ -104,7 +103,13 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def export(self) -> Operator[ThumbnailExport]:
         """Command writing the active node thumbnail to an image file."""
         active = Present(descriptor=Descriptor.of(ACTIVE_NODE.root, ACTIVE_NODE.path, bpy.types.PointerProperty))
-        return Operator(form=ThumbnailExport, options=frozenset(), condition=Some(self.condition & active), invoke=Some(Save(extensions=lambda _: THUMBNAIL_SUFFIXES)), run=self.export_node_preview)
+        return Operator(
+            form=ThumbnailExport,
+            options=frozenset(),
+            condition=Some(self.condition & active),
+            invoke=Some(Save(extensions=lambda _: (THUMBNAIL_SUFFIX, *(suffix for row in Format.writable() for suffix in row.suffixes)))),
+            run=self.export_node_preview,
+        )
 
     def flipped(self, call: Call[Empty], change: Callable[[NodePreviews], Outcome[object]]) -> Outcome[Answer]:
         """Writes the change into the preference and refreshes thumbnails."""
@@ -123,19 +128,17 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.rerendered(call.identity).map(lambda _: Done())
 
     def clear_node_previews(self, call: Call[Empty]) -> Outcome[Answer]:
-        """Empty texture cache, held values, and previews folder, then render every thumbnail again."""
-        return thumbnail_paths(call.identity).bind(lambda files: self.rerendered(call.identity, Some(files)).map(lambda _: Done(notes=(("INFO", f"Removed {len(files)} stored thumbnails"),))))
+        """Remove every stored thumbnail, then render the shown ones again."""
+        return THUMBNAILS[call.identity].paths().bind(lambda files: self.rerendered(call.identity, Some(files)).map(lambda _: Done(notes=(("INFO", f"Removed {len(files)} stored thumbnails"),))))
 
     def export_node_preview(self, call: Call[ThumbnailExport]) -> Outcome[Answer]:
         """Write the active node thumbnail to an image file in the scene display space."""
-        shown = joined(
+        shown = combined(context_member(call.context, bpy.types.SpaceNodeEditor), context_member(call.context, bpy.types.Scene)).bind(
             lambda space_node_editor, scene: Editor.of(space_node_editor, scene).bind(
                 lambda editor: editor.bind(
                     lambda held: option.of_optional(space_node_editor.edit_tree).bind(lambda tree: option.of_optional(tree.nodes.active).map(lambda node: (held, tree, node)))
                 ).to_result_with(partial(Fault.of, Reason.ABSENT, "SpaceNodeEditor.edit_tree.nodes", member="active"))
-            ),
-            rooted(bpy.types.SpaceNodeEditor, call.context),
-            rooted(bpy.types.Scene, call.context),
+            )
         )
 
         def chosen(editor: Editor, tree: bpy.types.NodeTree, node: bpy.types.Node, settings: NodePreviews) -> Outcome[PreviewTarget]:
@@ -158,28 +161,29 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     .bind(lambda readback: ImageFile(pixels=readback.plane, colorspace=readback.colorspace).written(path, Storage(depth=depth.depths[-1]), {}, config))
                 )
 
-            return joined(lambda scene, prepared, depth: staged(scene, prepared[0], depth), target.editor.scene.resolve(), lighting.prepared(), Format.of(path))
+            return combined(target.editor.scene.resolve(), lighting.prepared(), Format.of(path)).bind(lambda scene, prepared, depth: staged(scene, prepared[0], depth))
 
         return (
-            joined(lambda shown_parts, node_previews: chosen(*shown_parts, node_previews).bind(lambda target: wrote(target, node_previews)), shown, NODE_PREVIEWS.read(call.identity))
+            combined(shown, NODE_PREVIEWS.read(call.identity))
+            .bind(lambda shown_parts, node_previews: chosen(*shown_parts, node_previews).bind(lambda target: wrote(target, node_previews)))
             .bind(lambda name: loaded(str(name), Tag()).map(lambda _: name) if call.properties.opened else Ok(name))
             .map(lambda name: Done.wrote((name,)))
         )
 
     # --- [PREVIEWS]
 
-    def jobs(self, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
-        """Returns the current editor's thumbnail jobs."""
-        return schedule_thumbnails(identity, context, self.preview, self.signal)
+    def jobs(self, identity: Identity, _context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
+        """Returns a job for each thumbnail the node editors on screen lack."""
+        return schedule_thumbnails(identity, self.preview, self.signal)
 
     def rerendered(self, identity: Identity, paths: Option[tuple[Path, ...]] = NOTHING) -> Outcome[None]:
-        """Removes held textures, failures, and demand files, or supplied files, for a fresh render."""
-        state = NODE_STATES[identity]
-        dropped, state.demands = state.demands, {}
-        PreviewQueue.forced(identity, dropped, feed=self.jobs)
-        NODE_TEXTURES[identity].cleared()
-        files = paths.default_with(lambda: tuple(thumbnail_file(identity, key) for key in dict.fromkeys(dropped.values()) if isinstance(key, bytes)))
-        return accumulated(removed(path) for path in files).bind(lambda _: self.signal.fired())
+        """Forgets the shown thumbnails, their failures and their files, or the supplied files, and asks for each again."""
+        held = THUMBNAILS[identity]
+        files = paths.default_with(lambda: tuple(held.path(key) for key in dict.fromkeys(cell.key for cells in held.cells.values() for cell in cells) if isinstance(key, bytes)))
+        PreviewQueue.forced(identity, held.contents, feed=self.jobs)
+        held.contents.clear()
+        held.textures.cleared()
+        return accumulated(remove_file(path) for path in files).bind(lambda _: self.signal.fired())
 
     # --- [SECTIONS]
 
@@ -213,19 +217,18 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def acquisitions(self, identity: Identity) -> Acquisitions:
         """Returns preview declarations, state, resources, overlay, and event-driven handlers."""
 
-        def forgotten(switch: Callable[[NodePreviews], bool]) -> Outcome[None]:
-            def cleared(_settings: NodePreviews) -> None:
-                NODE_STATES[identity].demands.clear()
-                PreviewQueue.invalidate(identity, feed=self.jobs)
+        def reread(followed: Callable[[NodePreviews], bool]) -> Outcome[None]:
+            """Drops what targets were read with where the settings follow the event, so the queue's next read hashes them again."""
+            return NODE_PREVIEWS.read(identity).map(lambda settings: THUMBNAILS[identity].contents.clear() if followed(settings) else None)
 
-            return NODE_PREVIEWS.read(identity).map(lambda settings: Some(settings).filter(switch).map(cleared).default_value(None))
+        def edited() -> Outcome[None]:
+            return reread(lambda settings: settings.automatic)
 
-        def dropped(scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
-            return Ok(None) if scene.session_uid in INTERMEDIATES[identity] else forgotten(lambda settings: settings.automatic)
+        def changed(scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
+            return Ok(None) if scene.session_uid in INTERMEDIATES[identity] else edited()
 
-        area = AreaQuery(space=bpy.types.SpaceNodeEditor, shows=Some(self.condition))
         thumbnails = NodeThumbnails(identity=identity)
-        overlay = Overlay(area=area, read=thumbnails.read, drawn=thumbnails.drawn, draw_type="POST_VIEW", refreshes=(self.signal,))
+        overlay = Overlay(area=NODE_EDITORS, read=thumbnails.read, drawn=thumbnails.drawn, draw_type="POST_VIEW", refreshes=(self.signal,))
         keymap = Keymap(
             keymap="Node Editor",
             bindings=((Chord(type="P", ctrl=1, alt=1), Placement(self.toggle)), (Chord(type="Z", ctrl=1, alt=1), Placement(self.enlarge)), (Chord(type="R", ctrl=1, alt=1), Placement(self.refresh))),
@@ -234,12 +237,11 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             self.preview,
             INTERMEDIATES,
             SETTING,
-            NODE_STATES,
+            THUMBNAILS,
             NODE_PREVIEWS,
             keymap,
             CLAY,
             SWATCH,
-            NODE_TEXTURES,
             PreviewFeed(feed=self.jobs),
             self.toggle,
             self.enlarge,
@@ -251,15 +253,16 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 target=NODE_MT_context_menu, rows=(OperatorButton(target=mark_node_previews), OperatorButton(target=self.export), OperatorButton(target=self.refresh)), condition=Some(self.condition)
             ),
             overlay,
-            DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.ID,), dropped)),
-            UnitHandler(handlers=bpy.app.handlers.frame_change_post, body=lambda: forgotten(lambda settings: settings.frames)),
+            DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=when_updated((bpy.types.ID,), changed)),
+            *(UnitHandler(handlers=handlers, body=edited) for handlers in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)),
+            UnitHandler(handlers=bpy.app.handlers.frame_change_post, body=lambda: reread(lambda settings: settings.frames)),
         )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@Operator.of(Empty, condition=Some(NodePreview.condition & Setting(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("edit_tree", "is_editable"), bpy.types.BoolProperty))))
+@Operator.of(Empty, condition=Some(NodePreview.condition & Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("edit_tree", "is_editable"), bpy.types.BoolProperty))))
 def mark_node_previews(call: Call[Empty]) -> Outcome[Answer]:
     """Toggle the node preview each selected node shows under the Marked scope."""
     match tuple(call.context.selected_nodes):
@@ -272,4 +275,4 @@ def mark_node_previews(call: Call[Empty]) -> Outcome[Answer]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["NodePreview", "ThumbnailExport", "mark_node_previews"]
+__all__ = ["NodePreview", "mark_node_previews"]

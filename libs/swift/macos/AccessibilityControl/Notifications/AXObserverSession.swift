@@ -264,16 +264,20 @@ package final class AXObserverSession: Sendable {
             case true: completion()
             case false:
                 let start = retirement.currentInstant()
+                let targets = Dictionary(grouping: removals) { ObjectIdentifier($0.0.element) }
                 Task.detached { [self] in
                     defer {
                         removals.forEach { discard($0.0, generation: $0.1) }
                         completion()
                     }
-                    _ = await Result { () async throws(AccessibilityError) in
-                        try await retirement.perform(
-                            ignoringCircuit: true, call: .action, timeout: timeout, executor: queue, startingAt: start, preservingPartialReplies: true, mapping: { $0 }, observing: { $0 }
-                        ) { () throws(AccessibilityError) in
-                            removals.forEach { target, generation in _ = self.detach(target, generation: generation) }
+                    _ = await targets.concurrentMap { [self] object, registrations in
+                        await Result { () async throws(AccessibilityError) in
+                            try await retirement.perform(
+                                ignoringCircuit: true, call: .action, timeout: timeout, executor: queue, object: object, startingAt: start,
+                                preservingPartialReplies: true, mapping: { $0 }, observing: { $0 }
+                            ) { () throws(AccessibilityError) in
+                                registrations.forEach { target, generation in _ = self.detach(target, generation: generation) }
+                            }
                         }
                     }
                 }

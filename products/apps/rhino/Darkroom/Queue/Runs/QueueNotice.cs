@@ -5,13 +5,13 @@ using System.Text;
 using Darkroom.Queue.Planning;
 using NodaTime;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Sessions;
-using Rasm.RhinoCommon.UI.Notices;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Skia.Interfaces;
-using Rhino.Runtime.Notifications;
 using Rhino;
+using Rhino.Runtime.Notifications;
 
 namespace Darkroom.Queue.Runs;
 
@@ -31,7 +31,7 @@ internal closed record QueueNotice {
             Seq<(QueuedRender Entry, Option<TakeProgress> Take)> pending = entries.Filter(static row => !row.Take.Exists(take => take.SkippedAt.IsSome || take.Frames.Count >= row.Entry.Frames));
             Option<(QueuedRender Entry, Option<TakeProgress> Take)> next = pending.Find(row => progress.Rendering == Some(row.Entry.Id)) || pending.Head;
             return new(entries.Filter(static row => row.Take.Exists(take => take.Frames.Count >= row.Entry.Frames)).Count, entries.Count,
-                next.Map(static row => row.Entry.Frames is 1 ? row.Entry.Label : DarkroomWords.Write(LocalText.Culture, "Run.Next",
+                next.Map(static row => row.Entry.Frames is 1 ? row.Entry.Label : Wording.Write(LocalText.Culture, "Run.Next",
                     ("frame", row.Take.Map(static take => take.Frames.Count + 1).IfNone(1)), ("view", row.Entry.Label))));
         }
     }
@@ -43,21 +43,21 @@ internal closed record QueueNotice {
     public Notification.Severity Severity => Row.Severity;
     public string Tag => Row.Tag;
 
-    public string Title(CultureInfo culture) => DarkroomWords.Write(culture, Row.Title, ("owner", Session.PlugIn.Map(static plugin => plugin.Name).IfFail(nameof(Darkroom))));
+    public string Title(CultureInfo culture) => Wording.Write(culture, Row.Title, ("owner", Session.PlugIn.Map(static plugin => plugin.Name).IfFail(nameof(Darkroom))));
 
     public string Description(DateTimeZone zone, CultureInfo culture)
         => this switch {
-            Started start => DarkroomWords.Write(culture, "Notice.Queue.Start", ("frames", start.Frames), ("views", start.Entries)),
+            Started start => Wording.Write(culture, "Notice.Queue.Start", ("frames", start.Frames), ("views", start.Entries)),
             Estimate estimate => estimate.Reading.Description(zone, culture),
-            Complete done => DarkroomWords.Write(culture, done.Skipped.IsEmpty ? "Notice.Phone.All" : "Notice.Phone.Short",
+            Complete done => Wording.Write(culture, done.Skipped.IsEmpty ? "Notice.Phone.All" : "Notice.Phone.Short",
                 ("done", done.CompletedViews), ("total", done.TotalViews),
-                ("skipped", DarkroomWords.FormatList(done.Skipped.Map(row => DarkroomWords.Write(culture, "Notice.Queue.Omitted",
+                ("skipped", Wording.FormatList(done.Skipped.Map(row => Wording.Write(culture, "Notice.Queue.Omitted",
                     ("view", row.Entry), ("reason", row.Reason))), culture))),
             Stopped stop => stop.NextView.Match(
-                Some: next => DarkroomWords.Write(culture, "Run.StoppedToast", ("done", stop.Done), ("total", stop.Total), ("next", next)),
-                None: () => DarkroomWords.Write(culture, "Run.Stopped", ("done", stop.Done), ("total", stop.Total))),
+                Some: next => Wording.Write(culture, "Run.StoppedToast", ("done", stop.Done), ("total", stop.Total), ("next", next)),
+                None: () => Wording.Write(culture, "Run.Stopped", ("done", stop.Done), ("total", stop.Total))),
             Failed failed => failed.Reason.Message,
-            RetriesExhausted exhausted => DarkroomWords.Write(culture, "Notice.Queue.Exhausted", ("retries", exhausted.Retries), ("reason", exhausted.Reason)),
+            RetriesExhausted exhausted => Wording.Write(culture, "Notice.Queue.Exhausted", ("retries", exhausted.Retries), ("reason", exhausted.Reason)),
         };
 
     private (Notification.Severity Severity, string Tag, string Title) Row
@@ -106,17 +106,17 @@ internal sealed partial class NoticeSender(HttpClient client) {
                 raised.ButtonClicked = clicked => Conversions.Present(clicked is ButtonType.Confirm, held.Run)
                     .Iter(static run => ignore(Session.StartAsync(run)));
             });
-        }) { Reveals = Some(DarkroomPanel.Definition) }.Show().Scoped().OnMainThread
+        }) { Reveals = Some(FinishingPanel.Definition) }.Show().Scoped().OnMainThread
            from active in IO.lift(() => document.Bind(doc => Optional(RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber)))).OnMainThread
            from told in active.Traverse(doc => iff(
                IO.lift(() => RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber).OnMainThread
-                   .Bind(static current => current ? DarkroomPanel.Definition.Host.Visible(isSelectedTab: true).OnMainThread : IO.pure(value: false)),
-               DarkroomPanel.Interface.Show(doc).Bind(shown => shown.Session.Tell(new Toast(description) { Action = action })),
+                   .Bind(static current => current ? FinishingPanel.Definition.Host.Visible(isSelectedTab: true).OnMainThread : IO.pure(value: false)),
+               FinishingPanel.Interface.Show(doc).Bind(shown => shown.Session.Tell(new Toast(description) { Action = action })),
                new Notice.Toast(doc, new ViewportSet.One(new ViewportTarget.Active()), description).Show().Map(static _ => unit)).As()).As()
            select unit;
 
     private IO<Unit> Sent(NoticeSettings settings, string topic, QueueNotice notice, string title, string description)
-        => (from absolute in IO.lift(Fault.Unless(settings.Server.IsAbsoluteUri, DarkroomReason.Address, settings.Server))
+        => (from absolute in IO.lift(Fault.Unless(settings.Server.IsAbsoluteUri, FinishingReason.Address, settings.Server))
             let uri = new Uri(settings.Server, Uri.EscapeDataString(topic))
             let picture = notice is QueueNotice.Complete complete ? complete.FirstPrint : None
             from request in use(() => picture.Match(
@@ -135,9 +135,9 @@ internal sealed partial class NoticeSender(HttpClient client) {
                 });
             })
             from response in use(IO.liftAsync(environment => client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, environment.Token)))
-            from accepted in IO.lift(Fault.Unless(response.IsSuccessStatusCode, DarkroomReason.Refused, (settings.Server, response.StatusCode)))
+            from accepted in IO.lift(Fault.Unless(response.IsSuccessStatusCode, FinishingReason.Refused, (settings.Server, response.StatusCode)))
             select unit).Bracket().Timeout(settings.Wait.ToTimeSpan())
-            .MapFail(error => error.Is(Errors.Cancelled) || error.IsType<Fault<DarkroomReason>>() ? error : Fault.Of(DarkroomReason.Request, settings.Server, inner: error));
+            .MapFail(error => error.Is(Errors.Cancelled) || error.IsType<Fault<FinishingReason>>() ? error : Fault.Of(FinishingReason.Request, settings.Server, inner: error));
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Title}: {Description}")]
     private static partial void Noticed(ILogger logger, string title, string description);

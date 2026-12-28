@@ -5,7 +5,6 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/random/hash.h"
 #include "textures.h"
 #endif
 

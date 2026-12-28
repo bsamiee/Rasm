@@ -8,6 +8,7 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
+using Rasm.Metal.Frames;
 using Rasm.Testing;
 using TinyEXR;
 using UnitsNet;
@@ -37,7 +38,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
         PixelPass source = TextureSamples.Pass([new(0.078125f, 0.25f, 0.375f, 1f)], extent);
 
-        PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(source, transform), extent).Run();
+        PixelFrame rendered = MetalRenderer.Rendered(new PixelPass.Point(source, transform), extent).Run();
 
         Expect.Close([expected], [.. rendered.View.Span], 1e-5f);
     }
@@ -60,7 +61,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
         PixelPass source = TextureSamples.Pass([new(0f, 3f, 4.5f, 1f), new(-0.5f, 2f, 5f, 1f)], extent);
 
-        PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(source, new ColorTransform.Cube(cube, interpolation)), extent).Run();
+        PixelFrame rendered = MetalRenderer.Rendered(new PixelPass.Point(source, new ColorTransform.Cube(cube, interpolation)), extent).Run();
 
         Expect.Close([first, second], [.. rendered.View.Span], 1e-5f);
     }
@@ -77,7 +78,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         DisplayDevice device = new(target, Luminance.FromNits(peakNits), target.Gamut);
         ColorTransform forward = ViewTransform.Aces(device).ThrowIfFail().Formed(new ColorEncoding(Gamut.Acescg, new Transfer.Linear()), target);
 
-        PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(TextureSamples.Pass(source, extent), forward), extent).Run();
+        PixelFrame rendered = MetalRenderer.Rendered(new PixelPass.Point(TextureSamples.Pass(source, extent), forward), extent).Run();
         Vector4[] pixels = [.. rendered.View.Span];
 
         Assert.Equal(0f, pixels[0].X, 1e-4f);
@@ -93,7 +94,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         DistanceField field = Enumerable.Range(0, 80).Aggregate(leaf, (current, _) => new DistanceField.Difference(leaf, current, 0.01f));
         PixelPass pass = new PixelPass.Generated(extent, new ProceduralField.Distance(field, Matrix3x2.Identity));
 
-        Expect.FailedReason(PassEncoder.Rendered(pass, extent).RunSafe(), MetalReason.Overflow);
+        Expect.FailedReason(MetalRenderer.Rendered(pass, extent).RunSafe(), MetalReason.Overflow);
     }
 
     [Fact(Timeout = 15000)]
@@ -111,9 +112,9 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         });
 
         CancellationToken token = TestContext.Current.CancellationToken;
-        PassEncoder encoder = await PassEncoder.For(host.Device).RunAsync(token);
-        using MPSCommandBuffer command = await encoder.Encode(pass, new FrameTextures(input, output, []), Some(progress)).RunAsync(token);
-        await PassEncoder.Completed(command).RunAsync(token);
+        MetalRenderer renderer = await MetalRenderer.For(host.Device).RunAsync(token);
+        using MPSCommandBuffer command = await renderer.Encode(pass, new FrameTextures(input, output, []), Some(progress)).RunAsync(token);
+        await MetalRenderer.Completed(command).RunAsync(token);
         await terminal.Task.WaitAsync(token);
         Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
         double[] readings = [.. reported];
@@ -130,7 +131,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         PixelExtent extent = PixelExtent.Validated(7, 3).ThrowIfFail();
         Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, static _ => new Vector4(0.25f, 0.5f, 0.75f, 1f));
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, source);
-        PassEncoder encoder = await PassEncoder.For(host.Device).RunAsync(cancellation);
+        MetalRenderer renderer = await MetalRenderer.For(host.Device).RunAsync(cancellation);
         TaskCompletionSource bothEncoded = new(TaskCreationOptions.RunContinuationsAsynchronously);
         int commands = 0;
 
@@ -148,10 +149,10 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
                 new ColorTransform.Exponent(ExponentStyle.BasicFwd, new(2f), Vector3.Zero),
             ]);
             PixelPass pass = new PixelPass.Point(new PixelPass.Frame(), transform);
-            using MPSCommandBuffer command = await encoder.Encode(pass, new FrameTextures(input, output, [])).RunAsync(cancellation);
+            using MPSCommandBuffer command = await renderer.Encode(pass, new FrameTextures(input, output, [])).RunAsync(cancellation);
             _ = Interlocked.Increment(ref commands) is 2 && bothEncoded.TrySetResult();
             await bothEncoded.Task.WaitAsync(cancellation);
-            _ = await PassEncoder.Completed(command).RunAsync(cancellation);
+            _ = await MetalRenderer.Completed(command).RunAsync(cancellation);
             return TextureSamples.Read(output);
         }
     }

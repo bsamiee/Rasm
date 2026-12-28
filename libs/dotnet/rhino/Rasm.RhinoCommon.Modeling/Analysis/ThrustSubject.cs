@@ -58,7 +58,7 @@ public closed record ThrustSubject {
                 return RailOutlines.Crossing(conditions, ring.Extrados, new Line(inner, Vector3d.CrossProduct(frame.ZAxis, ring.Intrados.TangentAt(station))), inner, index)
                     .Map(outer => (Inner: station, Outer: outer.Parameter));
             }))
-            from regions in Scopes.Acquired(RailOutlines.AtParameters(conditions, (ring.Intrados, ring.Extrados), cuts))
+            from regions in Scopes.Acquired(new RailOutlines(cuts).Run(conditions, (ring.Intrados, ring.Extrados)))
             from masses in MassProperties.Area.Measure(conditions, regions.Geometry, static mass => (mass.Area, mass.Centroid))
             from section in IO.lift(Sectioned(conditions, frame,
                 cuts.Map(cut => new Joint(Planar(frame, ring.Intrados.PointAt(cut.Inner)), Planar(frame, ring.Extrados.PointAt(cut.Outer)))), masses))
@@ -74,7 +74,7 @@ public closed record ThrustSubject {
                     .Bind(_ => Upright(plane.Origin, Vector3d.CrossProduct(Vector3d.ZAxis, plane.ZAxis))),
                 None: () => Upright(masses[0].Centroid, masses[^1].Centroid - masses[0].Centroid)))
             from outlines in Calls.Each(solids.Blocks.Map((block, index) => Outline(conditions, frame, block, index)))
-            from shared in Calls.Each(outlines.Zip(outlines.Tail).Map((pair, index) => new CurveCrossing.WithCurve(pair.Second).Run(conditions, pair.First)
+            from shared in Calls.Each(outlines.Zip(outlines.Tail).Map((pair, index) => new CurveCrossing.With(pair.Second).Run(conditions, pair.First)
                 .Bind(found => IO.lift(() => Shared(conditions.Tolerances.Absolute, pair.First, found, index + 1)))))
             from first in Springing(conditions, outlines[0], shared[0], 0)
             from last in Springing(conditions, outlines[^1], shared[^1], outlines.Count - 1)

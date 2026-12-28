@@ -12,8 +12,8 @@
 #include <vector>
 
 #include "rhino/document/objects.h"
-#include "rhino/headless_document.hpp"
-#include "rhino/library_session.hpp"
+#include "rhino_host/headless_document.hpp"
+#include "rhino_host/library_session.hpp"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

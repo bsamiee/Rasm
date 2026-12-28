@@ -11,9 +11,9 @@ from expression.extra.result import catch
 import mathutils
 
 from rasm.addons.settings.attachments import Attachment
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.rna.enums import enum_choices
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import written
 from rasm.records.faults import Fault, Outcome
 
@@ -44,7 +44,7 @@ class Palette(Enum):
 class LayerTag(bpy.types.PropertyGroup):
     """Purpose and tag of a view layer."""
 
-    role: Annotated[str, bpy.props.EnumProperty(name="Role", description="Beauty layers form image, data layers hold data passes and mattes", items=enum_choices(Role))]
+    role: Annotated[str, bpy.props.EnumProperty(name="Role", description="Beauty layers form image, data layers hold data passes and mattes", items=enum_items(Role))]
     color: Annotated[
         mathutils.Color,
         bpy.props.FloatVectorProperty(
@@ -58,8 +58,8 @@ class LayerTag(bpy.types.PropertyGroup):
 
 def moved_layer(context: bpy.types.Context, current: int, row: int) -> Outcome[None]:
     """Moves the context scene's view layer at `current` to `row`."""
-    return rooted(bpy.types.Scene, context).bind(
-        lambda scene: catch(scene.view_layers.move, exception=RuntimeError)(current, row).map(lambda _: None).map_error(partial(Fault.of, HostReason.REFUSED, scene.view_layers))
+    return context_member(context, bpy.types.Scene).bind(
+        lambda scene: catch(scene.view_layers.move, exception=RuntimeError)(current, row).map(lambda _: None).map_error(partial(Fault.of, BlenderReason.REFUSED, scene.view_layers))
     )
 
 

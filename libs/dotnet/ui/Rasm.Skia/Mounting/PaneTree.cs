@@ -6,6 +6,7 @@ using Rasm.Skia.Editing;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
@@ -186,6 +187,33 @@ internal sealed record PaneTree {
     private static SKRect Painted(Figure figure, PlotFrame plot) {
         using Outline.Traced trace = Outline.Of(path => figure.Edges(path, plot, Pen.Hit));
         return trace.Path.Bounds;
+    }
+
+    internal Seq<Seq<Key>> WithLabel(Seq<Key> path)
+        => path.Cons(Index.Find(path).Bind(static layout => layout.View.Spoken.LabelledBy).Bind(label =>
+            toSeq(toSeq(Index.Keys).Filter(held => held != path && label.Ends(held))
+                .OrderByDescending(held => path.AsSpan().CommonPrefixLength(held.AsSpan()))).Head).ToSeq()).Strict();
+
+    internal Seq<TouchShape> Touching() {
+        return Within(Layout);
+
+        Seq<TouchShape> Within(LayoutNode layout)
+            => layout.View.Behavior switch {
+                _ when !layout.Visible => [],
+                var behavior when layout.HasBackground || behavior.Part.IsSome || behavior.Drop.IsSome || !behavior.Menu.IsEmpty || layout.View is View.Opening
+                    => Frame(layout, TouchKinds(layout)),
+                _ => (layout.View.Hovers ? Frame(layout, Touches.None) : []) + layout.Children.Bind(Within),
+            };
+
+        Seq<TouchShape> Frame(LayoutNode layout, Touches kinds)
+            => Visible(layout.Path).Map(frame => new TouchShape(frame, layout.Corners, kinds)).ToSeq();
+
+        static Touches TouchKinds(LayoutNode layout)
+            => layout.Preorder.Fold(Touches.Press, static (flags, node) =>
+                flags | (!node.View.Behavior.Menu.IsEmpty || node.View is View.Opening { Trigger: Trigger.Secondary or Trigger.Held }
+                    || node.View.Behavior.Part.Exists(static part => part is Part.Press { Secondary.IsSome: true }) ? Touches.Menu : Touches.None)
+                    | (node.View.Behavior.Part.Exists(static part => part is Part.Navigate) ? Touches.Scroll | Touches.Magnify
+                        : node.View is View.Scroll ? Touches.Scroll : Touches.None));
     }
 
     internal Option<SKRect> Bounds(Seq<Key> path) => At(path).Map(static held => Damage.Painted(held.Layout, held.Place));

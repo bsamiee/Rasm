@@ -9,7 +9,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.transforms import matrix_rows
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import DTYPES
@@ -169,7 +169,7 @@ def evaluated_geometry[T](source: bpy.types.Object, depsgraph: bpy.types.Depsgra
         held = evaluated.evaluated_geometry()
         return Ok(read(evaluated, held))
     except (KeyError, ReferenceError, RuntimeError, TypeError) as error:
-        return Error(Fault.of(HostReason.REFUSED, source, error))
+        return Error(Fault.of(BlenderReason.REFUSED, source, error))
 
 
 def attribute_columns(

@@ -8,11 +8,10 @@ from expression import Ok, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.sources.tags import Tag
 
 from rasm.compositing.color.transforms import AXES, space_item
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.ids.ownership import Ownership, Saved
-from rasm.image_data.sources.tags import Tag
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.nodes.controls.curves import Points
 from rasm.nodes.controls.images import Generated
 from rasm.nodes.expressions.terms import Expr, math, vector, xyz
@@ -21,16 +20,17 @@ from rasm.nodes.graphs.groups import grouped
 from rasm.rasters.color.lattices import cube_split, Lattice, Logarithmic, Rational, Uniform
 from rasm.rasters.color.processors import converted, processor
 from rasm.records.faults import Outcome
-from rasm.records.stores import content_hash
+from rasm.records.fields import Identifier
+from rasm.records.hashes import content_hash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-TILES: Final = Ownership(kind=bpy.types.Image, key="table", saved=Saved.USED)
+TILES: Final = Ownership(kind=bpy.types.Image, key="table", persistence=Persistence.USED)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def tabled(key: Key, name: str, lattice: Lattice, plane: NDArray[numpy.float32], source: Expr, config: PyOpenColorIO.Config) -> Outcome[Expr]:
+def tabled(key: Identifier, name: str, lattice: Lattice, plane: NDArray[numpy.float32], source: Expr, config: PyOpenColorIO.Config) -> Outcome[Expr]:
     """Samples packed outputs at lattice-encoded coordinates."""
     match lattice.shaper:
         case Uniform(low=low, high=high):
@@ -51,7 +51,7 @@ def tabled(key: Key, name: str, lattice: Lattice, plane: NDArray[numpy.float32],
 
 
 @grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_tetrahedral"))
-def tetrahedral(encoded: Annotated[Expr, bpy.types.NodeSocketVector], tile: Annotated[Expr, bpy.types.NodeSocketColor], size: Expr | float) -> Mapping[Key, Expr]:
+def tetrahedral(encoded: Annotated[Expr, bpy.types.NodeSocketVector], tile: Annotated[Expr, bpy.types.NodeSocketColor], size: Expr | float) -> Mapping[Identifier, Expr]:
     """Tetrahedral interpolation of a packed table tile at encoded coordinates over the table's cube size."""
     limit = size - 1.0
     limits = xyz(limit, limit, limit)
@@ -91,12 +91,12 @@ def tetrahedral(encoded: Annotated[Expr, bpy.types.NodeSocketVector], tile: Anno
     return {"color": sum(terms[1:], terms[0])}
 
 
-def latticed(key: Key, name: str, config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform, lattice: Lattice, source: Expr) -> Outcome[Expr]:
+def latticed(key: Identifier, name: str, config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform, lattice: Lattice, source: Expr) -> Outcome[Expr]:
     """Samples a transform with no node form at the lattice's nodes into a tetrahedral table of the straight RGB source."""
     return lattice.samples().bind(lambda samples: converted(config, transform_op, samples)).bind(lambda plane: tabled(key, name, lattice, plane, source, config))
 
 
-def suffixed(key: Key, name: str, config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform, source: Expr) -> Outcome[tuple[PyOpenColorIO.GroupTransform, Expr]]:
+def suffixed(key: Identifier, name: str, config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform, source: Expr) -> Outcome[tuple[PyOpenColorIO.GroupTransform, Expr]]:
     """Tables a transform from its first 3D table on at that table's own lattice."""
     return cube_split(config, transform_op).bind(lambda parts: parts[1].map(lambda found: tabled(key, name, *found, source, config)).default_value(Ok(source)).map(lambda table: (parts[0], table)))
 

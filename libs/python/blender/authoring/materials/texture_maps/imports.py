@@ -14,13 +14,13 @@ from rasm.addons.commands.file_browser import Open
 from rasm.addons.commands.operators import Operator
 from rasm.addons.commands.results import Answer, Done, ReportEntry, Unchanged
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.rna.enums import choices
+from rasm.datablocks.rna.enums import enum_items
 from rasm.materials.overrides import material
 from rasm.materials.slots import ACTIVE_OBJECT, assign_material
 from rasm.materials.texture_maps.sets import DisplacementMap, Textured, TextureProjection
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import label
+from rasm.records.names import label
+from rasm.records.transactions import commit
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -34,12 +34,12 @@ class TextureImport(bpy.types.PropertyGroup):
 
     openpbr: Annotated[bool, bpy.props.BoolProperty(name="OpenPBR", description="Use OpenPBR shading and native map values in place of Principled BSDF", default=True)]
     projection: Annotated[
-        str, bpy.props.EnumProperty(name="Projection", items=choices((mode.name, label(mode.name.lower()), mode.value) for mode in TextureProjection), default=TextureProjection.FLAT.name)
+        str, bpy.props.EnumProperty(name="Projection", items=enum_items((mode.name, label(mode.name.lower()), mode.value) for mode in TextureProjection), default=TextureProjection.FLAT.name)
     ]
     projection_blend: Annotated[float, bpy.props.FloatProperty(name="Box Blend", min=0.0, max=1.0, subtype="FACTOR")]
     uv_map: Annotated[str, bpy.props.StringProperty(name="UV Map", description="UV layer used by image sampling and tangent normals")]
     repeat: Annotated[tuple[float, float], bpy.props.FloatVectorProperty(name="Repeat", size=2, default=(1.0, 1.0))]
-    opacity_channel: Annotated[str, bpy.props.EnumProperty(name="Opacity Channel", items=choices((channel, channel, None) for channel in ("Color", "Alpha")), default="Color")]
+    opacity_channel: Annotated[str, bpy.props.EnumProperty(name="Opacity Channel", items=enum_items((channel, channel, None) for channel in ("Color", "Alpha")), default="Color")]
     deform: Annotated[bool, bpy.props.BoolProperty(name="Displacement", description="Use the selected height map for material displacement")]
     displacement_scale: Annotated[float, bpy.props.FloatProperty(name="Scale", subtype="DISTANCE", default=1.0)]
     displacement_midlevel: Annotated[float, bpy.props.FloatProperty(name="Midlevel", description="Texture value at rest", default=0.5)]
@@ -88,7 +88,7 @@ def import_texture_set(call: Call[TextureImport]) -> Outcome[Answer]:
         )
         notes: tuple[ReportEntry, ...] = tuple(("INFO", f"{path.name} matches no map kind") for path in unmatched)
         with ExitStack() as rollback:
-            return retained(
+            return commit(
                 option
                 .of_optional(call.context.active_object)
                 .to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active_object"))

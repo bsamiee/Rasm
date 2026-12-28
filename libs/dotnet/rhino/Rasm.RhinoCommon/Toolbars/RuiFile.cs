@@ -121,10 +121,10 @@ public sealed record RuiFile {
                 _ => IO.lift(() => ignore(s_active.TryRemove(new System.Collections.Generic.KeyValuePair<Guid, ActiveFile>(file, active)))).OnMainThread)
             from registered in IO.lift(() => Calls.Each(unique, (item, index) =>
                 Fault.Unless(Registered((file, item.Menu, item.Id)), RhinoReason.Declined, item.Id, index)))
-            from synced in RuiFileEvent.For(file).Within(raised => IO.lift(() => raised switch {
-                RuiFileEvent.Closed => active.SetClosed(closed: true),
-                RuiFileEvent.Opened => active.SetClosed(closed: false),
-                RuiFileEvent.MacroChange => unit,
+            from synced in OpenToolbars.Changed.Choose(raised => Conversions.Present(raised.File == file, raised.Change)).Within(change => IO.lift(() => change switch {
+                RuiFileChange.Opened => active.SetClosed(closed: false),
+                RuiFileChange.Closed => active.SetClosed(closed: true),
+                RuiFileChange.MacroAdded or RuiFileChange.MacroDeleted or RuiFileChange.MacroModified => unit,
             }))
             select unit).Map(unit)).As().OnMainThread.Scoped();
 

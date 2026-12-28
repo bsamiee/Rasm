@@ -14,9 +14,9 @@
 #include <utility>
 #include <vector>
 
-#include "catch2/string_makers.hpp"
 #include "rhino/modeling/deformation/morphs.h"
 #include "rhino/values/geometry.hpp"
+#include "testing/string_makers.hpp"
 
 namespace {
 

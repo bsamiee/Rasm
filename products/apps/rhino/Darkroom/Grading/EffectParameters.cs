@@ -3,28 +3,29 @@ using System.Numerics;
 using Darkroom.Grading.Masks;
 using Darkroom.Looks;
 using Darkroom.Pictures;
-using Rasm.Imaging.Effects.Optics;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Imaging;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging;
+using Rasm.Imaging.Print;
 using Rasm.Metal.Passes;
 using Rasm.RhinoCommon.UI;
+using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Styling;
-using Rasm.Skia;
 
 namespace Darkroom.Grading;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectReader<Seq<Group<Effect>>> {
-    private sealed record Parameter(DarkroomState Room, Property<Effect> Property, Effect Effect, Field<Effect> Field, bool Proof) : IShapeReader<Field<Effect>> {
+internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<Seq<Group<Effect>>> {
+    private sealed record Parameter(Workspace Room, Property<Effect> Property, Effect Effect, Field<Effect> Field, bool Proof) : IShapeReader<Field<Effect>> {
         public Field<Effect> Read<T>() where T : notnull
             => (Property, Field) is (Property<Effect, T> member, Field<Effect, T> row) && member.Domain(Effect) is Domain<T>.Measured
                 ? row with {
@@ -32,8 +33,8 @@ internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectRead
                     Arrangement = new Arrangement.List(),
                     Control = new FieldForm<T>.Drawn(bound => GradeTrack.Of(bound with { Name = row.Name.IfNone(bound.Name) }, proof: Proof)),
                     Actions = row.Actions + Some(member).Filter(property => Proof && property.Read(Effect).Bind(static value => Domain.Number(value)).IsSome)
-                        .Map<Command<Effect>>(property => Row.Run<Effect>(DarkroomWords.Write(LocalText.Culture, "Picture.TestValues"),
-                            held => EffectRows.Test(Room, held, property.Key)) with { Icon = DarkroomPanes.IconFor("Steps") }).ToSeq(),
+                        .Map<Command<Effect>>(property => Row.Run<Effect>(Wording.Write(LocalText.Culture, "Picture.TestValues"),
+                            held => EffectRows.Test(Room, held, property.Key)) with { Icon = Overlays.IconFor("Steps") }).ToSeq(),
                 } : Field;
     }
 
@@ -57,19 +58,19 @@ internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectRead
 
     private static readonly Property<Effect, float> s_radius = s_spread.Mapped<float>(static size => size, static share =>
         ShortSideLength.TryCreate(share, out ShortSideLength? size, out Fault<ImagingReason>? fault) ? size : fault) with {
-        Name = DarkroomWords.Write(LocalText.Culture, "Picture.Spread"),
+        Name = Wording.Write(LocalText.Culture, "Picture.Spread"),
         Domain = static _ => new Domain<float>.Measured(Scale.Percent with { High = double.PositiveInfinity, Usual = (0d, 1d) }),
     };
 
     public override Seq<Group<Effect>> Read<T>(Effect<T> effect) {
         Seq<(Key Setting, string Name)> settings = effect.Kind.Mixes ? Motion.Settings(effect.State) : [];
-        Seq<Group<Effect>> comparisons = Room.ToSeq().Map(room => new Group<Effect>(
-            Row.Show<Effect>(DarkroomWords.Write(LocalText.Culture, "Picture.ApplyEffectLook"), held => EffectLooks(room, held))) {
-            Shown = held => !room.Looks.Fitting(held.Kind).IsEmpty,
+        Seq<Group<Effect>> comparisons = Room.ToSeq().Map(workspace => new Group<Effect>(
+            Row.Show<Effect>(Wording.Write(LocalText.Culture, "Picture.ApplyEffectLook"), held => EffectLooks(workspace, held))) {
+            Shown = held => !workspace.Looks.Fitting(held.Kind).IsEmpty,
         });
         Seq<Group<Effect>> derived = Group.Derived<T>().Map(group => Fields(group.Under<Effect>(
                 static held => held is Effect<T> own ? Some(own.State) : None,
-                static (held, state) => held is Effect<T> own ? own with { State = state } : Fault.Of(DarkroomReason.Missing, held.Id)))).Strict();
+                static (held, state) => held is Effect<T> own ? own with { State = state } : Fault.Of(FinishingReason.Missing, held.Id)))).Strict();
         bool bloom = Room.IsSome && effect is Effect<Bloom>;
         Seq<Key> bloomSettings = [s_threshold.Key, s_spread.Key, .. effect.Kind.Main.Map(static property => property.Key).ToSeq()];
         Seq<Row<Effect>> rows = derived.Bind(static group => group.Rows).Strict();
@@ -78,7 +79,7 @@ internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectRead
                 .Bind(row => row.Key == Some(s_threshold.Key) ? Seq(AllLight(), row) : Seq(row)))]
             : derived;
         Seq<Row<Effect>> rest = bloom ? rows.Filter(row => !row.Key.Exists(key => bloomSettings.Exists(setting => setting == key))) : [];
-        Seq<Group<Effect>> advanced = rest.IsEmpty ? [] : [new Group<Effect>(rest) { Name = DarkroomWords.Write(LocalText.Culture, "Picture.Advanced"), Folded = true }];
+        Seq<Group<Effect>> advanced = rest.IsEmpty ? [] : [new Group<Effect>(rest) { Name = Wording.Write(LocalText.Culture, "Picture.Advanced"), Folded = true }];
         return effect.Kind.Mixes ? [
             .. groups,
             new([
@@ -86,24 +87,24 @@ internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectRead
                     Some: _ => Mix(EffectRows.Mix),
                     None: () => new Field<Effect, float>(EffectRows.Mix)),
                 new Group<Effect>([
-                    .. Room.Filter(static room => room.Picture.Frame.IsSome).ToSeq().Map(room => (Row<Effect>)Row.Run<Effect>(DarkroomWords.Write(LocalText.Culture,
-                        "Picture.Placement", ("place", MaskTool.Title(room, effect.Where))),
-                        held => DarkroomState.Write(room.Document, _ => MaskTool.Open(room, held)))),
-                    Row.Show<Effect>(nameof(Effect.Blend), static _ => new View.Text(DarkroomWords.Write(LocalText.Culture, "Picture.Blend")) { Role = TypeRole.Label }),
+                    .. Room.Filter(static workspace => workspace.Picture.Frame.IsSome).ToSeq().Map(workspace => (Row<Effect>)Row.Run<Effect>(Wording.Write(LocalText.Culture,
+                        "Picture.Placement", ("place", MaskTool.Title(workspace, effect.Where))),
+                        held => Workspace.Write(workspace.Document, _ => MaskTool.Open(workspace, held)))),
+                    Row.Show<Effect>(nameof(Effect.Blend), static _ => new View.Text(Wording.Write(LocalText.Culture, "Picture.Blend")) { Role = TypeRole.Label }),
                     Row.Of(static (Effect held) => held.Blend), .. Room.Map(EffectRows.Remove).ToSeq(),
                 ]) { Arrangement = new Arrangement.Sentence() },
                 Row.Of(static (Effect held) => held.Exposure) with { Shown = static held => held.Kind.Exposure.IsSome },
             ]),
             .. advanced,
             new([
-                Row.Choose<Effect, (string Name, Coverage Place)>(DarkroomWords.Write(LocalText.Culture, "Command.Where"),
+                Row.Choose<Effect, (string Name, Coverage Place)>(Wording.Write(LocalText.Culture, "Command.Where"),
                     static _ => Coverage.Named, static (held, named) => held with { Where = named.Place }) with {
                     Face = static (_, named) => new Item<(string Name, Coverage Place)>(StateShape.Worded(named.Name)),
                 },
                 CoverageLayers(Property.Of(static (Effect held) => held.Where)),
-            ]) { Name = DarkroomWords.Write(LocalText.Culture, "Picture.Where"), Folded = true },
+            ]) { Name = Wording.Write(LocalText.Culture, "Picture.Where"), Folded = true },
             new Group<Effect>(CoverageLayers(Property.Of(static (Effect held) => held.Modulation))) {
-                Name = DarkroomWords.Write(LocalText.Culture, "Picture.Modulation"),
+                Name = Wording.Write(LocalText.Culture, "Picture.Modulation"),
                 Folded = true,
                 Shown = static held => !held.Modulation.Layers.IsEmpty,
             },
@@ -112,9 +113,9 @@ internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectRead
                 Identity = Some<Func<Motion, Key>>(static motion => motion.Setting),
                 Face = (_, motion) => new Item<Motion>(settings.Find(setting => setting.Setting == motion.Setting)
                     .Map(static setting => setting.Name).IfNone(motion.Setting.Identifier)) { Body = s_motion },
-            }) { Name = DarkroomWords.Write(LocalText.Culture, "Picture.Motions"), Folded = true, Shown = static held => !held.Motions.IsEmpty },
+            }) { Name = Wording.Write(LocalText.Culture, "Picture.Motions"), Folded = true, Shown = static held => !held.Motions.IsEmpty },
             .. comparisons,
-        ] : [.. groups, .. Room.Map(room => new Group<Effect>(EffectRows.Remove(room))).ToSeq(), .. advanced, .. comparisons];
+        ] : [.. groups, .. Room.Map(workspace => new Group<Effect>(EffectRows.Remove(workspace))).ToSeq(), .. advanced, .. comparisons];
 
         Group<Effect> Fields(Group<Effect> group)
             => group with {
@@ -128,13 +129,13 @@ internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectRead
                     Field<Effect, Option<string>> font when effect is Effect<GlyphCells> && font.Member.Key == new Key.Named(nameof(GlyphCells.Font))
                         => Some<Row<Effect>>(font with {
                             Member = font.Member with { Domain = static _ => new Domain<Option<string>>.Offered([None, .. GlyphFonts.Installed.Map(Some)]) },
-                            Face = static (_, face) => new Item<Option<string>>(face.IfNone(() => DarkroomWords.Write(LocalText.Culture, "Picture.Font.System"))),
+                            Face = static (_, face) => new Item<Option<string>>(face.IfNone(() => Wording.Write(LocalText.Culture, "Picture.Font.System"))),
                         }),
                     Field<Effect, string> { Member.Key: Key.Path { Segments.IsEmpty: true } } when effect is Effect<GlyphCells> => None,
                     Field<Effect> field => Decorated(field with {
                         Folded = field.Folded.Map(Fields),
                         Actions = settings.Filter(setting => setting.Setting == field.Property.Key && !effect.Motions.Exists(motion => motion.Setting == setting.Setting))
-                            .Map(static setting => (Command<Effect>)Row.Change<Effect>(DarkroomWords.Write(LocalText.Culture, "Picture.Animate"), held =>
+                            .Map(static setting => (Command<Effect>)Row.Change<Effect>(Wording.Write(LocalText.Culture, "Picture.Animate"), held =>
                                 held with { Motions = held.Motions.Add(new Motion(setting.Setting, MotionCurve.Wander.Default)) })),
                     }),
                     Command<Effect> or Display<Effect> => row,
@@ -142,14 +143,14 @@ internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectRead
             };
 
         Field<Effect> Decorated(Field<Effect> field)
-            => Room.Map(room => {
+            => Room.Map(workspace => {
                 Key setting = field.Property.Key;
                 bool hue = (effect is Effect<SelectiveColor> or Effect<HueIsolation> && setting == s_range) || (effect is Effect<HueCurveGrade> && setting == s_curves);
                 bool vary = EffectVariation.Offers(effect, setting);
                 Property<Effect, (double First, double Second)> pair = EffectVariation.Endpoints(field.Property);
                 bool Active(Effect held) => pair.Read(held).IsSome;
                 bool paired = vary && Active(effect);
-                Option<(int Count, Func<Effect, Option<ItemPicture>> Picture)> samples = paired ? None : EffectRows.Samples(room, effect, setting);
+                Option<(int Count, Func<Effect, Option<ItemPicture>> Picture)> samples = paired ? None : EffectRows.Samples(workspace, effect, setting);
                 Field<Effect> control = field switch {
                     _ when paired => Endpoints(pair) with { Name = field.Name, Folded = field.Folded, Actions = field.Actions },
                     Field<Effect, Option<float>> when effect is Effect<Bloom> && setting == s_threshold.Key => new Field<Effect, float>(s_cutoff) {
@@ -162,28 +163,28 @@ internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectRead
                         Arrangement = new Arrangement.List(),
                         Control = new FieldForm<float>.Drawn(bound => GradeTrack.Of(bound, proof: samples.IsSome)),
                     },
-                    _ => field.Property.Open(new Parameter(room, field.Property, effect, field, samples.IsSome)),
+                    _ => field.Property.Open(new Parameter(workspace, field.Property, effect, field, samples.IsSome)),
                 };
                 return control with {
                     Steps = samples,
-                    Action = hue && room.Picture.Frame.IsSome
-                        ? Some<(Command<Effect>, Func<Effect, bool>)>((Tool(room, DarkroomWords.Write(LocalText.Culture,
+                    Action = hue && workspace.Picture.Frame.IsSome
+                        ? Some<(Command<Effect>, Func<Effect, bool>)>((Tool(workspace, Wording.Write(LocalText.Culture,
                             "Picture.PickHue"), new PictureTool.HuePick(effect.Id, setting)),
-                            _ => room.View.Held<PictureTool.HuePick>().Exists(pick => pick.Effect == effect.Id)))
-                        : vary ? Some<(Command<Effect>, Func<Effect, bool>)>((EffectRows.Variation(room, setting), Active)) : None,
+                            _ => workspace.View.Held<PictureTool.HuePick>().Exists(pick => pick.Effect == effect.Id)))
+                        : vary ? Some<(Command<Effect>, Func<Effect, bool>)>((EffectRows.Variation(workspace, setting), Active)) : None,
                 };
             }).IfNone(field);
     }
 
-    private static View.Opening EffectLooks(DarkroomState room, Effect target) {
+    private static View.Opening EffectLooks(Workspace workspace, Effect target) {
         CultureInfo culture = LocalText.Culture;
-        string label = DarkroomWords.Write(culture, "Picture.ApplyEffectLook");
+        string label = Wording.Write(culture, "Picture.ApplyEffectLook");
         return new View.Opening(new View.Text(label) { Role = TypeRole.Label },
-            new Lazy<View>(() => new Menu<Unit>(room.Looks.Fitting(target.Kind).Map(look => (Row<Unit>)Row.Run<Unit>(
-                DarkroomWords.Write(culture, "Command.LookChoice", ("name", look.DisplayName(culture)), ("place", DarkroomWords.Place(look.Place, culture))),
-                _ => LookLibrary.Apply(room.Document, look, target.Id, DarkroomWords.AppliedLook(look.DisplayName(culture), culture)))),
+            new Lazy<View>(() => new Menu<Unit>(workspace.Looks.Fitting(target.Kind).Map(look => (Row<Unit>)Row.Run<Unit>(
+                Wording.Write(culture, "Command.LookChoice", ("name", look.DisplayName(culture)), ("place", Wording.Place(look.Place, culture))),
+                _ => LookLibrary.Apply(workspace.Document, look, target.Id, Wording.AppliedLook(look.DisplayName(culture), culture)))),
                 new Snapshot<Unit>(Seq(unit), static (_, _) => unitIO)))) {
-            Key = new Key.Named(nameof(EffectLooks)).Under(DarkroomInterface.KeyOf(target.Id)),
+            Key = new Key.Named(nameof(EffectLooks)).Under(PanelInterface.KeyOf(target.Id)),
             Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = label },
         };
     }
@@ -191,7 +192,7 @@ internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectRead
     private static Field<Effect, bool> AllLight()
         => new(s_threshold.Mapped(static held => held.IsNone, static all => all ? Option<float>.None : Some(0f)) with {
             Key = new Key.Named(nameof(AllLight)),
-            Name = DarkroomWords.Write(LocalText.Culture, "Picture.AllLight"),
+            Name = Wording.Write(LocalText.Culture, "Picture.AllLight"),
         }) { Control = ControlForm.Check };
 
     private static Field<Effect, float> Mix(Property<Effect, float> mix)
@@ -200,14 +201,14 @@ internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectRead
             Control = new FieldForm<float>.Drawn(static bound => GradeTrack.Of(bound)),
         };
 
-    private static Rasm.Skia.Interfaces.Operation<Effect> Tool(DarkroomState room, string name, PictureTool tool)
-        => Row.Run<Effect>(name, _ => DarkroomState.Write(room.Document, view => view with { Tool = Some(tool), Preview = None }));
+    private static Rasm.Skia.Interfaces.Operation<Effect> Tool(Workspace workspace, string name, PictureTool tool)
+        => Row.Run<Effect>(name, _ => Workspace.Write(workspace.Document, view => view with { Tool = Some(tool), Preview = None }));
 
     private Items<Effect, CoverageLayer> CoverageLayers(Property<Effect, Coverage> coverage) {
         Property<Effect, Seq<CoverageLayer>> layers = Property.Of(static (Coverage held) => held.Layers).Under(coverage.Read, coverage.Written);
         return new(layers with { Key = layers.Key.Under(coverage.Key) }) {
-            Added = Some<Command<Effect>>(Row.Change<Effect>(DarkroomWords.Write(LocalText.Culture, "Picture.AddLayer"), held =>
-                coverage.Read(held).ToFin(Fault.Of(DarkroomReason.Missing, coverage.Key))
+            Added = Some<Command<Effect>>(Row.Change<Effect>(Wording.Write(LocalText.Culture, "Picture.AddLayer"), held =>
+                coverage.Read(held).ToFin(Fault.Of(FinishingReason.Missing, coverage.Key))
                     .Bind(current => coverage.Written(held, new Coverage(current.Layers.Add(CoverageSource.Ramp.Default)))))),
             Face = (_, layer) => new Item<CoverageLayer>(StateShape.Worded(layer.Source.GetType().Name)) {
                 Body = Group.Derived<CoverageLayer>().Map(Owners),
@@ -220,7 +221,7 @@ internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectRead
             Rows = group.Rows.Map(Row<CoverageLayer> (row) => row switch {
                 Items<CoverageLayer, Guid> owners => owners with {
                     Ordered = false,
-                    Face = (_, id) => new Item<Guid>(Room.Map(room => room.OwnerName(id)).IfNone(id.ToString("D"))),
+                    Face = (_, id) => new Item<Guid>(Room.Map(workspace => workspace.OwnerName(id)).IfNone(id.ToString("D"))),
                 },
                 Group<CoverageLayer> nested => Owners(nested),
                 Field<CoverageLayer> or Display<CoverageLayer> or Command<CoverageLayer> => row,
@@ -240,6 +241,6 @@ internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectRead
             Effect<HueCurveGrade> held => HueRange.Create(Vector3.Zero, new Vector3(1f / 6f), Vector3.Zero).Around(linearLight)
                 .Bind(around => toSeq(HueCurveKind.Items).Filter(static kind => kind.Periodic).FoldM(held.State, (state, curve) => state.Pinned(curve, around)).As())
                 .Map(state => (Effect)(held with { State = state })),
-            _ => Fault.Of(DarkroomReason.Missing, effect.Kind.Id),
+            _ => Fault.Of(FinishingReason.Missing, effect.Kind.Id),
         });
 }

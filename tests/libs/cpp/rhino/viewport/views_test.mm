@@ -7,14 +7,15 @@
 #include <cstdint>
 
 #include "rhino/events/events.h"
-#include "rhino/library_session.hpp"
 #include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/events.h"
 #include "rhino/values/identities.h"
+#include "rhino/viewport/modes.h"
 #include "rhino/viewport/pipelines.h"
 #include "rhino/viewport/realtime.h"
 #include "rhino/viewport/views.h"
+#include "rhino_host/library_session.hpp"
 
 namespace {
 
@@ -69,7 +70,8 @@ TEST_CASE("Reset and display mode access refuse workers before consulting a docu
 
     unsigned deliveries{};
     CHECK(test::worker_then_caller(rhino_display_mode_rows_read, absent, false, test::counting_rows(deliveries)) == refused);
-    CHECK(test::worker_then_caller(rhino_display_mode_rows_write, absent, nullptr, 0UZ) == refused);
+    DisplayAttrsMgrListDesc draft;
+    CHECK(test::off_main_thread(rhino_display_mode_draft_rows_write, &draft, absent, nullptr, 0UZ) == rhino_status_declined);
     CHECK(deliveries == 0U);
 }
 
@@ -95,7 +97,9 @@ TEST_CASE("Without RDK a realtime mode and a channel watch publish no handles", 
     check_refusal(library, rhino_status_declined, rhino_realtime_mode_register, realtime_mode(whole), ignored<rhino_realtime_callbacks>);
 
     constexpr auto audience = static_cast<rhino_headless_flags>(rhino_headless_flags_application | rhino_headless_flags_documents);
-    const rhino_watch watch{.kinds = std::uint64_t{1} << rhino_event_kind_render_window_channel, .subject = test::new_uuid(), .headless = audience, .answers = false, .reserved = {}};
+    const rhino_watch watch{
+        .kinds = std::uint64_t{1} << rhino_event_kind_render_window_channel, .subject = test::new_uuid(), .document = 0U, .headless = audience, .delivery = rhino_event_delivery_posted, .reserved = 0U
+    };
     check_refusal(library, rhino_status_missing, rhino_watch_register, watch, ignored<rhino_watch_callbacks>);
 }
 
@@ -109,5 +113,6 @@ TEST_CASE("Display mode rows refuse an embedded NUL in a section, key, or value"
     REQUIRE(added->m_pAttrs != nullptr);
     const auto id = added->m_pAttrs->Id();
     const auto removed = boost::scope::make_scope_exit([id] { CRhinoDisplayAttrsMgr::RemoveEntry(id); });
-    CHECK(rhino_display_mode_rows_write(std::bit_cast<rhino_uuid>(id), &row, 1UZ) == rhino_status_invalid);
+    DisplayAttrsMgrListDesc draft{*added};
+    CHECK(rhino_display_mode_draft_rows_write(&draft, std::bit_cast<rhino_uuid>(id), &row, 1UZ) == rhino_status_invalid);
 }

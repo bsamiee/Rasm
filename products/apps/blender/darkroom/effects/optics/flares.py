@@ -23,7 +23,6 @@ from rasm.compositing.operations.motion import CLOCK, Clock, clocked, hashed, SE
 from rasm.compositing.operations.optics import Sighted
 from rasm.compositing.operations.procedural import bases, Basis, Perlin, textured
 from rasm.compositing.operations.shapes import coverage
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.conditions import Present
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.controls.ramps import Ramp, Stop
@@ -39,7 +38,8 @@ from rasm.nodes.interfaces.stock import StockInput
 from rasm.rasters.geometry.apertures import Aperture
 from rasm.rasters.geometry.lenses import fringed
 from rasm.rasters.sampling.noise import stream
-from rasm.records.faults import accumulated, combined, Outcome, paired
+from rasm.records.faults import accumulated, combined, Outcome
+from rasm.records.fields import Identifier
 from rasm.render_outputs.view_layers.passes import PassRequest
 from rasm.scene_editing.cameras.settings import camera_type
 
@@ -47,8 +47,8 @@ from rasm.scene_editing.cameras.settings import camera_type
 
 # --- [SOURCES]
 
-LIGHT: Final[Key] = "emission"
-STREAKS: Final[Key] = "basis"
+LIGHT: Final[Identifier] = "emission"
+STREAKS: Final[Identifier] = "basis"
 POSITION: Final = Socket(key="position", kind=bpy.types.NodeSocketVector2D, description="Source in frame fractions", default_value=(0.3, 0.6))
 BOUND: Final = Socket(key="object", kind=bpy.types.NodeSocketObject, description="Bound scene object")
 OCCLUSION: Final = Socket(key="occlusion", kind=bpy.types.NodeSocketBool, description="Nearer surfaces hide source", default_value=True)
@@ -221,7 +221,7 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
             return mixed(1.0, shell.color, vector("SCALE", total, visible), blend="ADD")
 
         ghosts = emitter(shell, GHOSTS.panel(LIGHT), self.ghosts_emission).map(lambda evaluate: repeat_zone(self.count, xyz(), partial(reflected, evaluate), key=Some(GHOSTS.key)))
-        return combined(summed, accumulated(starmap(lit, sections)), ghosts)
+        return combined(accumulated(starmap(lit, sections)), ghosts).map(summed)
 
     requested = staticmethod(depth_precise)
 
@@ -245,15 +245,20 @@ def source_checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bpy
             case Kind.FRAME_POSITION:
                 return Ok(None)
             case Kind.OBJECT:
-                return paired(
+                return combined(
                     entry_input(identity, held, SOURCE, BOUND).bind(
                         lambda socket: Descriptor.resolve(socket, ("value",), bpy.types.PointerProperty).bind(lambda descriptor: Present(descriptor=descriptor).check(bpy.context, Some(socket)))
                     ),
                     camera_type(*(("PERSP",) if reading is Reading.DIRECTION else ("PERSP", "ORTHO"))).check(bpy.context, Some(scene)),
-                ).map(lambda _: None)
+                ).map(lambda *_: None)
 
     def read(held: bpy.types.SceneCompositorEffect) -> Outcome[None]:
-        return captured(identity, held).map(valued).bind(lambda values: paired(chosen(values, Kind, SOURCE, KIND), chosen(values, Reading, SOURCE, READING))).bind(lambda pair: bound(held, *pair))
+        return (
+            captured(identity, held)
+            .map(valued)
+            .bind(lambda values: combined(chosen(values, Kind, SOURCE, KIND), chosen(values, Reading, SOURCE, READING)).outcome)
+            .bind(lambda pair: bound(held, *pair))
+        )
 
     return entry.map(read).default_value(Ok(None))
 

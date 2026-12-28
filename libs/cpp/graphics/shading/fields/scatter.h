@@ -1,15 +1,16 @@
 #pragma once
 
-#include "graphics/shading/random/distributions.h"
-#include "graphics/shading/random/hash.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/varying.h"
 #ifdef __METAL_VERSION__
 #include "discs.h"
-#include "gradient_noise.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
+#include "noise.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -684,7 +685,7 @@ struct Cluster {
 
     auto stretch(const float radius) const -> float { return radius > core * metal::sqrt(FLT_EPSILON) ? enclosed(radius) / radius : 1.0F / (core * metal::sqrt(grown(1.0F))); }
 
-    auto radius(const float inside) const -> float { return core * metal::sqrt(metal::max(power_extent(inside * inside * grown(1.0F), bend) - 1.0F, 0.0F)); }
+    auto radius(const float inside) const -> float { return core * metal::sqrt(metal::max(inverse_box_cox(inside * inside * grown(1.0F), -bend) - 1.0F, 0.0F)); }
 
     auto thinning(const float radius) const -> float { return radius < 1.0F ? metal::smoothstep(0.0F, metal::max(edge, FLT_MIN), 1.0F - radius) : 0.0F; }
 

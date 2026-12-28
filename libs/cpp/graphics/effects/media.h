@@ -7,7 +7,7 @@
 #endif
 
 #include "coverage.h"
-#include "graphics/imaging/procedural/cells.h"
+#include "graphics/imaging/painting/mosaics.h"
 #include "graphics/imaging/video/displays.h"
 #include "graphics/imaging/video/signals.h"
 #include "graphics/imaging/video/tubes.h"

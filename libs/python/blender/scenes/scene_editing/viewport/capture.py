@@ -15,7 +15,7 @@ from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.editors.drawing.framebuffer import bound_offscreen, captured
 from rasm.editors.drawing.offscreen import Offscreen, OffscreenPool, render_viewport
 from rasm.editors.screens.areas import Located
-from rasm.rasters.geometry.frames import Region
+from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import Outcome
 from rasm.scene_editing.cameras.projection import CameraProjection
 
@@ -84,7 +84,7 @@ def camera_frame[R: RegionBounds](
 
 
 def capture_projection(
-    scene: bpy.types.Scene, space: bpy.types.SpaceView3D, view: bpy.types.RegionView3D, depsgraph: bpy.types.Depsgraph, size: tuple[int, int], /, *, region: Region | None = None
+    scene: bpy.types.Scene, space: bpy.types.SpaceView3D, view: bpy.types.RegionView3D, depsgraph: bpy.types.Depsgraph, size: tuple[int, int], /, *, region: Rectangle | None = None
 ) -> Outcome[CameraProjection]:
     """Projects the viewport's camera frame or live view, optionally filling the output with a normalized subregion."""
     camera = viewport_camera(scene, space) if view.view_perspective == "CAMERA" else NOTHING

@@ -9,8 +9,8 @@ from expression import Error, identity, NOTHING, Option, option, Some
 from expression.collections import seq
 import msgspec
 
-from rasm.datablocks.errors import attempt
-from rasm.datablocks.rna.paths import struct_at
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.rna.structs import struct_at
 from rasm.editors.screens.areas import AreaRef, Located, retyped
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
@@ -52,7 +52,7 @@ class NodeEditing(msgspec.Struct, frozen=True, kw_only=True):
                     return Error(Fault.of(Reason.ABSENT, canvas.area, member=bpy.types.SpaceNodeEditor))
 
         area = msgspec.structs.replace(at, region=NOTHING)
-        return attempt(tree, lambda: retyped(tree.bl_idname, area).bind(lambda _: area.within()).bind(shown)).bind(identity)
+        return bpy_call(tree, lambda: retyped(tree.bl_idname, area).bind(lambda _: area.within()).bind(shown)).bind(identity)
 
     def navigate(self, *groups: bpy.types.Node, depth: int | None = None) -> Outcome[Self]:
         """Keeps the native path through `depth` crumbs, then enters the specified group instances in order."""
@@ -90,7 +90,7 @@ class NodeEditing(msgspec.Struct, frozen=True, kw_only=True):
 
     def move_cursor(self, x: int, y: int, /) -> Outcome[Self]:
         """Places the node cursor from main-region pixels under the live editor context."""
-        return self._in_editor(lambda at, space: attempt(space, space.cursor_location_from_region, x, y).bind(lambda _: self._capture(at)))
+        return self._in_editor(lambda at, space: bpy_call(space, space.cursor_location_from_region, x, y).bind(lambda _: self._capture(at)))
 
     @classmethod
     def _capture(cls, at: Located) -> Outcome[Self]:

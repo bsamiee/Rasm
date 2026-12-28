@@ -14,13 +14,13 @@ lazy from opentelemetry import trace
 lazy from opentelemetry.configuration import ConfigurationError
 lazy from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 lazy from opentelemetry.trace import Span, StatusCode
+lazy from rasm.cli.settings import Folder, LogTarget, Settings
+lazy from rasm.telemetry.process import instrumented
+lazy from rasm.telemetry.settings import LogSettings
 lazy from structlog.stdlib import BoundLogger, get_logger
 
 lazy from rasm.cli.results import exited
-lazy from rasm.cli.settings import Folder, LogTarget, Settings
 lazy from rasm.records.faults import Fault, Outcome, Reason
-lazy from rasm.telemetry.process import instrumented
-lazy from rasm.telemetry.settings import LogSettings
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

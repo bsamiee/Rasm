@@ -4,7 +4,7 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Rasm.Storage backend for objects on Amazon S3, Cloudflare R2, SeaweedFS, and RustFS, with staged publication on buckets that support conditional reads, writes, and deletes</Description>
+        <Description>Store objects on Amazon S3, Cloudflare R2, SeaweedFS and RustFS, published in stages on buckets that support conditional reads, writes and deletes</Description>
 
         <TargetFramework />
         <TargetFrameworks>$(RepoTargetFramework);$(ToolTargetFramework)</TargetFrameworks>
@@ -18,13 +18,12 @@
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="DotNext.IO" />
         <PackageReference Include="LanguageExt.Core" />
-        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="NodaTime" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../Rasm.Storage/Rasm.Storage.csproj" />
-        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 </Project>

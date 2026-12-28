@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from functools import partial
-from typing import Final, override
+from typing import Annotated, Final, override
 
 import bpy
 from expression import Ok, Option, option, Some
@@ -10,6 +10,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.color.views import viewed
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Operator
@@ -23,13 +24,12 @@ from rasm.compositing.effects.holds import Holds
 from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import views
-from rasm.image_data.color.views import viewed
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.ports import Fixed, Socket
 from rasm.rasters.analysis.metering import pq_peak
 from rasm.rasters.color.colorimetry import ST2084_CONSTANTS
 from rasm.rasters.color.processors import color_space, converted, pq
@@ -54,7 +54,7 @@ KNEE_OFFSET: Final = Socket(key="knee_offset", kind=bpy.types.NodeSocketFloat, d
 class Formation(CompositorRecord, frozen=True, kw_only=True):
     """Applies the selected display view to scene-linear color."""
 
-    display_view: DisplayView
+    display_view: Annotated[DisplayView, Fixed]
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
@@ -110,10 +110,9 @@ def displayed_frame(identity: Identity, scene: bpy.types.Scene, plane: NDArray[n
 
     def tagged(view: DisplayView) -> Outcome[ImageFile]:
         return combined(
-            lambda pixels, colorspace: ImageFile(pixels=pixels, colorspace=colorspace.getName()),
             converted(config, PyOpenColorIO.ColorSpaceTransform(src=source, dst=PyOpenColorIO.ROLE_SCENE_LINEAR), plane),
             view.colorspace(config).to_result_with(partial(Fault.of, Reason.ABSENT, config, member=f"{view.display}/{view.view}")),
-        )
+        ).map(lambda pixels, colorspace: ImageFile(pixels=pixels, colorspace=colorspace.getName()))
 
     return formed_view(identity, scene).bind(lambda held: held.map(tagged).default_with(lambda: viewed(scene).image(config, plane, source)))
 
@@ -162,7 +161,7 @@ def encode_formation(call: Call[Named]) -> Outcome[Answer]:
 
         return reformed(call.identity, scene, lambda _view: target, apply_scene).map(lambda changed: Done() if changed else Unchanged(reason=f"Formation encodes through {target.view}"))
 
-    return rooted(bpy.types.Scene, call.context).bind(lambda scene: encoding(call.identity, scene, PyOpenColorIO.GetCurrentConfig()).bind(partial(selected, scene)))
+    return context_member(call.context, bpy.types.Scene).bind(lambda scene: encoding(call.identity, scene, PyOpenColorIO.GetCurrentConfig()).bind(partial(selected, scene)))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

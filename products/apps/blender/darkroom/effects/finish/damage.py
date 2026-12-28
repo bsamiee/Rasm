@@ -10,6 +10,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
+from rasm.nodes.geometry.fields import column, POSITION, W
+from rasm.rasters.geometry.arithmetic import smoothstep
 from scipy.interpolate import PPoly
 
 from rasm.addons.lifecycle.identity import Identity
@@ -18,18 +20,16 @@ from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import EffectScale, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.operations.motion import CLOCK, Clock, SEED
 from rasm.nodes.expressions.textures import Noise, Voronoi
-from rasm.nodes.geometry.fields import column, POSITION, W
 from rasm.nodes.geometry.sampling import sampled
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.records import decoded
 from rasm.rasters.files.buffers import checked, located, pixels
-from rasm.rasters.geometry.arithmetic import smoothstep
 from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.integration import Estimate, footprints, Population, Precision
 from rasm.rasters.sampling.noise import Seed, stream, uniforms
-from rasm.records.faults import accumulated, joined, Outcome, paired
+from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import AtLeastOne, NonNegative, Positive, Unit
-from rasm.records.stores import content_hash
+from rasm.records.hashes import content_hash
 
 from ..planes import PLANES, sampled_plane
 
@@ -227,21 +227,19 @@ class Damage(StagedEffect, frozen=True, kw_only=True):
 
                 return weave.map(lambda held: held.shifted(identity, clock, seed=seed).bind(warped)).default_value(Ok(film)).bind(gated)
 
-            return joined(
-                composited,
+            return combined(
                 baked(speckles, lambda held: held.covered(raster, precision, clock, seed=seed), precision, int(numpy.floor(clock))),
                 baked(scratches, lambda held: Ok(held.covered(raster, extent, clock, seed=seed)), extent, clock),
                 baked(hairs, lambda held: sampled_field(lambda points: held.sampled(identity, points, extent, clock, seed=seed)), extent, precision, clock),
                 baked(gate, lambda held: sampled_field(lambda points: held.sampled(identity, points, extent, seed=seed)), extent, precision),
-            )
+            ).bind(composited)
 
-        return joined(
-            damaged,
+        return combined(
             pixels(source),
             value(values, Seed, SEED),
             decoded(Clock(), values, FILM_CLOCK.key).map(lambda held: held.timed(stage.scene)),
-            paired(part(SPECKLES, Speckles()), part(SCRATCHES, Scratches()), part(HAIRS, Hairs()), part(WEAVE, Weave()), part(GATE, Gate())),
-        )
+            combined(part(SPECKLES, Speckles()), part(SCRATCHES, Scratches()), part(HAIRS, Hairs()), part(WEAVE, Weave()), part(GATE, Gate())).outcome,
+        ).bind(damaged)
 
     requested = staticmethod(precise)
 

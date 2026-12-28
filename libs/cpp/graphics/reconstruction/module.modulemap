@@ -1,6 +1,5 @@
-extern module Denoising "denoising/module.modulemap"
-
 module ReconstructionLayout {
+    use SchedulingLayout
     use ShadingLayout
     umbrella "."
     exclude header "denoised_scaling.hpp"

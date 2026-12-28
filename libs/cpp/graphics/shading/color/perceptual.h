@@ -1,8 +1,9 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "spaces.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
+#include "spaces.h"
 #include "spectra.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

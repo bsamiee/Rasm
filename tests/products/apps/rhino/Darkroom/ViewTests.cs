@@ -2,20 +2,19 @@ using System.Globalization;
 using Darkroom.Cameras;
 using Darkroom.Filmstrips;
 using Darkroom.Pictures;
+using Darkroom.Queue;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
-using Darkroom.Queue;
 using Rasm.Imaging.Effects;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Render.Sessions;
-using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Storage.Records;
-using Rhino.Display;
 using Rhino;
+using Rhino.Display;
 using SkiaSharp;
 using Xunit;
 
@@ -30,12 +29,12 @@ public sealed class ViewTests(Fixtures fixtures) {
         Seq<QueuedRender> shots = toSeq(Enumerable.Range(1, 80)).Map(static n =>
             QueuedRender.Of(new RenderView.Named(string.Create(CultureInfo.InvariantCulture, $"View {n}")))).Strict();
         QueuedRender selected = shots[79];
-        DarkroomState room = Studio.Room(doc) with {
+        Workspace workspace = Studio.Room(doc) with {
             Queue = RenderQueue.Empty with { Entries = shots },
-            View = new DarkroomView { Entry = Some(selected.Id) },
+            View = new WorkspaceView { Entry = Some(selected.Id) },
         };
-        Seq<QueuedRender> rows = Assert.Single(ViewRows.Entries.Member.Read(room).ToSeq());
-        DarkroomState moved = ViewRows.Entries.Member.Written(room, selected.Cons(rows.Take(79))).ThrowIfFail();
+        Seq<QueuedRender> rows = Assert.Single(ViewRows.Entries.Member.Read(workspace).ToSeq());
+        Workspace moved = ViewRows.Entries.Member.Written(workspace, selected.Cons(rows.Take(79))).ThrowIfFail();
 
         Assert.Equal(selected, Assert.Single(moved.Chosen.ToSeq()));
         Assert.Equal(selected.Cons(shots.Take(79)), moved.Queue.Entries);
@@ -44,56 +43,56 @@ public sealed class ViewTests(Fixtures fixtures) {
     [Fact]
     public async Task TheEmptyViewsPageKeepsItsStripUntilThePanelHidesOrClosesOrAnotherPageOpens() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        DarkroomState room = Studio.Room(doc);
-        SessionView views = new(new Stage(SKRect.Create(539, 366), 1f), PanelState.Collapsed, DarkroomInterface.Views, Hidden: false);
+        Workspace workspace = Studio.Room(doc);
+        SessionView views = new(new Stage(SKRect.Create(539, 366), 1f), PanelState.Collapsed, PanelInterface.Views, Hidden: false);
 
-        Assert.IsType<StripContent.Views>(Assert.Single(room.Strip(views).ToSeq()));
-        Assert.True(room.Strip(views with { Stage = new Stage(SKRect.Create(539, 1), 1f) }).IsNone);
-        Assert.True(room.Strip(views with { Hidden = true }).IsNone);
-        Assert.True(room.Strip(views with { Panel = PanelState.Closed }).IsNone);
-        Assert.True(room.Strip(views with { Tool = DarkroomInterface.Picture }).IsNone);
-        Assert.True(room.Strip(views with { Tool = DarkroomInterface.Files }).IsNone);
+        Assert.IsType<StripContent.Views>(Assert.Single(workspace.Strip(views).ToSeq()));
+        Assert.True(workspace.Strip(views with { Stage = new Stage(SKRect.Create(539, 1), 1f) }).IsNone);
+        Assert.True(workspace.Strip(views with { Hidden = true }).IsNone);
+        Assert.True(workspace.Strip(views with { Panel = PanelState.Closed }).IsNone);
+        Assert.True(workspace.Strip(views with { Tool = PanelInterface.Picture }).IsNone);
+        Assert.True(workspace.Strip(views with { Tool = PanelInterface.Files }).IsNone);
     }
 
     [Fact]
     public async Task BrowsingLooksTakesPriorityOverTheNightTimelineAndMorningHidesBoth() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         QueuedRender shot = QueuedRender.Of(new RenderView.Active());
-        DarkroomState room = Studio.Room(doc);
-        SessionView views = new(new Stage(SKRect.Create(900, 700), 1f), PanelState.Docked, DarkroomInterface.Views, Hidden: false);
-        RunReading run = room.Run with { Work = Some(Studio.Work(WorkStatus.Leased, [shot])), Alive = true };
-        DarkroomState night = room with { Queue = room.Queue.Added(shot), Run = run };
-        DarkroomState wall = night with { View = new DarkroomView { Wall = new WallState.Every(None, Some(shot.Id)) } };
-        DarkroomState morning = night with { Run = run with { Work = Some(Studio.Work(WorkStatus.Completed, [shot])), Alive = false } };
+        Workspace workspace = Studio.Room(doc);
+        SessionView views = new(new Stage(SKRect.Create(900, 700), 1f), PanelState.Docked, PanelInterface.Views, Hidden: false);
+        RunReading run = workspace.Run with { Work = Some(Studio.Work(WorkStatus.Leased, [shot])), Alive = true };
+        Workspace night = workspace with { Queue = workspace.Queue.Added(shot), Run = run };
+        Workspace wall = night with { View = new WorkspaceView { Wall = new WallState.Every(None, Some(shot.Id)) } };
+        Workspace morning = night with { Run = run with { Work = Some(Studio.Work(WorkStatus.Completed, [shot])), Alive = false } };
 
         Assert.IsType<StripContent.Night>(Assert.Single(night.Strip(views).ToSeq()));
         Assert.IsType<StripContent.Looks>(Assert.Single(wall.Strip(views).ToSeq()));
         Assert.True(morning.Strip(views).IsNone);
-        Assert.True(DarkroomPanes.Wall.Shown(morning, views));
-        Assert.False(DarkroomPanes.Wall.Shown(morning, views with { Panel = PanelState.Closed }));
+        Assert.True(Overlays.Wall.Shown(morning, views));
+        Assert.False(Overlays.Wall.Shown(morning, views with { Panel = PanelState.Closed }));
     }
 
     [Fact]
     public async Task OnlyTheViewsPageHatchesOwnersOfMissingAssetsAndIgnoresOtherRefusals() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        DarkroomState room = Studio.Room(doc);
+        Workspace workspace = Studio.Room(doc);
         Guid wall = Guid.NewGuid();
         Guid floor = Guid.NewGuid();
         RenderFinding texture = new(CheckGrade.Caution, Fault.Of(RhinoReason.Missing, "Stone.png")) {
             Asset = Some("Stone.png"), Owner = Some("Limestone"), Objects = [wall, floor],
         };
         RenderFinding other = new(CheckGrade.Refusal, Fault.Of(RhinoReason.Unwritable, Guid.NewGuid())) { Objects = [Guid.NewGuid()] };
-        DarkroomState blocked = room with { Run = room.Run with { Findings = new RenderFindings([other, texture]) } };
-        SessionView views = new(new Stage(SKRect.Create(900, 700), 1f), PanelState.Docked, DarkroomInterface.Views, Hidden: false);
+        Workspace blocked = workspace with { Run = workspace.Run with { Findings = new RenderFindings([other, texture]) } };
+        SessionView views = new(new Stage(SKRect.Create(900, 700), 1f), PanelState.Docked, PanelInterface.Views, Hidden: false);
 
         PictureKind.Isolated marked = Assert.IsType<PictureKind.Isolated>(blocked.Shown(views));
 
         Assert.True(marked.Hatch.IsSome);
         Assert.False(marked.DimOutside);
         Assert.Equal(toHashSet(Seq(wall, floor)), toHashSet(Assert.IsType<CoverageSource.Objects>(Assert.Single(marked.Mask.Layers).Source).Ids));
-        Assert.IsType<PictureKind.Graded>(blocked.Shown(views with { Tool = DarkroomInterface.Picture }));
+        Assert.IsType<PictureKind.Graded>(blocked.Shown(views with { Tool = PanelInterface.Picture }));
         Assert.IsType<PictureKind.Graded>(blocked.Shown(views with { Hidden = true }));
-        Assert.IsType<PictureKind.Graded>((room with { Run = room.Run with { Findings = new RenderFindings([other]) } }).Shown(views));
+        Assert.IsType<PictureKind.Graded>((workspace with { Run = workspace.Run with { Findings = new RenderFindings([other]) } }).Shown(views));
     }
 
     [Fact]
@@ -116,9 +115,9 @@ public sealed class ViewTests(Fixtures fixtures) {
                 Assert.True(viewport.GetFrustum(out double low, out double high, out _, out _, out double near, out _));
                 return (low, high, near);
             })
-            let room = Studio.Room(doc) with { Queue = queue }
-            from plan in KeyPlanSnapshot.Read(room, KeyPlanSnapshot.KeyOf(room))
-            select (bounds, plan, KeyPlanSnapshot.Held(room))).OnMainThread);
+            let workspace = Studio.Room(doc) with { Queue = queue }
+            from plan in KeyPlanSnapshot.Read(workspace, KeyPlanSnapshot.KeyOf(workspace))
+            select (bounds, plan, KeyPlanSnapshot.Held(workspace))).OnMainThread);
 
         KeyPlanCamera chosen = Assert.Single(map.Cameras, camera => camera.Entry == west.Id);
         KeyPlanCamera live = Assert.Single(map.Cameras, camera => camera.Entry == east.Id);

@@ -1,8 +1,8 @@
 using System.Numerics;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Controls.Timelines;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
@@ -54,7 +54,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
     private readonly record struct Projected(SequenceEntry<Descriptor> Entry, Option<double> Value, HashSet<StyleState> States);
 
     private sealed record Layer(Series<T> Source, Seq<(Key Key, T Entity, Option<Vector2> At, View View)> Members, Seq<Pinned> Overview) {
-        internal Look Look => Look.None with { Opacity = Source.Opacity, States = Source.Entities.States };
+        internal ElementStyle Style => ElementStyle.None with { Opacity = Source.Opacity, States = Source.Entities.States };
     }
 
     private static readonly StyleSheet s_points = new(HashMap((StyleRole.Series, ViewStyle.Empty with { Strokes = Seq(new Stroke(new ColorValue.Data())) })));
@@ -91,7 +91,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
     // --- [DRAWING]
 
     public override View Drawn(Context context)
-        => (Navigation.Plane.Value || Navigation.Plane.Default).Map(view => Viewed(context, view)).IfNone(new Layers { Style = new(StyleRole.Well) });
+        => (Navigation.Plane.Value || Navigation.Plane.Default).Map(view => Viewed(context, view)).IfNone(new Layers { Style = StyleRole.Well });
 
     private View Viewed(Context context, PlotPlane view) {
         PlotPlane rest = Navigation.Plane.Default.IfNone(view);
@@ -149,7 +149,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
             ? layers.Map(static layer => layer.Source.Entities).Find(static content => content.Message.IsSome).Map(content => content.Drawn(static _ => Empty)).ToSeq()
             : []);
         Seq<View> gauges = ruler.Filter(_ => Ruler).Map(track => (SequenceProjection.Strip(track, StyleRole.Hud, new Mark(new Figure.Region()) {
-            Inspect = false, Style = new(StyleRole.Track),
+            Inspect = false, Style = StyleRole.Track,
         }) with { Guides = [new Guide(track.Along)] }).Stretched(track.Along)).ToSeq();
         Seq<View> saved = Saved.IsEmpty ? [] : [new ChoiceField<PlotPlane>(new Chosen<PlotPlane>.One(Navigation.Plane)) {
             Offered = Saved.Map(static item => item.Plane),
@@ -159,18 +159,18 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
         View projected = new Layers(chart, new Flex(PhysicalAxis.Vertical,
             Corners(Controls + saved + status, [navigation.Zooms]),
             Empty.Grown(),
-            Corners(Pointer.Map<View>(at => new Text(view.Spoken(at, context.Format)) { Style = new(StyleRole.Readout) }).ToSeq(),
+            Corners(Pointer.Map<View>(at => new Text(view.Spoken(at, context.Format)) { Style = StyleRole.Readout }).ToSeq(),
                 legend + (Minimap ? Seq(Overview()) : []))).Grown()).Grown();
         return new Flex(primary.Along.Cross, Seq(projected) + guide + gauges).Grown();
 
         View Overview()
             => navigation.Overview(layers.Filter(static layer => !layer.Overview.IsEmpty).Map(layer => new Plotted(rest, layer.Overview) {
-                Key = layer.Source.Key, Style = layer.Look,
+                Key = layer.Source.Key, Style = layer.Style,
             }.Grown())
                 + (from bound in LinkedRange
                    from range in bound.Value.Bind(identity)
                    where range.Compatible(rest, Channel)
-                   select (View)new Mark(SequenceProjection.Region(range.Channel.Along, range.Range)) { Inspect = false, Style = new(StyleRole.Selection) }).ToSeq()
+                   select (View)new Mark(SequenceProjection.Region(range.Channel.Along, range.Range)) { Inspect = false, Style = StyleRole.Selection }).ToSeq()
                 + (from bound in LinkedProbe
                    from probe in bound.Value.Bind(identity)
                    where probe.Compatible(rest, Channel)
@@ -191,7 +191,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
             => new Plotted(plane, layers.Map(layer => new Pinned(plane.Center, new Plotted(plane,
                 layer.Members.Map(held => new Pinned(held.At.IfNone(plane.Center), member(held.View, held.Key)))) {
                 Key = layer.Source.Key,
-                Style = layer.Look,
+                Style = layer.Style,
                 Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = layer.Source.Name },
             }.Grown()))).Grown();
         return Tool is ViewerTool.Select && Chosen.IsSome
@@ -206,13 +206,13 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
                 .Drawn(view, measure.Points.Value.Map(points => {
                     bool closed = measure.Closed && points.Count > 2;
                     Seq<Vector2> vertices = closed && points.Head != points.Last ? points + points.Head.ToSeq() : points;
-                    return Seq<View>(new Mark(new Figure.Path(points) { Closed = closed }) { Inspect = false, Style = new(StyleRole.Crosshair) })
+                    return Seq<View>(new Mark(new Figure.Path(points) { Closed = closed }) { Inspect = false, Style = StyleRole.Crosshair })
                         + vertices.Zip(vertices.Skip(1)).Filter(static ends => ends.First != ends.Second).Choose(ends =>
                             Some(Distance(ends.First, ends.Second)).Filter(float.IsFinite).Map<View>(length =>
                             new Mark(new Figure.Label(new Figure.Path([ends.First, ends.Second]), [
                                 ruler.Map(track => track.Axis.Spoken(length, context.Format)).IfNone(() => context.Format.Write(
                                     DistanceUnit.Map(unit => new Notation.Number { Suffix = unit }).IfNone(static () => new Notation.Number()), length)),
-                            ])) { Inspect = false, Style = new(StyleRole.Label) }));
+                            ])) { Inspect = false, Style = StyleRole.Label }));
                 }).IfNone([])).Grown()),
             ViewerTool.Mark mark => Covered(mark, Navigation.Plane.Default.IfNone(view)),
         };
@@ -228,7 +228,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
             .Fold(HashMap<Key, T>(), static (map, member) => map.AddOrUpdate(member.Key, member.Entity));
         return (view, nearest) => {
             Seq<(Vector2 At, View Card)> cards = toSeq(nearest.Data.Map((key, datum) => entities.Find(key)
-                .Map(entity => (At: view.Constrained(datum.Value), Card: (View)new Flex(PhysicalAxis.Vertical, tip(entity)) { Style = new(StyleRole.Tooltip) }))).Values).Somes().Strict();
+                .Map(entity => (At: view.Constrained(datum.Value), Card: (View)new Flex(PhysicalAxis.Vertical, tip(entity)) { Style = StyleRole.Tooltip }))).Values).Somes().Strict();
             return view is PlotPlane.Polar or PlotPlane.Track
                 ? cards.Head.Map(first => new Flex(PhysicalAxis.Vertical, cards.Map(static card => card.Card)) { Align = view.ReadoutAlign(first.At) }.Grown()).IfNone(Empty)
                 : new Plotted(view, cards.Map(static card => new Pinned(card.At, card.Card) { Align = UnitPoint.Center })).Grown();
@@ -236,7 +236,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
     }
 
     private static View Corners(Seq<View> leading, Seq<View> trailing) {
-        static Seq<View> Cluster(Seq<View> views) => views.IsEmpty ? [] : [new Flex(PhysicalAxis.Vertical, views) { Style = new(StyleRole.Hud) }];
+        static Seq<View> Cluster(Seq<View> views) => views.IsEmpty ? [] : [new Flex(PhysicalAxis.Vertical, views) { Style = StyleRole.Hud }];
         return leading.IsEmpty && trailing.IsEmpty ? Empty : new Flex(PhysicalAxis.Horizontal,
             Cluster(leading) + Seq(Empty.Stretched(PhysicalAxis.Horizontal)) + Cluster(trailing)) { Wraps = true }.Stretched(PhysicalAxis.Horizontal);
     }
@@ -363,7 +363,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
             => plane is PlotPlane.Track track
                 ? AxisRange.Validated(track.Along.Map(horizontal: box.Left, vertical: box.Top), track.Along.Map(horizontal: box.Right, vertical: box.Bottom)).ToOption()
                     .Map<Figure>(span => SequenceProjection.Region(track.Along, span))
-                : Figure.Region.Spanning(box.Left, box.Right, box.Top, box.Bottom).Map<Figure>(static region => region)
+                : Figure.Region.Spanning(box).Map<Figure>(static region => region)
                     || Some<Figure>(new Figure.Path([new Vector2(box.Left, box.Top), new Vector2(box.Right, box.Bottom)]));
     }
 }

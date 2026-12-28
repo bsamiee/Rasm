@@ -193,7 +193,7 @@ public static class Definitions {
     private static IO<(uint Shape, UInt128 Dress, Seq<string> References)> Member(RhinoDoc doc, RhinoObject member)
         => (from dress in use(() => member.Attributes.Duplicate())
             let linetype = Optional(doc.Linetypes.FindIndex(dress.LinetypeIndex)).Map(static row => row.Name)
-                || LinetypeRef.FromHost(dress.LinetypeIndex).Map(static builtIn => builtIn.GetType().Name)
+                || toSeq(BuiltInLinetype.Items).Find(row => row.Index == dress.LinetypeIndex).Map(static row => row.Name)
             let sectionStyle = Optional(doc.SectionStyles.FindIndex(dress.SectionStyleIndex)).Map(static row => row.Name)
             let hatchPattern = member.Geometry is Hatch hatch ? Optional(doc.HatchPatterns.FindIndex(hatch.PatternIndex)).Map(static row => row.Name) : None
             let material = Optional(doc.Materials.FindIndex(dress.MaterialIndex)).Map(static row => $"{row.Id}:{row.RenderMaterialInstanceId}")

@@ -111,8 +111,6 @@ public actor SessionRegistry {
                                 status: activity.status, active: activity.active, windows: activity.windows, usage: activity.usage, statusItems: counted.statusItems,
                                 statusItemFailure: counted.statusItemFailure, windowFailure: counted.windowFailure, inputFailure: counted.inputFailure)),
                             language: followed.language)
-                    case (let counted?, nil) where followed.state.exited == nil:
-                        .init(state: .running(counted), language: followed.language)
                     case (nil, _), (_, nil): followed
                     }
                 }
@@ -211,7 +209,7 @@ public actor SessionRegistry {
                     uniqueKeys: instances,
                     values: read.map { instance, input -> InstanceState in
                         let observed = counts?.observed[instance.process]
-                        let statusItems = observed.map(Result.success) ?? statusItemAvailability.map(Result.failure) ?? counts.map { _ in .success(0) }
+                        let statusItems: Result<Int, AutomationError>? = observed.map(Result.success) ?? statusItemAvailability.map(Result.failure) ?? counts.map { _ in .success(0) }
                         let status: InstanceState.Activity.Status =
                             switch input.isPending {
                             case .success(true): .init(stall: .windowServer, thread: Result { () throws(Errno) in try MainThread(of: instance.process).state })
@@ -229,7 +227,6 @@ public actor SessionRegistry {
         }
 
         mutating func recordWatchFailure(_ failure: AutomationError) { watchFailure = failure }
-
     }
 
     private static let applicationChanges = WindowServerNotification.windows.union([.activeSpaceChanged, .applicationUnresponsive, .applicationResponsive])
@@ -244,11 +241,9 @@ public actor SessionRegistry {
     private let policy: SessionPolicy
     nonisolated let foregroundGrant: ForegroundGrant
     nonisolated let dictionaries: ScriptingDictionaries
-    private let refused: [AutomationError]
-
-    private init(
-        connection: Result<ServerConnection, AutomationError>, tables: URL, foregroundGrant: ForegroundGrant, dictionaries: ScriptingDictionaries, policy: SessionPolicy, refused: [AutomationError]
-    ) { (self.connection, self.tables, self.foregroundGrant, self.dictionaries, self.policy, self.refused) = (connection, tables, foregroundGrant, dictionaries, policy, refused) }
+    private init(connection: Result<ServerConnection, AutomationError>, tables: URL, foregroundGrant: ForegroundGrant, dictionaries: ScriptingDictionaries, policy: SessionPolicy) {
+        (self.connection, self.tables, self.foregroundGrant, self.dictionaries, self.policy) = (connection, tables, foregroundGrant, dictionaries, policy)
+    }
 
     // --- [LIFECYCLE]
 
@@ -261,8 +256,11 @@ public actor SessionRegistry {
                 throw .system(error)
             }
         }
-        let requested: [Permission] = policy.accessibility == .allApplications ? [.accessibility, .screenCapture] : [.screenCapture]
-        let missing = await Permission.request(requested).map(AutomationError.init)
+        let missing: [PrivacyError] =
+            switch policy.accessibility {
+            case .allApplications: await Permission.request([.accessibility])
+            case .attachedApplications: []
+            }
         let stale = Result { () throws(AutomationError) in
             try AutomationError.catching {
                 try (tables.ifPresent { try FileManager.default.contentsOfDirectory(at: tables, includingPropertiesForKeys: nil) } ?? []).filter { table in
@@ -291,7 +289,7 @@ public actor SessionRegistry {
                 case let value?: throw .invalidValue(.number(value))
                 case nil: try AutomationError.catching { try ServerConnection(accessibility: .init(messagingTimeout: policy.messagingTimeout)) }
                 }
-            }, tables: tables, foregroundGrant: grant, dictionaries: policy.dictionaries, policy: policy, refused: missing + recovered)
+            }, tables: tables, foregroundGrant: grant, dictionaries: policy.dictionaries, policy: policy)
         let stop = AsyncStream<Void>.makeStream()
         async let managing: Void = withTaskCancellationShield { await registry.run(until: stop.stream) }
         let outcome = await withTaskCancellationHandler {
@@ -350,8 +348,20 @@ public actor SessionRegistry {
 
     // --- [SCRIPTING]
 
-    public nonisolated func scriptingDictionary(of installation: Installation) async throws(AutomationError) -> ScriptingDictionary {
-        try await AutomationError.catching { try await dictionaries.dictionary(of: installation) }
+    public nonisolated func scriptingDictionary(
+        of installation: Installation, instance selected: ProcessInstance? = nil, prompting: Bool = false, within limit: Duration? = nil
+    ) async throws(AutomationError) -> ScriptingDictionary {
+        let deadline = ContinuousClock.now.advanced(by: limit ?? foregroundGrant.limit)
+        switch selected {
+        case let process?:
+            let app = try instance(process, matching: { $0 == installation.identifier })
+            switch installation.runs(app.application) {
+            case true: return try await AutomationError.catching { try await dictionaries.dictionary(of: app, prompting: prompting, by: deadline) }
+            case false: throw .absent
+            }
+        case nil where prompting: throw .event(.invalidData)
+        case nil: return try await AutomationError.catching { try await dictionaries.dictionary(of: installation, by: deadline) }
+        }
     }
 
     // --- [SESSIONS]
@@ -485,10 +495,6 @@ public actor SessionRegistry {
         return entry
     }
 
-    nonisolated func resolve(_ process: ProcessInstance, matching: (String?) -> Bool) async throws(AutomationError) -> ApplicationSession {
-        try await session(for: instance(process, matching: matching))
-    }
-
     public nonisolated func release(_ session: ApplicationSession) async { await detach(session.instance.process, owner: .retained, matching: session) }
 
     nonisolated func release(_ process: ProcessInstance) async { await detach(process, owner: .retained, matching: nil) }
@@ -520,32 +526,47 @@ public actor SessionRegistry {
     nonisolated func diagnostics(
         of application: (url: URL, instance: ProcessInstance?)?, folders: [LogLine.Folder], since: Duration?, limit: Int, find: String?, matching: (String?) -> Bool
     ) async throws(AutomationError) -> DiagnosticsReport {
-        let running = try application?.instance.map { (process: ProcessInstance) throws(AutomationError) -> RunningApplication in try instance(process, matching: matching) }
+        let now = Date.now
+        let selected = application?.instance
+        let running = try selected.flatMap { process throws(AutomationError) -> RunningApplication? in
+            do throws(AutomationError) { return try instance(process, matching: matching) } catch where error == .absent && process.hasExited { return nil }
+        }
         let origin: (writes: (CrashReport) -> Bool, source: Result<LogEntry.Source, AutomationError>) =
             switch (running, application) {
-            case (let running?, _): ({ report in report.isWritten(by: running.process) }, .success(.process(running.process)))
+            case (let running?, _):
+                ({ report in (report.launched != nil || report.date <= now) && report.isWritten(by: running.process) }, .success(.process(running.process)))
             case (nil, let application?):
                 switch try AutomationError.catching({ try Installation(at: application.url) }) {
                 case let installation where !matching(installation.identifier): throw .outsideClaim
                 case let installation:
-                    switch Bundle(url: installation.url).flatMap({ bundle in bundle.executableURL.map { executable in (bundle: bundle, executable: executable) } }) {
-                    case let installed?: ({ report in report.isWritten(by: installed.bundle) }, .success(.executable(installed.executable)))
-                    case nil: ({ _ in false }, .failure(AutomationError.absent))
+                    switch (Bundle(url: installation.url), selected) {
+                    case (let bundle?, let process?):
+                        ({ report in report.launched != nil && report.isWritten(by: process) && report.isWritten(by: bundle) }, .failure(.system(.noSuchProcess)))
+                    case (let bundle?, nil):
+                        ({ report in report.isWritten(by: bundle) }, bundle.executableURL.map { .success(.executable($0)) } ?? .failure(.absent))
+                    case (nil, _): ({ _ in false }, .failure(.absent))
                     }
                 }
             case (nil, nil):
                 ({ report in report.isWritten(by: Bundle.main) }, Result { () throws(AutomationError) -> LogEntry.Source in try .process(AutomationError.catching { try ProcessInstance.current() }) })
             }
-        let earliest = [since.map { since in Date.now.addingTimeInterval(-(since / .seconds(1))) }, running?.launchDate].compactMap(\.self).max()
+        let earliest = [since.map { since in now.addingTimeInterval(-(since / .seconds(1))) }, selected?.startDate].compactMap(\.self).max()
         let floor = earliest ?? .distantPast
         let reports = CrashReport.reports(since: floor, limit: limit, where: origin.writes)
-        let sampled = running.map { running in Result { () throws(FileError) in try running.process.samples(since: floor) } } ?? .success([])
+        let sampled = selected.map { process in Result { () throws(FileError) in try process.samples(since: floor) } } ?? .success([])
         let logs = LogLine.newest(in: folders, since: floor, limit: limit) { line in find.map { text in line.text.localizedCaseInsensitiveContains(text) } ?? true }
         let unified: EncodedResult<[LogEntry]> =
             switch origin.source {
             case .success(let source):
                 EncodedResult(
-                    await Result { () async throws(ProcessError) in try await LogEntry.history(of: source, since: floor, limit: limit, matching: find.map { text in .matching(text: text) } ?? .notable)
+                    await Result { () async throws(AutomationError) -> [LogEntry] in
+                        let entries = try await AutomationError.catching {
+                            try await LogEntry.history(of: source, since: floor, limit: limit, matching: find.map { text in .matching(text: text) } ?? .notable)
+                        }
+                        return switch selected {
+                        case let process? where try AutomationError.catching({ try process.presence() }) != .living: throw .system(.noSuchProcess)
+                        default: entries
+                        }
                     })
             case .failure(let failure): EncodedResult(Result<[LogEntry], AutomationError>.failure(failure))
             }

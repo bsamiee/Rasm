@@ -6,11 +6,11 @@ import numpy
 from numpy.typing import NDArray
 import OpenEXR
 import pytest
-
-from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.stores import ContentHash
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, digest_bytes, traced
+
+from rasm.rasters.files.multilayer import Multilayer
+from rasm.records.hashes import ContentHash
 from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

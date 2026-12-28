@@ -12,11 +12,10 @@ public struct TransitionPair: Sendable {
     public let source: any MTLTexture
     public let destination: (any MTLTexture)?
     public let output: any MTLTexture
-    public let context: EffectContext
-    public let budget: EffectBudget
-    internal let frame: EffectsLayout.shader_transition_frame
+    public let frame: EffectFrame
+    internal let settings: EffectsLayout.shader_transition_frame
 
-    public var progress: Double { Double(frame.progress) }
+    public var progress: Double { Double(settings.progress) }
 }
 
 public protocol RenderedTransition: Sendable { func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) }
@@ -39,7 +38,7 @@ public enum RenderedImageTransition: Sendable {
             record.iris = aperture.record
             record.defocus = Float(max(0, radius) / CGFloat(min(pair.output.width, pair.output.height)))
             record.dissolve = 1
-            try encodePair(record, frame: pair.frame, from: pair.source, to: pair.destination, into: pair.output, graph: &graph, filtering: footprint)
+            try encodePair(record, frame: pair.settings, from: pair.source, to: pair.destination, into: pair.output, graph: &graph, filtering: footprint)
         }
     }
 
@@ -53,8 +52,8 @@ public enum RenderedImageTransition: Sendable {
 
         public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
             let record = shader_morph_transition(
-                frame: pair.frame, consistency: Float(max(0.0001, consistency)), strength: transitionProgress(strength), longest: Float(max(0.0002, maximumTravel)), reserved: 0)
-            try encodePair(record, frame: pair.frame, from: pair.source, to: pair.destination, into: pair.output, graph: &graph, maps: (forward, backward, confidence))
+                frame: pair.settings, consistency: Float(max(0.0001, consistency)), strength: transitionProgress(strength), longest: Float(max(0.0002, maximumTravel)), reserved: 0)
+            try encodePair(record, frame: pair.settings, from: pair.source, to: pair.destination, into: pair.output, graph: &graph, maps: (forward, backward, confidence))
         }
     }
 
@@ -66,9 +65,9 @@ public enum RenderedImageTransition: Sendable {
         public var steps: Int = 24
 
         public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
-            let samples = min(64, max(4, Int(Double(min(64, max(4, steps))) * pair.budget.sampleScale)))
-            let record = shader_parallax_transition(frame: pair.frame, distance: Float(max(0, strength)), angle: Float(direction.radians), steps: UInt32(samples), reserved: 0)
-            try encodePair(record, frame: pair.frame, from: pair.source, to: pair.destination, into: pair.output, graph: &graph, maps: (from, to, nil))
+            let samples = min(64, max(4, Int(Double(min(64, max(4, steps))) * pair.frame.budget.sampleScale)))
+            let record = shader_parallax_transition(frame: pair.settings, distance: Float(max(0, strength)), angle: Float(direction.radians), steps: UInt32(samples), reserved: 0)
+            try encodePair(record, frame: pair.settings, from: pair.source, to: pair.destination, into: pair.output, graph: &graph, maps: (from, to, nil))
         }
     }
 }
@@ -78,11 +77,12 @@ public enum RenderedImageTransition: Sendable {
 extension RenderedTransition {
     public func encode(
         from source: any MTLTexture, progress: CGFloat, into output: any MTLTexture, graph: inout PassGraph, to destination: (any MTLTexture)? = nil,
-        pixels: (source: metal_pixel_encoding?, destination: metal_pixel_encoding?, output: metal_pixel_encoding?) = (nil, nil, nil), context: EffectContext = .idle, budget: EffectBudget = .full
+        pixels: (source: metal_pixel_encoding?, destination: metal_pixel_encoding?, output: metal_pixel_encoding?) = (nil, nil, nil), in frame: EffectFrame? = nil
     ) throws(RenderingError) {
-        let frame = EffectsLayout.shader_transition_frame(pixels, progress: transitionProgress(progress), from: source, to: destination, into: output)
-        try budget.prefersTransitionCrossfade
-            ? ImageTransition.LinearCrossfade().encode(from: source, progress: progress, into: output, graph: &graph, to: destination, pixels: pixels, context: context, budget: budget)
-            : encode(TransitionPair(source: source, destination: destination, output: output, context: context, budget: budget, frame: frame), into: &graph)
+        let frame = frame ?? EffectFrame(covering: output)
+        let settings = EffectsLayout.shader_transition_frame(pixels, progress: transitionProgress(progress), from: source, to: destination, into: output)
+        try frame.budget.prefersTransitionCrossfade
+            ? ImageTransition.LinearCrossfade().encode(from: source, progress: progress, into: output, graph: &graph, to: destination, pixels: pixels, in: frame)
+            : encode(TransitionPair(source: source, destination: destination, output: output, frame: frame, settings: settings), into: &graph)
     }
 }

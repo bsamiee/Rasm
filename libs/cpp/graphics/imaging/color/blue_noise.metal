@@ -2,8 +2,10 @@
 
 #include "blue_noise.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/random/hash.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 

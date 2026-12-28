@@ -1,7 +1,7 @@
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/fields/lines.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "overlays.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -9,7 +9,7 @@
 namespace {
 
 auto inked(const float4 color, const metal_table_texture ink, const float opacity) -> float4 {
-    return opacity > 0.0F ? blend_normal_premul(color, metal::saturate(opacity) * ink.read(uint2(0U))) : color;
+    return opacity > 0.0F ? source_over(color, metal::saturate(opacity) * ink.read(uint2(0U))) : color;
 }
 
 }
@@ -39,7 +39,7 @@ auto inked(const float4 color, const metal_table_texture ink, const float opacit
         const float reach = metal::max(0.5F * width, 1.0F);
         const auto rise = [&](const float2 offset) { return metal::max(metal::abs(level(point + offset) - value), metal::abs(level(point - offset) - value)); };
         const float slope = metal::length(float2(rise(float2(reach, 0.0F)), rise(float2(0.0F, reach)))) / reach;
-        const float line = slope > 0.0F ? field_stroke(value - drawn.origin - nearest, width * slope, slope) : 0.0F;
+        const float line = slope > 0.0F ? outline_coverage(value - drawn.origin - nearest, width * slope, slope) : 0.0F;
         return nearest > 0.0F ? inked(under, drawn.above, drawn.above_opacity * line) : inked(under, drawn.below, drawn.below_opacity * line);
     };
     const float4 base = value < drawn.kept_from ? dimmed : color;

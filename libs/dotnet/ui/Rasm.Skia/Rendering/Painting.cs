@@ -19,6 +19,7 @@ public sealed record Painting {
     internal HashMap<Seq<Key>, SKPoint> Shifts { get; init; }
     internal HashMap<Seq<Key>, Scroller> Scrollers { get; init; }
     internal HashSet<Seq<Key>> InFlight { get; init; }
+    internal Option<(Seq<PlacedNode> Nodes, float Opacity)> Held { get; init; }
     internal Seq<Departure> Leaving { get; init; }
     internal HashMap<Seq<Key>, (PlacedNode Plot, LayoutNode Overlay)> Overlays { get; init; }
     internal HashMap<Seq<Key>, HashMap<StyleState, float>> Tones { get; init; }
@@ -38,7 +39,7 @@ public sealed record Painting {
                 root.Preorder.Exists(static node => (node.View.Style.Role.IsSome && node.Style.Inputs.RequestsHeadroom)
                     || node.View is View.Image { Rules.Scale.IsSome: true } || (node.View is View.Mark && node.Style.Cascaded.Scale.IsSome))));
 
-    internal Configuration Gamut => Root.Cascade.Theme.Theme.Palette.Gamut;
+    internal Configuration Gamut => Root.Cascade.Theme.Theme.ColorScheme.Gamut;
 
     internal bool Blends => Roots.Exists(static root => root.HasTrait(NodeTrait.Blended));
 
@@ -53,7 +54,7 @@ public sealed record Painting {
     public ResourceLease Retain() {
         ResourceLease lease = new();
         Roots.Bind(static root => root.Preorder).Choose(static node => node.View.Case<View.Image>().Map(static image => image.Source))
-            .Distinct().Choose(static source => source.RetainSource()).Iter(lease.Pin);
+            .Distinct().Choose(static source => source.Retain()).Iter(lease.Pin);
         return lease;
     }
 }

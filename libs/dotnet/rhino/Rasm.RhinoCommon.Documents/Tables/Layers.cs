@@ -1,11 +1,9 @@
 using System.Collections.Generic;
 using System.Drawing;
-using Rasm.Drafting.Linework;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
@@ -16,74 +14,31 @@ namespace Rasm.RhinoCommon.Documents.Tables;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record PlotWeight {
-    private readonly double _millimeters;
+public sealed record LayerViewportOverride(
+    Option<Color> Color = default,
+    Option<Color> PlotColor = default,
+    Option<PlotWeight> PlotWeight = default,
+    Option<bool> Visible = default,
+    Option<bool> PersistentVisibility = default,
+    Option<bool> VisibleInNewDetails = default) {
+    public static LayerViewportOverride Of(Layer layer, Guid viewport)
+        => layer.HasPerViewportSettings(viewport)
+            ? new(
+                Conversions.Present(layer.PerViewportColor(viewport)),
+                Conversions.Present(layer.PerViewportPlotColor(viewport)),
+                Some(Tables.PlotWeight.FromHost(layer.PerViewportPlotWeight(viewport))),
+                Some(layer.PerViewportIsVisible(viewport)),
+                Some(layer.PerViewportPersistentVisibility(viewport)),
+                Some(layer.PerViewportIsVisibleInNewDetails))
+            : new(VisibleInNewDetails: Some(layer.PerViewportIsVisibleInNewDetails));
 
-    private PlotWeight(double millimeters) => _millimeters = millimeters;
-
-    public static PlotWeight Default { get; } = new(0d);
-
-    public static PlotWeight NoPlot { get; } = new(-1d);
-
-    public Option<UnitsNet.Length> Width => Some(_millimeters).Filter(static width => width > 0d).Map(static width => UnitsNet.Length.FromMillimeters(Quantities.Exact(width)));
-
-    public static PlotWeight Of(LineWidth width) => FromHost(width.Width.Millimeters.ToDouble());
-
-    public static PlotWeight FromHost(double millimeters) => millimeters < 0d ? NoPlot : new PlotWeight(millimeters);
-
-    public double ToHost() => _millimeters;
-}
-
-public closed record LinetypeRef {
-    public sealed record Continuous : LinetypeRef;
-
-    public sealed record ByLayer : LinetypeRef;
-
-    public sealed record ByParent : LinetypeRef;
-
-    public sealed record Hidden : LinetypeRef;
-
-    public sealed record Dashed : LinetypeRef;
-
-    public sealed record DashDot : LinetypeRef;
-
-    public sealed record Center : LinetypeRef;
-
-    public sealed record Border : LinetypeRef;
-
-    public sealed record Dots : LinetypeRef;
-
-    public sealed record Row(ComponentRef<Linetype> Address) : LinetypeRef;
-
-    public sealed record Custom(Linetype Pattern) : LinetypeRef;
-
-    private static readonly Lazy<Seq<(int Index, string Name, LinetypeRef Reference)>> s_builtIns = new(static () => [
-        BuiltIn(Linetype.Continuous, new Continuous()), BuiltIn(Linetype.ByLayer, new ByLayer()), BuiltIn(Linetype.ByParent, new ByParent()),
-        BuiltIn(Linetype.Hidden, new Hidden()), BuiltIn(Linetype.Dashed, new Dashed()), BuiltIn(Linetype.DashDot, new DashDot()),
-        BuiltIn(Linetype.Center, new Center()), BuiltIn(Linetype.Border, new Border()), BuiltIn(Linetype.Dots, new Dots()),
-    ]);
-
-    public static Option<LinetypeRef> FromHost(int index)
-        => index >= 0 ? Some<LinetypeRef>(new Row(new ComponentRef<Linetype>.ByIndex(index))) : s_builtIns.Value.Find(row => row.Index == index).Map(static row => row.Reference);
-
-    public static Option<LinetypeRef> FromName(string name)
-        => Conversions.Present(name).Map(value => s_builtIns.Value.Find(row => StringComparer.OrdinalIgnoreCase.Equals(row.Name, value))
-            .Map(static row => row.Reference)
-            .IfNone(() => new Row(new ComponentRef<Linetype>.ByName(value))));
-
-    public IO<int> Resolve(RhinoDoc doc)
-        => IO.lift(() => s_builtIns.Value.Find(row => row.Reference == this)).Bind(found => found.Match(
-            Some: static row => IO.pure(row.Index),
-            None: () => this switch {
-                Row { Address: ComponentRef<Linetype>.ByIndex { Index: < 0 } address } => IO.fail<int>(Fault.Of(RhinoReason.Missing, address)),
-                Row row => row.Address.Find(doc.Linetypes).Map(static held => held.Index),
-                Custom custom => IO.fail<int>(Fault.Of(RhinoReason.Unsupported, custom)),
-                Continuous or ByLayer or ByParent or Hidden or Dashed or DashDot or Center or Border or Dots => IO.fail<int>(Fault.Of(RhinoReason.Missing, this)),
-            })).OnMainThread;
-
-    private static (int Index, string Name, LinetypeRef Reference) BuiltIn(Linetype pattern, LinetypeRef reference) {
-        using Linetype held = pattern;
-        return (held.Index, held.Name, reference);
+    internal void Apply(Layer staged, Guid viewport) {
+        Color.Iter(color => staged.SetPerViewportColor(viewport, color));
+        PlotColor.Iter(color => staged.SetPerViewportPlotColor(viewport, color));
+        PlotWeight.Iter(weight => staged.SetPerViewportPlotWeight(viewport, weight.ToHost()));
+        Visible.Iter(visible => staged.SetPerViewportVisible(viewport, visible));
+        PersistentVisibility.Iter(visible => staged.SetPerViewportPersistentVisibility(viewport, visible));
+        VisibleInNewDetails.Iter(visible => staged.PerViewportIsVisibleInNewDetails = visible);
     }
 }
 

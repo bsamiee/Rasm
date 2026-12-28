@@ -1,11 +1,7 @@
 module EffectsLayout {
     use ImagingLayout
     use ShadingLayout
+    use ViewportLayout
     umbrella "."
-    exclude header "simulation/fluids.hpp"
-    exclude header "simulation/particles.hpp"
-    exclude header "simulation/pressure.hpp"
-    exclude header "simulation/simulation.h"
-    exclude header "simulation/simulation.hpp"
     export *
 }

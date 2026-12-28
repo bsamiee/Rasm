@@ -54,18 +54,7 @@ struct Dib_storage {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto pixel_size(rhino_pixel_format format) noexcept -> std::size_t {
-    switch (format) {
-    case rhino_pixel_format_rgba32f:
-        return sizeof(Pixel_FFFF);
-    case rhino_pixel_format_rgba16f:
-        return sizeof(Pixel_ARGB_16F);
-    case rhino_pixel_format_rgba8:
-    case rhino_pixel_format_bgra8:
-        return sizeof(Pixel_8888);
-    }
-    return 0UZ;
-}
+auto pixel_size(rhino_pixel_format format) noexcept -> std::uint32_t { return layout_of(format).value_or(Pixel_layout{}).bytes; }
 
 auto storage_of(const BITMAPINFO& info, std::size_t stride, std::optional<BYTE&> bits) -> std::expected<Dib_storage, Rhino_error> {
     const auto& header = info.bmiHeader;
@@ -115,7 +104,7 @@ auto copy_pixels(const rhino_pixels& from, const rhino_pixels& into) -> std::exp
                 std::pmr::monotonic_buffer_resource storage;
                 const Pixel_buffer snapshot{
                     .bytes = std::views::counted(std::pmr::polymorphic_allocator<std::byte>{&storage}.allocate(length), static_cast<std::ptrdiff_t>(length)),
-                    .bounds = {.rows = target.bounds.rows, .row_bytes = stride, .stride = stride, .total_bytes = length},
+                    .bounds = {.rows = target.bounds.rows, .row_bytes = stride, .stride = stride},
                     .bottom_up = target.bottom_up
                 };
                 return operation(snapshot).and_then([&] { return transfer(copy_buffer, plane_of(snapshot, width), plane_of(target, width)); });
@@ -143,13 +132,12 @@ auto copy_pixels(const rhino_pixels& from, const rhino_pixels& into) -> std::exp
                                                                             : whole(copy_buffer, width);
     };
     return all(require(from.region.width == into.region.width && from.region.height == into.region.height, Rhino_error::mismatched),
-        require(size != 0UZ && from.pixel_size == size && (coverage ? size == sizeof(Pixel_8888) : into.pixel_size == size && pixel_size(into.format) == size), Rhino_error::unsupported))
+        require(size != 0U && from.pixel_size == size && (coverage ? size == sizeof(Pixel_8888) : into.pixel_size == size && pixel_size(into.format) == size), Rhino_error::unsupported))
         .and_then([&] { return build_from(copy, pixel_buffer(from), pixel_buffer(into)); });
 }
 
 auto write_dib_pixels(CRhinoDib& dib, const std::function<std::expected<void, Rhino_error>(const rhino_pixels&)>& write) -> std::expected<void, Rhino_error> {
-    return require(static_cast<bool>(write), Rhino_error::invalid)
-        .and_then([&] { return present(dib.IsAllocated() ? dib.BitmapInfo() : nullptr, Rhino_error::missing); })
+    return present(dib.IsAllocated() ? dib.BitmapInfo() : nullptr, Rhino_error::missing)
         .and_then([&](const BITMAPINFO& info) {
             return present(info.bmiHeader.biBitCount == rgba_depth && info.bmiHeader.biHeight > 0 ? dib_layout(dib.ComponentOrder()) : std::nullopt, Rhino_error::unsupported);
         })
@@ -200,19 +188,17 @@ auto read_dib_pixels(const CRhinoDib& dib, std::optional<rhino_pixel_format> lay
         };
         return native == format ? read(source.pixels(format)) : source.depth == rgb_depth && (order == BGR || order == RGB) ? expand() : permute();
     };
-    return all(require(static_cast<bool>(read), Rhino_error::invalid), require(!layout || pixel_size(*layout) == sizeof(Pixel_8888), Rhino_error::unsupported))
-        .and_then([&] { return read_storage(dib); })
-        .and_then([&](const Dib_storage& source) {
-            const auto promote = [&] {
-                return require(source.bottom_up, Rhino_error::unsupported).and_then([&] {
-                    CRhinoDib promoted{dib};
-                    return require(promoted.IncreaseColorDepth(rgba_depth), Rhino_error::declined).and_then([&] { return read_storage(promoted); }).and_then([&](const Dib_storage& packed) {
-                        return read_packed(promoted, packed);
-                    });
+    return require(!layout || pixel_size(*layout) == sizeof(Pixel_8888), Rhino_error::unsupported).and_then([&] { return read_storage(dib); }).and_then([&](const Dib_storage& source) {
+        const auto promote = [&] {
+            return require(source.bottom_up, Rhino_error::unsupported).and_then([&] {
+                CRhinoDib promoted{dib};
+                return require(promoted.IncreaseColorDepth(rgba_depth), Rhino_error::declined).and_then([&] { return read_storage(promoted); }).and_then([&](const Dib_storage& packed) {
+                    return read_packed(promoted, packed);
                 });
-            };
-            return source.depth >= rgb_depth ? read_packed(dib, source) : promote();
-        });
+            });
+        };
+        return source.depth >= rgb_depth ? read_packed(dib, source) : promote();
+    });
 }
 
 }

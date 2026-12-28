@@ -3,11 +3,13 @@
 #include "parameter.h"
 #include "primitives.h"
 #ifdef __METAL_VERSION__
+#include "camera.h"
 #include "filter.h"
 #include "geometry.h"
-#include "graphics/shading/random/sequences.h"
-#include "camera.h"
 #include "graphics/shading/light/transport.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/sequences.h"
+#include "textures.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

@@ -11,6 +11,13 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
+from rasm.compositing.operations.coordinates import Border, extended, uv_mapped
+from rasm.compositing.operations.filters import blurred
+from rasm.nodes.expressions.array_api import EXPRESSIONS
+from rasm.nodes.expressions.choices import switched, where
+from rasm.nodes.expressions.terms import Component, Expr, math, mixed, rgba, Scalar, Term, vector, xyz
+from rasm.nodes.interfaces.ports import Socket
+from rasm.rasters.geometry.arithmetic import ARRAYS, Elementwise, gaussian, Namespace
 
 from rasm.compositing.color.transforms import from_ycc, ycc
 from rasm.compositing.effects.camera_inputs import FRAME_SCALE
@@ -18,23 +25,16 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import path_key, toggled, value
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import EffectScale, Mix, Prepared, Stage, StagedEffect
-from rasm.compositing.operations.coordinates import Border, extended, uv_mapped
-from rasm.compositing.operations.filters import blurred
 from rasm.compositing.operations.motion import CLOCK, Clock, clocked, origin, SEED
-from rasm.nodes.expressions.array_api import EXPRESSIONS
-from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.terms import Component, Expr, math, mixed, rgba, Scalar, Term, vector, xyz
 from rasm.nodes.expressions.textures import WhiteNoise
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import decoded
 from rasm.rasters.color.colorimetry import ycbcr_weights
 from rasm.rasters.files.buffers import associated, Depth, located, pixels, rescaled, resized, unassociated
 from rasm.rasters.files.formats import generations, Subsampling
-from rasm.rasters.geometry.arithmetic import ARRAYS, Elementwise, gaussian, Namespace
 from rasm.rasters.sampling.noise import stream
-from rasm.records.faults import accumulated, combined, joined, Outcome
+from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Count
 from rasm.render_outputs.framing.regions import capacity
 
@@ -326,9 +326,9 @@ class Emulation(StagedEffect, frozen=True, kw_only=True):
 
             return pixels(source).map(unassociated).bind(straight)
 
-        taped = toggled(values, lambda: joined(fitted, value(values, int, LINES), value(values, float, TAPE, JITTER_PERIOD)), TAPE)
+        taped = toggled(values, lambda: combined(value(values, int, LINES), value(values, float, TAPE, JITTER_PERIOD)).bind(fitted), TAPE)
         compressed = toggled(values, lambda: decoded(Compression(), values, COMPRESSION.key).bind(coded), COMPRESSION)
-        return combined(lambda _taped, compressed: compressed, taped, compressed)
+        return combined(taped, compressed).map(lambda _taped, compressed: compressed)
 
     requested = staticmethod(precise)
 

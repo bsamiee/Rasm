@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/warping/displacements.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 

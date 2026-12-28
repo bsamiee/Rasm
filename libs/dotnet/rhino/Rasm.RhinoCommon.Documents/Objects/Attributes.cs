@@ -1,3 +1,4 @@
+using System.Drawing;
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -152,38 +153,43 @@ public static unsafe class AttributeSteps {
 
     // --- [STYLING]
 
-    public static Step<ObjectAttributes> Color(DisplayColor color)
-        => Step.Write<ObjectAttributes>(staged => IO.lift(() => color.Apply(staged))) with {
-            Holds = Some(color.Matches),
+    public static Step<ObjectAttributes> Color(Sourced<ObjectColorSource, Color> color)
+        => Choice(color, ObjectColorSource.ColorFromObject,
+            static row => (row.ColorSource, row.ObjectColor), static (row, next) => (row.ColorSource, row.ObjectColor) = next);
+
+    public static Step<ObjectAttributes> PlotColor(Sourced<ObjectPlotColorSource, Color> color)
+        => Choice(color, ObjectPlotColorSource.PlotColorFromObject,
+            static row => (row.PlotColorSource, row.PlotColor), static (row, next) => (row.PlotColorSource, row.PlotColor) = next);
+
+    public static Step<ObjectAttributes> PlotWeight(Sourced<ObjectPlotWeightSource, PlotWeight> weight)
+        => Choice(weight, ObjectPlotWeightSource.PlotWeightFromObject,
+            static row => (row.PlotWeightSource, Tables.PlotWeight.FromHost(row.PlotWeight)),
+            static (row, next) => (row.PlotWeightSource, row.PlotWeight) = (next.Source, next.Value.ToHost()));
+
+    private static Step<ObjectAttributes> Choice<TSource, T>(
+        Sourced<TSource, T> choice, TSource own, Func<ObjectAttributes, (TSource Source, T Value)> read, Action<ObjectAttributes, (TSource Source, T Value)> write)
+        where TSource : struct, Enum where T : notnull
+        => Step.Write<ObjectAttributes>(staged => IO.lift(() => choice.Over(read(staged), own)).Bind(next => IO.lift(() => write(staged, next)))) with {
+            Holds = Some<Func<ObjectAttributes, bool>>(row => choice.Matches(read(row), own)),
         };
 
-    public static Step<ObjectAttributes> PlotColor(PlotColor color)
-        => Step.Write<ObjectAttributes>(staged => IO.lift(() => color.Apply(staged))) with {
-            Holds = Some(color.Matches),
-        };
-
-    public static Step<ObjectAttributes> PlotWeight(PlotWeightChannel weight)
-        => Step.Write<ObjectAttributes>(staged => IO.lift(() => weight.Apply(staged))) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(row => PlotWeightChannel.Of(row) == weight),
-        };
-
-    public static Step<ObjectAttributes> Linetype(RhinoDoc doc, LinetypeChannel channel)
-        => Step.Write<ObjectAttributes>(staged => channel.Apply(doc, staged));
+    public static Step<ObjectAttributes> Linetype(RhinoDoc doc, LinetypeRef linetype)
+        => Step.Write<ObjectAttributes>(staged => linetype.Apply(doc, staged));
 
     public static Step<ObjectAttributes> LinetypeScale(double scale)
         => Step.Set<ObjectAttributes, double>(static row => row.LinetypePatternScale, static (staged, value) => staged.LinetypePatternScale = value,
             Fault.Unless(scale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, scale).Map(_ => scale));
 
-    public static Step<ObjectAttributes> SectionStyle(RhinoDoc doc, SectionStyleChannel channel)
-        => Step.Write<ObjectAttributes>(staged => channel.Apply(doc, staged));
+    public static Step<ObjectAttributes> SectionStyle(RhinoDoc doc, ObjectSectionStyle style)
+        => Step.Write<ObjectAttributes>(staged => style.Apply(doc, staged));
 
     public static Step<ObjectAttributes> Hatch(HatchAppearance appearance)
         => Step.Write<ObjectAttributes>(staged => IO.lift(() => appearance.Apply(staged))) with {
             Holds = Some(appearance.Matches),
         };
 
-    public static Step<ObjectAttributes> Material(RhinoDoc doc, MaterialLink link)
-        => Step.Write<ObjectAttributes>(staged => link.Apply(doc, staged));
+    public static Step<ObjectAttributes> Material(RhinoDoc doc, ObjectMaterial material)
+        => Step.Write<ObjectAttributes>(staged => material.Apply(doc, staged));
 
     public static Step<ObjectAttributes> ClearRendering()
         => Step.Write<ObjectAttributes>(static staged => IO.lift(staged.ClearRenderingAttributes));

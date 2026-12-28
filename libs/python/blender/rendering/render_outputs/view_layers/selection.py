@@ -10,7 +10,7 @@ import msgspec
 
 from rasm.addons.commands.results import Answer, tallied, Unchanged
 from rasm.addons.settings.presets import Preset
-from rasm.datablocks.rna.paths import id_data, rooted
+from rasm.datablocks.rna.structs import context_member, owning_id
 from rasm.editors.layout.presets import Listing
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
@@ -29,7 +29,7 @@ def layer_of(scene: bpy.types.Scene, name: str) -> Outcome[bpy.types.ViewLayer]:
 
 def solo_uses(layer: bpy.types.ViewLayer) -> tuple[tuple[bpy.types.ViewLayer, bool], ...]:
     """Returns each layer of the given layer's scene paired with the `use` rendering the given layer alone."""
-    return tuple((held, held == layer) for scene in id_data(bpy.types.Scene, layer).to_list() for held in scene.view_layers)
+    return tuple((held, held == layer) for scene in owning_id(layer, bpy.types.Scene).to_list() for held in scene.view_layers)
 
 
 def assign_use(entry: tuple[bpy.types.ViewLayer, bool], /) -> None:
@@ -68,13 +68,15 @@ def layer_listing[T: msgspec.Struct](
     """Preset listing over the context layer's capture, a preset applied to every used layer of the context scene whose capture differs."""
 
     def current(context: bpy.types.Context) -> Outcome[T]:
-        return rooted(bpy.types.ViewLayer, context).bind(captured)
+        return context_member(context, bpy.types.ViewLayer).bind(captured)
 
     return Listing(
         preset=preset,
         current=current,
         matches=lambda context, values: current(context).map(lambda held: tuple(same(held, value) for value in values)),
-        applied=lambda context, value: rooted(bpy.types.Scene, context).bind(lambda scene: spread(value, used(scene), captured, same, applied, f"Used view layers of {scene.name} match preset")),
+        applied=lambda context, value: context_member(context, bpy.types.Scene).bind(
+            lambda scene: spread(value, used(scene), captured, same, applied, f"Used view layers of {scene.name} match preset")
+        ),
     )
 
 

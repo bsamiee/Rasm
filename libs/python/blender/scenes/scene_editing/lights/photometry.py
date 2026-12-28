@@ -1,4 +1,4 @@
-"""Light energy, emitter dimensions, temperature, and IES shader profiles."""
+"""Blender light values of placed lamps, and their IES profiles."""
 
 from typing import TYPE_CHECKING
 
@@ -10,7 +10,7 @@ from rasm.datablocks.rna.definitions import redeclared
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
-from rasm.lighting.rigs.emitters import Disk, Point, Spot, Sun
+from rasm.lighting.rigs.emitters import Area, Point, Spot, Sun
 from rasm.lighting.rigs.placement import PlacedLight
 from rasm.nodes.expressions.lowering import lower_expressions
 from rasm.nodes.expressions.terms import Expr, Term
@@ -30,24 +30,25 @@ TEMPERATURE = redeclared(Descriptor.of(bpy.types.Light, ("temperature",), bpy.ty
 
 
 def emitted(placement: PlacedLight, power: float) -> tuple["rna_enums.LightTypeItems", dict[RnaPath, Value]]:
-    """Returns the Blender light kind and RNA values for a photometric placement."""
-    light = placement.light
+    """Returns the Blender light type and RNA values of a placed lamp, its stops as the light's exposure."""
+    light, width = placement.light, placement.width
     temperature: dict[RnaPath, Value] = {("temperature",): light.temperature} if light.temperature is not None else {}
     shared: dict[RnaPath, Value] = {
         ("energy",): power,
-        ("exposure",): light.exposure,
+        ("exposure",): light.stops,
         ("normalize",): light.normalize,
         ("color",): light.color,
-        ("use_temperature",): light.use_temperature,
+        ("use_temperature",): light.temperature is not None,
         **temperature,
     }
+    bulb: dict[RnaPath, Value] = {("shadow_soft_size",): width / 2.0, ("use_soft_falloff",): True}
     match light.emitter:
         case Point():
-            return "POINT", {("shadow_soft_size",): placement.radius, **shared}
-        case Spot(cone=cone, blend=blend):
-            return "SPOT", {("shadow_soft_size",): placement.radius, ("spot_size",): cone, ("spot_blend",): blend, **shared}
-        case Disk(spread=spread):
-            return "AREA", {("shape",): "DISK", ("size",): 2.0 * placement.radius, ("spread",): spread, **shared}
+            return "POINT", {**bulb, **shared}
+        case Spot(beam=beam, blend=blend):
+            return "SPOT", {**bulb, ("spot_size",): beam, ("spot_blend",): blend, **shared}
+        case Area(shape=shape, aspect=aspect, spread=spread):
+            return "AREA", {("shape",): shape, ("size",): width, ("size_y",): width / aspect, ("spread",): spread, **shared}
         case Sun():
             return "SUN", {("angle",): light.size, **shared}
 

@@ -14,6 +14,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.color.views import ColorSpace, EXPOSURE
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.color.luts import tabled, TILES
@@ -22,9 +23,7 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import captured, entered, value, valued
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix, Prepared, Stage, StagedEffect
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
-from rasm.image_data.color.views import ColorSpace, EXPOSURE
 from rasm.nodes.expressions.choices import where
 from rasm.nodes.expressions.placement import place_group
 from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, vector, xyz
@@ -42,6 +41,7 @@ from rasm.rasters.color.processors import GRAY, REC709_SCENE, rendering_basis
 from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.render_sessions.editors.viewers import READ
 
 from .tables import neutral_table, tony_lut
@@ -376,7 +376,7 @@ def measured(config: PyOpenColorIO.Config, plane: NDArray[numpy.float32]) -> Out
     )
 
 
-def contrasted(values: Mapping[Key, Value], stops: float) -> Outcome[float]:
+def contrasted(values: Mapping[Identifier, Value], stops: float) -> Outcome[float]:
     """Keeps a Hable white in stops whose normalization holds nonzero contrast under the coefficients the values hold."""
 
     def nonzero(held: tuple[float, ...]) -> bool:
@@ -391,7 +391,7 @@ def contrasted(values: Mapping[Key, Value], stops: float) -> Outcome[float]:
     )
 
 
-def white_panel(values: Mapping[Key, Value]) -> Outcome[Option[InterfacePanel]]:
+def white_panel(values: Mapping[Identifier, Value]) -> Outcome[Option[InterfacePanel]]:
     """Case panel of the selected curve when it reads a scene white."""
     return value(values, str, CURVE).map(lambda name: option.of_optional(WHITENED.get(name)))
 
@@ -409,7 +409,7 @@ def meter_white(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.Sce
     def metered(panel: InterfacePanel, accepted: Callable[[float], Outcome[float]] = Ok) -> Outcome[bool]:
         return measured(config, file.pixels).bind(accepted).bind(lambda stops: entered(identity, entry, {panel.key: True, panel.inputs[0].key: stops}))
 
-    def selected(values: Mapping[Key, Value]) -> Outcome[bool]:
+    def selected(values: Mapping[Identifier, Value]) -> Outcome[bool]:
         return (
             metered(HABLE_WHITE, partial(contrasted, values))
             if entry in hable.entries(identity, scene)

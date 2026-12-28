@@ -8,7 +8,6 @@ using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Objects;
 using Rasm.RhinoCommon.Documents.Host;
 using Xunit;
 

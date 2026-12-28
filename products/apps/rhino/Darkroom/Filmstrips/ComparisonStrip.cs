@@ -40,127 +40,127 @@ internal static class ComparisonStrip {
     private static readonly TimingCurve s_bandMotion = new TimingCurve.Decay(NodaTime.Duration.FromSeconds(double.Log(0.5d) / (60d * double.Log(0.8d))));
     private static readonly Unicolour s_selected = new("#FFCE8C");
 
-    public static Seq<Row<DarkroomState>> Rows(DarkroomState room, TestStrip strip, Snapshot<DarkroomState> state, SolvedTheme theme) {
+    public static Seq<Row<Workspace>> Rows(Workspace workspace, TestStrip strip, Snapshot<Workspace> state, SolvedTheme theme) {
         CultureInfo culture = state.Format.Culture;
-        Seq<TestBand> bands = strip.Bands(room).Strict();
-        int page = strip.PageOf(room);
+        Seq<TestBand> bands = strip.Bands(workspace).Strict();
+        int page = strip.PageOf(workspace);
         (string title, Option<string> hint, Option<Scale> limits) = strip.Source switch {
-            StripSource.Looks => (DarkroomWords.Write(culture, "Strip.RenderLooks"), DarkroomWords.Write(culture, "Strip.LooksHint"), None),
-            StripSource.LookSettings selected => (room.Looks.FindStack(selected.Look).Map(look => look.DisplayName(culture))
-                .IfNone(() => DarkroomWords.Write(culture, "Strip.RenderLooks")), None, None),
-            StripSource.Family family => (family.Kind.Caption, DarkroomWords.Write(culture, "Strip.FamilyHint"), None),
-            StripSource.Strengths strengths => (from effect in room.Stack.Find(strengths.Effect)
+            StripSource.Looks => (Wording.Write(culture, "Strip.RenderLooks"), Wording.Write(culture, "Strip.LooksHint"), None),
+            StripSource.LookSettings selected => (workspace.Looks.FindStack(selected.Look).Map(look => look.DisplayName(culture))
+                .IfNone(() => Wording.Write(culture, "Strip.RenderLooks")), None, None),
+            StripSource.Family family => (family.Kind.Caption, Wording.Write(culture, "Strip.FamilyHint"), None),
+            StripSource.Strengths strengths => (from effect in workspace.Stack.Find(strengths.Effect)
                                                 from main in TestStrip.Strength(effect, strengths.Setting)
-                                                let format = RhinoQuantities.Of(room.Document)
+                                                let format = RhinoQuantities.Of(workspace.Document)
                                                 let measured = MeasureStep(effect, main, bands, format)
                                                 select (main.Said(effect, format),
-                                                    measured.Map(step => DarkroomWords.Write(culture, "Strip.StepHint", ("step", step.Label))),
-                                                    measured.Map(static step => step.Scale))).IfNone((DarkroomWords.Write(culture, "Strip.Steps"), None, None)),
+                                                    measured.Map(step => Wording.Write(culture, "Strip.StepHint", ("step", step.Label))),
+                                                    measured.Map(static step => step.Scale))).IfNone((Wording.Write(culture, "Strip.Steps"), None, None)),
         };
         return [
-            Menu(title, state, Candidates(room, strip, bands, theme.Motion), hint),
-            .. Pages(culture, page, strip.PageCount(room), next => DarkroomState.Write(room.Document, view =>
+            Menu(title, state, Candidates(workspace, strip, bands, theme.Motion), hint),
+            .. Pages(culture, page, strip.PageCount(workspace), next => Workspace.Write(workspace.Document, view =>
                 view.Held<PictureTool.Strip>().Exists(active => active.Bands == strip)
                     ? view with { Tool = Some<PictureTool>(new PictureTool.Strip(strip with { Page = next })) }
                     : view)),
-            .. limits.ToSeq().Bind(scale => Seq(-1, 1).Map(shift => Row.Change(DarkroomWords.Write(culture, shift < 0 ? "Strip.Finer" : "Strip.Wider"),
-                (DarkroomState state) => strip.Zoom(scale, shift).Map(next => state.Tooled(Some<PictureTool>(new PictureTool.Strip(next))))))),
-            Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Strip.Cancel"), state => DarkroomState.Write(state.Document, view =>
+            .. limits.ToSeq().Bind(scale => Seq(-1, 1).Map(shift => Row.Change(Wording.Write(culture, shift < 0 ? "Strip.Finer" : "Strip.Wider"),
+                (Workspace state) => strip.Zoom(scale, shift).Map(next => state.Tooled(Some<PictureTool>(new PictureTool.Strip(next))))))),
+            Row.Run<Workspace>(Wording.Write(culture, "Strip.Cancel"), state => Workspace.Write(state.Document, view =>
                 view.Held<PictureTool.Strip>().Exists(active => active.Bands.Session == strip.Session)
                     ? view with { Tool = None, Preview = None }
                     : view)),
         ];
     }
 
-    public static Seq<Row<DarkroomState>> Rows(DarkroomState room, ViewportComparison styles, Snapshot<DarkroomState> state, MotionLevel motion) {
+    public static Seq<Row<Workspace>> Rows(Workspace workspace, ViewportComparison styles, Snapshot<Workspace> state, MotionLevel motion) {
         CultureInfo culture = state.Format.Culture;
-        string title = DarkroomWords.Write(culture, "Views.StyleCompareTitle");
+        string title = Wording.Write(culture, "Views.StyleCompareTitle");
         return [
-            styles.Stands(room) ? Menu(title, state, Candidates(room, styles, motion))
-                : DarkroomPanes.Said(title, DarkroomWords.Write(culture, "Views.StyleCompareMoved")),
-            .. styles.Stands(room) && styles.Editing.IsNone ? Seq<Row<DarkroomState>>(Row.Run<DarkroomState>(
-                DarkroomWords.Write(culture, "Style.Edit"), current => styles.Edit(current, Pointed(current)))) : [],
-            Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Strip.RenderLooks"), current => DarkroomState.Write(current.Document,
+            styles.Stands(workspace) ? Menu(title, state, Candidates(workspace, styles, motion))
+                : Overlays.Said(title, Wording.Write(culture, "Views.StyleCompareMoved")),
+            .. styles.Stands(workspace) && styles.Editing.IsNone ? Seq<Row<Workspace>>(Row.Run<Workspace>(
+                Wording.Write(culture, "Style.Edit"), current => styles.Edit(current, Pointed(current)))) : [],
+            Row.Run<Workspace>(Wording.Write(culture, "Strip.RenderLooks"), current => Workspace.Write(current.Document,
                 view => (current with { View = view }).Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(new StripSource.Looks())))).View)),
-            .. Pages(culture, styles.Page, styles.PageCount(room), page => DarkroomState.Write(room.Document, view =>
+            .. Pages(culture, styles.Page, styles.PageCount(workspace), page => Workspace.Write(workspace.Document, view =>
                 view.ViewportComparison == Some(styles) ? view with { ViewportComparison = Some(styles with { Page = page }) } : view)),
-            Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Strip.Cancel"), state => styles.Cancel(state.Document)),
+            Row.Run<Workspace>(Wording.Write(culture, "Strip.Cancel"), state => styles.Cancel(state.Document)),
         ];
-        ViewportStyleChoice Pointed(DarkroomState current) {
+        ViewportStyleChoice Pointed(Workspace current) {
             Key scope = Scope(styles.Session.IfNone(styles.ViewportId), styles.Page);
-            return state.Hovered.Bind(key => styles.Choices(current).Find(choice => DarkroomInterface.KeyOf(choice.Id).Under(scope) == key))
+            return state.Hovered.Bind(key => styles.Choices(current).Find(choice => PanelInterface.KeyOf(choice.Id).Under(scope) == key))
                 .IfNone(styles.Current);
         }
     }
 
-    private static Seq<Row<DarkroomState>> Pages(CultureInfo culture, int page, int pages, Func<int, IO<Unit>> visit)
+    private static Seq<Row<Workspace>> Pages(CultureInfo culture, int page, int pages, Func<int, IO<Unit>> visit)
         => pages <= 1 ? [] : [
-            Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Strip.PreviousPage"), _ => visit(page - 1)) with { Shown = _ => page > 0 },
-            Row.Show<DarkroomState>(nameof(Pages), _ => new View.Text(DarkroomWords.Write(culture, "Strip.Page", ("page", page + 1), ("pages", pages))) {
-                Role = TypeRole.Value, Style = new(StyleRole.Caption), VerticalAlignment = Fraction.Half,
+            Row.Run<Workspace>(Wording.Write(culture, "Strip.PreviousPage"), _ => visit(page - 1)) with { Shown = _ => page > 0 },
+            Row.Show<Workspace>(nameof(Pages), _ => new View.Text(Wording.Write(culture, "Strip.Page", ("page", page + 1), ("pages", pages))) {
+                Role = TypeRole.Value, Style = StyleRole.Caption, VerticalAlignment = Fraction.Half,
             }),
-            Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Strip.NextPage"), _ => visit(page + 1)) with { Shown = _ => page + 1 < pages },
+            Row.Run<Workspace>(Wording.Write(culture, "Strip.NextPage"), _ => visit(page + 1)) with { Shown = _ => page + 1 < pages },
         ];
 
-    private static Display<DarkroomState> Menu(string title, Snapshot<DarkroomState> state, Seq<Slice> bands, Option<string> hint = default) {
+    private static Display<Workspace> Menu(string title, Snapshot<Workspace> state, Seq<Slice> bands, Option<string> hint = default) {
         Option<string> detail = state.Hovered.Bind(key => bands.Find(band => band.Id == key)).Map(static band => band.Label)
             || bands.Find(static band => band.Current).Map(static band => band.Label) || hint;
-        return DarkroomPanes.MenuFor(new Key.Named(nameof(ComparisonStrip)), title, bands.Map<Row<DarkroomState>>((band, index) =>
-            Row.Run<DarkroomState>(band.Label, _ => band.Pick) with {
+        return Overlays.MenuFor(new Key.Named(nameof(ComparisonStrip)), title, bands.Map<Row<Workspace>>((band, index) =>
+            Row.Run<Workspace>(band.Label, _ => band.Pick) with {
                 Key = band.Id,
                 Emphasis = band.Current ? Emphasis.Primary : Emphasis.Standard,
                 Keys = index < 9 && band.Pick.IsSucc ? Some<Shortcut>(new Shortcut.Pressed(ConsoleKey.D1 + index) { Modifiers = KeyModifiers.None }) : None,
             }), state, detail);
     }
 
-    private static Key Scope(Guid session, int page) => new Key.Ordinal((uint)page).Under(DarkroomInterface.KeyOf(session));
+    private static Key Scope(Guid session, int page) => new Key.Ordinal((uint)page).Under(PanelInterface.KeyOf(session));
 
-    private static Seq<Slice> Candidates(DarkroomState room, ViewportComparison styles, MotionLevel motion) {
+    private static Seq<Slice> Candidates(Workspace workspace, ViewportComparison styles, MotionLevel motion) {
         Key scope = Scope(styles.Session.IfNone(styles.ViewportId), styles.Page);
-        return styles.Choices(room).Map(choice => new Slice(DarkroomInterface.KeyOf(choice.Id).Under(scope), choice.Name, choice.Id == styles.Current.Id,
-            room.View.ViewportComparison.IsSome ? Pick(room, styles, choice, DarkroomInterface.KeyOf(choice.Id), motion) : styles.Apply(room, choice), camera => Conversions.Present(choice.Id != styles.Current.Id,
-                new CameraPicture(camera, choice.Id, (camera, room.Picture.SceneStamp, styles.Appearance(choice)),
-                    size => RenderPicture.Styled(room, camera, styles, choice, size)) {
+        return styles.Choices(workspace).Map(choice => new Slice(PanelInterface.KeyOf(choice.Id).Under(scope), choice.Name, choice.Id == styles.Current.Id,
+            workspace.View.ViewportComparison.IsSome ? Pick(workspace, styles, choice, PanelInterface.KeyOf(choice.Id), motion) : styles.Apply(workspace, choice), camera => Conversions.Present(choice.Id != styles.Current.Id,
+                new CameraPicture(camera, choice.Id, (camera, workspace.Picture.SceneStamp, styles.Appearance(choice)),
+                    size => RenderPicture.Styled(workspace, camera, styles, choice, size)) {
                     Projection = new PictureProjection.Matched(Some(styles.ViewportId)),
                     FrameGroup = styles.Session.Map<object>(static id => id),
                 }))).Strict();
     }
 
-    private static Seq<Slice> Candidates(DarkroomState room, TestStrip strip, Seq<TestBand> bands, MotionLevel motion) {
-        Key scope = Scope(strip.Session, strip.PageOf(room));
+    private static Seq<Slice> Candidates(Workspace workspace, TestStrip strip, Seq<TestBand> bands, MotionLevel motion) {
+        Key scope = Scope(strip.Session, strip.PageOf(workspace));
         return bands.Map(band => new Slice(band.Id.Under(scope), band.Label, band.Current,
-            band.Grade.Map(_ => Pick(room.Document, motion, strip, band)), camera =>
+            band.Grade.Map(_ => Pick(workspace.Document, motion, strip, band)), camera =>
                 from stack in band.Chain
-                from frame in room.Picture.Frame
-                select new CameraPicture(camera, band.Id, (frame, room.Picture.Revision, stack),
-                    size => RenderPicture.Slice(room, frame, stack, strip.Comparison, size)) {
+                from frame in workspace.Picture.Frame
+                select new CameraPicture(camera, band.Id, (frame, workspace.Picture.Revision, stack),
+                    size => RenderPicture.Slice(workspace, frame, stack, strip.Comparison, size)) {
                     FrameGroup = Some<object>(strip.Session),
                 })).Strict();
     }
 
-    public static Option<Widget> Shown(WidgetState<DarkroomState> room, ViewportComparison styles)
-        => from camera in room.Value.Picture.LiveCamera.Filter(_ => styles.Stands(room.Value))
+    public static Option<Widget> Shown(WidgetState<Workspace> workspace, ViewportComparison styles)
+        => from camera in workspace.Value.Picture.LiveCamera.Filter(_ => styles.Stands(workspace.Value))
            let scope = Scope(styles.Session.IfNone(styles.ViewportId), styles.Page)
-           from theme in room.Theme
-           from drawn in DrawBands(room, camera, scope, Candidates(room.Value, styles, theme.Motion),
+           from theme in workspace.Theme
+           from drawn in DrawBands(workspace, camera, scope, Candidates(workspace.Value, styles, theme.Motion),
                styles.Filling.Map(fill => fill.Id.Under(scope)))
            select drawn;
 
-    public static Option<Widget> Shown(WidgetState<DarkroomState> room, GradedFrame frame, TestStrip strip) {
-        DarkroomState state = room.Value;
+    public static Option<Widget> Shown(WidgetState<Workspace> workspace, GradedFrame frame, TestStrip strip) {
+        Workspace state = workspace.Value;
         Key scope = Scope(strip.Session, strip.PageOf(state));
-        return room.Theme.Bind(theme => DrawBands(room, frame.Camera, scope, Candidates(state, strip, strip.Bands(state), theme.Motion),
+        return workspace.Theme.Bind(theme => DrawBands(workspace, frame.Camera, scope, Candidates(state, strip, strip.Bands(state), theme.Motion),
             strip.Filling.Map(fill => fill.Id.Under(scope))));
     }
 
-    private static Option<Widget> DrawBands(WidgetState<DarkroomState> room, CameraView camera, Key scope, Seq<Slice> bands, Option<Key> filling = default) {
-        PictureReading picture = room.Value.Picture;
-        Option<Key> hover = room.Hovered.Filter(key => filling.IsNone && bands.Exists(slice => slice.Id == key && slice.Pick.IsSucc));
+    private static Option<Widget> DrawBands(WidgetState<Workspace> workspace, CameraView camera, Key scope, Seq<Slice> bands, Option<Key> filling = default) {
+        PictureReading picture = workspace.Value.Picture;
+        Option<Key> hover = workspace.Hovered.Filter(key => filling.IsNone && bands.Exists(slice => slice.Id == key && slice.Pick.IsSucc));
         Option<(CameraView Viewer, Tolerances Tolerance)> live =
             from viewer in picture.LiveCamera
             from tolerance in picture.Tolerance
             select (viewer, tolerance);
-        return from theme in room.Theme.Filter(_ => !bands.IsEmpty)
+        return from theme in workspace.Theme.Filter(_ => !bands.IsEmpty)
                from visible in live.Match(
                    Some: sample => camera.VisibleWindow(sample.Viewer, sample.Tolerance),
                    None: static () => Some(new UnitRect(UnitPoint.Start, UnitPoint.BottomTrailing)))
@@ -172,11 +172,11 @@ internal static class ComparisonStrip {
                 .Bind(id => bands.Map((band, slot) => (band.Id, Slot: slot)).Find(item => item.Id == id))
                 .Map(item => TrackPartition.Focused(bands.Count, item.Slot, filling.IsSome ? Fraction.MaxValue : focus))
                 .IfNone(() => TrackPartition.Equal(bands.Count));
-            TrackPartition layout = room.Sampled(scope, target, filling.IsSome ? s_fillMotion : s_bandMotion);
+            TrackPartition layout = workspace.Sampled(scope, target, filling.IsSome ? s_fillMotion : s_bandMotion);
             Option<(float Origin, float Width, float Scale)> frame =
                 from sample in live
                 from window in sample.Viewer.VisibleWindow(camera, sample.Tolerance)
-                from session in room.Session
+                from session in workspace.Session
                 let stage = session.Stage
                 let pixels = stage.Scale * stage.Active.Map(static region => region.Frame.Width).IfNone(stage.Bounds.Width)
                 let viewport = picture.LiveRegion.Map(static region => (region.Left, region.Width)).IfNone((0f, 1f))
@@ -189,7 +189,7 @@ internal static class ComparisonStrip {
                 .Map(span => Band(camera, span.Band,
                     new UnitRect(new UnitPoint(At(span.Left), visible.Low.Y), new UnitPoint(At(span.Right), visible.High.Y)), filling.IsSome)));
             return filling.IsSome ? images
-                : images + Ruler(room, camera.Sheet.Cropped(visible), theme, spans, hover,
+                : images + Ruler(workspace, camera.Sheet.Cropped(visible), theme, spans, hover,
                     frame.Map(static region => region.Width / region.Scale).IfNone(float.PositiveInfinity));
 
             Fraction At(float offset) => visible.Low.X.Toward(visible.High.X, offset).IfNone(visible.Low.X);
@@ -198,14 +198,14 @@ internal static class ComparisonStrip {
 
     private static Widget Band(CameraView camera, Slice slice, UnitRect crop, bool filling) {
         Rectangle3d area = camera.Sheet.Cropped(crop);
-        string failed = DarkroomWords.Write(LocalText.Culture, "Strip.Unavailable");
+        string failed = Wording.Write(LocalText.Culture, "Strip.Unavailable");
         return slice.Pick.Match(
             Succ: select => {
                 StateEdit click = new((_, _) => select);
                 return slice.Picture(camera).Match(
                     Some: picture => new WidgetPart(picture with {
                         Clip = Some(crop),
-                        Unavailable = Some((DarkroomWords.Write(LocalText.Culture, "Strip.Loading"), failed)),
+                        Unavailable = Some((Wording.Write(LocalText.Culture, "Strip.Loading"), failed)),
                     }) { Input = filling ? new PartInput.Passive() : new PartInput.Press(click) { Key = slice.Id } },
                     None: () => filling ? Widget.Empty : area.Pick(click, slice.Id));
             },
@@ -213,11 +213,11 @@ internal static class ComparisonStrip {
                 area.Outline(),
                 new Primitive.Label(failed, area.Center)) {
                 Input = new PartInput.Passive(), Tooltip = error.Message,
-                Role = WidgetRole.Content, Style = new WidgetStyle { Fill = Some<WidgetPaint>(DarkroomPanes.Black.Color), OccludedOpacity = 1d },
+                Role = WidgetRole.Content, Style = new WidgetStyle { Fill = Some<WidgetPaint>(Overlays.Black.Color), OccludedOpacity = 1d },
             });
     }
 
-    private static Widget Ruler(WidgetState<DarkroomState> room, Rectangle3d area, SolvedTheme theme,
+    private static Widget Ruler(WidgetState<Workspace> workspace, Rectangle3d area, SolvedTheme theme,
         Seq<(Slice Band, float Left, float Right)> spans, Option<Key> hover, double width) {
         Plane plane = area.Plane with { Origin = area.PointAt(0d, 0d) };
         WidgetPart anchor = WidgetPart.Anchored(area.Center);
@@ -226,7 +226,7 @@ internal static class ComparisonStrip {
         Scalar tick = (gap * point).Min(area.Width / 4d);
         Scalar baseline = ((2d * theme.Control + 2d * theme.Points(Gap.Float)) * point).Min(area.Height / 3d);
         Scalar fade = (3d * baseline).Min(area.Height);
-        ColorBinding.Set black = new(DarkroomPanes.Black.Color);
+        ColorBinding.Set black = new(Overlays.Black.Color);
         WidgetPart shade = new(new Primitive.Path(At(0d, 0d), At(area.Width, 0d), At(area.Width, fade), At(0d, fade)) {
             Closed = true,
             Fill = new Gradient(At(0d, fade), At(0d, 0d), GradientType.Linear, [
@@ -237,7 +237,7 @@ internal static class ComparisonStrip {
         }) {
             Role = WidgetRole.Content, Style = new WidgetStyle { Fill = Some<WidgetPaint>(black) },
         };
-        WidgetPaint ink = DarkroomPanes.White.Color;
+        WidgetPaint ink = Overlays.White.Color;
         WidgetStyle mark = new() {
             Stroke = Some(ink), OccludedOpacity = 1d, HaloWidth = 0d, Opacity = Some<Scalar>(0.72d),
         };
@@ -269,7 +269,7 @@ internal static class ComparisonStrip {
                 FontSize = Some<Scalar>(size), Weight = emphasized ? Rhino.DocObjects.Font.FontWeight.Medium : Rhino.DocObjects.Font.FontWeight.Normal,
                 Ink = Some(emphasized ? selected : ink),
             };
-            double advance = room.Width(band.Label, size, lettering);
+            double advance = workspace.Width(band.Label, size, lettering);
             bool upright = advance + 2d * gap > width * (right - left);
             (double across, double up) = upright ? (size, advance) : (advance, size);
             return new WidgetPart(new Primitive.Label(band.Label, At(area.Width * (left + right) / 2d, baseline + (2d * gap + up / 2d) * point)) {
@@ -282,20 +282,20 @@ internal static class ComparisonStrip {
         }
     }
 
-    private static IO<Unit> Pick(DarkroomState room, ViewportComparison styles, ViewportStyleChoice choice, Key key, MotionLevel motion)
+    private static IO<Unit> Pick(Workspace workspace, ViewportComparison styles, ViewportStyleChoice choice, Key key, MotionLevel motion)
         => IO.lift(DarkroomPlugIn.Clock.GetTimestamp).Bind(start => {
             bool Active(ViewportComparison current) => current.Session == styles.Session
                 && current.Filling.Exists(fill => fill.Id == key && fill.Started == start);
             IO<Fraction> tick = MainLoop.Turn.Bind(_ => IO.lift(() =>
                 Fraction.Clamped((float)(DarkroomPlugIn.Clock.GetElapsedTime(start) / s_fillTime))));
-            return (from filling in DarkroomState.Write(room.Document, view => view.ViewportComparison == Some(styles)
+            return (from filling in Workspace.Write(workspace.Document, view => view.ViewportComparison == Some(styles)
                         ? view with { ViewportComparison = Some(styles with { Filling = Some((key, start)) }) } : view)
                     from waited in when(motion == MotionLevel.Full,
                         MainLoop.Continuous(repeatUntil(tick, static progress => progress == Fraction.MaxValue).Map(static _ => unit))).As()
-                    from current in DarkroomState.ViewOf(room.Document).Read
+                    from current in Workspace.ViewOf(workspace.Document).Read
                     from applied in current.Head.Bind(view => view.ViewportComparison.Filter(Active)
-                        .Map(comparison => comparison.Apply(room with { View = view }, choice))).IfNone(unitIO)
-                    select applied).Ensuring(DarkroomState.Write(room.Document, view => view.ViewportComparison.Exists(Active)
+                        .Map(comparison => comparison.Apply(workspace with { View = view }, choice))).IfNone(unitIO)
+                    select applied).Ensuring(Workspace.Write(workspace.Document, view => view.ViewportComparison.Exists(Active)
                         ? view with { ViewportComparison = view.ViewportComparison.Map(static comparison => comparison with { Filling = None }) } : view));
         }).OnMainThread;
 
@@ -303,19 +303,19 @@ internal static class ComparisonStrip {
         return IO.lift(DarkroomPlugIn.Clock.GetTimestamp).Bind(Fill).OnMainThread;
 
         IO<Unit> Fill(long start) {
-            bool Active(DarkroomView view) => view.Held<PictureTool.Strip>().Exists(tool =>
+            bool Active(WorkspaceView view) => view.Held<PictureTool.Strip>().Exists(tool =>
                 tool.Bands.Session == strip.Session && tool.Bands.Filling.Exists(fill => fill.Id == band.Id && fill.Started == start));
             IO<Fraction> tick = MainLoop.Turn.Bind(_ => IO.lift(() => Fraction.Clamped((float)(DarkroomPlugIn.Clock.GetElapsedTime(start) / s_fillTime))));
-            return (from opened in DarkroomState.Write(doc, view => view.Held<PictureTool.Strip>().Exists(tool => tool.Bands == strip)
+            return (from opened in Workspace.Write(doc, view => view.Held<PictureTool.Strip>().Exists(tool => tool.Bands == strip)
                         ? view with { Tool = Some<PictureTool>(new PictureTool.Strip(strip with { Filling = Some((band.Id, start)) })) }
                         : view)
                     from waited in when(motion == MotionLevel.Full,
                         MainLoop.Continuous(repeatUntil(tick, static progress => progress == Fraction.MaxValue).Map(static _ => unit))).As()
-                    from current in DarkroomState.Of(doc).Read
+                    from current in Workspace.Of(doc).Read
                     from picked in current.Head.Filter(state => Active(state.View)).Bind(state => strip.Bands(state)
                         .Find(choice => choice.Id == band.Id && choice.Grade == band.Grade)
                         .Map(choice => IO.lift(choice.Pick(state)).Bind(static run => run))).IfNone(unitIO)
-                    select picked).Ensuring(DarkroomState.Write(doc, view => Active(view) ? view with { Tool = None } : view));
+                    select picked).Ensuring(Workspace.Write(doc, view => Active(view) ? view with { Tool = None } : view));
         }
     }
 

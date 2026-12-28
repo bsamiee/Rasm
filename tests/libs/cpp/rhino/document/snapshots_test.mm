@@ -2,8 +2,8 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "rhino/document/snapshots.h"
-#include "rhino/headless_document.hpp"
-#include "rhino/library_session.hpp"
+#include "rhino_host/headless_document.hpp"
+#include "rhino_host/library_session.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

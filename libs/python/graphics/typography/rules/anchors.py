@@ -16,6 +16,10 @@ lazy from expression.collections import Block, Map
 lazy from fontTools.misc.roundTools import otRound
 lazy from fontTools.misc.transform import Offset, Transform
 lazy from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
+lazy from rasm.typography.faces.glyphs import Anchor, Glyph, Letter, Ligature, Mark, Point, Side, Source
+lazy from rasm.typography.faces.layout import Adjustment, Chain, Contextual, Lifts, Ligatures, Single
+lazy from rasm.typography.outlines import measure, paths
+lazy from rasm.typography.shaping.corpus import Corpus
 lazy from scipy.optimize import root_scalar
 lazy from ufo2ft.featureWriters.markFeatureWriter import LIGA_SEPARATOR, MARK_PREFIX
 lazy from ufo2ft.filters.propagateAnchors import anchors_traversing_components, get_xy_rotation, rename_anchor_for_scale
@@ -24,10 +28,6 @@ lazy from ufoLib2.objects import Component
 from rasm.typography.faces.declaration import Band, Code, Em, Ratio, Script
 from rasm.typography.rules import measures
 lazy from rasm.records.faults import Outcome
-lazy from rasm.typography.faces.glyphs import Anchor, Glyph, Letter, Ligature, Mark, Point, Side, Source
-lazy from rasm.typography.faces.layout import Adjustment, Chain, Contextual, Lifts, Ligatures, Single
-lazy from rasm.typography.outlines import measure, paths
-lazy from rasm.typography.shaping.corpus import Corpus
 lazy from rasm.typography.shaping.runs import Binary
 
 # --- [TYPES] ----------------------------------------------------------------------------

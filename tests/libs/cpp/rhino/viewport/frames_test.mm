@@ -19,9 +19,7 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/library_session.hpp"
 #include "rhino/session/library.h"
-#include "rhino/top_view.hpp"
 #include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/identities.h"
@@ -29,6 +27,8 @@
 #include "rhino/viewport/depth.h"
 #include "rhino/viewport/drawings.h"
 #include "rhino/viewport/frames.h"
+#include "rhino_host/library_session.hpp"
+#include "rhino_host/top_view.hpp"
 
 namespace {
 
@@ -429,7 +429,7 @@ TEST_CASE_METHOD(Frame, "Frame metadata and explicit display modes cannot access
     const auto mode = test::new_uuid();
     rhino_frame frame{};
     frame.serial = 1U;
-    CHECK(test::off_main_thread(rhino_frame_read, &pipeline, ON_ZERO_TOLERANCE, &frame) == rhino_status_declined);
+    CHECK(test::off_main_thread(rhino_frame_inspect, &pipeline, ON_ZERO_TOLERANCE, &frame, nullptr) == rhino_status_declined);
     CHECK(frame.serial == 0U);
 
     rhino_frame_image image{};

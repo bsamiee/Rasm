@@ -68,52 +68,57 @@ public sealed record CurveEvents(Seq<CurveEvent> Events) {
     }
 }
 
-public closed record CurveCrossing {
-    public closed record Overlapping : CurveCrossing {
-        public Option<double> OverlapTolerance { get; init; }
-    }
+public readonly union CurveCutter(Curve, Line, Plane, Surface, Brep, Mesh) {
+    internal Seq<GeometryBase> Geometry
+        => this switch {
+            Curve curve => [curve],
+            Surface surface => [surface],
+            Brep brep => [brep],
+            Mesh mesh => [mesh],
+            Line or Plane or null => [],
+        };
+}
 
-    public sealed record WithCurve(Curve Other) : Overlapping;
+public closed record CurveCrossing {
     public sealed record WithSelf : CurveCrossing;
-    public sealed record WithLine(Line Line) : Overlapping;
-    public sealed record WithPlane(Plane Plane) : CurveCrossing;
-    public sealed record WithSurface(Surface Surface) : Overlapping {
+
+    public sealed record With(CurveCutter Cutter) : CurveCrossing {
         public Option<Interval> Within { get; init; }
+
+        public Option<double> OverlapTolerance { get; init; }
+
+        internal bool Overlaps
+            => Cutter switch {
+                Curve or Line => true,
+                Surface surface => surface is not BrepFace,
+                Plane or Brep or Mesh or null => false,
+            };
     }
-    public sealed record WithFace(BrepFace Face) : CurveCrossing;
-    public sealed record WithBrep(Brep Brep) : CurveCrossing;
-    public sealed record WithMesh(Mesh Mesh) : CurveCrossing;
 
     public IO<CurveEvents> Run(Conditions conditions, Curve curve) {
         double tolerance = conditions.Tolerances.Absolute;
-        double overlap = this is Overlapping held ? held.OverlapTolerance.IfNone(tolerance) : tolerance;
-        return Calls.OnGeometry(Guides.Add(curve), IO.lift(() => Fault.Unless(overlap is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, overlap))
-            .Bind(_ => this switch {
-                WithCurve other => Crossed(() => (Intersection.CurveCurveValidate(curve, other.Other, tolerance, overlap, out int[] invalid, out TextLog log), invalid, log), Across),
-                WithSelf => Crossed(() => (Intersection.CurveSelf(curve, tolerance), null, null), Across),
-                WithLine line => Crossed(() => (Intersection.CurveLine(curve, line.Line, tolerance, overlap), null, null), Across),
-                WithPlane plane => Crossed(() => (Intersection.CurvePlane(curve, plane.Plane, tolerance), null, null), static _ => None),
-                WithSurface surface => IO.lift(() => curve.Subdomain(surface.Within))
-                    .Bind(_ => Crossed(() => surface.Within.Match(
-                        Some: range => (Intersection.CurveSurfaceValidate(curve, range, surface.Surface, tolerance, overlap, out int[] invalid, out TextLog log), invalid, log),
-                        None: () => (Intersection.CurveSurfaceValidate(curve, surface.Surface, tolerance, overlap, out int[] invalid, out TextLog log), invalid, log)), OnSurface)),
-                WithFace face => Solid(curve, () => (Intersection.CurveBrepFace(curve, face.Face, tolerance, out Curve[] curves, out Point3d[] points), curves, points,
-                    null)),
-                WithBrep brep => Solid(curve, () => (Intersection.CurveBrep(curve, brep.Brep, tolerance, out Curve[] curves, out Point3d[] points, out double[] parameters),
-                    curves, points, parameters)),
-                WithMesh mesh => Sorted(conditions.Tolerances, curve, mesh.Mesh),
-            }));
-    }
-
-    private Seq<GeometryBase> Guides
-        => this switch {
-            WithCurve held => [held.Other],
-            WithSurface held => [held.Surface],
-            WithFace held => [held.Face],
-            WithBrep held => [held.Brep],
-            WithMesh held => [held.Mesh],
-            WithSelf or WithLine or WithPlane => [],
+        return this switch {
+            WithSelf => Calls.OnGeometry([curve], Crossed(() => (Intersection.CurveSelf(curve, tolerance), null, null), Across)),
+            With crossing => Calls.OnGeometry(crossing.Cutter.Geometry.Add(curve),
+                (from supported in IO.lift(Fault.Unless(crossing.Overlaps || crossing.OverlapTolerance.IsNone, RhinoReason.Unsupported, crossing))
+                 from overlap in IO.lift(Fault.Ensure(crossing.OverlapTolerance.IfNone(tolerance), static value => value is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange))
+                 from span in IO.lift(() => curve.Subdomain(crossing.Within))
+                 from piece in span == curve.Domain ? IO.pure(curve) : Scopes.Acquired(Calls.Of(() => curve.Trim(span)))
+                 from events in crossing.Cutter switch {
+                     Curve other => Crossed(() => (Intersection.CurveCurveValidate(piece, other, tolerance, overlap, out int[] invalid, out TextLog log), invalid, log), Across),
+                     Line line => Crossed(() => (Intersection.CurveLine(piece, line, tolerance, overlap), null, null), Across),
+                     Plane plane => Crossed(() => (Intersection.CurvePlane(piece, plane, tolerance), null, null), static _ => None),
+                     Surface surface => surface is BrepFace face
+                         ? Solid(piece, () => (Intersection.CurveBrepFace(piece, face, tolerance, out Curve[] curves, out Point3d[] points), curves, points, null))
+                         : Crossed(() => (Intersection.CurveSurfaceValidate(piece, surface, tolerance, overlap, out int[] invalid, out TextLog log), invalid, log), OnSurface),
+                     Brep brep => Solid(piece, () => (Intersection.CurveBrep(piece, brep, tolerance, out Curve[] curves, out Point3d[] points, out double[] parameters),
+                         curves, points, parameters)),
+                     Mesh mesh => Sorted(conditions.Tolerances, piece, mesh),
+                     null => IO.fail<CurveEvents>(Fault.Of(RhinoReason.Missing, nameof(CurveCutter))),
+                 }
+                 select events).Bracket()),
         };
+    }
 
     private static IO<CurveEvents> Crossed(Func<(CurveIntersections? Events, int[]? Invalid, TextLog? Log)> host, Func<IntersectionEvent, Option<CurveEventOther>> other)
         => IO.lift(() => {

@@ -6,8 +6,8 @@ from typing import Final
 import bpy
 from expression import Error, Ok, Some
 
-from rasm.datablocks.errors import attempt
-from rasm.datablocks.ids.blocks import copied_block, kept_block
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.blocks import build_id, copy_id
 from rasm.datablocks.rna.conditions import Present
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.snapshots.restoration import temporary
@@ -30,7 +30,7 @@ def assign_material(scope: ExitStack, receiver: bpy.types.Object, material: bpy.
     shared = data.users > 1 or data.library is not None
     if receiver.material_slots and (index := receiver.active_material_index) is not None:
         slot = receiver.material_slots[index]
-        return attempt(receiver, temporary, scope, slot, link="OBJECT" if shared else slot.link, material=material)
+        return bpy_call(receiver, temporary, scope, slot, link="OBJECT" if shared else slot.link, material=material)
 
     def opened(collection: Descriptor[bpy.types.CollectionProperty], /) -> Outcome[None]:
         def added(owner: bpy.types.ID, /) -> None:
@@ -39,8 +39,8 @@ def assign_material(scope: ExitStack, receiver: bpy.types.Object, material: bpy.
             slots.append(material)
             scope.callback(slots.pop)
 
-        source = kept_block(copied_block(data), Ok, Some(scope)) if shared else Ok(data)
-        return source.bind(lambda owner: attempt(receiver, added, owner))
+        source = build_id(copy_id(data), Ok, Some(scope)) if shared else Ok(data)
+        return source.bind(lambda owner: bpy_call(receiver, added, owner))
 
     return Descriptor.resolve(data, ("materials",), bpy.types.CollectionProperty).bind(opened)
 

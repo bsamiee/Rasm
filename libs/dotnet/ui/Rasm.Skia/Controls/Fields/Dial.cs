@@ -47,7 +47,7 @@ public sealed record Dial<T>(Bound<T> Value) : View.Component where T : notnull 
         }, Value);
 
         View Ray(double share, float from, StyleRole role)
-            => new Mark(new Figure.Path([new Vector2(Angle(share), from), new Vector2(Angle(share), 1f)])) { Style = new(role) };
+            => new Mark(new Figure.Path([new Vector2(Angle(share), from), new Vector2(Angle(share), 1f)])) { Style = role };
 
         float Angle(double share) {
             double raw = (double)start - (float)sweep * share;

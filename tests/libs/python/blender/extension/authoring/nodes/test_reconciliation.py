@@ -7,12 +7,12 @@ from expression import Ok, Some
 import numpy
 from numpy.typing import NDArray
 import pytest
+from rasm.image_data.pixels.arrays import pixels
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.evaluation.meshes import meshed
-from rasm.datablocks.ids.ownership import Ownership, Saved
-from rasm.datablocks.rna.edits import assigned
-from rasm.image_data.pixels.arrays import pixels
+from rasm.datablocks.evaluation.meshes import evaluated_mesh
+from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.datablocks.rna.writes import assigned
 from rasm.nodes.controls.curves import CurvePoints
 from rasm.nodes.controls.images import Generated
 from rasm.nodes.controls.ramps import Ramp, Stop
@@ -24,7 +24,7 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.trees.links import endpoints
 from rasm.nodes.trees.ownership import owned
 from rasm.nodes.trees.reconciliation import install_group
-from rasm.records.stores import content_hash
+from rasm.records.hashes import content_hash
 from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -35,7 +35,7 @@ def _inputs_of(tree: bpy.types.NodeTree) -> dict[str, str]:
 
 
 def _triangle_vertices(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> set[tuple[float, ...]]:
-    with meshed(obj, depsgraph) as held:
+    with evaluated_mesh(obj, depsgraph) as held:
         mesh = settled(held)
         (face,) = mesh.polygons
         return {mesh.vertices[index].co.to_tuple() for index in face.vertices}
@@ -259,7 +259,9 @@ def test_generated_image_reuses_same_datablock_across_reconciles(identity: Ident
         calls += 1
         return Ok(Some(plane))
 
-    gen = Generated(ownership=Ownership(kind=bpy.types.Image, key="gen_probe", saved=Saved.NEVER), content=content_hash(Generated, "probe", arrays=(plane,)), name="GenProbe", plane=make_plane)
+    gen = Generated(
+        ownership=Ownership(kind=bpy.types.Image, key="gen_probe", persistence=Persistence.RUNTIME), content=content_hash(Generated, "probe", arrays=(plane,)), name="GenProbe", plane=make_plane
+    )
     group = NodeGroup(key="gen_group", name="Gen Group", graph=Graph(kind=bpy.types.CompositorNodeTree, nodes={"img": Node(kind=bpy.types.CompositorNodeImage, content=Some(gen))}))
 
     tree = settled(install_group(group, identity.manifest.id))

@@ -34,7 +34,7 @@ template <typename Shape, typename Ink>
     const auto behind = [&] {
         const float4 shadow = layer(shader_layer_effect_flags_drop_shadow, 0U, styles.drop_shadow_falloff, [&] { return shape.cast(styles.drop_shadow_offset, styles.drop_shadow_radius); });
         const float4 glow = layer(shader_layer_effect_flags_outer_glow, 2U, styles.outer_glow_falloff, [&] { return shape.glow(styles.outer_glow_radius); });
-        return blend_normal_premul(shadow, glow * (1.0F - inside));
+        return source_over(shadow, glow * (1.0F - inside));
     };
     const auto within = [&] {
         const bool inset = enabled(shader_layer_effect_flags_inner_shadow | shader_layer_effect_flags_satin);
@@ -45,11 +45,11 @@ template <typename Shape, typename Ink>
         const float4 satin =
             layer(shader_layer_effect_flags_satin, 1U, styles.inner_shadow_falloff, [&] { return metal::abs(lit - shape.cast(-styles.inner_shadow_offset, styles.inner_shadow_radius)); });
         const float4 bevel = layer(shader_layer_effect_flags_bevel, facing >= 0.0F ? 5U : 6U, styles.bevel_falloff, [&] { return metal::abs(facing); });
-        const float4 details = blend_normal_premul(blend_normal_premul(blend_normal_premul(shadow, glow), satin), bevel);
+        const float4 details = source_over(source_over(source_over(shadow, glow), satin), bevel);
         return float4(details.rgb * inside + base.rgb * (1.0F - details.a), inside);
     };
-    const float4 whole = blend_normal_premul(inside < 1.0F ? behind() : float4(0.0F), inside > 0.0F ? within() : base);
-    return blend_normal_premul(whole, layer(shader_layer_effect_flags_stroke, 4U, 1.0F, [&] { return shape.stroke(styles.stroke_width, styles.stroke_position); }));
+    const float4 whole = source_over(inside < 1.0F ? behind() : float4(0.0F), inside > 0.0F ? within() : base);
+    return source_over(whole, layer(shader_layer_effect_flags_stroke, 4U, 1.0F, [&] { return shape.stroke(styles.stroke_width, styles.stroke_position); }));
 }
 
 struct Measured_shape {
@@ -73,7 +73,7 @@ struct Measured_shape {
 
     auto bevel(const float2 facing, const float depth) const -> float { return metal::dot(nearest.yz, facing) * glow_share(-nearest.x, depth); }
 
-    auto stroke(const float width, const shader_stroke_position position) const -> float { return field_stroke(nearest.x - 0.5F * width * (float(position) - 1.0F), width, 1.0F); }
+    auto stroke(const float width, const shader_stroke_position position) const -> float { return outline_coverage(nearest.x - 0.5F * width * (float(position) - 1.0F), width, 1.0F); }
 };
 
 struct Sampled_shape {

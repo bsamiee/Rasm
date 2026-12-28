@@ -20,26 +20,26 @@ from rasm.addons.lifecycle.callbacks import UnitHandler
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions, Registrable
 from rasm.addons.settings.attachments import Attached, Attachment
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.conditions import Count, Setting
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.rna.conditions import Count, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.recovery import Recovery
 from rasm.datablocks.snapshots.restoration import BeforeAfter
-from rasm.datablocks.snapshots.storage import Stored
+from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.editors.elements.menus import Append
 from rasm.editors.layout.text import Label
-from rasm.rasters.geometry.frames import Raster, Region
-from rasm.records.faults import accumulated, Fault, joined, Outcome, paired
+from rasm.rasters.geometry.frames import Raster, Rectangle
+from rasm.records.faults import accumulated, combined, Fault, Outcome
+from rasm.records.fields import Identifier
 from rasm.render_outputs.framing.regions import Extents, Framing, RenderRegion, Whole
 from rasm.scene_editing.cameras.framing import widened
 from rasm.scene_editing.cameras.views import render_cameras
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-CAMERA_VIEW: Final = Setting(descriptor=Descriptor(root=bpy.types.RegionView3D, prop=bpy.types.RegionView3D.bl_rna.properties["view_perspective"]), accepted=("CAMERA",))
+CAMERA_VIEW: Final = Equals(descriptor=Descriptor(root=bpy.types.RegionView3D, prop=bpy.types.RegionView3D.bl_rna.properties["view_perspective"]), accepted=("CAMERA",))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -71,10 +71,10 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
 
     def written(self, scene: bpy.types.Scene, framing: Framing) -> Outcome[None]:
         """Writes native and attached framing, keeping density unit."""
-        return paired(
+        return combined(
             framing.snapshot(scene.render.ppm_base).apply(scene.render).outcome,
             assigned(self.attached.struct(scene), {("overscan",): framing.extent.overscan}) if isinstance(framing.extent, Whole) else Ok(None),
-        ).map(lambda _: None)
+        ).map(lambda *_: None)
 
     # --- [RENDERING]
 
@@ -119,14 +119,14 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [REGIONS]
 
-    def bordered(self, scene: bpy.types.Scene, region: Region) -> Outcome[Answer]:
+    def bordered(self, scene: bpy.types.Scene, region: Rectangle) -> Outcome[Answer]:
         """Writes region with scene's existing crop preference."""
         extent = RenderRegion(region=region, crop=scene.render.use_crop_to_border)
         return answered(msgspec.structs.replace(self.read(scene), extent=extent).snapshot(scene.render.ppm_base).apply(scene.render), "Render region covers area", (("INFO", "Render region set"),))
 
     def selected(self, call: Call[Empty]) -> Outcome[Answer]:
         """Projects selected bounds into camera frame."""
-        return rooted(bpy.types.Scene, call.context).bind(lambda scene: projected_region(scene, call.context.selected_objects).bind(lambda region: self.bordered(scene, region)))
+        return context_member(call.context, bpy.types.Scene).bind(lambda scene: projected_region(scene, call.context.selected_objects).bind(lambda region: self.bordered(scene, region)))
 
     def caption(self, context: bpy.types.Context) -> Option[str]:
         """Returns the pixels a render covers, overscan and border included, which the native size rows leave out."""
@@ -136,13 +136,13 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
 class FrameSize(msgspec.Struct, frozen=True, kw_only=True):
     """Framing attachment, border commands, native-panel readings, and load restoration."""
 
-    key: ClassVar[Key] = "framing"
+    key: ClassVar[Identifier] = "framing"
     attachment: ClassVar[Attachment[Overscan]] = Attachment(key=key, form=Overscan, owner=bpy.types.Scene)
     prerequisites: ClassVar[tuple[Registrable, ...]] = (attachment,)
 
     def bound(self, identity: Identity) -> Outcome[Framed]:
         """Binds registered overscan and its recovery."""
-        recovery = Recovery(stored=Stored.keyed(identity.manifest.id, f"{self.key}_recovery", msgspec.msgpack.Decoder(Grown)), before_after_of=lambda grown: grown.ends)
+        recovery = Recovery(stored=RecordProperty.of(identity.manifest.id, f"{self.key}_recovery", msgspec.msgpack.Decoder(Grown)), before_after_of=lambda grown: grown.ends)
         return self.attachment.bound(identity).map(lambda attached: Framed(attached=attached, recovery=recovery))
 
     def acquisitions(self, identity: Identity) -> Acquisitions:
@@ -175,11 +175,11 @@ class FrameSize(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def projected_region(scene: bpy.types.Scene, objects: Iterable[bpy.types.Object]) -> Outcome[Region]:
+def projected_region(scene: bpy.types.Scene, objects: Iterable[bpy.types.Object]) -> Outcome[Rectangle]:
     """Project object bounds clipped to the scene camera's depth interval and frame."""
     camera = scene.camera
     if camera is None or not isinstance(optics := camera.data, bpy.types.Camera):
-        return Error(Fault.of(HostReason.REQUIRED, scene, member="camera"))
+        return Error(Fault.of(BlenderReason.REQUIRED, scene, member="camera"))
     view = camera.matrix_world.normalized().inverted_safe()
     near, far = optics.clip_start, optics.clip_end
 
@@ -199,14 +199,14 @@ def projected_region(scene: bpy.types.Scene, objects: Iterable[bpy.types.Object]
         )
 
     points = tuple(world_to_camera_view(scene, camera, point).to_tuple() for point in chain.from_iterable(map(clipped_bounds, objects)))
-    region = Some(Region.bounding(numpy.clip(numpy.asarray(points), 0.0, 1.0))) if points else NOTHING
-    return region.filter(lambda rect: rect.left < rect.right and rect.bottom < rect.top).to_result_with(partial(Fault.of, HostReason.REQUIRED, scene, member="selection in the camera frame"))
+    region = Some(Rectangle.bounding(numpy.clip(numpy.asarray(points), 0.0, 1.0))) if points else NOTHING
+    return region.filter(lambda rect: rect.left < rect.right and rect.bottom < rect.top).to_result_with(partial(Fault.of, BlenderReason.REQUIRED, scene, member="selection in the camera frame"))
 
 
 @Operator.of(Empty, condition=Some(CAMERA_VIEW))
 def camera_border(call: Call[Empty]) -> Outcome[Answer]:
     """Set render region to camera frame."""
-    return joined(lambda scene, size: size.bordered(scene, Region()), rooted(bpy.types.Scene, call.context), FrameSize().bound(call.identity))
+    return combined(context_member(call.context, bpy.types.Scene), FrameSize().bound(call.identity)).bind(lambda scene, size: size.bordered(scene, Rectangle()))
 
 
 @Operator.of(Empty, condition=Some(CAMERA_VIEW & Count(collection=Descriptor(root=bpy.types.ViewLayer, owner=("objects",), prop=bpy.types.LayerObjects.bl_rna.properties["selected"]))))

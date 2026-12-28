@@ -9,7 +9,7 @@ from expression.collections import seq
 from rasm.addons.input.keymaps import Keymap
 from rasm.addons.lifecycle.identity import Identity
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import id_data, Struct
+from rasm.datablocks.rna.structs import BpyStruct, owning_id
 from rasm.editors.layout.controls import MemberControl
 from rasm.editors.layout.members import At
 from rasm.editors.layout.rows import ConditionalRow, RowDraw
@@ -50,7 +50,7 @@ class ImageFormat(MemberControl, frozen=True, kw_only=True):
         match getattr(*at):
             case bpy.types.ImageFormatSettings() as settings:
                 layout.template_image_settings(settings, color_management=self.color_management)
-                seq.iter(lambda _: layout.template_image_views(settings))(id_data(bpy.types.Scene, settings).filter(lambda scene: scene.render.use_multiview).to_list())
+                seq.iter(lambda _: layout.template_image_views(settings))(owning_id(settings, bpy.types.Scene).filter(lambda scene: scene.render.use_multiview).to_list())
             case _:
                 pass
 
@@ -64,7 +64,7 @@ class Shortcut(ConditionalRow, frozen=True, kw_only=True):
         """Returns key caps reading user keymap items each draw."""
         return Ok(self.shown)
 
-    def shown(self, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+    def shown(self, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws one key cap per user keymap item under the operator name the host translates."""
         seq.iter(lambda item: layout.template_event_from_keymap_item(item, text=item.name, translate=False))(item for _, item in self.keymap.counterparts(context))
 

@@ -7,9 +7,10 @@ from typing import TYPE_CHECKING
 import bpy
 from expression import Error, Ok, option
 
-from rasm.datablocks.rna.edits import assigned, edited, restored, values_of
 from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import assigned, edited, values_of
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.transactions import unwrap
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -55,7 +56,7 @@ def variable_placed(rows: bpy.types.ProjectVariables, rollback: ExitStack, name:
             old_kind, old_fields = prior.type, values_of(prior, ("value", "description", "subtype"))
 
             def restore() -> None:
-                restored(option.of_optional(rows.new(name, type=old_kind)).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=name)).bind(lambda row: assigned(row, old_fields)))
+                unwrap(option.of_optional(rows.new(name, type=old_kind)).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=name)).bind(lambda row: assigned(row, old_fields)))
                 rows.move(len(rows) - 1, index)
 
             rows.remove(prior)

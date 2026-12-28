@@ -4,7 +4,7 @@
 #include <utility>
 
 #include "rhino/document/annotation.h"
-#include "rhino/headless_document.hpp"
+#include "rhino_host/headless_document.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

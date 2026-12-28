@@ -14,7 +14,6 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.choices import menu
@@ -29,7 +28,8 @@ from rasm.nodes.interfaces.ports import Socket, value_types
 from rasm.nodes.interfaces.records import item_key, Part, parts
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.records.faults import Outcome
-from rasm.records.stores import content_hash
+from rasm.records.fields import Identifier
+from rasm.records.hashes import content_hash
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -40,7 +40,7 @@ class Body[**P](Protocol):
     __name__: str
     __module__: str
 
-    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Term | Mapping[Key, Term]:
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Term | Mapping[Identifier, Term]:
         """Builds the group outputs over its input expressions."""
 
 
@@ -86,11 +86,11 @@ class Group[**P](msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
         """Places the group node over arguments bound like the body, read at its first output."""
         return self._placed(None, self.__signature__.bind(*args, **kwargs).arguments)
 
-    def output(self, key: Key, /, *args: P.args, **kwargs: P.kwargs) -> Expr:
+    def output(self, key: Identifier, /, *args: P.args, **kwargs: P.kwargs) -> Expr:
         """Places the group node over arguments bound like the body, read at the output of `key`."""
         return self._placed(key, self.__signature__.bind(*args, **kwargs).arguments)
 
-    def _placed(self, key: Key | None, arguments: Mapping[str, object], /) -> Expr:
+    def _placed(self, key: Identifier | None, arguments: Mapping[str, object], /) -> Expr:
         given = {part.name: msgspec.structs.replace(part, value=arguments[part.name]) for part in self.parameters if part.name in arguments}
         fixed = (part for part in self.parameters if part.name in given and (part.socket.is_none() or isinstance(given[part.name].value, Content)))
         forms = {part.name: form for part in fixed if (form := shaped(given[part.name])) != shaped(part)}
@@ -139,7 +139,9 @@ def operand(control: Part, /) -> Term:
             raise TypeError(f"{control.name} takes a value or an expression, not {value!r}")
 
 
-def build_group(key: Key, interface: Interface, outputs: Mapping[Key, Term], kind: type[GraphTree], /, *, name: Option[str] = NOTHING, members: Members = MappingProxyType({})) -> Outcome[NodeGroup]:
+def build_group(
+    key: Identifier, interface: Interface, outputs: Mapping[Identifier, Term], kind: type[GraphTree], /, *, name: Option[str] = NOTHING, members: Members = MappingProxyType({})
+) -> Outcome[NodeGroup]:
     """Builds group outputs and anchors otherwise unused native menus."""
     entered = {INPUTS: Node(kind=bpy.types.NodeGroupInput)} if interface.inputs or interface.panels else {}
     output = Expr(kind=bpy.types.NodeGroupOutput, inputs=tuple(outputs.items()), members={"is_active_output": True}, key=Some(OUTPUTS))
@@ -166,10 +168,10 @@ def build_group(key: Key, interface: Interface, outputs: Mapping[Key, Term], kin
     return interface.resolved().bind(lambda resolved: lower_expressions(kind, output).bind(partial(assemble, resolved)))
 
 
-def grouped[**P](*, kind: type[GraphTree], key: Option[Key] = NOTHING, name: Option[str] = NOTHING, members: Members = MappingProxyType({})) -> Callable[[Body[P]], Group[P]]:
+def grouped[**P](*, kind: type[GraphTree], key: Option[Identifier] = NOTHING, name: Option[str] = NOTHING, members: Members = MappingProxyType({})) -> Callable[[Body[P]], Group[P]]:
     """Declares an owned group from a callable, each record among its parameters a panel."""
 
-    def mapped(result: Term | Mapping[Key, Term]) -> TypeIs[Mapping[Key, Term]]:
+    def mapped(result: Term | Mapping[Identifier, Term]) -> TypeIs[Mapping[Identifier, Term]]:
         return isinstance(result, Mapping)
 
     def compiled(body: Body[P], signature: inspect.Signature, recipe: Recipe) -> NodeGroup:
@@ -182,7 +184,7 @@ def grouped[**P](*, kind: type[GraphTree], key: Option[Key] = NOTHING, name: Opt
         outputs = result if mapped(result) else {RESULT: result}
         hint = None if outputs is result else get_type_hints(body, include_extras=True).get("return")
 
-        def exposed(item: Key, term: Term) -> Socket:
+        def exposed(item: Identifier, term: Term) -> Socket:
             shape = widest(term)
             port = Socket.of(item, shape if hint is None else hint).default_with(lambda: Socket(key=item, kind=shape))
             return msgspec.structs.replace(port, structure_type=term.structure_type) if isinstance(term, Expr) and term.structure_type != "AUTO" else port

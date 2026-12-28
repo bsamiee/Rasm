@@ -35,7 +35,7 @@ from rasm.materials.exchange.usd_shaders import authored_layer, color_space, inp
 from rasm.materials.texture_maps.sampling import ADDRESS_MODES
 from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.textures.errors import MaterialXError
-from rasm.textures.materialx.documents import materialx_document, materialx_filename, materialx_library, materialx_search
+from rasm.textures.materialx.documents import data_library, read_document, resolved_filename, search_path
 from rasm.textures.materialx.graph import component_count, component_index, graph_values, selected_output, unwrap
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -213,7 +213,7 @@ def implementation_field(graph: NodeGraph, output: str, external: Callable[[str]
     def literal(port: PortElement, /) -> Operand:
         match port.getType(), port.getAttribute("defaultgeomprop"):
             case "filename", _:
-                return ImageAsset(materialx_filename(port, materialx_search()), port.getActiveColorSpace())
+                return ImageAsset(resolved_filename(port, search_path()), port.getActiveColorSpace())
             case "string", _:
                 return port.getValueString()
             case _, "UV0":
@@ -244,12 +244,12 @@ def operand_field(sample: Callable[[object], Field], value: object, /) -> Field:
 
 def shader_fields(registry: object, charts: UvCharts, spaces: Mapping[PurePosixPath, str], /) -> Callable[[object], Field]:
     """Evaluate each composed shader output and source document once."""
-    document = cache(materialx_document)
+    document = cache(read_document)
 
     @cache
     def sampled(attr: object, /) -> Field:
         node, definition, output = shader_output(registry, attr)
-        declaration = materialx_declaration(node, definition, materialx_library(), document)
+        declaration = materialx_declaration(node, definition, data_library(), document)
         ports = {port.getName(): port for port in declaration.getActiveInputs()}
 
         def constant(name: str, /) -> object:

@@ -1,11 +1,15 @@
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Darkroom.Grading;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
@@ -13,20 +17,18 @@ using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
-using Rasm.Metal.Pipelines;
 using Rasm.Metal;
+using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Input;
-using Rasm.RhinoCommon.Render.Effects;
-using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.Render;
+using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Media;
 using Rasm.Storage.Files;
 using Rhino;
@@ -55,8 +57,22 @@ internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f
         => from range in IO.lift(Fault.Unless(float.IsFinite(Low) && float.IsFinite(High) && Low < High, RhinoReason.OutOfRange, (Low, High)))
            from transform in IO.lift(view.Transform(run.Working, formation.Shown(run.Display)))
            from samples in IO.lift(PixelExtent.Validated(Samples, 1))
-           from rendered in PassEncoder.Rendered(transform.Legend(new ColorEncoding(run.Working, new Transfer.Linear()), Low, High, samples), samples)
+           from rendered in MetalRenderer.Rendered(transform.Legend(new ColorEncoding(run.Working, new Transfer.Linear()), Low, High, samples), samples)
            select rendered;
+}
+
+internal sealed record ReferenceChoice(ReferencePreset Preset, Option<ReferenceDistribution> Distribution = default, [property: Range(0, int.MaxValue)] int Seed = 0) {
+    internal IO<PixelFrame> Rendered(PixelExtent extent)
+        => MetalRenderer.Rendered(new PixelPass.Generated(extent, new ProceduralField.ReferenceScene(
+                Distribution.Map(distribution => distribution.Rolled(Seed)).IfNone(Preset.Lighting), Seed)), extent)
+            .Map(static frame => frame.As(frame.Content.Encoded(ColorMetadata.LinearSrgb.Encoding)));
+
+    internal FileMetadata Described(FileMetadata metadata)
+        => metadata with {
+            Fields = Distribution.Match(
+            Some: distribution => metadata.Fields.Add(nameof(ReferenceDistribution), distribution.Key),
+            None: () => metadata.Fields.Add(nameof(ReferencePreset), Preset.Key)).Add(nameof(Seed), Seed.ToString(CultureInfo.InvariantCulture))
+        };
 }
 
 internal closed record OutputExport {
@@ -77,19 +93,19 @@ internal closed record OutputExport {
     // --- [RUNS]
 
     public IO<Unit> Run(RhinoDoc doc)
-        => EffectList.State<DarkroomEffect, EffectChain>(doc).Bind(stack => this switch {
+        => EffectList.State<GradeEffect, EffectChain>(doc).Bind(stack => this switch {
             Legend { Choice: var choice } => Printed(doc, stack, choice),
             Lut or StMap or Reference =>
-                from extension in IO.lift(Extension.ToFin(Fault.Of(DarkroomReason.Missing, this)))
+                from extension in IO.lift(Extension.ToFin(Fault.Of(FinishingReason.Missing, this)))
                 from document in IO.lift(() => Conversions.Present(doc.Path).Traverse(static path => FilePath.From(path)).As()).OnMainThread
-                from entered in Prompt.Of(DarkroomWords.Write(LocalText.Culture, "Export.FilePrompt"),
+                from entered in Prompt.Of(Wording.Write(LocalText.Culture, "Export.FilePrompt"),
                     new ValueRequest<string>(new Domain<string>.File(new FileRules(FileChoice.Save) { Kinds = [(GetType().Name, [extension.To()])] })) {
                         Default = document.Bind(path => new Stem.DocumentName().Of(Some(path)).ToOption().Map(stem => path.Folder[stem, extension].To())),
                     }).Ask(doc)
                 from path in IO.lift(FilePath.From(Path.HasExtension(entered.Value) ? entered.Value : entered.Value + extension.To())
                     .Bind(path => Fault.Unless(path.Extension == Some(extension), RhinoReason.Mismatched, extension).Map(_ => path)))
                 from written in FilePublication.Write(path, stream => Encoded(doc, stack, stream, report: Some<Func<Seq<string>, IO<Unit>>>(
-                    static effects => IO.lift(() => RhinoApp.WriteLine(DarkroomWords.LutOmitted(effects, LocalText.Culture))).OnMainThread)), FileWriteMode.Overwrite)
+                    static effects => IO.lift(() => RhinoApp.WriteLine(Wording.LutOmitted(effects, LocalText.Culture))).OnMainThread)), FileWriteMode.Overwrite)
                 select written,
         });
 
@@ -124,7 +140,7 @@ internal closed record OutputExport {
                 from frame in choice.Rendered(extent)
                 from written in Exr(doc, stream, frame, ExrChannels.Rgb, choice.Described)
                 select written,
-            Legend => IO.fail<Unit>(Fault.Of(DarkroomReason.Missing, this)),
+            Legend => IO.fail<Unit>(Fault.Of(FinishingReason.Missing, this)),
         };
 
     private static IO<Unit> Exr(RhinoDoc doc, Stream stream, PixelFrame pixels, ExrChannels channels, Func<FileMetadata, FileMetadata> described,
@@ -147,7 +163,7 @@ internal closed record OutputExport {
 
     internal static IO<PixelFrame> Coordinates(CameraView view, EffectChain stack, PixelExtent extent, Option<Rectangle> window = default)
         => from projection in IO.lift(view.Imaging.Bind(static camera =>
-               camera.Rectilinear.ToFin(Fault.Of(DarkroomReason.Missing, nameof(Projection.Rectilinear)))))
+               camera.Rectilinear.ToFin(Fault.Of(FinishingReason.Missing, nameof(Projection.Rectilinear)))))
            let lenses = Lenses(stack)
            from valid in IO.lift(Fault.Unless(lenses.ForAll(static lens => lens.Plain && lens.Mix is 1f), RhinoReason.Unsupported, nameof(LensProfile)))
            let region = window.IfNone(() => new Rectangle(System.Drawing.Point.Empty, view.Pixels))
@@ -169,11 +185,11 @@ internal closed record OutputExport {
            let local = output == grid ? pass : new PixelPass.Point(new PixelPass.Filtered(pass, new ImageFilter.Crop(cropped)), new ColorTransform.Affine(
                Matrix4x4.CreateScale((float)grid.Width / output.Width, (float)grid.Height / output.Height, 1f)
                * Matrix4x4.CreateTranslation(-(float)left / output.Width, -(float)(grid.Height - cropped.Bottom) / output.Height, 0f)))
-           from coordinates in PassEncoder.Rendered(local, output)
+           from coordinates in MetalRenderer.Rendered(local, output)
            select coordinates;
 
     private static IO<EffectGraph> LutGraph(RhinoDoc doc, EffectChain stack)
-        => from run in DarkroomEffect.Definition.Run(Some(doc), stack)
+        => from run in GradeEffect.Definition.Run(Some(doc), stack)
            from extent in Framed(doc)
            from context in run.Context(extent)
            from graph in stack.Graph(new PixelPass.Frame(), context, run.Files)
@@ -182,7 +198,7 @@ internal closed record OutputExport {
     private static Seq<string> Omitted(EffectGraph graph) => graph.Omitted.Map(static effect => effect.Kind.Name).Distinct().Strict();
 
     private static IO<Unit> Printed(RhinoDoc doc, EffectChain stack, LegendChoice choice)
-        => from run in DarkroomEffect.Definition.Run(Some(doc), stack)
+        => from run in GradeEffect.Definition.Run(Some(doc), stack)
            from bands in choice.Bands(stack.Formation, run)
            from printed in IO.lift(() => bands.Iter(static band => RhinoApp.WriteLine(LocalText.Of(
                "{0:+0.00;-0.00} to {1:+0.00;-0.00} stops: {2:0.###} {3:0.###} {4:0.###}", band.Low, band.High, band.Color.X, band.Color.Y, band.Color.Z).Local))).OnMainThread
@@ -204,7 +220,7 @@ internal closed record OutputExport {
             Seq<Property<TChoice>> properties = Property.Derived<TChoice>();
             Preference<TChoice> stored = run.Stored(properties, fallback);
             return from held in stored.Read
-                   from chosen in (Stages.Edit(held, DarkroomWords.Write(LocalText.Culture, promptKey), static choice => choice)
+                   from chosen in (Stages.Edit(held, Wording.Write(LocalText.Culture, promptKey), static choice => choice)
                        with { Properties = properties }).Ask(run.Document)
                    from kept in stored.Write(chosen)
                    from ran in export(chosen).Run(run.Document)

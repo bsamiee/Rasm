@@ -9,17 +9,16 @@ using System.Runtime.Loader;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Sessions;
-using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.Render;
+using Rhino;
 using Rhino.Commands;
 using Rhino.Display;
 using Rhino.Geometry;
 using Rhino.PlugIns;
-using Rhino.Render.PostEffects;
 using Rhino.Render;
+using Rhino.Render.PostEffects;
 using Rhino.Runtime;
 using Rhino.UI;
-using Rhino;
 
 namespace Darkroom.Installed.Tests;
 

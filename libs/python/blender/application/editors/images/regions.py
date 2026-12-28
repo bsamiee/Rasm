@@ -14,6 +14,11 @@ from mathutils import Matrix, Vector
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.editors.drawing.handlers import Refresh
+from rasm.editors.drawing.programs import programs
+from rasm.editors.drawing.rectangles import Rect
+from rasm.editors.images.views import framed, HANDLE, overlaid, RESULT
+from rasm.editors.resources.theme import display_color, Metrics
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Operator, Pick
@@ -21,29 +26,24 @@ from rasm.addons.commands.results import Answer
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.datablocks.evaluation.transforms import frame_delta
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.conditions import Condition, Setting
+from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import rna_definition, root_in, rooted
+from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.handlers import Refresh
-from rasm.editors.drawing.programs import programs
-from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.drawing.state import draw_batch
 from rasm.editors.elements.gizmos.groups import Gizmo, GizmoGroup
 from rasm.editors.elements.gizmos.handles import point_handle
 from rasm.editors.elements.gizmos.targets import TargetHandler
-from rasm.editors.images.views import framed, HANDLE, overlaid, RESULT
-from rasm.editors.resources.theme import display_color, Metrics
-from rasm.rasters.geometry.frames import Quad, Region
-from rasm.records.faults import Fault, Outcome, paired, Reason
+from rasm.rasters.geometry.frames import Quad, Rectangle
+from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-WINDOW: Final = Setting(descriptor=Descriptor(root=bpy.types.Context, owner=("region",), prop=rna_definition(bpy.types.Region).properties["type"]), accepted=("WINDOW",))
+WINDOW: Final = Equals(descriptor=Descriptor(root=bpy.types.Context, owner=("region",), prop=rna_definition(bpy.types.Region).properties["type"]), accepted=("WINDOW",))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -66,11 +66,11 @@ class QuadEdit(msgspec.Struct, frozen=True, kw_only=True):
 class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
     """Quad in frame fractions edited through native image editor handles."""
 
-    key: Key
+    key: Identifier
     read: Callable[[bpy.types.Context], Outcome[Option[QuadEdit]]]
     transform: frozenset[Literal["TRANSLATE", "ROTATE", "SCALE", "SCALE_UNIFORM"]] = frozenset({"TRANSLATE", "SCALE"})
     corners: bool = False
-    bounds: Option[Region] = NOTHING
+    bounds: Option[Rectangle] = NOTHING
     shown: Condition = msgspec.field(default_factory=lambda: RESULT)
     refreshes: tuple[Refresh, ...] = ()
 
@@ -107,7 +107,7 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
 
     def held(self, context: bpy.types.Context) -> Outcome[Option[tuple[QuadEdit, Rect]]]:
         """Reads the quad with the frame of the region drawing it."""
-        frame = root_in(bpy.types.Region, context).map(framed).filter(lambda rect: rect.width > 0.0 and rect.height > 0.0)
+        frame = context_member(context, bpy.types.Region).to_option().map(framed).filter(lambda rect: rect.width > 0.0 and rect.height > 0.0)
         return self.read(context).map(lambda found: found.map2(lambda edit, rect: (edit, rect), frame))
 
     @staticmethod
@@ -169,15 +169,15 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
 # --- [PICKING]
 
 
-def picking[P: Picked](cursor: "rna_enums.WindowCursorItems", form: type[P], taken: Callable[[Call[P], Region], Outcome[Answer]], shown: Option[Condition] = NOTHING) -> Operator[P]:
-    """Returns an operator reading a pick in the main region while `shown` holds as the normalized `Region` `taken` edits."""
+def picking[P: Picked](cursor: "rna_enums.WindowCursorItems", form: type[P], taken: Callable[[Call[P], Rectangle], Outcome[Answer]], shown: Option[Condition] = NOTHING) -> Operator[P]:
+    """Returns an operator reading a pick in the main region while `shown` holds as the normalized `Rectangle` `taken` edits."""
 
     @wraps(taken)
     def ran(call: Call[P]) -> Outcome[Answer]:
         return (
             (shown.default_value(RESULT) & WINDOW)
             .check(call.context)
-            .bind(lambda _: paired(rooted(bpy.types.SpaceImageEditor, call.context), rooted(bpy.types.Region, call.context)))
+            .bind(lambda _: combined(context_member(call.context, bpy.types.SpaceImageEditor), context_member(call.context, bpy.types.Region)).outcome)
             .bind(partial(regioned, call.properties))
             .bind(lambda box: taken(call, box))
         )
@@ -185,7 +185,7 @@ def picking[P: Picked](cursor: "rna_enums.WindowCursorItems", form: type[P], tak
     return Operator(form=form, run=ran, invoke=Some(Pick(cursor=cursor)), seed=Some(lambda _properties, event, _identity: {"x": event.mouse_region_x, "y": event.mouse_region_y}))
 
 
-def regioned(record: Picked, located: tuple[bpy.types.SpaceImageEditor, bpy.types.Region]) -> Outcome[Region]:
+def regioned(record: Picked, located: tuple[bpy.types.SpaceImageEditor, bpy.types.Region]) -> Outcome[Rectangle]:
     """Returns the picked pixel region in normalized coordinates for the native editor's active buffer."""
     space, region = located
     image = space.image
@@ -201,7 +201,7 @@ def regioned(record: Picked, located: tuple[bpy.types.SpaceImageEditor, bpy.type
         return Error(Fault.of(Reason.ABSENT, image, member=coordinate))
     column, row = math.floor(across * width), math.floor(up * height)
     radius = record.radius
-    return Ok(Region(left=max(column - radius, 0) / width, bottom=max(row - radius, 0) / height, right=min(column + radius + 1, width) / width, top=min(row + radius + 1, height) / height))
+    return Ok(Rectangle(left=max(column - radius, 0) / width, bottom=max(row - radius, 0) / height, right=min(column + radius + 1, width) / width, top=min(row + radius + 1, height) / height))
 
 
 # --- [CAGES]

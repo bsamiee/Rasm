@@ -14,16 +14,14 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.compositing.color.transforms import COLOR_INPUT, COLOR_RESULT
 from rasm.compositing.effects.camera_inputs import CameraFrame
-from rasm.compositing.effects.entries import EXECUTING
+from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT, EXECUTING
 from rasm.compositing.effects.inputs import captured, grouped, inputs_of, interface_input, value, valued
 from rasm.compositing.operations.coordinates import dimensions, FrameSpace
 from rasm.compositing.stacks.staging import StageTarget
-from rasm.datablocks.ids.blocks import tracked
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.ids.ownership import Saved
-from rasm.datablocks.operators import called
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
+from rasm.datablocks.ids.ownership import Persistence
+from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
@@ -41,12 +39,13 @@ from rasm.nodes.trees.links import endpoints, linked_sockets, links_of
 from rasm.nodes.trees.ownership import OwnedNodes
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.nodes.trees.traversal import nested
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
-from rasm.records.trees import reached
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
+from rasm.records.transactions import remove_on_exit
 from rasm.render_outputs.files.nodes import FileItem, FileItems
 from rasm.render_sessions.capture.files import exr_format, file_output
-from rasm.render_sessions.capture.results import intermediate
-from rasm.render_sessions.execution.render import reads_render
+from rasm.render_sessions.capture.results import added_slot, intermediate, listed
+from rasm.render_sessions.execution.render import rendered_scenes
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -84,30 +83,18 @@ class StagedScene:
         self.identity, self.scene = identity, scene
         self.config = PyOpenColorIO.GetCurrentConfig()
         self.scope = ExitStack()
-
-        def inputs(owner: bpy.types.Scene) -> tuple[bpy.types.Scene, ...]:
-            return (
-                tuple(
-                    source
-                    for tree in nested((entry.node_group for entry in owner.compositor_effects if entry.enable_for_render and entry.node_group is not None), muted=False)
-                    for live in tree.nodes
-                    if not live.mute and reads_render(live) and (source := live.scene) is not None
-                )
-                if owner.render.use_compositing
-                else ()
-            )
-
-        self.sources = tuple(reached((scene,), inputs))
+        self.sources = rendered_scenes(scene)
 
     def isolated(self, scope: ExitStack) -> Outcome[None]:
-        """Copies render-enabled graphs and suppresses authored File Output and Viewer nodes."""
+        """Copies render-enabled graphs, suppresses authored File Output and Viewer nodes, and keeps what the scenes show and hold."""
         entries = tuple(
             (entry, tree) for source in self.sources for entry in source.compositor_effects if entry.enable_for_render and isinstance(tree := entry.node_group, bpy.types.CompositorNodeTree)
         )
 
         def private(scene: bpy.types.Scene) -> None:
-            executing(scope, self.identity, scene)
+            scope.enter_context(listed(EXECUTING[self.identity], scene))
             scope.enter_context(intermediate(self.identity, scene))
+            SceneFrame.preserve(scope, scene)
             temporary(scope, scene.render, use_render_cache=False, use_lock_interface=True)
 
         def applied(pairs: tuple[tuple[bpy.types.NodeTree, bpy.types.CompositorNodeTree], ...]) -> Outcome[None]:
@@ -130,7 +117,7 @@ class StagedScene:
             )
 
         seq.iter(private)(self.sources)
-        return accumulated(copied_group(scope, tree).map(lambda clone: (tree, clone)) for tree in nested(tree for _, tree in entries)).bind(applied)
+        return added_slot(scope, self.scene).bind(lambda _: accumulated(copied_group(scope, tree).map(lambda clone: (tree, clone)) for tree in nested(tree for _, tree in entries))).bind(applied)
 
     def output(self, name: str, raster: Expr, directory: Path, frame: CameraFrame) -> tuple[Expr, ...]:
         """Captures realized input pixels and native coordinate bounds in the same multiview render."""
@@ -142,7 +129,7 @@ class StagedScene:
         minimum, maximum = (
             tuple(Expr(kind=bpy.types.CompositorNodeLevels, inputs=(("Image", space.point), ("Channel", channel)), socket=socket) for channel in ("Red", "Green")) for socket in ("Minimum", "Maximum")
         )
-        terms: Mapping[Key, Expr] = {
+        terms: Mapping[Identifier, Expr] = {
             "carrier": Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", (2, 1)),), socket="Image", socket_type=bpy.types.NodeSocketColor),
             "bounds": rgba(
                 minimum[0] + (location["X"] - 0.5) * pitch["X"],
@@ -200,7 +187,7 @@ class StagedScene:
             entry, (path, _, record, gates) = target
             gate = record.record.prepared_when
 
-            def at(owner: tuple[bpy.types.CompositorNodeGroup, ...]) -> Outcome[Mapping[Key, Value]]:
+            def at(owner: tuple[bpy.types.CompositorNodeGroup, ...]) -> Outcome[Mapping[Identifier, Value]]:
                 return self.resolved(entry, owner).bind(lambda found: self.values(found[0], evaluated().compositor_effects[entry.name], found[1]))
 
             outcomes = (at(owner).bind(lambda values: accumulated(value(values, bool, key) for key in keys).map(all)) for owner, keys in gates.items())
@@ -210,7 +197,7 @@ class StagedScene:
 
         return accumulated(enabled(target) for target in staged).map(lambda enabled: tuple(target for target, held in zip(staged, enabled, strict=True) if held))
 
-    def values(self, owners: tuple[Owner, ...], reading: bpy.types.SceneCompositorEffect, tree: bpy.types.NodeTree) -> Outcome[Mapping[Key, Value]]:
+    def values(self, owners: tuple[Owner, ...], reading: bpy.types.SceneCompositorEffect, tree: bpy.types.NodeTree) -> Outcome[Mapping[Identifier, Value]]:
         """Reads target sockets through their native group-input ancestry to evaluated entry values."""
         target = owners[-1]
 
@@ -247,13 +234,13 @@ class StagedScene:
                     read(socket).map(lambda val: (key, val))
                     for key, identifier in InterfaceKeys.of(tree, self.identity.manifest.id).sockets.inputs.items()
                     if key != COLOR_INPUT.key and (socket := sockets.get(identifier)) is not None
-                ).map(dict[Key, Value])
+                ).map(dict[Identifier, Value])
 
     @contextmanager
     def held(self) -> Generator[ExitStack]:
         """Retains execution flags and temporary native data across all contributing scenes."""
         with self.scope as scope:
-            seq.iter(lambda scene: executing(scope, self.identity, scene))(self.sources)
+            seq.iter(lambda scene: scope.enter_context(listed(EXECUTING[self.identity], scene)))(self.sources)
             seq.iter(lambda scene: temporary(scope, scene.render, use_lock_interface=True))(self.sources)
             yield scope
 
@@ -268,7 +255,7 @@ class StagedScene:
                 .isolated(scope)
                 .bind(lambda _: self.resolved(entry, nodes, scope=scope))
                 .bind(lambda found: self.capture_link(scope, found[1], path, camera))
-                .bind(lambda _: called(bpy.ops.render.render, {}))
+                .bind(lambda _: call_operator(bpy.ops.render.render, {}))
             )
 
     def capture_link(self, scope: ExitStack, tree: bpy.types.NodeTree, path: Path, camera: CameraFrame, /) -> Outcome[None]:
@@ -285,19 +272,18 @@ class StagedScene:
                 def insert(inlet: bpy.types.NodeSocket, outlet: bpy.types.NodeSocket) -> Outcome[None]:
                     return linked_sockets(tree, source, inlet).bind(lambda _: accumulated(relinked(tree, outlet, link) for link in links)).map(lambda _: None)
 
-                return group_set(node, capture).bind(lambda _: joined(insert, socket_at(node.inputs, COLOR_INPUT.key, keys.inputs), socket_at(node.outputs, COLOR_RESULT.key, keys.outputs)))
+                return group_set(node, capture).bind(lambda _: combined(socket_at(node.inputs, COLOR_INPUT.key, keys.inputs), socket_at(node.outputs, COLOR_RESULT.key, keys.outputs)).bind(insert))
 
             return created(tree, bpy.types.CompositorNodeGroup).bind(wired)
 
-        return joined(
-            connect,
+        return combined(
             OwnedNodes.of(tree, self.identity.manifest.id).socket(INPUTS, COLOR_INPUT.key, output=True),
-            tracked(
+            remove_on_exit(
                 scope,
                 bpy.data.node_groups.remove,
-                group.map(lambda held: msgspec.structs.replace(held, single=False, saved=Saved.NEVER)).bind(lambda held: install_group(held, self.identity.manifest.id)),
+                group.map(lambda held: msgspec.structs.replace(held, single=False, saved=Persistence.RUNTIME)).bind(lambda held: install_group(held, self.identity.manifest.id)),
             ),
-        )
+        ).bind(connect)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -322,22 +308,11 @@ def relinked(tree: bpy.types.NodeTree, outlet: bpy.types.NodeSocket, link: bpy.t
     return linked_sockets(tree, outlet, inlet, verify_limits=False).map(replace)
 
 
-def executing(scope: ExitStack, identity: Identity, source: bpy.types.Scene) -> None:
-    """Marks a scene as executing until the scope exits."""
-    active_set, uid = EXECUTING[identity], source.session_uid
-    match uid in active_set:
-        case False:
-            active_set.add(uid)
-            scope.callback(active_set.discard, uid)
-        case True:
-            pass
-
-
 def copied_group[T: bpy.types.NodeTree](scope: ExitStack, tree: T) -> Outcome[T]:
     """Keeps a native node tree copy alive through the caller's scope."""
     copy = tree.copy
     failed = partial(Fault.of, Reason.FAILED, copy)
-    return tracked(scope, bpy.data.node_groups.remove, catch(copy, exception=RuntimeError)().map_error(failed).bind(lambda clone: option.of_optional(clone).to_result_with(failed)))
+    return remove_on_exit(scope, bpy.data.node_groups.remove, catch(copy, exception=RuntimeError)().map_error(failed).bind(lambda clone: option.of_optional(clone).to_result_with(failed)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

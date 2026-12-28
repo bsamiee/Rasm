@@ -18,7 +18,7 @@ public sealed class SearchTests {
         double gap = tolerance * gapFactor;
         Seq<BoundingBox> first = [new BoundingBox(60, 60, 60, 65, 65, 65), new BoundingBox(0, 0, 0, 10, 10, 10)];
         Seq<BoundingBox> second = [new BoundingBox(2, 2, 2, 4, 4, 4), new BoundingBox(10 + gap, 2, 2, 15, 5, 5)];
-        Seq<(int First, int Second)> overlaps = await RhinoHost.RunAsync(Search.Overlaps(new Sets<BoundingBox>.Between(first, second), tolerance));
+        Seq<(int First, int Second)> overlaps = await RhinoHost.RunAsync(Search.Overlaps(first, tolerance, second));
         (int, int)[] expected = within ? [(1, 0), (1, 1)] : [(1, 0)];
         Assert.Equal(expected, overlaps.OrderBy(static pair => pair.First).ThenBy(static pair => pair.Second));
     }
@@ -31,7 +31,7 @@ public sealed class SearchTests {
             new BoundingBox(12, 11, 13, 15, 17, 15),
             new BoundingBox(4, 1, 1, 6, 4, 4),
         ];
-        Seq<(int First, int Second)> overlaps = await RhinoHost.RunAsync(Search.Overlaps(new Sets<BoundingBox>.Within(boxes), ModelGrid.Model.Absolute));
+        Seq<(int First, int Second)> overlaps = await RhinoHost.RunAsync(Search.Overlaps(boxes, ModelGrid.Model.Absolute));
         Assert.Equal(Seq((0, 2), (1, 3)), overlaps.Select(static pair => (Math.Min(pair.First, pair.Second), Math.Max(pair.First, pair.Second))).Order());
     }
 

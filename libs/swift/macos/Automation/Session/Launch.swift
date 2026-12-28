@@ -5,7 +5,7 @@ internal import AsyncAlgorithms
 public import CasePaths
 internal import CasePathsCore
 internal import Concurrency
-internal import Encoding
+public import Encoding
 public import Foundation
 public import Processes
 internal import Search
@@ -19,15 +19,6 @@ internal import Synchronization
     case activated(activation: EncodedResult<ApplicationSession.ActivationState>)
     case opened(reply: AppleEventValue)
     case failed(failure: AutomationError)
-}
-
-struct LaunchReveal: Sendable {
-    let ends: ContinuousClock.Instant
-
-    func next(hidden: Bool, active: Bool, at now: ContinuousClock.Instant) -> (unhides: Bool, watching: Self?) {
-        let watches = now < ends
-        return (watches && hidden, watches && !hidden && !active ? self : nil)
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -65,7 +56,11 @@ extension SessionRegistry {
             defer { timeout.cancel() }
             do throws(AutomationError) {
                 _ = try remaining()
-                let running = try await AutomationError.catching { try await installation.runningInstances }
+                let running: [RunningApplication] =
+                    switch selected {
+                    case nil: try await AutomationError.catching { try await installation.runningInstances }
+                    case .some: []
+                    }
                 let before = Set(running.map(\.process))
                 let destination: RunningApplication? =
                     switch (selected, newInstance, before.count) {
@@ -80,13 +75,13 @@ extension SessionRegistry {
                 default: ()
                 }
                 let start = { () async throws(AutomationError) in
-                    let left = try remaining()
+                    _ = try remaining()
                     let instance =
                         switch destination {
                         case let target?: target
                         case nil:
                             try await AutomationError.catching {
-                                try await installation.open(documents: parameters.isEmpty ? documents : [], within: left) { configuration in
+                                try await installation.open(documents: parameters.isEmpty ? documents : [], within: remaining()) { configuration in
                                     configuration.activates = activate == true
                                     configuration.promptsUserIfNeeded = false
                                     configuration.addsToRecentItems = false
@@ -103,12 +98,20 @@ extension SessionRegistry {
                         case false: await Result(catching: instance.process.runsInstalledCode)
                         }
                     emit(.launched(instance: instance.process, identifier: installation.identifier, created: created, replacedOnDisk: installed?[case: \.success] == false))
-                    installed?[case: \.failure].map { failure in emit(.failed(failure: .event(failure))) }
-                    try await self.withSession(for: instance.process, matching: { $0 == installation.identifier }, retaining: true) { session in
+                    _ = installed?[case: \.failure].map { failure in emit(.failed(failure: .event(failure))) }
+                    try await self.withSession(for: instance.process, matching: { $0 == installation.identifier }) { session async throws(AutomationError) in
+                        await session.addOpenCommandDocuments(documents)
                         let opening = destination != nil || !parameters.isEmpty
                         let initial = try await session.launchState(within: remaining(), emitting: emit)
-                        switch (opening, initial.running?.prompting) {
-                        case (true, false):
+                        _ = try remaining()
+                        switch activate {
+                        case true?:
+                            let activated = await Result { () async throws(AutomationError) in try await session.activate(clock: clock) }
+                            emit(.activated(activation: EncodedResult(activated)))
+                        default: ()
+                        }
+                        switch opening && initial.exited == nil && initial.running?.prompting != true {
+                        case true:
                             let opened = await Task.race { () async -> [LaunchEvent] in
                                 do throws(AutomationError) {
                                     let left = try remaining()
@@ -118,17 +121,10 @@ extension SessionRegistry {
                                     return [.opened(reply: reply)]
                                 } catch { return [.failed(failure: error)] }
                             } against: { () async -> Result<[LaunchEvent], Never>? in
-                                await session.states().first { state in state.running?.prompting != false }.map { state in .success([.state(state: state)]) }
+                                await session.states().first { state in state.exited != nil || state.running?.prompting == true }.map { state in .success([.state(state: state)]) }
                             }
                             opened.forEach(emit)
-                        default: ()
-                        }
-                        _ = try remaining()
-                        switch (activate, initial.running) {
-                        case (true?, .some):
-                            let activated = await Result { () async throws(AutomationError) in try await session.activate(clock: clock) }
-                            emit(.activated(activation: EncodedResult(activated)))
-                        default: ()
+                        case false: ()
                         }
                         let final = await session.update(reconciling: created || activate != true)
                         switch final {
@@ -147,7 +143,7 @@ extension SessionRegistry {
                         }
                     }, start)
                     try hold.value.mapError { $0.adding([hold.released]) }.get()
-                    hold.released.map { failure in emit(.failed(failure: failure)) }
+                    _ = hold.released.map { failure in emit(.failed(failure: failure)) }
                 }
                 finish(nil)
             } catch { finish(error) }
@@ -162,17 +158,40 @@ extension SessionRegistry {
 
 extension ApplicationSession {
     fileprivate func launchState(within remaining: Duration, emitting emit: @escaping @Sendable (LaunchEvent) -> Void) async -> InstanceState {
-        let updates = states()
-        let settled = await Task.withDeadline(in: min(remaining, policy.messagingTimeout), clock: ContinuousClock()) {
-            await updates.removeDuplicates().first { state in
-                emit(.state(state: state))
-                return switch state {
-                case .running(let activity): activity.prompting || activity.status == .responding || activity.windows.contains(where: \.presented)
-                case .failed: true
-                case .exited(let termination): !termination.reportPending
-                }
+        let initial = state
+        emit(.state(state: initial))
+        let ready = { @Sendable (state: InstanceState) -> Bool in
+            return switch state {
+            case .running(let activity): activity.prompting || activity.status == .responding || activity.windows.contains(where: \.presented)
+            case .failed: true
+            case .exited(let termination): !termination.reportPending
             }
         }
-        return settled ?? state
+        switch ready(initial) {
+        case true: return initial
+        case false:
+            let updates = states()
+            let limit = min(remaining, policy.messagingTimeout)
+            let settled = await Task.withDeadline(in: limit, clock: ContinuousClock()) { [applicationRoot] in
+                await Task.race {
+                    await updates.removeDuplicates().first { state in
+                        switch state {
+                        case initial: ()
+                        default: emit(.state(state: state))
+                        }
+                        return ready(state)
+                    }
+                } against: { () async -> Result<InstanceState?, Never>? in
+                    do throws(AccessibilityError) {
+                        _ = try await applicationRoot.attribute(.role)(timeout: limit)
+                        return .success(await self.state)
+                    } catch { return nil }
+                }
+            }
+            return switch settled {
+            case let latest??: latest
+            default: state
+            }
+        }
     }
 }

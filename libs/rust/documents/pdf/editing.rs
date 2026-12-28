@@ -1,12 +1,12 @@
 use std::io::Cursor;
 
-use hayro_syntax::object::dict::keys::PREV;
+use hayro_syntax::object::dict::keys::{PREV, ROOT, VERSION};
 use lopdf::{IncrementalDocument, Object, ObjectId};
 use pdf_oxide::editor::{DocumentEditor, SaveOptions};
 use pdf_oxide::xref::{find_xref_offset, parse_xref};
 
-use crate::objects::version;
-use crate::{Document, PdfError};
+use crate::objects::{PDF_2_0, version};
+use crate::{Document, PdfError, measurement};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
@@ -50,6 +50,10 @@ impl Document {
         let trailer = delta.trailer.clone();
         version(prior)?.clone_into(&mut delta.version);
         let result = edit(prior, &mut delta)?;
+        let catalog = prior.trailer.get(ROOT)?.as_reference()?;
+        let promoted = delta.objects.get(&catalog).and_then(|object| object.as_dict().ok())
+            .and_then(|catalog| catalog.get(VERSION).and_then(Object::as_name).ok()).is_some_and(|version| version >= PDF_2_0.as_bytes());
+        (promoted && delta.version.as_str() < PDF_2_0).then(|| measurement::upgrade(prior, &mut delta)).transpose()?;
         delta.objects.retain(|id, object| prior.objects.get(id) != Some(object));
         match delta.objects.is_empty() && delta.trailer == trailer {
             true => Ok((self.clone(), result)),

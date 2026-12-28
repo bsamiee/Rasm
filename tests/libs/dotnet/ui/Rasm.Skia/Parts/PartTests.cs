@@ -341,7 +341,7 @@ public sealed class PartTests(RasterFixture ui) {
             Seq<Key> removed = toSeq(keys.AsEnumerable().Where((_, index) => deleted[index] is 1));
             Grips<Seq<Vector2>> handles = Grips.Indexed(Lens.identity<Seq<Vector2>>());
 
-            (Seq<Vector2> remaining, HashMap<Key, Option<Key>> renames) = Assert.Single(handles.Removed(points, removed.Rev()).ToSeq());
+            (Seq<Vector2> remaining, HashMap<Key, Option<Key>> renames) = Assert.Single(handles.Removed.Bind(remove => remove(points, removed.Rev())).ToSeq());
 
             Assert.Equal(points.AsEnumerable().Where((_, index) => deleted[index] is 0), remaining);
             Assert.All(keys, (key, index) => Assert.Equal(deleted[index] is 1 ? Option<Vector2>.None : Some(points[index]),

@@ -20,7 +20,7 @@ public sealed record LivePicture(ItemPicture.Live Picture) : View.Component {
     internal bool AwaitingReplacement { get; init; }
     public ImageRules Rules { get; init; } = s_cover;
     public ImageRegistration Registration { get; init; } = ImageRegistration.Whole;
-    public Look Backing { get; init; } = ImageBacking.Well;
+    public ElementStyle Backing { get; init; } = ImageBacking.Well;
     public Option<Func<Content<ImageSource>, View>> Presentation { get; init; }
     public Option<object> Family { get; init; }
 

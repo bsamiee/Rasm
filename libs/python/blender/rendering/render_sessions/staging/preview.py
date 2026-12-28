@@ -12,9 +12,9 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.compositing.color.transforms import COLOR_INPUT
-from rasm.datablocks.operators import called
-from rasm.datablocks.rna.edits import assigned
+from rasm.compositing.effects.entries import COLOR_INPUT
+from rasm.datablocks.operators import call_operator
+from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.restoration import temporary
 from rasm.nodes.graphs.topology import INPUTS, member_paths
 from rasm.nodes.interfaces.sockets import socket_at
@@ -68,7 +68,7 @@ def captured_input(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.
             .isolated(selected)
             .bind(lambda _: staging.resolved(entry, (), scope=selected))
             .bind(lambda found: captured_tree(found[1]))
-            .bind(lambda _: called(bpy.ops.render.render, {}))
+            .bind(lambda _: call_operator(bpy.ops.render.render, {}))
             .bind(read)
         )
 

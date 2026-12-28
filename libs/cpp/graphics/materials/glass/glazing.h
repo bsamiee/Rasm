@@ -3,7 +3,7 @@
 #include "graphics/materials/layouts/joints.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/fractures.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/parameter.h"
 #include "sheet.h"
 
@@ -35,7 +35,7 @@ inline auto material_glazing::operator()(const Surface_state held) const -> Surf
     const auto sheet = with<&material_solid::thickness>(glass.sheet, glass.sheet.thickness + back_wall + flange);
     const auto pane = with<&material_glass::sheet, &material_glass::pane>(glass, sheet, back_wall > 0.0F ? 1U : glass.pane);
     const Surface_state piece = unit.with<&Surface_state::site>(unit.stock) >> pane;
-    const Surface_state sealed = joint.bedded(unit).with<&Surface_state::surface, &Surface_state::constituent>(surfaced(filler), uint(material_glass_constituent_filler)).raised(filler.relief);
+    const Surface_state sealed = joint.bedded(unit).with<&Surface_state::surface, &Surface_state::constituent>(filler.surface(), uint(material_glass_constituent_filler)).raised(filler.relief);
     return laid.clipped(pointed(piece.with<&Surface_state::site>(held.site), sealed));
 }
 

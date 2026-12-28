@@ -8,11 +8,11 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 
-from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import kept_block, retained
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.records.faults import Fault, Outcome, typed
+from rasm.records.transactions import commit
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -21,9 +21,11 @@ def spawned(name: str, data: bpy.types.ID | None, collection: bpy.types.Collecti
     """Creates and configures an object before linking it into the collection."""
 
     def linked(item: bpy.types.Object) -> Outcome[bpy.types.Object]:
-        return catch(collection.objects.link, exception=RuntimeError)(item).map_error(partial(Fault.of, HostReason.REFUSED, collection)).map(lambda _: item)
+        return catch(collection.objects.link, exception=RuntimeError)(item).map_error(partial(Fault.of, BlenderReason.REFUSED, collection)).map(lambda _: item)
 
-    return kept_block(catch(bpy.data.objects.new, exception=RuntimeError)(name, data).map_error(partial(Fault.of, HostReason.REFUSED, name)), lambda item: configure(item).bind(lambda _: linked(item)))
+    return build_id(
+        catch(bpy.data.objects.new, exception=RuntimeError)(name, data).map_error(partial(Fault.of, BlenderReason.REFUSED, name)), lambda item: configure(item).bind(lambda _: linked(item))
+    )
 
 
 def owned_object[D: bpy.types.ID](
@@ -31,7 +33,7 @@ def owned_object[D: bpy.types.ID](
     name: str,
     created: Callable[[], D],
     collection: bpy.types.Collection,
-    identity: Identity,
+    namespace: str,
     /,
     *,
     of: Option[bpy.types.ID] = NOTHING,
@@ -39,7 +41,7 @@ def owned_object[D: bpy.types.ID](
     scope: Option[ExitStack] = NOTHING,
     seeded: Callable[[D], Outcome[D]] = Ok,
 ) -> Outcome[tuple[bpy.types.Object, D]]:
-    """Reuses or builds the owned object of a row, a built object holding new data owned under the data row."""
+    """Reuses or builds the object a namespace owns under the first row, a built one holding new data owned under the second."""
     held, owner = rows
 
     with ExitStack() as rollback:
@@ -47,13 +49,13 @@ def owned_object[D: bpy.types.ID](
         def built() -> Outcome[bpy.types.Object]:
             return (
                 catch(created, exception=RuntimeError)()
-                .map_error(partial(Fault.of, HostReason.REFUSED, name))
-                .bind(lambda block: owner.owned(identity.manifest.id, block, of=of, filled=seeded, scope=Some(rollback)))
+                .map_error(partial(Fault.of, BlenderReason.REFUSED, name))
+                .bind(lambda block: owner.adopt(namespace, block, source=of, filled=seeded, scope=Some(rollback)))
                 .bind(lambda block: spawned(name, block, collection))
             )
 
-        return retained(
-            held.made(identity.manifest.id, built, of=of, slot=slot, scope=Some(rollback)).bind(lambda item: typed(owner.kind, f"{item!r}.data", item.data).map(lambda block: (item, block))),
+        return commit(
+            held.acquire(namespace, built, source=of, slot=slot, scope=Some(rollback)).bind(lambda item: typed(owner.kind, f"{item!r}.data", item.data).map(lambda block: (item, block))),
             rollback,
             scope,
         )

@@ -4,7 +4,8 @@ using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Frames;
+using Rasm.Metal.Textures;
 using Rasm.Testing;
 using Xunit;
 
@@ -32,7 +33,7 @@ public sealed class DenoiserTests(TestHost host) {
         Assert.NotNull(queue);
 
         Vector3[] expected = StockOidn.Render(queue, extent, color, albedo, normals, beauty, Quality);
-        PixelFrame actual = await PassEncoder.Rendered(new PixelPass.Denoised(TextureSamples.Pass(color, extent), beauty, Quality), extent)
+        PixelFrame actual = await MetalRenderer.Rendered(new PixelPass.Denoised(TextureSamples.Pass(color, extent), beauty, Quality), extent)
             .RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(extent, actual.Extent);
@@ -64,7 +65,7 @@ public sealed class DenoiserTests(TestHost host) {
         Assert.NotNull(queue);
 
         Vector3[] expected = StockOidn.Render(queue, extent, samples, [], [], filter, quality);
-        PixelFrame actual = await PassEncoder.Rendered(new PixelPass.Denoised(TextureSamples.Pass(samples, extent).Opaque, filter, quality), extent)
+        PixelFrame actual = await MetalRenderer.Rendered(new PixelPass.Denoised(TextureSamples.Pass(samples, extent).Opaque, filter, quality), extent)
             .RunAsync(TestContext.Current.CancellationToken);
 
         Vector4[] texels = [.. actual.View.Span];
@@ -79,15 +80,15 @@ public sealed class DenoiserTests(TestHost host) {
             return new Vector4(new Vector3(0.4f, 0.7f, 0.2f) * alpha, alpha);
         });
         CancellationToken token = TestContext.Current.CancellationToken;
-        PassEncoder encoder = await PassEncoder.For(host.Device).RunAsync(token);
+        MetalRenderer renderer = await MetalRenderer.For(host.Device).RunAsync(token);
         TextureShape shape = new(extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
         ReadOnlySpan<byte> storage = MemoryMarshal.AsBytes(samples.AsSpan());
-        using TextureLease input = encoder.Textures.Leased(shape, storage, storage.Length / extent.Height).ThrowIfFail();
+        using TextureLease input = renderer.Textures.Leased(shape, storage, storage.Length / extent.Height).ThrowIfFail();
         using IMTLTexture output = TextureSamples.Allocate(host.Device, extent, shape.Format, MTLTextureUsage.ShaderWrite);
         PixelPass pass = new PixelPass.Denoised(new PixelPass.Frame(), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
         FrameTextures frame = new(input.Texture, output, []);
-        using MPSCommandBuffer buffer = await encoder.Encode(pass, frame).RunAsync(token);
-        await PassEncoder.Completed(buffer).RunAsync(token);
+        using MPSCommandBuffer buffer = await renderer.Encode(pass, frame).RunAsync(token);
+        await MetalRenderer.Completed(buffer).RunAsync(token);
 
         Vector4[] texels = TextureSamples.Read(output);
         Assert.Equal(samples.Select(static pixel => pixel.W), texels.Select(static pixel => pixel.W));
@@ -106,8 +107,8 @@ public sealed class DenoiserTests(TestHost host) {
         CancellationToken token = TestContext.Current.CancellationToken;
 
         PixelFrame[] frames = await Fixtures.TogetherAsync(
-            () => PassEncoder.Rendered(first, extent).RunAsync(token).AsTask(),
-            () => PassEncoder.Rendered(second, extent).RunAsync(token).AsTask());
+            () => MetalRenderer.Rendered(first, extent).RunAsync(token).AsTask(),
+            () => MetalRenderer.Rendered(second, extent).RunAsync(token).AsTask());
 
         Expect.Close(lit, frames[0].View.Span[extent.Height / 2, extent.Width / 2], 0.15f);
         Expect.Close(shaded, frames[1].View.Span[extent.Height / 2, extent.Width / 2], 0.15f);
@@ -125,7 +126,7 @@ public sealed class DenoiserTests(TestHost host) {
         PixelPass normal = TextureSamples.Pass(samples, wrongAlbedo ? extent : transposed);
         DenoiseFilter.Beauty filter = new(Some(new DenoiseGuides(albedo, Some(normal), Clean: true)));
 
-        await Expect.FailReasonAsync(PassEncoder.Rendered(new PixelPass.Denoised(color, filter, DenoiseQuality.Fast), extent), MetalReason.Mismatch);
+        await Expect.FailReasonAsync(MetalRenderer.Rendered(new PixelPass.Denoised(color, filter, DenoiseQuality.Fast), extent), MetalReason.Mismatch);
     }
 
     private static double ImageError(Vector3[] expected, Vector3[] actual)

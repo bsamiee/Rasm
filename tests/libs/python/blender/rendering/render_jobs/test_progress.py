@@ -9,7 +9,8 @@ from expression import NOTHING, Some
 import msgspec
 
 from rasm.records.faults import Reason
-from rasm.records.stores import content_hash, RecordFile
+from rasm.records.files import RecordFile
+from rasm.records.hashes import content_hash
 from rasm.render_jobs.queues.inventory import Frames, Job, RenderQueue
 from rasm.render_jobs.queues.progress import Ending, Forecast, FrameTime, Liveness, observed, Progress, PROGRESS_DECODER
 from rasm.testing.outcomes import refused, settled
@@ -18,24 +19,27 @@ from rasm.testing.outcomes import refused, settled
 
 
 def test_progress_resumed_preserves_unfinished_matching_queue_and_resets_otherwise() -> None:
-    """Unfinished progress for the same queue resumes its marks and pending steps; succeeded or foreign queues start fresh."""
+    """Unfinished progress for the same queue resumes its marks; succeeded or foreign queues start fresh."""
     key = content_hash(RenderQueue, "q1")
-    other = content_hash(RenderQueue, "q2")
-    now = datetime.now(UTC)
     marks = (FrameTime(job=0, frame=1, elapsed=timedelta(seconds=2)),)
 
     assert Progress.resumed(NOTHING, key) == Progress(queue=key)
-    pending = ((0, 2),)
-    incomplete = tuple(Progress(queue=key, marks=marks, ending=ending, pending=pending) for ending in (None, Ending.FAILED, Ending.CANCELLED))
-    assert [Progress.resumed(Some((prior, now)), key) for prior in incomplete] == [Progress(queue=key, marks=marks, pending=pending)] * len(incomplete)
-    succeeded = Progress(queue=key, marks=marks, ending=Ending.SUCCEEDED, pending=())
-    assert Progress.resumed(Some((succeeded, now)), key) == Progress(queue=key)
-    foreign = Progress(queue=other, marks=marks, ending=Ending.FAILED)
-    assert Progress.resumed(Some((foreign, now)), key) == Progress(queue=key)
+    for ending in (None, Ending.FAILED, Ending.CANCELLED):
+        assert Progress.resumed(Some(Progress(queue=key, marks=marks, ending=ending)), key) == Progress(queue=key, marks=marks)
+    for finished in (Progress(queue=key, marks=marks, ending=Ending.SUCCEEDED), Progress(queue=content_hash(RenderQueue, "q2"), marks=marks, ending=Ending.FAILED)):
+        assert Progress.resumed(Some(finished), key) == Progress(queue=key)
 
 
-def test_progress_done_remaining_elapsed_and_phase_boundaries(make_job: partial[Job]) -> None:
-    """Done ignores out-of-range marks, elapsed sums durations, and phase applies ending, ownership, and stale cutoff."""
+def test_a_delivery_marks_each_of_its_frames_at_an_even_share_of_the_time() -> None:
+    """A movie delivered in one piece marks every strided frame, and its marks add up to the time it took."""
+    delivered = Progress(queue=content_hash(RenderQueue, "movie")).delivered(1, Frames(start=2, end=8, step=2), timedelta(seconds=10))
+    assert delivered.marked == {(1, 2), (1, 4), (1, 6), (1, 8)}
+    assert {mark.elapsed for mark in delivered.marks} == {timedelta(seconds=2.5)}
+    assert delivered.elapsed == timedelta(seconds=10)
+
+
+def test_progress_done_remaining_elapsed_and_phase(make_job: partial[Job]) -> None:
+    """Done ignores out-of-range marks, elapsed sums durations, and an ending outranks a live supervisor."""
     queue = RenderQueue(jobs=(make_job(frames=Frames(start=1, end=4, step=1)),), blender="5.0", extension="0.1")
     marks = (
         FrameTime(job=0, frame=1, elapsed=timedelta(seconds=2)),
@@ -48,13 +52,9 @@ def test_progress_done_remaining_elapsed_and_phase_boundaries(make_job: partial[
     assert progress.remaining(queue) == ((0, 2), (0, 4))
     assert progress.done(queue) == Fraction(2, 4)
 
-    now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
-    stale = timedelta(seconds=30)
-    assert progress.phase(now - timedelta(seconds=29), now, stale, owned=False) is Liveness.ACTIVE
-    assert progress.phase(now - stale, now, stale, owned=False) is Liveness.STOPPED
-    assert progress.phase(now - timedelta(hours=1), now, stale, owned=True) is Liveness.ACTIVE
-    finished = msgspec.structs.replace(progress, ending=Ending.CANCELLED)
-    assert finished.phase(now, now, stale, owned=True) is Ending.CANCELLED
+    assert progress.phase(alive=True) is Liveness.ACTIVE
+    assert progress.phase(alive=False) is Liveness.STOPPED
+    assert msgspec.structs.replace(progress, ending=Ending.CANCELLED).phase(alive=True) is Ending.CANCELLED
 
 
 def test_progress_forecast_drops_warmup_frame_scales_unmeasured_jobs_and_handles_overflow(make_job: partial[Job]) -> None:

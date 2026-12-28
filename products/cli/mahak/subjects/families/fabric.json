@@ -123,7 +123,7 @@
             { "stage": "material_embroidery", "base": "eyelet" }
         ]
     },
-    { "name": "ambientcg-fabric-004", "title": "Fabric 004_ambientCG", "formed": [{ "stage": "material_composite", "base": "twill_carbon", "cloth": { "warp": { "pitch": 0.01, "yarn": { "diameter": 0.0018 } }, "weft": { "pitch": 0.01, "yarn": { "diameter": 0.0018 } } } }] },
+    { "name": "ambientcg-fabric-004", "title": "Fabric 004_ambientCG", "formed": [{ "stage": "material_composite", "base": "twill_carbon", "cloth": { "warp": { "pitch": 0.01, "yarn": { "diameter": 0.0022 } }, "weft": { "pitch": 0.01, "yarn": { "diameter": 0.0022 } } } }] },
     {
         "name": "substance-stretch-polyamide-fabric",
         "title": "Stretch Polyamide Fabric_Substance",

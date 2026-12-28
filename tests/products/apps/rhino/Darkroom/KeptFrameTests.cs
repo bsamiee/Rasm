@@ -5,25 +5,25 @@ using Darkroom.Pictures;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using Rasm.Imaging.Effects;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI.Panes;
-using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.Skia.Editing.Values;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Rendering;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
-using Rhino.Render;
 using Rhino;
+using Rhino.Render;
 using SkiaSharp;
 using Xunit;
 
@@ -210,13 +210,13 @@ public sealed class KeptFrameTests(Studio studio) {
                     .Bind(_ => use(original.Patched(canvas, area, feather: 0))))
             from tolerances in Tolerances.Read(doc)
             let picture = new PictureReading(Some(colors[0])) { Previous = Some(colors[1]), Tolerance = Some(tolerances) }
-            let session = new SessionView(new Stage(SKRect.Create(size.Width, size.Height), 1f), PanelState.Docked, DarkroomInterface.Picture, Hidden: false)
+            let session = new SessionView(new Stage(SKRect.Create(size.Width, size.Height), 1f), PanelState.Docked, PanelInterface.Picture, Hidden: false)
             from pairs in Seq(0.25f, 0.75f).MapM(position =>
                 from x in IO.lift(Fraction.Validated(position))
                 let split = new FrameKey.Line(new UnitLine(UnitPoint.Bottom with { X = x }, UnitPoint.Top with { X = x }))
-                let view = new DarkroomView { Entry = Some(entry.Id), Tool = Some<PictureTool>(new PictureTool.Compare(split, new CompareSide.Prior())) }
-                let room = Studio.Room(doc) with { Stack = EffectChain.Empty, Picture = picture, View = view }
-                from shown in use(RenderPicture.Shown(PictureCache.Of(doc), room, colors[0], room.Shown(session))(size))
+                let view = new WorkspaceView { Entry = Some(entry.Id), Tool = Some<PictureTool>(new PictureTool.Compare(split, new CompareSide.Prior())) }
+                let workspace = Studio.Room(doc) with { Stack = EffectChain.Empty, Picture = picture, View = view }
+                from shown in use(RenderPicture.Shown(PictureCache.Of(doc), workspace, colors[0], workspace.Shown(session))(size))
                 from source in use(IO.lift(MetalImages.Backed(shown.Texture)))
                 from image in use(IO.lift(Assert.IsType<ImageSource.Backed>(source).Open(new PaintDevice.Raster())))
                 from pixels in use(() => SKBitmap.FromImage(image))

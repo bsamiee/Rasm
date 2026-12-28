@@ -52,8 +52,8 @@ extension Installation {
 
         public let identifier: String
         public let title: String?
-        public let openAppWhenRun: Bool
-        public let supportedModes: [Mode]
+        public let openAppWhenRun: Bool?
+        public let supportedModes: [Mode]?
         public let parameters: [Parameter]
     }
 }
@@ -83,10 +83,10 @@ extension Installation.AppIntent {
                             }
                         })
                     return extracts.flatMap { extract in (extract.actions ?? [:]).values }.sorted(using: KeyPathComparator(\.identifier)).map { action in
-                        let modes = IntentModes(rawValue: action.supportedModes ?? 0)
+                        let modes = action.supportedModes.map(IntentModes.init(rawValue:))
                         return Self(
                             identifier: action.identifier, title: action.title.map { title in owner.localizedString(forKey: title.key, value: title.defaultValue, table: title.table) },
-                            openAppWhenRun: action.openAppWhenRun ?? !modes.subtracting(.background).isEmpty, supportedModes: Mode.allCases.filter { mode in modes.isSuperset(of: mode.option) },
+                            openAppWhenRun: action.openAppWhenRun, supportedModes: modes.map { modes in Mode.allCases.filter { mode in modes.isSuperset(of: mode.option) } },
                             parameters: action.parameters)
                     }
                 }

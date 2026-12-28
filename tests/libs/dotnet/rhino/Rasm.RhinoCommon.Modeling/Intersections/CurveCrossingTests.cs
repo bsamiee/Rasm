@@ -25,7 +25,7 @@ public sealed class CurveCrossingTests {
             using Brep box = new Box(new BoundingBox(0, 0, 0, x, y, z)).ToBrep();
             Assert.NotNull(box);
             using LineCurve through = new(new Point3d(-x, y / 3d, z / 4d), new Point3d(2d * x, y / 3d, z / 4d)) { Domain = new Interval(-7, 5) };
-            CurveEvents crossed = await RhinoHost.RunAsync(new CurveCrossing.WithBrep(box).Run(ModelGrid.Model, through));
+            CurveEvents crossed = await RhinoHost.RunAsync(new CurveCrossing.With(box).Run(ModelGrid.Model, through));
             Seq<(double Parameter, Point3d Point)> hits = crossed.Events
                 .Choose(static found => found is CurveEvent.Touch touch ? Some((touch.Parameter, Point: touch.OnCurve)) : None).Strict();
             Assert.Equal(crossed.Events.Count, hits.Count);
@@ -44,7 +44,7 @@ public sealed class CurveCrossingTests {
     public async Task AnOverlapKeepsBothParameterDomainsAndRemainsSelectableInsideTheSpan() {
         using LineCurve first = new(new Line(Point3d.Origin, new Point3d(10, 0, 0)), 7d, 27d);
         using LineCurve second = new(new Line(new Point3d(2, 0, 0), new Point3d(8, 0, 0)), -9d, -3d);
-        CurveEvents events = await RhinoHost.RunAsync(new CurveCrossing.WithCurve(second).Run(ModelGrid.Model, first));
+        CurveEvents events = await RhinoHost.RunAsync(new CurveCrossing.With(second).Run(ModelGrid.Model, first));
         Point3d query = new(5, 1, 0);
         _ = Expect.FailedReason(events.Nearest(first, query, Some(new Interval(7, 10))), RhinoReason.Missing);
         CurveEvent.Overlap span = Assert.IsType<CurveEvent.Overlap>(events.Nearest(first, query, Some(new Interval(16, 18))).ThrowIfFail().Event);

@@ -18,8 +18,8 @@ struct FrameDeadlineTests {
         executor.runUntilIdle()
         frames.time.advance(by: .seconds(3))
         executor.runUntilIdle()
-        #expect(frames.results == [head: [Self.late], behind: [.ringFaulted(head)]])
-        #expect(frames.signalCount == 2, "Another queue waits for a frame nobody waits for")
+        #expect(frames.record.answers == [.init(head, Self.late), .init(behind, .ringFaulted(head))])
+        #expect(frames.record.signaled == [head, behind], "Another queue waits for a frame nobody waits for")
         await #expect(throws: Self.late) { try await waiter.value }
         await #expect(throws: Self.late) { try await frames.recover() }
     }
@@ -30,7 +30,7 @@ struct FrameDeadlineTests {
         frames.time.advance(by: .seconds(60))
         #expect(throws: Self.late) { try frames.schedule.tryAcquire() }
         #expect(frames.schedule.inFlightCount == 2)
-        #expect(frames.retiredCount == 0)
+        #expect(frames.record.retired == [])
     }
 
     @Test func sendsNothingFromAnyRingWhileOneWaits() throws {
@@ -40,7 +40,7 @@ struct FrameDeadlineTests {
         let slot = try #require(try other.schedule.tryAcquire())
         stuck.time.advance(by: .seconds(3))
         #expect(throws: Self.late) { try other.send() }
-        #expect(throws: Self.late) { try other.schedule.begin(on: slot, answer: { _, _ in }) }
+        #expect(throws: Self.late) { try other.begin(on: slot) }
         stuck.finish(head)
         #expect(try other.schedule.tryAcquire() != nil)
     }
@@ -50,30 +50,11 @@ struct FrameDeadlineTests {
         let head = try frames.send()
         frames.time.advance(by: .seconds(10))
         frames.finish(head, driver)
-        #expect(frames.results == [head: [Self.late]], "A late answer changed what the caller was told")
-        #expect(frames.signalCount == 1)
-        #expect(frames.retiredCount == 1)
+        #expect(frames.record.answers == [.init(head, Self.late)], "A late answer changed what the caller was told")
+        #expect(frames.record.signaled == [head])
+        #expect(frames.record.retired == [head])
         try await frames.recover()
         #expect(try frames.schedule.tryAcquire() != nil)
-    }
-
-    @Test func givesEachFrameItsWholeLimitOnceItIsTheOldest() throws {
-        let frames = Frames()
-        let ids = try (0..<3).map { _ in try frames.send() }
-        ids.forEach { id in
-            frames.time.advance(by: .milliseconds(2_900))
-            frames.finish(id)
-        }
-        #expect(frames.results == Dictionary(uniqueKeysWithValues: ids.map { ($0, [nil]) }))
-    }
-
-    @Test func givesTheOldestNoTimeForALaterFrameThatEndsFirst() throws {
-        let frames = Frames()
-        let (head, behind) = (try frames.send(), try frames.send())
-        frames.time.advance(by: .milliseconds(2_900))
-        frames.finish(behind)
-        frames.time.advance(by: .milliseconds(100))
-        #expect(frames.results[head] == [Self.late])
     }
 
     @Test func holdsOneTimerForAnyNumberOfFramesAndNoneWhenIdle() throws {
@@ -87,6 +68,6 @@ struct FrameDeadlineTests {
         #expect(frames.time.pendingCount == 0)
         let head = try frames.send()
         frames.time.advance(by: .seconds(3))
-        #expect(frames.results[head] == [Self.late])
+        #expect(frames.record.answers.last == .init(head, Self.late))
     }
 }

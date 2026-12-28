@@ -36,6 +36,15 @@ typedef struct ROLE(finish, 0.3F) material_quilting {
     uint32_t seed MEANING("Draw of the thread");
     STAGE
 #ifdef __METAL_VERSION__
+
+#include "graphics/materials/structure/strands.h"
+#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/properties.h"
+
     template <typename Finish>
     auto over(const Surface_state held, const Finish finish) const -> Surface_state;
 #endif

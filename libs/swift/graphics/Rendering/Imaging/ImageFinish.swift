@@ -133,9 +133,14 @@ extension Glitch: ImageKernel {
 }
 
 extension Jpeg_parameters: ImageKernel {
-    public static let function = "jpeg_generation"
+    public static let function = "imaging_jpeg"
 
-    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require((1...100).contains(quality), .parameters) }
+    public init(quality: Int32, color: Jpeg_color_code) {
+        self.init()
+        (self.quality, self.color) = (quality, color)
+    }
+
+    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require((0...100).contains(quality), .parameters) }
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture, generations: Int = 1, codedSize: SIMD2<Int>? = nil) throws(RenderingError) -> [Pass] {
         let limit = Int(Jpeg_limit.jpeg_limit_generations.rawValue)

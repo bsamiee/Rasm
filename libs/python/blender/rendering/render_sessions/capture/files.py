@@ -13,14 +13,14 @@ from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.images import read_codes
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.stores import ContentHash
+from rasm.records.hashes import ContentHash
 from rasm.render_outputs.files.receipts import Written
 from rasm.render_outputs.formats.images import Colorspace, OutputFormat
 from rasm.render_outputs.paths.templates import Pathed
@@ -55,7 +55,7 @@ def save_slot(scene: bpy.types.Scene, slot: Option[tuple[int, str]], path: Path)
     """Save the scene's current render slot to disk."""
     match scene.render_image, slot:
         case bpy.types.Image() as image, Some(_):
-            return catch(image.save_render, exception=RuntimeError)(str(path), scene=scene).map_error(partial(Fault.of, HostReason.REFUSED, image)).map(lambda _: path)
+            return catch(image.save_render, exception=RuntimeError)(str(path), scene=scene).map_error(partial(Fault.of, BlenderReason.REFUSED, image)).map(lambda _: path)
         case _:
             return Error(Fault.of(Reason.UNMET, scene, member="render target slot"))
 

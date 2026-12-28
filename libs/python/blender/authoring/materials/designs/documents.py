@@ -27,22 +27,24 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions
 from rasm.addons.registration.forms import Callbacks
 from rasm.addons.registration.resources import Resource
-from rasm.datablocks.errors import attempt
-from rasm.datablocks.ids.blocks import kept_block, retained
-from rasm.datablocks.operators import Setting
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.enums import case_choices, case_types, choices, enum_choices, EnumItem
-from rasm.datablocks.rna.paths import PropertyRows, Struct
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.blocks import build_id
+from rasm.datablocks.operators import OperatorValue
+from rasm.datablocks.rna.enums import enum_items, EnumItem
+from rasm.datablocks.rna.structs import BpyStruct, PropertyCollection
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.snapshots.storage import Stored
+from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.editors.layout.buttons import operator_button
 from rasm.editors.layout.rows import RowDraw
 from rasm.materials.baking.positions import SurfaceSpace
 from rasm.materials.baking.surfaces import Atlas, MappedMaterial
 from rasm.materials.slots import ACTIVE_OBJECT, assign_material
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import Case, label
+from rasm.records.names import label
+from rasm.records.structs import Case, case_types
+from rasm.records.transactions import commit
 from rasm.textures.materials.library import Design, MaterialBake, MaterialLibrary, TILE_TEXELS
 from rasm.textures.materials.listing import Cavity, Control, Curvature, FieldSpace, IdentityField, Image, Noise, packaged_listing, Property, Role, Stage, Variation, Varying
 from rasm.textures.materials.sets import profiles
@@ -162,7 +164,7 @@ class BakeChoices(Chart):
 
     texels: Annotated[int, bpy.props.IntProperty(name="Columns", min=16, soft_min=256, soft_max=8192, max=16384, default=TILE_TEXELS)]
     rows: Annotated[int, bpy.props.IntProperty(name="Rows", description="Zero uses the number of columns", min=0, soft_max=8192, max=16384)]
-    space: Annotated[str, bpy.props.EnumProperty(name="Coordinates", items=enum_choices(SurfaceSpace), default=SurfaceSpace.OBJECT.name)]
+    space: Annotated[str, bpy.props.EnumProperty(name="Coordinates", items=enum_items(SurfaceSpace), default=SurfaceSpace.OBJECT.name)]
     origin: Annotated[tuple[float, float, float], bpy.props.FloatVectorProperty(name="Origin", subtype="TRANSLATION", size=3)]
     rotation: Annotated[Euler, bpy.props.FloatVectorProperty(name="Rotation", subtype="EULER", size=3)]
     pitch: Annotated[float, bpy.props.FloatProperty(name="Pitch", description="Distance per texel, zero measures it from the UV map", min=0.0, subtype="DISTANCE", precision=6)]
@@ -215,7 +217,7 @@ class FieldChoices(bpy.types.PropertyGroup):
     """Field a control follows, between the values it takes at the ends of the field."""
 
     place: Annotated[str, bpy.props.StringProperty(name="Place", options={"HIDDEN"})]
-    kind: Annotated[str, bpy.props.EnumProperty(name="Follows", items=case_choices(Variation))]
+    kind: Annotated[str, bpy.props.EnumProperty(name="Follows", items=enum_items(Variation))]
     reference: Annotated[str, bpy.props.StringProperty(name="Shared Field", description="Name an existing field to reuse it, or give this field a name to share it")]
     replace: Annotated[bool, bpy.props.BoolProperty(name="Replace Shared Field", description="Use the settings below for every control that shares this field", options={"SKIP_SAVE"})]
     override_lane: Annotated[int, bpy.props.IntProperty(name="Shared Channel", description="Use the field's own channel at -1", min=-1, max=5, default=-1)]
@@ -226,24 +228,24 @@ class FieldChoices(bpy.types.PropertyGroup):
         float, bpy.props.FloatProperty(name="Size", description="Width of the features, the reach of a cavity, or the width an image spans", min=0.0, soft_max=1.0, default=0.05, subtype="DISTANCE")
     ]
     property: Annotated[str, bpy.props.EnumProperty(name="Property", description="Property of the surface below the stage", items=lambda _owner, _context: _properties())]
-    identity_property: Annotated[str, bpy.props.EnumProperty(name="Identity", items=choices((name, label(name), "") for name in ("element", "part", "constituent", "region")), default="element")]
+    identity_property: Annotated[str, bpy.props.EnumProperty(name="Identity", items=enum_items((name, label(name), "") for name in ("element", "part", "constituent", "region")), default="element")]
     seed: Annotated[int, bpy.props.IntProperty(name="Seed", description="Signed representation of the 32-bit field seed")]
     octaves: Annotated[int, bpy.props.IntProperty(name="Octaves", default=Noise(1.0).octaves, min=1)]
     lane: Annotated[
         int, bpy.props.IntProperty(name="Channel", description="Curvature uses 0 for crests and 1 for hollows. Image channels run from 0 to 3, 4 follows each lane and 5 reads luminance", min=0, max=5)
     ]
     offset: Annotated[tuple[float, float, float], bpy.props.FloatVectorProperty(name="Offset", subtype="TRANSLATION", size=3)]
-    space: Annotated[str, bpy.props.EnumProperty(name="Coordinates", items=enum_choices(FieldSpace), default=FieldSpace.AUTOMATIC.name)]
+    space: Annotated[str, bpy.props.EnumProperty(name="Coordinates", items=enum_items(FieldSpace), default=FieldSpace.AUTOMATIC.name)]
     use_range: Annotated[bool, bpy.props.BoolProperty(name="Remap Field Range")]
     field_range: Annotated[tuple[float, float], bpy.props.FloatVectorProperty(name="Field Range", size=2, default=(0.0, 1.0))]
-    curve: Annotated[PropertyRows[Knot], bpy.props.CollectionProperty(type=Knot, name="Response Curve", options={"SKIP_SAVE"})]
+    curve: Annotated[PropertyCollection[Knot], bpy.props.CollectionProperty(type=Knot, name="Response Curve", options={"SKIP_SAVE"})]
     image: Annotated[str, bpy.props.StringProperty(name="Image", subtype="FILE_PATH", options={"PATH_SUPPORTS_BLEND_RELATIVE"})]
 
 
 class SetChoices(bpy.types.PropertyGroup):
     """Program and size of an exported texture set."""
 
-    profile: Annotated[str, bpy.props.EnumProperty(name="Files for", items=choices((name, label(name), "") for name in profiles()))]
+    profile: Annotated[str, bpy.props.EnumProperty(name="Files for", items=enum_items((name, label(name), "") for name in profiles()))]
     texels: Annotated[int, bpy.props.IntProperty(name="Texels", description="Side of the images", min=16, soft_min=256, soft_max=8192, max=16384, default=TILE_TEXELS)]
     object_atlas: Annotated[bool, bpy.props.BoolProperty(name="Object Atlas", description="Use the active object and its saved bake settings")]
 
@@ -623,8 +625,8 @@ _DESIGNS: Final = Resource[_DesignSession](made=_DesignSession.held)
 
 
 @cache
-def _store(namespace: str, /) -> Stored[_DesignSettings]:
-    return Stored.keyed(namespace, "design", msgspec.msgpack.Decoder(_DesignSettings))
+def _store(namespace: str, /) -> RecordProperty[_DesignSettings]:
+    return RecordProperty.of(namespace, "design", msgspec.msgpack.Decoder(_DesignSettings))
 
 
 def _unit(context: bpy.types.Context, /) -> float:
@@ -692,7 +694,7 @@ def _store_design[T: bpy.types.PropertyGroup](call: Call[T], material: bpy.types
             seq.iter(partial(_describe, control, _native(base, control, unit), unit))(option.of_optional(material.id_properties_ui(key)).to_list())
 
     settings = msgspec.structs.replace(previous, text=design.text, folder=str(design.folder), units=unit)
-    return attempt(material, controls).bind(lambda _: store.write(material, settings))
+    return bpy_call(material, controls).bind(lambda _: store.write(material, settings))
 
 
 def _new_material[T: bpy.types.PropertyGroup](call: Call[T], design: Design, name: str, /) -> Outcome[None]:
@@ -700,8 +702,8 @@ def _new_material[T: bpy.types.PropertyGroup](call: Call[T], design: Design, nam
     if item is None:
         return Error(Fault.of(Reason.ABSENT, call.context, member="active_object"))
     with ExitStack() as scope:
-        return retained(
-            kept_block(attempt(name, bpy.data.materials.new, name), Ok, Some(scope)).bind(
+        return commit(
+            build_id(bpy_call(name, bpy.data.materials.new, name), Ok, Some(scope)).bind(
                 lambda made: _store_design(call, made, design, previous=_DesignSettings(text=design.text)).bind(lambda _: assign_material(scope, item, made))
             ),
             scope,
@@ -714,7 +716,7 @@ def _new_material[T: bpy.types.PropertyGroup](call: Call[T], design: Design, nam
 @cache
 def _properties() -> tuple[EnumItem, ...]:
     listed = packaged_listing().map(lambda listing: listing.channels).default_value({})
-    return choices((name, label(name), channel.meaning) for name, channel in listed.items() if not channel.derived)
+    return enum_items((name, label(name), channel.meaning) for name, channel in listed.items() if not channel.derived)
 
 
 @cache
@@ -764,9 +766,9 @@ def _describe(control: Control, usual: float | tuple[float, ...], unit: float, s
             shown.update(precision=min(numpy.finfo(numpy.float32).precision, max(3, 2 - floor(log10(numpy.min(stated, initial=1.0, where=stated > 0.0))))))
 
 
-def _sections(identity: Identity, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context, /) -> None:
+def _sections(identity: Identity, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context, /) -> None:
 
-    def press(under: bpy.types.UILayout, command: Command, title: str = "", icon: "rna_enums.IconItems | None" = None, /, **values: Setting) -> None:
+    def press(under: bpy.types.UILayout, command: Command, title: str = "", icon: "rna_enums.IconItems | None" = None, /, **values: OperatorValue) -> None:
         identity.telemetry.faulted(operator_button(under, identity, Placement(command, values), {"text": title, "icon": icon or command.icon.default_value("NONE")}))
 
     prefix = _store(identity.manifest.id).name
@@ -826,7 +828,7 @@ def _sections(identity: Identity, layout: bpy.types.UILayout, _holder: Struct, c
                 layout.label(text="Relief measured here", icon="MOD_DISPLACE")
         rows, columns = settings.atlas.shape
         units = _unit(context)
-        bake: dict[str, Setting] = {
+        bake: dict[str, OperatorValue] = {
             "texels": columns,
             "rows": 0 if rows == columns else rows,
             "uv_map": settings.atlas.uv_map,

@@ -1,6 +1,9 @@
-"""Texture faults and MaterialX graph errors."""
+"""Texture faults, refusals of the native material library and MaterialX graph errors."""
 
 from enum import StrEnum
+from typing import override
+
+import msgspec
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -9,6 +12,21 @@ class TextureReason(StrEnum):
     """Refusals of texture work, each value the report template of its fault."""
 
     STALLED = "{subject} waits for a GPU command that never ended, and no other can start in this session"
+    OUT_OF_MEMORY = "{subject} needs more memory than the device has free"
+    UNSUPPORTED = "{subject} needs what this library or device does not offer"
+
+
+class MaterialFailure(msgspec.Struct, frozen=True):
+    """Native operation, status code and its name in the listing, retained as the cause of a fault."""
+
+    operation: str
+    status: int
+    category: str
+    message: str
+
+    @override
+    def __str__(self) -> str:
+        return f"{self.operation} ({self.category}) {self.message}"
 
 
 class MaterialXError(ValueError):
@@ -17,4 +35,4 @@ class MaterialXError(ValueError):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["MaterialXError", "TextureReason"]
+__all__ = ["MaterialFailure", "MaterialXError", "TextureReason"]

@@ -78,27 +78,29 @@ public closed record Filter {
         public static Fin<Css> Validated(FilterFunction function, float amount) => Fault.Unless(function.Accepts(amount), SkiaReason.Range, amount).Map(_ => new Css(function, amount));
     }
 
-    public sealed record Displace(Material Source, float Scale) : Filter {
+    public sealed record Displace(Paint Source, float Scale) : Filter {
         public SKColorChannel Horizontal { get; init; } = SKColorChannel.R;
         public SKColorChannel Vertical { get; init; } = SKColorChannel.G;
     }
 
-    public sealed record Lit(LightSource Source, Reflection Surface, ColorValue Color, float SurfaceScale) : Filter {
+    public sealed record Lit(LightSource Source, ColorValue Color) : Filter {
+        public float SurfaceScale { get; init; } = 1f;
+        public float Reflectance { get; init; } = 1f;
+        public Option<float> Shininess { get; init; }
+
         internal SKImageFilter? White(SKImageFilter? input)
-            => (Source, Surface) switch {
-                (LightSource.Distant distant, Reflection.Diffuse diffuse)
-                    => SKImageFilter.CreateDistantLitDiffuse(distant.Direction, SKColors.White, SurfaceScale, diffuse.Constant, input),
-                (LightSource.Distant distant, Reflection.Specular specular)
-                    => SKImageFilter.CreateDistantLitSpecular(distant.Direction, SKColors.White, SurfaceScale, specular.Constant, specular.Shininess, input),
-                (LightSource.Point point, Reflection.Diffuse diffuse)
-                    => SKImageFilter.CreatePointLitDiffuse(point.Position, SKColors.White, SurfaceScale, diffuse.Constant, input),
-                (LightSource.Point point, Reflection.Specular specular)
-                    => SKImageFilter.CreatePointLitSpecular(point.Position, SKColors.White, SurfaceScale, specular.Constant, specular.Shininess, input),
-                (LightSource.Spot spot, Reflection.Diffuse diffuse)
-                    => SKImageFilter.CreateSpotLitDiffuse(spot.Position, spot.Target, spot.Falloff, (float)spot.Cone.Degrees, SKColors.White, SurfaceScale, diffuse.Constant, input),
-                (LightSource.Spot spot, Reflection.Specular specular)
+            => (Source, Shininess.ToNullable()) switch {
+                (LightSource.Distant distant, null) => SKImageFilter.CreateDistantLitDiffuse(distant.Direction, SKColors.White, SurfaceScale, Reflectance, input),
+                (LightSource.Distant distant, float shininess)
+                    => SKImageFilter.CreateDistantLitSpecular(distant.Direction, SKColors.White, SurfaceScale, Reflectance, shininess, input),
+                (LightSource.Point point, null) => SKImageFilter.CreatePointLitDiffuse(point.Position, SKColors.White, SurfaceScale, Reflectance, input),
+                (LightSource.Point point, float shininess)
+                    => SKImageFilter.CreatePointLitSpecular(point.Position, SKColors.White, SurfaceScale, Reflectance, shininess, input),
+                (LightSource.Spot spot, null)
+                    => SKImageFilter.CreateSpotLitDiffuse(spot.Position, spot.Target, spot.Falloff, (float)spot.Cone.Degrees, SKColors.White, SurfaceScale, Reflectance, input),
+                (LightSource.Spot spot, float shininess)
                     => SKImageFilter.CreateSpotLitSpecular(spot.Position, spot.Target, spot.Falloff, (float)spot.Cone.Degrees, SKColors.White,
-                        SurfaceScale, specular.Constant, specular.Shininess, input),
+                        SurfaceScale, Reflectance, shininess, input),
             };
     }
 
@@ -150,8 +152,8 @@ public closed record Filter {
         private Effect(RuntimeEffect<SKColorFilter> program) => Program = program;
 
         [MethodShape]
-        public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default,
-            HashMap<string, Material> children = default, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms = default,
+        public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, LengthProperty> lengths = default,
+            HashMap<string, Paint> children = default, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms = default,
             HashMap<string, SKRuntimeEffectChild> nativeChildren = default)
             => RuntimeEffect<SKColorFilter>.Validated(SKRuntimeEffect.CreateColorFilter, static (program, values, effects, _) => program.ToColorFilter(values, effects),
                 sksl, colors, lengths, children, uniforms, nativeChildren).Map(static program => new Effect(program));
@@ -236,12 +238,6 @@ public closed record LightSource {
     public sealed record Point(SKPoint3 Position) : LightSource;
 
     public sealed record Spot(SKPoint3 Position, SKPoint3 Target, float Falloff, Angle Cone) : LightSource;
-}
-
-public closed record Reflection {
-    public sealed record Diffuse(float Constant) : Reflection;
-
-    public sealed record Specular(float Constant, float Shininess) : Reflection;
 }
 
 public sealed record Shadow(ColorValue Color, float Blur) {

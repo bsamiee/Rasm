@@ -105,12 +105,12 @@ internal sealed record EffectVariation(Property<Effect> Value) {
     internal Option<string> Range(Effect effect, QuantityFormat format)
         => EndValues(effect).Map(ends => {
             Scale scale = Value.Measure(effect).IfNone(Scale.Free);
-            return DarkroomWords.Write(format.Culture, "Vary.Range", ("low", format.Write(scale.Notation, double.Min(ends.First, ends.Second))),
+            return Wording.Write(format.Culture, "Vary.Range", ("low", format.Write(scale.Notation, double.Min(ends.First, ends.Second))),
                 ("high", format.Write(scale.Notation, double.Max(ends.First, ends.Second))));
         });
 
     internal static Fin<Effect> Switched(Effect effect, Key setting, VaryBy mode, Option<UnitsNet.Length> spotDepth, Option<NodaTime.Duration> duration = default)
-        => from slots in Of(effect, setting).ToFin(Fault.Of(DarkroomReason.Missing, setting))
+        => from slots in Of(effect, setting).ToFin(Fault.Of(FinishingReason.Missing, setting))
            from value in slots.Value.Number(effect).ToFin(Fault.Of(SkiaReason.Unfit, setting))
            from next in slots.Transition(effect, mode, value, spotDepth, duration)
            select next;
@@ -160,7 +160,7 @@ internal sealed record EffectVariation(Property<Effect> Value) {
         => ScatterSettings(effect, setting).FoldM(effect, static (current, property) => property.Written(current, 0f)).As();
 
     internal static Fin<Effect> Swapped(Effect effect, Key setting)
-        => Of(effect, setting).ToFin(Fault.Of(DarkroomReason.Missing, setting)).Bind(slots =>
+        => Of(effect, setting).ToFin(Fault.Of(FinishingReason.Missing, setting)).Bind(slots =>
             KeysAt(effect, slots.Value.Key).IsSome
                 ? slots.EndValues(effect).Map(ends => slots.WrittenEnds(effect, (ends.Second, ends.First))).IfNone(effect)
                 : slots.Primary(effect, layer => layer.Response.Reversed().Map(response => layer with { Response = response })));
@@ -213,7 +213,7 @@ internal sealed record EffectVariation(Property<Effect> Value) {
         => new(member.Key, member.Name, effect => Of(effect, member.Key).Bind(slots => slots.EndValues(effect))) {
             Domain = effect => new Domain<(double First, double Second)>.Measured(member.Measure(effect).IfNone(Scale.Free)),
             Write = Some<Func<Effect, (double First, double Second), Fin<Effect>>>((effect, ends) =>
-                Of(effect, member.Key).ToFin(Fault.Of(DarkroomReason.Missing, member.Key)).Bind(slots => slots.WrittenEnds(effect, ends))),
+                Of(effect, member.Key).ToFin(Fault.Of(FinishingReason.Missing, member.Key)).Bind(slots => slots.WrittenEnds(effect, ends))),
         };
 
     internal Option<(double First, double Second)> EndValues(Effect effect) {

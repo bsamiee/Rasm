@@ -218,8 +218,8 @@ internal sealed class Decoding {
         (new ColorValue.Ink(Ink.Faint), ["GrayText"]),
         (new ColorValue.Ink(Ink.Mark), ["ButtonBorder"]),
         (new ColorValue.Fill(), ["ButtonFace", "Field"]),
-        (new ColorValue.Hue(PaletteHue.Accent), ["AccentColor", "LinkText", "Highlight", "SelectedItem"]),
-        (new ColorValue.Contrasting(new ColorValue.Hue(PaletteHue.Accent), [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]),
+        (new ColorValue.Hue(HueRole.Accent), ["AccentColor", "LinkText", "Highlight", "SelectedItem"]),
+        (new ColorValue.Contrasting(new ColorValue.Hue(HueRole.Accent), [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]),
             ["AccentColorText", "HighlightText", "SelectedItemText"]),
     ];
 

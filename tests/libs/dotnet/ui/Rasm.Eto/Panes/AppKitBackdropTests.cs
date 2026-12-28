@@ -23,7 +23,7 @@ public sealed class AppKitBackdropTests {
             host.Cover(Some<NSWindow>(window), HashMap<Key, NSView>((new Key.Ordinal(2u), Assert.IsType<NSView>(window.ContentView, exactMatch: false)))).Run();
             SKRect frame = SKRect.Create(20f, 24f, 100f, 60f);
             BackdropShape shape = new(new Backdrop.Glass(GlassStyle.Clear), SKRect.Create(frame.Size),
-                Corners.Round(13f).ThrowIfFail(), CornerCurve.Continuous, host.Appearance.Run().Palette.Ground);
+                Corners.Round(13f).ThrowIfFail(), CornerCurve.Continuous, host.Appearance.Run().ColorScheme.Ground);
             host.Apply([
                 new PaneChange.Opened(pane, PanePlane.Above),
                 new PaneChange.Moved(pane, None, frame, frame, 1f),

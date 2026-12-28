@@ -1,4 +1,4 @@
-"""RNA `id_path` fallbacks, `LEADING`/`GATED` write rules, ghost-IDProp prevention, float32/UTF-8 bounds, `Snapshot` refinement/resizing/projection, and 3-way `Recovery` restoration."""
+"""RNA `path_from_id` fallbacks, `LEADING`/`GATED` write rules, ghost-IDProp prevention, float32/UTF-8 bounds, `Snapshot` refinement/resizing/projection, and 3-way `Recovery` restoration."""
 
 from typing import Annotated
 
@@ -11,11 +11,10 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.plugin import BlendFile, Registered
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.limits import quantized_floats, storable_text
-from rasm.datablocks.rna.paths import id_path, PropertyRows
-from rasm.datablocks.rna.values import stored
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.limits import storable_floats, storable_text
+from rasm.datablocks.rna.structs import path_from_id, PropertyCollection
+from rasm.datablocks.rna.values import is_stored
+from rasm.datablocks.rna.writes import assigned, written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import Recovery
 from rasm.datablocks.snapshots.restoration import BeforeAfter
@@ -36,18 +35,18 @@ class _RuntimeSettings(bpy.types.PropertyGroup):
     """Runtime scene settings verifying ghost-IDProp prevention and collection resizing."""
 
     flag: Annotated[bool, bpy.props.BoolProperty(default=False)]
-    rows: Annotated[PropertyRows[_RowItem], bpy.props.CollectionProperty(type=_RowItem)]
+    rows: Annotated[PropertyCollection[_RowItem], bpy.props.CollectionProperty(type=_RowItem)]
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_id_path_handles_rna_ancestors_fallback(scene: bpy.types.Scene) -> None:
-    """`id_path` resolves `Scene`, `CurveMapping`, and `Stereo3dFormat` (which lack native `path_from_id`) via `rna_ancestors()`."""
-    assert id_path(scene) == Some(())
+    """`path_from_id` resolves `Scene`, `CurveMapping`, and `Stereo3dFormat` (which lack native `path_from_id`) via `rna_ancestors()`."""
+    assert path_from_id(scene) == Some(())
     assert scene.view_settings.curve_mapping is not None
-    assert id_path(scene.view_settings.curve_mapping) == Some(("view_settings", "curve_mapping"))
-    assert id_path(scene.render.image_settings.stereo_3d_format) == Some(("render", "image_settings", "stereo_3d_format"))
+    assert path_from_id(scene.view_settings.curve_mapping) == Some(("view_settings", "curve_mapping"))
+    assert path_from_id(scene.render.image_settings.stereo_3d_format) == Some(("render", "image_settings", "stereo_3d_format"))
 
 
 def test_descriptor_leading_order_gated_governors_and_no_ghost_idprops(registered: Registered, scene: bpy.types.Scene) -> None:
@@ -65,7 +64,7 @@ def test_descriptor_leading_order_gated_governors_and_no_ghost_idprops(registere
     active = registered((attachment,))
     prop_name = active.identifier(attachment.key)
     assert not any(desc.prop.identifier == prop_name for desc in Descriptor.saved(scene, owned=active.owns))
-    assert not stored(scene, prop_name)
+    assert not is_stored(scene, prop_name)
     assert not scene.is_property_set(prop_name, ghost=False)
 
 
@@ -75,7 +74,7 @@ def test_descriptor_float32_equality_and_string_nul_and_utf8_byte_bounds(scene: 
     val = float(numpy.float32(1.2345679))
     assert gamma.equal(val, 1.2345679012345678)
     assert not gamma.equal(val, 1.2345)
-    refused(quantized_floats(gamma.prop, -10.0), Reason.OUTSIDE)
+    refused(storable_floats(gamma.prop, -10.0), Reason.OUTSIDE)
 
     name_prop = Descriptor.of(bpy.types.ID, ("name",), bpy.types.StringProperty).prop
     assert name_prop.length_max > 0

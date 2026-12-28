@@ -1,0 +1,45 @@
+<Project>
+    <Import Project="RhinoInstallation.targets" />
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Platforms">
+        <SupportedPlatforms>Linux;macOS;Windows</SupportedPlatforms>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Packages">
+        <PackageReference Include="Microsoft.WindowsDesktop.App.Ref;System.Drawing.Common" />
+        <PackageReference Include="RhinoCommon" GeneratePathProperty="true" PrivateAssets="all">
+            <ExcludeAssets Condition="$([MSBuild]::IsOSUnixLike())">compile;runtime</ExcludeAssets>
+        </PackageReference>
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino Assemblies" Condition="$([MSBuild]::IsOSUnixLike())">
+        <_RhinoAssemblyName Include="RhinoCommon;Rhino.UI;Eto;System.Windows.Forms;System.Windows.Forms.Primitives" />
+        <_InstalledRhinoAssembly Include="@(_RhinoAssemblyName->'$(_RhinoResources)%(Identity).dll')" Condition="'$(_RhinoResources)' != ''" />
+        <NxExternalPath Include="@(_InstalledRhinoAssembly);$(MonoWindowsForms)" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="ResolveRhinoAssemblies" BeforeTargets="ResolveAssemblyReferences" Condition="$([MSBuild]::IsOSUnixLike())">
+        <Exec Command="/usr/bin/plutil -extract CFBundleVersion raw -o - &quot;$(_RhinoPropertyList)&quot;" ConsoleToMSBuild="true" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" StandardOutputImportance="low" StandardErrorImportance="low"
+                Condition="'$(_RhinoPropertyList)' != '' and Exists('$(_RhinoPropertyList)')">
+            <Output TaskParameter="ConsoleOutput" PropertyName="_RhinoApplicationBuild" />
+            <Output TaskParameter="ExitCode" PropertyName="_RhinoApplicationBuildExitCode" />
+        </Exec>
+        <ItemGroup Condition="'$(_RhinoApplicationBuildExitCode)' == '0' and '$(_RhinoApplicationBuild)' != '' and $([MSBuild]::VersionGreaterThanOrEquals('$(_RhinoApplicationBuild)', '$(RhinoSdkBuild)'))">
+            <_RhinoAssembly Include="@(_InstalledRhinoAssembly)" Condition="'@(_InstalledRhinoAssembly->Exists()->Count())' == '@(_InstalledRhinoAssembly->Count())'" />
+        </ItemGroup>
+        <ItemGroup Condition="'@(_RhinoAssembly)' == ''">
+            <_RhinoAssembly Include="$(PkgRhinoCommon)/lib/net48/*.dll" Condition="'$(PkgRhinoCommon)' != ''" />
+            <_RhinoAssembly Include="$(MonoWindowsForms)" />
+        </ItemGroup>
+        <ItemGroup>
+            <Reference Remove="@(_RhinoAssembly)" MatchOnMetadata="Filename" MatchOnMetadataOptions="CaseInsensitive" />
+            <Reference Include="@(_RhinoAssembly)" Private="true" />
+        </ItemGroup>
+    </Target>
+</Project>

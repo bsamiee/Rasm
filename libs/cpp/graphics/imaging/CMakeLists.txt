@@ -1,8 +1,4 @@
-if(APPLE)
-    project(rasm-imaging-shaders VERSION 0.1.0 DESCRIPTION "Metal imaging layouts, pixel storage, compute kernels, and stitchable shaders" LANGUAGES C)
-else()
-    project(rasm-imaging-shaders DESCRIPTION "Metal imaging layouts, pixel storage, compute kernels, and stitchable shaders" LANGUAGES C)
-endif()
+project(rasm-imaging VERSION 0.1.0 DESCRIPTION "Grade, filter, composite, warp and measure pictures with Metal kernels, and give them the look of film, print, paint or video" LANGUAGES C)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -12,10 +8,10 @@ set(package_dependencies rasm-shading)
 
 if(APPLE)
     set_source_files_properties(pixel_format.h PROPERTIES LANGUAGE OBJC)
-    add_library(rasm-imaging-shaders STATIC pixel_format.m)
-    target_frameworks(rasm-imaging-shaders PRIVATE Metal Foundation)
+    add_library(${PROJECT_NAME} STATIC pixel_format.m)
+    target_frameworks(${PROJECT_NAME} PRIVATE Metal Foundation)
 else()
-    add_library(rasm-imaging-shaders INTERFACE)
+    add_library(${PROJECT_NAME} INTERFACE)
 endif()
-target_interface(rasm-imaging-shaders)
-target_link_libraries(rasm-imaging-shaders INTERFACE ${package_dependencies})
+target_interface(${PROJECT_NAME})
+target_link_libraries(${PROJECT_NAME} INTERFACE ${package_dependencies})

@@ -3,10 +3,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.RhinoCommon.Widgets;
-using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.Traversals;
-using Rasm.Skia.Editing;
 using Rhino;
 using Rhino.Collections;
 using Rhino.Display;
@@ -237,12 +234,13 @@ public sealed record PointRequest : Request<PointPick> {
     public PickMoment On { get; init; } = PickMoment.Press;
     public Seq<Point3d> SnapPoints { get; init; }
     public Seq<Point3d> ConstructionPoints { get; init; }
-    public Option<Func<FaceHit, bool>> Faces { get; init; }
-    public Option<Func<PointMove, Widget>> Preview { get; init; }
-    public bool PreviewInModelPass { get; init; }
     public Seq<PointHandler> Handlers { get; init; }
     public bool RedrawsWholeFrame { get; init; }
     public Option<System.Drawing.Color> DrawColor { get; init; }
+
+    private Option<Func<FaceHit, bool>> Faces { get; init; }
+
+    public PointRequest OnFaces(Func<FaceHit, bool> accepts) => this with { Faces = Some(accepts) };
 
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<PointPick, IO<T>> answered)
         => IO.env.Bind(scope => Asked(doc, asked, static _ => new GetPoint(), static (getter, release) => IO.lift(() => getter.Get(release)),
@@ -253,8 +251,7 @@ public sealed record PointRequest : Request<PointPick> {
         Func<TGetter, Atom<Option<PointMove>>, Route<T>> answered, bool needsSamples = false)
         where TGetter : GetPoint
         => atomIO(Option<PointMove>.None).Bind(hovered => asked.Run(doc, () => create(hovered), (getter, wake) =>
-                    from previewed in Preview.Traverse(preview => Previewed(doc, hovered, preview, PreviewInModelPass)).As()
-                    let handlers = (Handlers + previewed.IfNone(Seq<PointHandler>())).Strict()
+                    from handlers in PointHandler.Ready(doc, Handlers)
                     let samples = needsSamples || Faces.IsSome || handlers.Exists(static handler => handler.Hovers)
                     let release = On is PickMoment.Release || handlers.Exists(static handler => handler.Releases)
                     let listening = handlers.Add(Hovering(doc, handlers.Choose(static handler => handler.Follows), samples))
@@ -296,17 +293,6 @@ public sealed record PointRequest : Request<PointPick> {
                : IO.lift(() => new PointMove(args.Point, None, ViewFrame.Of(args.Viewport), HeldKey.None, None) { WindowPoint = args.WindowPoint })
            from held in hovered.SwapIO(_ => Some(move))
            select move;
-
-    private static IO<Seq<PointHandler>> Previewed(RhinoDoc doc, Atom<Option<PointMove>> hovered, Func<PointMove, Widget> preview, bool modelPass)
-        => from rendered in atomIO(Option<PointMove>.None)
-           from shown in new WidgetDefinition<Atom<Option<PointMove>>>(state => state.Value.Value.Filter(static move => move.At.IsValid).Map(preview).IfNone(Widget.Empty))
-               .Show(new WidgetSource<Atom<Option<PointMove>>>.State(StateSource.Held(hovered), new WidgetHost.Drawn(doc)))
-           select Seq(
-               PointHandler.MouseMove(move => rendered.ValueIO.Bind(previous => when(previous != Some(move),
-                   shown.Refreshed.Bind(_ => rendered.SwapIO(_ => Some(move))).Map(static _ => unit)).As())),
-               modelPass
-                   ? PointHandler.PostDraw((args, _) => shown.Draw(args.Display))
-                   : PointHandler.DynamicDraw((args, _) => shown.Draw(args.Display)));
 }
 
 public sealed record WindowRequest(WindowShape Shape) : Request<WindowPick> {
@@ -358,6 +344,8 @@ public sealed record PointHandler {
 
     internal Option<Func<PointMove, IO<Unit>>> Follows { get; private init; }
 
+    private Option<Func<RhinoDoc, IO<Seq<PointHandler>>>> Opens { get; init; }
+
     internal bool Hovers { get; private init; }
 
     internal bool Releases { get; private init; }
@@ -365,6 +353,12 @@ public sealed record PointHandler {
     internal bool Redraws { get; private init; }
 
     private PointHandler() { }
+
+    internal static IO<Seq<PointHandler>> Ready(RhinoDoc doc, Seq<PointHandler> handlers)
+        => handlers.MapM(handler => handler.Opens.Match(Some: open => open(doc).Bind(opened => Ready(doc, opened)), None: () => IO.pure(Seq(handler))))
+            .Map(static ready => ready.Bind(identity).Strict());
+
+    public static PointHandler Opened(Func<RhinoDoc, IO<Seq<PointHandler>>> open) => new() { Opens = Some(open) };
 
     public static PointHandler MouseMove(Func<PointMove, IO<Unit>> handle) => new() { Follows = Some(handle), Hovers = true };
 

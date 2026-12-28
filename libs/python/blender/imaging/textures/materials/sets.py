@@ -27,17 +27,17 @@ import msgspec
 import numpy
 import OpenImageIO
 import PyOpenColorIO
+from rasm.textures.errors import MaterialXError
+from rasm.textures.materialx.documents import data_library
 
 from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.stores import committed
-from rasm.textures.errors import MaterialXError
+from rasm.records.files import atomic_write
 from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import MaterialMaps
-from rasm.textures.materialx.documents import materialx_library
 from rasm.textures.materialx.graph import component_count
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -152,7 +152,7 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
             text = self.document(maps, stem, periodic=periodic, uv_map=uv_map)
         except MaterialXError as error:
             return Error(Fault.of(Reason.INVALID, stem, error))
-        return accumulated(map(written, self.files)).bind(lambda paths: committed(folder / f"{stem}.mtlx", text.encode()).map(lambda path: (*paths, path)))
+        return accumulated(map(written, self.files)).bind(lambda paths: atomic_write(folder / f"{stem}.mtlx", text.encode()).map(lambda path: (*paths, path)))
 
     def _luminance(self, maps: MaterialMaps, /) -> float | None:
         """Peak luminance carried by a color texture when the layout omits its fourth lane."""
@@ -165,7 +165,7 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
     def document(self, maps: MaterialMaps, stem: str, /, *, periodic: bool = True, uv_map: str = "") -> str:
         """Builds an OpenPBR document with uniform values, explicit coordinates and metric displacement."""
         graph = createDocument()
-        library = materialx_library()
+        library = data_library()
         graph.setDataLibrary(library)
         graph.setColorSpace("lin_rec709")
         definition = next(node for node in library.getMatchingNodeDefs("open_pbr_surface") if node.getDefaultVersion())

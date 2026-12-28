@@ -9,11 +9,11 @@ from expression import Ok
 import numpy
 from numpy.typing import NDArray
 import pytest
+from rasm.nodes.expressions.terms import Expr
 
 from rasm.blender_host.plugin import BlendFile
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.nodes.expressions.terms import Expr
 from rasm.records.faults import Outcome
 
 # --- [FIXTURES] -------------------------------------------------------------------------

@@ -5,10 +5,11 @@
 #include <limits>
 #include <unordered_set>
 
+#include "data/outcomes/traversal.hpp"
 #include "graphics/shading/fields/noise.h"
 
+using data::outcomes::each;
 using graphics::scheduling::Cause;
-using graphics::scheduling::each;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
 using graphics::scheduling::required;

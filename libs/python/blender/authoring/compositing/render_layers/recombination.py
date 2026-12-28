@@ -10,18 +10,16 @@ import msgspec
 
 from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.render_layers.nodes import OutputPorts
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.nodes.expressions.placement import group_input, place_group
-from rasm.nodes.expressions.terms import Expr, math, mixed, Term
-from rasm.nodes.graphs.groups import build_group
+from rasm.nodes.expressions.terms import Expr, math, mixed
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.fields import Case, label
-from rasm.render_outputs.view_layers.passes import EMISSION, ENVIRONMENT, Family, LightSlot, OCCLUSION, PassFlags, PassRequest
+from rasm.records.fields import Identifier
+from rasm.records.structs import Case
+from rasm.render_outputs.view_layers.passes import EMISSION, ENVIRONMENT, Family, lobed, OCCLUSION, PassFlags, PassRequest
 from rasm.scene_editing.lights.groups import LightGroupEdits
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -29,16 +27,16 @@ from rasm.scene_editing.lights.groups import LightGroupEdits
 GAIN: Final = Socket(key="gain", kind=bpy.types.NodeSocketFloat, min_value=-32.0, max_value=32.0)
 STRENGTH: Final = Socket(key="strength", kind=bpy.types.NodeSocketFloatFactor, description="Ambient occlusion strength over family light", default_value=1.0)
 TINT: Final = Socket(key="tint", kind=bpy.types.NodeSocketColor, description="Color multiplying group light", default_value=(1.0, 1.0, 1.0, 1.0))
-OCCLUSION_PANEL: Final[Key] = "occlusion"
-GROUP: Final[Key] = "group"
+OCCLUSION_PANEL: Final[Identifier] = "occlusion"
+GROUP: Final[Identifier] = "group"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type LightPass = Family | Descriptor
-type TermFilter = Callable[[Key, Expr, Option[Family], Expr, Mapping[str, str]], Expr]
+type TermFilter = Callable[[Identifier, Expr, Option[Family], Expr, Mapping[str, str]], Expr]
 type Recombination = Lobes | LightGroups
 
-TERMS: Final[tuple[tuple[Key, LightPass, str], ...]] = (
+TERMS: Final[tuple[tuple[Identifier, LightPass, str], ...]] = (
     *((member.label.lower(), member, f"{member.label} light gain") for member in Family),
     ("emission", EMISSION, "Gain of emitters seen by camera"),
     ("environment", ENVIRONMENT, "Gain of background seen by camera, dropped under transparent film"),
@@ -106,7 +104,7 @@ class Recombined(Case, frozen=True, kw_only=True):
                 return self
 
     def recombined(
-        self, outer: Callable[[Key], Expr], render: Expr, scene: bpy.types.Scene, offered: OutputPorts, flags: PassFlags, lobe: NodeGroup, filtered: Option[TermFilter] = NOTHING
+        self, outer: Callable[[Identifier], Expr], render: Expr, scene: bpy.types.Scene, offered: OutputPorts, flags: PassFlags, lobe: NodeGroup, filtered: Option[TermFilter] = NOTHING
     ) -> Outcome[Expr]:
         """Recombine the passes with the layer's original alpha, filtering each term before gain and omitting the environment for transparent film."""
         sockets = {name: render.at(*port) for name, port in offered.items()}
@@ -115,17 +113,17 @@ class Recombined(Case, frozen=True, kw_only=True):
         def socket(name: str) -> Outcome[Expr]:
             return option.of_optional(sockets.get(name)).to_result_with(functools.partial(Fault.of, Reason.ABSENT, tuple(offered), member=name))
 
-        def guided(key: Key, source: Expr, family: Option[Family] = NOTHING) -> Expr:
+        def guided(key: Identifier, source: Expr, family: Option[Family] = NOTHING) -> Expr:
             return filtered.map(lambda term: term(key, source, family, render, identifiers)).default_value(source)
 
-        def gained(key: Key, source: Expr) -> Expr:
+        def gained(key: Identifier, source: Expr) -> Expr:
             return source * (math("POWER", 2.0, outer(item_key(key, GAIN.key))) * outer(key))
 
-        def total(terms: tuple[Expr, ...], requested: Key) -> Outcome[Expr]:
+        def total(terms: tuple[Expr, ...], requested: Identifier) -> Outcome[Expr]:
             return Ok(sum(terms[1:], terms[0])) if terms else Error(Fault.of(Reason.ABSENT, tuple(offered), member=requested))
 
         def finished(color: Outcome[Expr]) -> Outcome[Expr]:
-            return combined(lambda alpha, rgb: with_alpha(rgb, alpha), socket("Alpha"), color)
+            return combined(socket("Alpha"), color).map(lambda alpha, rgb: with_alpha(rgb, alpha))
 
         match self.recombination:
             case Lobes():
@@ -158,31 +156,6 @@ class Recombined(Case, frozen=True, kw_only=True):
                 return accumulated(socket(f"Combined_{name}") for name in groups).bind(grouped)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def lobe_group() -> Outcome[NodeGroup]:
-    """Builds shared lobe total group, `(direct + indirect) * color`."""
-    interface = Interface(
-        outputs=(Socket(key="total", kind=bpy.types.NodeSocketColor),),
-        inputs=tuple(Socket(key=slot, kind=bpy.types.NodeSocketColor, default_value=(1.0, 1.0, 1.0, 1.0) if slot is LightSlot.COLOR else (0.0, 0.0, 0.0, 1.0)) for slot in LightSlot),
-    )
-    terms = {slot: group_input(slot, bpy.types.NodeSocketColor) for slot in LightSlot}
-    return build_group("lobe_total", interface, {"total": (terms[LightSlot.DIRECT] + terms[LightSlot.INDIRECT]) * terms[LightSlot.COLOR]}, bpy.types.CompositorNodeTree)
-
-
-def lobed(slots: Mapping[LightSlot, frozenset[Descriptor]], offered: Mapping[str, Term], group: NodeGroup, *, lighting: frozenset[LightSlot] = frozenset(LightSlot)) -> Option[Expr]:
-    """Places the lobe group over offered pass sockets, absent without a selected direct or indirect output."""
-    linked: dict[Key, Term] = {
-        slot: offered[name]
-        for slot, flags in slots.items()
-        if slot in lighting or slot is LightSlot.COLOR
-        for names in (sorted({label(flag.prop.identifier.removeprefix("use_pass_")) for flag in flags}) + sorted({flag.prop.name for flag in flags}),)
-        if (name := next((candidate for candidate in names if candidate in offered), None)) is not None
-    }
-    return Some(place_group(group, linked, "total")) if linked.keys() & {LightSlot.DIRECT, LightSlot.INDIRECT} else NOTHING
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["TERMS", "LightGroups", "LightPass", "Lobes", "Recombination", "Recombined", "TermFilter", "lobed"]
+__all__ = ["TERMS", "LightGroups", "LightPass", "Lobes", "Recombination", "Recombined", "TermFilter"]

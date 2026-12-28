@@ -37,10 +37,10 @@ public closed partial record Axis {
 
         public override Option<Axis> WithDomain(AxisRange range) => Validated(range, Origin, Zone).Map(_ => (Axis)(this with { Domain = range })).ToOption();
 
-        public override Seq<(float Value, bool Major)> Ticks(float least) {
+        public override Seq<Tick> Ticks(float least) {
             ((PeriodUnits Unit, int Count) major, Option<(PeriodUnits Unit, int Count)> minor) = Intervals(least);
             return toSeq(minor.ToSeq().Prepend(major)
-                .SelectMany((step, rank) => Placed(step).Map(at => (Value: at, Major: rank is 0)))
+                .SelectMany((step, rank) => Placed(step).Map(at => new Tick(at, rank is 0)))
                 .DistinctBy(static tick => tick.Value)
                 .OrderBy(static tick => tick.Value)
                 .ToArray());

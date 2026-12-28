@@ -1,12 +1,13 @@
 use core::iter;
 use std::collections::{BTreeMap, HashSet};
 
-use hayro_syntax::object::dict::keys::{A, AA, AF, ANNOTS, C, COUNT, D, DEST, DESTS, EMBEDDED_FILES, F, FIRST, N, NAMES, NEXT, OPEN_ACTION, OUTLINES, R, S, SE, SUBTYPE, T, TYPE};
-use lopdf::{Dictionary, Object, ObjectId, dictionary};
+use hayro_syntax::object::dict::keys::{A, AA, AF, ANNOTS, C, COLLECTION, COUNT, D, DEST, DESTS, EMBEDDED_FILES, EXTENSIONS, F, FIRST, N, NAMES, NEXT, OPEN_ACTION, OUTLINES, R, S, SE, SUBTYPE, T, TYPE};
+use lopdf::{Dictionary, Object, ObjectId, decode_text_string, dictionary, text_string};
 use nonempty_collections::NEVec;
 
 use super::placement::Placement;
 use super::Assembly;
+use crate::attachments::portfolio;
 use crate::navigation::linked;
 use crate::objects::trees::{self, Kind, Leaf, leaves};
 use crate::objects::{entry, explicit, nested, place, resolved};
@@ -42,6 +43,10 @@ impl Directory {
                 let group = groups.entry(kind.clone()).or_default();
                 leaves(structure, Some(node), Kind::Names).try_for_each(|leaf| {
                     let Leaf { key, value, .. } = leaf?;
+                    let comparable = match kind.as_slice() {
+                        EMBEDDED_FILES => text_string(&decode_text_string(key)?).as_str()?.to_vec(),
+                        _ => key.as_str()?.to_vec(),
+                    };
                     let key = key.as_str()?;
                     let retained = match kind.as_slice() {
                         DESTS => {
@@ -50,7 +55,7 @@ impl Directory {
                         }
                         _ => true,
                     };
-                    retained.then(|| group.push((key.to_vec(), (index, key, value))));
+                    retained.then(|| group.push((comparable.clone(), (index, comparable, key, value))));
                     Ok::<_, lopdf::Error>(())
                 })
             })?;
@@ -58,7 +63,11 @@ impl Directory {
         }).collect::<Result<Vec<_>, _>>()?;
         let names = groups.into_iter().map(|(kind, entries)| {
             let assigned = trees::aliases([], entries, |key, n| suffixed(key, n)).map(|entry| {
-                let (alias, (index, key, value)) = entry?;
+                let (alias, (index, comparable, key, value)) = entry?;
+                let alias = match alias == comparable {
+                    true => key.to_vec(),
+                    false => alias,
+                };
                 (kind.as_slice() == EMBEDDED_FILES && alias != key).then(|| directories[index].embedded_names.insert(key.to_vec(), alias.clone()));
                 Ok::<_, lopdf::Error>((alias, value.clone()))
             }).collect::<Result<_, _>>()?;
@@ -185,7 +194,10 @@ impl Outlines<'_, '_> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn merge(assembly: &mut Assembly, catalogs: &mut NEVec<Dictionary>, placed: &[Placement]) -> Result<HashSet<ObjectId>, lopdf::Error> {
-    let (directories, names, legacy) = Directory::merge(assembly, catalogs.as_ref())?;
+    let (directories, mut names, legacy) = Directory::merge(assembly, catalogs.as_ref())?;
+    let sources = iter::zip(catalogs.iter(), &directories).map(|(catalog, directory)| (catalog, &directory.embedded_names));
+    let collection = portfolio::merge(&mut assembly.structure, &mut names, sources)?;
+    let extensions = crate::objects::extensions(catalogs.iter().map(|catalog| (&assembly.structure, catalog)))?;
     let opening = catalogs.first().as_hashmap().get(OPEN_ACTION).zip(directories.first()).map(|(opening, directory)| match resolved(&assembly.structure, opening)? {
         Object::Dictionary(_) => directory.actions(assembly, opening, &mut HashSet::new()).map(combined),
         _ => directory.target(assembly, opening),
@@ -218,6 +230,8 @@ pub(super) fn merge(assembly: &mut Assembly, catalogs: &mut NEVec<Dictionary>, p
 
     [
         (NAMES, (!names.is_empty()).then(|| names.into())),
+        (COLLECTION, collection),
+        (EXTENSIONS, extensions),
         (DESTS, (!legacy.is_empty()).then_some(Object::Dictionary(legacy))),
         (AF, (!files.is_empty()).then_some(Object::Array(files))),
         (OUTLINES, outline),

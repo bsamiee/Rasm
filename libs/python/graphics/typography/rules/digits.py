@@ -5,13 +5,13 @@ lazy import unicodedata
 import msgspec
 lazy from expression import Ok
 lazy from fontTools.misc.transform import Identity, Offset
+lazy from rasm.typography.faces.glyphs import Digit, Source
+lazy from rasm.typography.faces.layout import Lookups, Single
+lazy from rasm.typography.outlines import measure, paths
 
 from rasm.typography.faces.declaration import Advance, Em, Ratio, Script
 from rasm.typography.rules import measures
 lazy from rasm.records.faults import Outcome
-lazy from rasm.typography.faces.glyphs import Digit, Source
-lazy from rasm.typography.faces.layout import Lookups, Single
-lazy from rasm.typography.outlines import measure, paths
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

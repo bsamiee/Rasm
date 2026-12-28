@@ -5,8 +5,9 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
-#include "steps.h"
+#include "program.h"
 #include "transfers.h"
 #endif
 

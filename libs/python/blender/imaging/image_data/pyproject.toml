@@ -3,7 +3,7 @@
 [project]
 name              = "rasm-blender-image-data"
 version           = "0.1.0"
-description       = "Blender image datablocks, color settings, pixel transfer and proxy sources"
+description       = "Pixels, files and color management of Blender images"
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.image_data"]
 import-namespaces = ["rasm"]
@@ -21,7 +21,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-commands = ["rasm-addons"]
+addon = ["rasm-addons"]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

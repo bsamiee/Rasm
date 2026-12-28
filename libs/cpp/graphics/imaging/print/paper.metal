@@ -1,12 +1,22 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/surfaces/lobes.h"
 #include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/lobes.h"
 #include "graphics/shading/textures.h"
+#include "inks.h"
 #include "paper.h"
+#include "screens.h"
+#include "spot_colors.h"
 
 namespace {
 
@@ -136,7 +146,7 @@ static inline auto sample_printed_surface(const uint2 position,
     });
     const auto transmitted = [](const float4 returned) { return metal::sqrt(metal::saturate(returned)); };
     return {
-        color, form.height + ink_relief_at(float2(0.0F)) + tooth.value, slope, metal::max(surface_roughness, 0.02F), field_coverage(-form.inside, texel), layers.passed.mapped(transmitted).color()
+        color, form.height + ink_relief_at(float2(0.0F)) + tooth.value, slope, metal::max(surface_roughness, 0.02F), shape_coverage(-form.inside, texel), layers.passed.mapped(transmitted).color()
     };
 }
 
@@ -218,7 +228,7 @@ static inline auto shade_printed_surface(const Printed_surface surface, const Sh
     const float texel = process.texel_size;
     const Sheet_form form =
         sheet_form(sheet, process.stock.relaxation, process.stock.tooth_size, Sheet_window{float2(process.center), float2(texture_extent(output)) * texel}.place(position, texel), texel);
-    output.write(float4(form.height, form.slope, field_coverage(-form.inside, texel)), position);
+    output.write(float4(form.height, form.slope, shape_coverage(-form.inside, texel)), position);
     write_bound(loss, float4(form.picture, form.bare, form.browning), position);
 }
 

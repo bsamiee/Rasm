@@ -12,6 +12,6 @@ public sealed class TestHost : IDisposable {
 
     public void Dispose() {
         using NSAutoreleasePool pool = new();
-        PassEncoder.DisposeCached(Device);
+        MetalRenderer.DisposeCached(Device);
     }
 }
