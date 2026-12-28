@@ -14,6 +14,10 @@ from anyio.from_thread import BlockingPortal, start_blocking_portal
 from expression import Ok
 from expression.extra.result import catch
 import msgspec
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import StatusCode
 import pytest
 
 from rasm.records.faults import Outcome, Reason
@@ -22,6 +26,7 @@ from rasm.render_jobs.errors import JobReason
 from rasm.render_jobs.queues.files import QueueFile
 from rasm.render_jobs.queues.inventory import Frames, Job, RenderQueue
 from rasm.render_jobs.queues.progress import Ending, Liveness, Progress, Refusal
+from rasm.render_jobs.workers import supervision
 from rasm.render_jobs.workers.commands import HostCommands
 from rasm.render_jobs.workers.supervision import PowerOff, Run, supervise
 from rasm.testing.outcomes import refused, settled
@@ -152,6 +157,33 @@ def test_a_reader_finds_its_source_frames_finished_and_knows_where_they_are(
 
     assert (tmp_path / "producers").read_text(encoding="utf-8").splitlines() == ["None"] * 2 + [str(producer.raw_path)] * 2
     assert not producer.raw_path.exists()
+
+
+# --- [TRACING]
+
+
+def test_every_task_is_a_span_of_the_submitting_trace_linked_to_what_it_waited_for(
+    saved: Callable[[RenderQueue], QueueFile], make_job: partial[Job], make_queue: partial[RenderQueue], worker: Worker, make_run: Callable[..., Run], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A frame waits for its last tile and a job for the last frame of the one it reads, also in the trace. A task that failed is a span too."""
+    exporter, provider = InMemorySpanExporter(), TracerProvider(shutdown_on_exit=False)
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    tracer = provider.get_tracer("suite")
+    monkeypatch.setattr(supervision, "TRACER", tracer)
+    one = Frames(start=1, end=1, step=1)
+    queue = make_queue(jobs=(make_job(scene="Wide", pixels=(200, 100), tile=100, frames=one), make_job(scene="After", prerequisites=(0,), frames=one), make_job(scene="Broken", frames=one)))
+    with tracer.start_as_current_span("submit") as submitted:
+        file = saved(queue)
+
+    settled(supervise(make_run(file), worker('if batch.job.scene == "Broken": sys.exit(print("no camera") or 1)')))
+
+    spans = {span.context.span_id: span for span in exporter.get_finished_spans() if span.context is not None}
+    names = {key: (span.attributes["render.job"], span.attributes.get("render.tile")) for key, span in spans.items() if span.attributes and "render.job" in span.attributes}
+    waited = {name: [names[link.context.span_id] for link in spans[key].links] for key, name in names.items()}
+    wide, after, broken = "Wide 1-1", "After 1-1", "Broken 1-1"
+    assert waited == {(wide, 0): [], (wide, 1): [], (wide, None): [(wide, 1)], (after, None): [(wide, None)], (broken, None): []}
+    assert {span.parent.span_id for key in names for span in (spans[key],) if span.parent is not None} == {submitted.get_span_context().span_id}
+    assert {name[0] for key, name in names.items() if spans[key].status.status_code is StatusCode.ERROR} == {broken}
 
 
 # --- [DIRECTING]
