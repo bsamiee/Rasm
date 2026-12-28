@@ -108,7 +108,7 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
             HeadlessSources.None);
 
     internal Preference<SessionLayout> Layout
-        => Preference.Current(new SessionLayout(Interface.Start.IfNone(() => new Key.Named(Identity.Name))), Some<Key>(new Key.Named(Panel.Id.ToString("D", CultureInfo.InvariantCulture))));
+        => Preference.Current(new SessionLayout(Interface.Start.IfNone(() => new Key.Named(Identity.Name))), Some<Key>(new Key.Named(HostView.IdOf(Identity).ToString("D", CultureInfo.InvariantCulture))));
 
     // --- [SESSIONS]
 
@@ -142,11 +142,11 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
             from prior in present.Traverse(static shown => shown.Session.Shown).As()
             let visible = present.Filter(_ => prior.Exists(static state => !state.Hidden))
             from answer in visible.Traverse(static shown => shown.Session.Show(static state => state with { Hidden = true })).As()
-                .Bind(_ => Asked(doc, StateSource.Held(initial), initial))
+                .Bind(_ => Asked(doc, StateSource.Held(initial)))
                 .Ensuring(visible.Traverse(static shown => shown.Session.Show(static state => state with { Hidden = false })).As().Map(unit))
             select answer).OnMainThread;
 
-    private IO<Option<TState>> Asked(RhinoDoc doc, StateSource<TState> held, TState initial)
+    private IO<Option<TState>> Asked(RhinoDoc doc, StateSource<TState> held)
         => (use(ShownInterface<TState>.Opened(this, doc, held, None))
                 .Bind(_ => Prompt.Of("Press Enter when done", new WidgetRequest<TState>(
                     new WidgetDefinition<TState>(static _ => Widget.Empty) { Clock = Clock }, held)).Ask(doc).Map(static answer => Some(answer)))

@@ -1,15 +1,12 @@
+using System.Reflection;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Events;
-using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.PlugIns.HostViews;
-using Rasm.RhinoCommon.Widgets;
-using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Eto;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Sessions;
 using Rasm.Traversals;
@@ -19,8 +16,8 @@ namespace Rasm.RhinoCommon.Panels;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class HostedGroups {
-    private static readonly IconResource s_presets = new IconResource.Embedded(typeof(HostedGroups).Assembly, "presets.svg");
-    private static readonly IconResource s_options = new IconResource.Embedded(typeof(HostedGroups).Assembly, "options.svg");
+    private static readonly (Assembly Assembly, string Name) s_presets = (typeof(HostedGroups).Assembly, "presets");
+    private static readonly (Assembly Assembly, string Name) s_options = (typeof(HostedGroups).Assembly, "options");
 
     extension<TState>(Seq<Group<TState>> groups) where TState : notnull {
         public Func<RowScope, IO<Mounted>> In(TimeProvider clock, Func<RowScope, StateSource<TState>> state, params Seq<Func<IO<Unit>, IO<Seq<Command<TState>>>>> actions)
@@ -35,10 +32,10 @@ public static class HostedGroups {
         => new() { Identity = typeof(TState), Presentation = presentation, Children = [groups.In(clock, _ => settings.State)] };
 
     public static Func<IO<Unit>, IO<Seq<Command<TState>>>> History<TState>(HistoryBinding history) where TState : notnull
-        => _ => IO.pure(Seq(
-            Command<TState>(nameof(HistoryBinding.Undo), history.Undo.Map(unit), s_options),
-            Command<TState>(nameof(HistoryBinding.Redo), history.Redo.Map(unit), s_options),
-            Command<TState>(nameof(HistoryBinding.Clear), history.Clear, s_options)));
+        => _ => IO.pure(Seq<Command<TState>>(
+            Row.Run<TState>(nameof(HistoryBinding.Undo), _ => history.Undo.Map(unit)) with { Resource = s_options },
+            Row.Run<TState>(nameof(HistoryBinding.Redo), _ => history.Redo.Map(unit)) with { Resource = s_options },
+            Row.Run<TState>(nameof(HistoryBinding.Clear), _ => history.Clear) with { Resource = s_options }));
 
     public static Func<IO<Unit>, IO<Seq<Command<TState>>>> Presets<TState, T>(StateReading<Seq<PresetEntry<T>>> presets, Func<TState, T, bool> shown, Func<TState, T, Fin<TState>> apply)
         where TState : notnull where T : notnull {
@@ -47,12 +44,13 @@ public static class HostedGroups {
             from listed in atomIO(first)
             from followed in HostEvent.Of(presets.Changed).PerTurn().Within(_ => presets.Read.Bind(latest => listed.SwapIO(_ => latest)).Map(unit) >> refresh)
             select Seq<Command<TState>>(
-                Row.Change<TState>("Back", Stepped(listed, -1)).Styled(icon: s_presets.Drawn.ToOption()),
-                Row.Change<TState>("Next", Stepped(listed, 1)).Styled(icon: s_presets.Drawn.ToOption()),
-                (Row.Choose<TState, PresetEntry<T>>("Presets", _ => listed.Value, Applied) with {
+                Row.Change<TState>("Back", Stepped(listed, -1)) with { Resource = s_presets },
+                Row.Change<TState>("Next", Stepped(listed, 1)) with { Resource = s_presets },
+                Row.Choose<TState, PresetEntry<T>>("Presets", _ => listed.Value, Applied) with {
+                    Resource = s_presets,
                     Face = static (_, preset) => new Item<PresetEntry<T>>(preset.Name),
                     Identity = Some(static Key (PresetEntry<T> preset) => Item.KeyOf(preset.Id)),
-                }).Styled(icon: s_presets.Drawn.ToOption()));
+                });
 
         Func<TState, Fin<TState>> Stepped(Atom<Seq<PresetEntry<T>>> listed, int steps)
             => state => PresetEntry.Stepped(listed.Value, listed.Value.Find(preset => preset.Value.Exists(value => shown(state, value))).Map(static preset => preset.Id), steps)
@@ -60,9 +58,6 @@ public static class HostedGroups {
 
         Fin<TState> Applied(TState state, PresetEntry<T> preset) => preset.Value.Bind(value => apply(state, value));
     }
-
-    private static Command<TState> Command<TState>(string name, IO<Unit> run, IconResource icon) where TState : notnull => Row.Run<TState>(name, _ => run)
-        .Styled(icon: icon.Drawn.ToOption());
 
     internal static Seq<Row<TState>> Leaves<TState>(Seq<Row<TState>> rows) where TState : notnull {
         return toSeq(rows.Bind(static row => Under(row, static _ => true)).DistinctBy(static row => row.Key)).Strict();
