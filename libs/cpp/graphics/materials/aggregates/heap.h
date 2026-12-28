@@ -114,7 +114,7 @@ struct Heaped {
     auto across(const Surface_location at) const -> Dual<2> { return with<&Dual<2>::value>(at.along(float3(-heading.y, heading.x, 0.0F)), point.y); }
 
     auto over(
-        const Surface_state beneath, const Surface_state top, const material_heap heap, const Heaped_section lying, const Dual<2> area, const float limpness = 0.0F, const float body = 0.0F) const
+        const Surface_state& beneath, const Surface_state& top, const material_heap heap, const Heaped_section lying, const Dual<2> area, const float limpness = 0.0F, const float body = 0.0F) const
         -> Surface_state;
 };
 
@@ -186,7 +186,7 @@ inline auto material_piece::broken(const Heaped piece, const Surface_location& o
 }
 
 [[gnu::always_inline]] inline auto Heaped::over(
-    const Surface_state beneath, const Surface_state top, const material_heap heap, const Heaped_section lying, const Dual<2> area, const float limpness, const float body) const -> Surface_state {
+    const Surface_state& beneath, const Surface_state& top, const material_heap heap, const Heaped_section lying, const Dual<2> area, const float limpness, const float body) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         constexpr float overhang = 0.004F;
         const Surface_location at = beneath.stock;
@@ -230,8 +230,12 @@ inline auto material_heap::unseen(const Surface_location& at, const Heap_reach r
         const float left = 1.0F - seen * kept;
         const float lying = share * retained * area(at) * left;
         const float variance = one.y / wanted.share * safe_div(1.0F - seen * seen * kept, left * left);
-        const Shot_noise number = shot_noise(at.point.xy, metal::float2x2(at.dx.xy, at.dy.xy), at.tile(), float2(wanted.size * one.x), variance, branch(seed, 2U));
-        return around.missed(lying * number.share * (1.0F + 0.5F * lying * around.content.value * number.variance)).none;
+        const float diameter = metal::sqrt(reach.area);
+        const float count = 1.0F + metal::length(metal::cross(at.dx, at.dy)) / reach.area;
+        const float power = metal::min(variance / count, 4.0F);
+        const float stray = grain_deviation(at, diameter, 0.0F, 0.0F, branch(seed, 2U)).value;
+        const float number = lognormal(lognormal_deviation(metal::sqrt(power)), stray * metal::sqrt(count));
+        return around.missed(lying * number * (1.0F + 0.5F * lying * around.content.value * power)).none;
     };
     return share * retained > 0.0F && reach.area > 0.0F ? -metal::log(metal::max(bare(), FLT_MIN)) : 0.0F;
 }

@@ -60,6 +60,7 @@ struct Packed {
     struct Fines {
         metal::array<Differential, material_packing_grades> shares MEANING("Area of each size of particle too fine for the pixel, over the face");
         float breadth MEANING("Mean width of them, the many small ones counting for more") = INFINITY;
+        float deviation MEANING("Departure of this pixel from the mean of these grains in standard deviations") = 0.0F;
 
         auto holding(const uint size, const Dual<2> area) const -> Fines {
             Fines next = *this;
@@ -1206,23 +1207,26 @@ template <bool Clear, typename Rich, typename... Around>
                 held.area + fine,
                 held.relief + fine * rise,
                 held.narrow + fine.x / size,
-                held.section + grains.sizes.share * size * size,
+                held.section + fine.x * size * size,
                 held.power + leaning * (1.0F - seen.value * seen.value) * (domed * bulging(bared) + reached.area.x * losing.value * bulging(losing.value)),
                 held.shade - (1.0F - seen.value) * domed * expm1(-3.0F * bared)
             };
         };
         const Revealed revealed = blurred ? each_grade(Revealed{}, unseen) : Revealed{};
         const float3 available = metal::max(line.clear + revealed.area, FLT_MIN);
-        const auto porosity = [&] {
-            const float section = (M_PI_F / 5.0F) * revealed.section;
-            const float scatter = (1.0F - bed.volume) * section / (bed.volume * (section + metal::length(metal::cross(at.dx, at.dy))));
-            const Dual<2> crowd = undulation(cut, metal::sqrt(section / bed.volume), branch(seed, material_packing_grades));
-            const Dual<2> count = Unevenness<Dual<2>>{crowd, metal::saturate(1.0F - crowd.variance)}(metal::sqrt(metal::log(1.0F + scatter)));
-            return min(count, differenced(available / metal::max(revealed.area, FLT_MIN)));
-        };
         const bool veiled = revealed.area.x > 0.0F;
-        const Dual<2> density = losing.value >= 1.0F && veiled ? porosity() : Dual<2>(1.0F);
-        const Dual<2> binder = at.unresolved_slopes(revealed.power * density.value) + (veiled ? density * differenced(revealed.relief / available) : Dual<2>()) - depth;
+        const float projected_area = (M_PI_F / 5.0F) * safe_div(revealed.section, revealed.area.x);
+        const float diameter = metal::sqrt(projected_area);
+        const Dual<2> scatter = grain_deviation(cut, diameter, 0.0F, 0.0F, branch(seed, material_packing_grades));
+        const auto porosity = [&] {
+            const float spread = metal::sqrt(safe_div(1.0F - bed.volume, bed.volume));
+            return min(max(1.0F + spread * scatter, 0.0F), differenced(available / metal::max(revealed.area, FLT_MIN)));
+        };
+        const Dual<2> density = veiled ? porosity() : Dual<2>(1.0F);
+        const float power = revealed.power * density.value;
+        const Dual<2> granular = scatter * (diameter * metal::sqrt(metal::max(power, 0.0F) / 12.0F));
+        const float carried = safe_div(metal::length_squared(granular.slope), 0.5F * (metal::length_squared(at.dx) + metal::length_squared(at.dy)));
+        const Dual<2> binder = at.unresolved_slopes(metal::fdim(power, carried)) + granular + (veiled ? density * differenced(revealed.relief / available) : Dual<2>()) - depth;
 
         // --- [BODIES]
 
@@ -1523,7 +1527,7 @@ template <bool Clear, typename Rich, typename... Around>
                 behind.body,
                 crossing_faces ? overlapped() : Dual<2>(),
                 fines,
-                with<&Packed::Fines::breadth>(revealed.fines, safe_div(revealed.area.x, revealed.narrow, INFINITY)),
+                with<&Packed::Fines::breadth, &Packed::Fines::deviation>(revealed.fines, safe_div(revealed.area.x, revealed.narrow, INFINITY), scatter.value),
                 safe_div(revealed.shade * deepest_shade * metal::sqrt(leaning), available.x)
             };
         }
@@ -1570,7 +1574,8 @@ template <bool Clear, typename Rich, typename... Around>
 
         const Sum total = by_kind(fines, Sum{}, [&](const thread Sum& held, const thread material_particle_kind& stone, const Dual<2> part) __attribute__((always_inline)) {
             const float figured = part.value * (stone.pitch > 0.0F ? stone.clouding : 0.0F);
-            const Constituent_mixture plain = held.body.joined(stone.lying(host, 0.5F), part.value - figured);
+            const float tone = metal::exp(stone.variety * fines.deviation);
+            const Constituent_mixture plain = held.body.joined(stone.lying(host, 0.5F).toned(float3(tone)), part.value - figured);
             const float square = (part.value - figured) * stone.body.hardness * stone.body.hardness + figured * stone.figure.hardness * stone.figure.hardness;
             return Sum{
                 figured > 0.0F ? plain.joined(stone.figure, figured) : plain, held.rise + part * stone.rise, held.area + part, held.square + square, held.lumps + part.value * float(stone.lump())

@@ -104,6 +104,7 @@ struct Fallen {
     float age;
     float seen;
     float spread MEANING("Share of the pixel taken by pieces too small to tell apart, 0 for one piece");
+    float grain MEANING("Square root of projected area of one leaf or chip in meters");
 
     auto years(const material_heap& heap, const Heaped piece) const -> float { return age * (1.0F - safe_div(piece.foot, heap.depth)); }
 
@@ -213,7 +214,8 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
         const float exposed = hurried * fallen.years(heap, piece) * pace_of_leaf * (1.0F + low);
         const auto veins = with<&material_venation::seed>(leaf.veins, branch(leaf.veins.seed, piece.name));
         const float run = metal::saturate(rest.own[0].value / rest.form.length);
-        const float growth = blended ? 0.5F : metal::saturate(piece.drawn(2U).z + 0.5F - run);
+        const Dual<2> stray = blended ? grain_deviation(at, fallen.grain, fallen.seen, 0.0F, branch(heap.seed, 2U)) : Dual<2>();
+        const float growth = blended ? metal::saturate(0.5F + stray.value * metal::rsqrt(12.0F)) : metal::saturate(piece.drawn(2U).z + 0.5F - run);
         const float youth = heap.blades > 1U ? leaf.youth * growth : leaf.youth;
         const auto own = with<&material_leaf::form, &material_leaf::veins, &material_leaf::beneath, &material_leaf::youth>(leaf, rest.form, veins, uint(rest.under), youth);
         const Surface_state top =
@@ -222,8 +224,10 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
                 piece.size);
         const float steepness = (lift * lift + curl * curl) * dryness * dryness / 3.0F;
         const float rise = lift * dryness * piece.size * leaf.form.length * (heap.blades > 1U ? 1.0F / 3.0F : 1.0F / 6.0F);
-        const Heaped_section lying =
-            with<&Heaped_section::edge, &Heaped_section::rise>(rest.lying, max(top.edge * piece.size, rest.lying.edge), blended ? rise + at.unresolved_slopes(steepness) : rest.lying.rise);
+        const Dual<2> tips = rise * max(1.0F + stray * metal::rsqrt(3.0F), 0.0F);
+        const float kept = safe_div(metal::length_squared(tips.slope), 0.5F * (metal::length_squared(at.dx) + metal::length_squared(at.dy)));
+        const Heaped_section lying = with<&Heaped_section::edge, &Heaped_section::rise>(
+            rest.lying, max(top.edge * piece.size, rest.lying.edge), blended ? tips + at.unresolved_slopes(metal::fdim(steepness, kept)) : rest.lying.rise);
         return fallen.laid(beneath, top, piece, heap, lying, leaf.thickness);
     });
 }
@@ -240,11 +244,12 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
         const Heaped_section shape = piece.section(own, along, across);
         const Surface_location figured = Surface_location::of({{{along / metal::max(grain, 1.0F), across, Dual<2>()}}}).shifted(apart * own.drawn(4U).xyz);
         const float3 face = color.knots.count > 0U ? color(fallen.years(heap, own)).rgb : float3(matrix.body.solved().color);
-        const float tone = fallen.spread > 0.0F ? 1.0F : lognormal(variety, normal_quantile(own.drawn(2U).y));
+        const Dual<2> stray = fallen.spread > 0.0F ? grain_deviation(at, fallen.grain, fallen.seen, 0.0F, branch(heap.seed, 2U)) : Dual<2>();
+        const float tone = fallen.spread > 0.0F ? metal::exp(variety * stray.value) : lognormal(variety, normal_quantile(own.drawn(2U).y));
         const Surface_state bare = beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::wear>(figured, Dual<2>(), Dual<2>(), 0.0F);
         const float2 slopes(piece.tilt, 2.0F * safe_div(piece.thickness, piece.width * piece.length));
         const Heaped_section lying = with<&Heaped_section::edge, &Heaped_section::rise>(
-            shape, shape.edge + piece.broken(own, figured), fallen.spread > 0.0F ? 0.5F * own.size * piece.thickness + at.unresolved_slopes(metal::length_squared(slopes) / 3.0F) : shape.rise);
+            shape, shape.edge + piece.broken(own, figured), fallen.spread > 0.0F ? saturate(0.5F + stray * metal::rsqrt(12.0F)) * (own.size * piece.thickness) + at.unresolved_slopes(metal::length_squared(slopes) / 3.0F) : shape.rise);
         return fallen.laid(beneath, matrix.colored(tinted(face, float3(tone)))(bare), own, heap, lying, metal::max(0.25F * piece.thickness * own.size, thinnest));
     });
 }
@@ -293,11 +298,12 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
     const Band_spectrum leached = Pigment::from(float3(tannin)).absorption * (staining * soaked);
     const Surface_state damp = (staining * soaked > 0.0F ? redyed(ground, [&](const Band_spectrum own) { return own + leached; }) : ground)
                                    .with<&Surface_state::moisture>(max(ground.moisture.field(), Dual<2>(moisture * soaked)));
-    const auto laying = [&](const uint index, const Laying held) __attribute__((always_inline)) {
+    const auto laying = [&](const uint index, const Laying& held) __attribute__((always_inline)) {
         const bool spread = index < spreads;
         const Heaped piece = spread ? heap_of(index).typical(ground.stock, reach_of(index), index) : heap.pieces[count + spreads - 1U - index];
         const float portion = spread ? hidden_area * left(index, blown) / load : 0.0F;
-        const Fallen fallen{moisture, age, reach_of(piece.kind).seen(ground.stock), portion / metal::max(1.0F - hidden_area + held.covered + portion, FLT_MIN)};
+        const Heap_reach reach = reach_of(piece.kind);
+        const Fallen fallen{moisture, age, reach.seen(ground.stock), portion / metal::max(1.0F - hidden_area + held.covered + portion, FLT_MIN), metal::sqrt(reach.area)};
         const auto laid = [&]() __attribute__((always_inline)) {
             return chosen(piece.kind, [&](const device auto& matter) __attribute__((always_inline)) { return matter.over(held.state, piece, fallen); });
         };
