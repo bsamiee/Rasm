@@ -17,9 +17,9 @@
 typedef enum __attribute__((enum_extensibility(closed))) imaging_lut_interpolation : uint32_t { imaging_lut_interpolation_trilinear, imaging_lut_interpolation_tetrahedral } imaging_lut_interpolation;
 
 typedef enum __attribute__((flag_enum)) imaging_channel_curve_flags : uint32_t {
-    imaging_channel_curve_flag_none = 0U,
-    imaging_channel_curve_flag_half_domain = 1U << 0U,
-    imaging_channel_curve_flag_inverted = 1U << 1U
+    imaging_channel_curve_flags_none = 0U,
+    imaging_channel_curve_flags_half_domain = 1U << 0U,
+    imaging_channel_curve_flags_inverted = 1U << 1U
 } imaging_channel_curve_flags;
 
 static_assert(sizeof(imaging_lut_interpolation) == 4U && alignof(imaging_lut_interpolation) == 4U);
@@ -149,9 +149,9 @@ static_assert(sizeof(imaging_channel_curve) == 80U && alignof(imaging_channel_cu
         return metal::select(mapped, float3(middle), uint3(0U, 1U, 2U) == order.y);
     };
     const auto mapped = [&]() __attribute__((always_inline)) {
-        const float3 value = (parameters.flags & imaging_channel_curve_flag_inverted) != 0U      ? float3(inverse(parameters.red, 0U), inverse(parameters.green, 1U), inverse(parameters.blue, 2U))
-                             : (parameters.flags & imaging_channel_curve_flag_half_domain) != 0U ? coded()
-                                                                                                 : linear();
+        const float3 value = (parameters.flags & imaging_channel_curve_flags_inverted) != 0U      ? float3(inverse(parameters.red, 0U), inverse(parameters.green, 1U), inverse(parameters.blue, 2U))
+                             : (parameters.flags & imaging_channel_curve_flags_half_domain) != 0U ? coded()
+                                                                                                  : linear();
         return parameters.hue_adjust != 0U && present(color) ? restored(value) : value;
     };
     return parameters.length == 0U ? color : mapped();

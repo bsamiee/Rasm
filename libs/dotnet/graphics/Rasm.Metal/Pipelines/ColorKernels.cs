@@ -41,8 +41,8 @@ internal static class ColorKernels {
             ColorTransform.ChannelCurve curve => Call(KernelRecord.Of(bind => new imaging_channel_curve {
                 table = bind(Tabled(curve.Table, static table => table.Data)), domain_minimum = curve.Table.DomainMinimum, domain_maximum = curve.Table.DomainMaximum,
                 red = Spanned(curve.Inversion, 0), green = Spanned(curve.Inversion, 1), blue = Spanned(curve.Inversion, 2), length = (uint)curve.Table.Length,
-                flags = (curve.Table.HalfDomain ? imaging_channel_curve_flags.imaging_channel_curve_flag_half_domain : imaging_channel_curve_flags.imaging_channel_curve_flag_none)
-                    | (curve.Inversion.IsSome ? imaging_channel_curve_flags.imaging_channel_curve_flag_inverted : imaging_channel_curve_flags.imaging_channel_curve_flag_none),
+                flags = (curve.Table.HalfDomain ? imaging_channel_curve_flags.half_domain : imaging_channel_curve_flags.none)
+                    | (curve.Inversion.IsSome ? imaging_channel_curve_flags.inverted : imaging_channel_curve_flags.none),
                 hue_adjust = curve.HueAdjust.Flag,
             })),
             ColorTransform.Affine affine => Call(KernelRecord.Of(affine.Parameters())),
