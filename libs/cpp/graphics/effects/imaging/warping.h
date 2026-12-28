@@ -24,7 +24,8 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_plane_source : u
     effect_plane_source_image MEANING("Picture bound to the effect"),
     effect_plane_source_light MEANING("Light of the content as a height"),
     effect_plane_source_level MEANING("Number of this record as a height, which follows a field from texel to texel"),
-    effect_plane_source_table MEANING("Texture the map holds by its handle, where the layer is a texture too")
+    effect_plane_source_table MEANING("Texture the map holds by its handle, where the layer is a texture too"),
+    effect_plane_source_drawn MEANING("Such a texture with a texel for each pixel of the part that is drawn, as a pass before this one leaves it")
 } effect_plane_source;
 
 typedef struct effect_plane {
@@ -138,23 +139,10 @@ struct Layer_plane {
         case effect_plane_source_level:
             return raised(steps.template numbers<1U>(place, uint(sizeof(effect_plane)), point).stated(record).level);
         case effect_plane_source_table:
+        case effect_plane_source_drawn:
             return float4(0.0F);
         }
     }
-};
-
-template <typename Read>
-struct Table_plane {
-    Layer_plane<Texture_layer, Read> layer;
-    metal_table_texture table;
-
-    auto held() const -> bool { return layer.record.source == effect_plane_source_table; }
-
-    auto get_width() const -> uint { return held() ? table.get_width() : layer.get_width(); }
-
-    auto get_height() const -> uint { return held() ? table.get_height() : layer.get_height(); }
-
-    [[gnu::always_inline]] auto read(const uint2 texel) const -> float4 { return held() ? table.read(texel) : layer.read(texel); }
 };
 
 template <typename Layer>
@@ -167,11 +155,15 @@ struct Layer_texels {
 
     auto get_height() const -> uint { return uint(size().y); }
 
+    MEANING("Where a texture over the drawn part holds a texel of the layer") auto stored(const uint2 texel) const -> uint2 {
+        return uint2(int2(texel) + int2(metal::rint((at->site.bounds.xy - at->layer.canvas.xy) / at->site.pixel)));
+    }
+
     auto light(const float2 point) const -> float4 { return at->site.linear(at->clamped(at->site.bounds.xy + point * at->site.pixel)); }
 
     auto read(const uint2 texel) const -> float4 {
         if constexpr (metal::is_same_v<Layer, Texture_layer>) {
-            return at->site.linear(at->layer.texture.read(texel + uint2(metal::rint((at->site.bounds.xy - at->layer.canvas.xy) / at->site.pixel))));
+            return at->site.linear(at->layer.texture.read(stored(texel)));
         } else {
             return light(shading::sample_position(texel));
         }
@@ -183,6 +175,41 @@ struct Layer_texels {
         const bool2 joins = bool2(filter.across == metal_wrap_mode_code_periodic, filter.down == metal_wrap_mode_code_periodic) && (place.xy < 0.5F || place.xy > whole - 0.5F);
         const bool direct = filter.sampling == metal_sampling_code_linear && !metal::any(joins);
         return direct ? place.z * light(place.xy) : sampled(*this, point, filter);
+    }
+};
+
+template <typename Read>
+struct Table_plane {
+    Layer_plane<Texture_layer, Read> layer;
+    metal_table_texture table;
+
+    auto texels() const -> Layer_texels<Texture_layer> { return {layer.steps.at}; }
+
+    template <typename Table, typename Texels, typename Own>
+    [[gnu::always_inline]] auto chosen(const Table held, const Texels drawn, const Own own) const {
+        switch (layer.record.source) {
+        case effect_plane_source_rows:
+        case effect_plane_source_image:
+        case effect_plane_source_light:
+        case effect_plane_source_level:
+            return own();
+        case effect_plane_source_table:
+            return held();
+        case effect_plane_source_drawn:
+            return drawn();
+        }
+    }
+
+    auto get_width() const -> uint {
+        return chosen([&] { return table.get_width(); }, [&] { return texels().get_width(); }, [&] { return layer.get_width(); });
+    }
+
+    auto get_height() const -> uint {
+        return chosen([&] { return table.get_height(); }, [&] { return texels().get_height(); }, [&] { return layer.get_height(); });
+    }
+
+    [[gnu::always_inline]] auto read(const uint2 texel) const -> float4 {
+        return chosen([&] { return table.read(texel); }, [&] { return table.read(texels().stored(texel)); }, [&] { return layer.read(texel); });
     }
 };
 

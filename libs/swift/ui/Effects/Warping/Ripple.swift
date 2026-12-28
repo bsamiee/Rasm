@@ -4,7 +4,7 @@ internal import Encoding
 public import Foundation
 internal import ImagingLayout
 internal import MemberwiseInit
-internal import Rendering
+public import Rendering
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -54,6 +54,12 @@ internal import simd
         let record = effect_ripples(count: UInt32(records.count), pinned: movesOutline ? 0 : 1)
         return records.isEmpty ? .unchanged : EffectDraw(record, payload: RecordRows(records), reach: .square(height * frame.bounds.size.extent.min()))
     }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { refusals(of: draws(in: frame)) }
+
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try reach(of: draws(in: frame), in: frame) }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try encode(draws(in: frame), textures, in: frame, into: &graph) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

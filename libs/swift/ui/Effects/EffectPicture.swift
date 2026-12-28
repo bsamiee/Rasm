@@ -259,6 +259,23 @@ extension PassGraph {
         }
     }
 
+    internal mutating func motion(
+        laying picture: FieldPicture, by field: motion_field, over textures: EffectTextures, in frame: EffectFrame
+    ) throws(RenderingError) -> (picture: any MTLTexture, field: motion_field) {
+        let held = try opened(picture.holding(.data), over: textures, in: frame)
+        func laid() throws(RenderingError) -> (picture: any MTLTexture, field: motion_field) {
+            let (size, whole) = (SIMD2(Float(held.width), Float(held.height)), SIMD2<Float>(frame.pixels))
+            let scale = picture_fitted_scale(field.fit, whole, size) * size / whole
+            let content = Field.picture(
+                .texture(held), at: field_placement(basis: .site, origin: .init(), turn: .init()), extent: SIMD3(frame.bounds.size.extent, 0), fit: field.fit, across: .transparentBlack,
+                down: .transparentBlack)
+            var placed = field
+            (placed.across, placed.down, placed.fit) = (field.across / scale, field.down / scale, .stretched)
+            return (try self.picture(of: content, over: textures, format: held.pixelFormat.working, in: frame), placed)
+        }
+        return try frame.margin == .zero || picture.source == .content && picture.part == nil ? (picture: held, field: field) : laid()
+    }
+
     internal mutating func textures<Role: Hashable>(
         of pictures: [Role: FieldPicture?], over textures: EffectTextures, in frame: EffectFrame, as use: (Role) -> PictureUse = { _ in .picture() }
     ) throws(RenderingError) -> [Role: any MTLTexture] {

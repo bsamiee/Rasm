@@ -19,7 +19,7 @@ public protocol WarpStep: DrawnEffect {
     var edges: Warp.Edges { get }
 
     func maps(in frame: EffectFrame) -> [WarpMap]
-    func laid(over source: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> any WarpStep
+    func laid(after earlier: Warp, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> any WarpStep
 }
 
 public struct Warp: DrawnEffect {
@@ -61,6 +61,15 @@ public struct Warp: DrawnEffect {
         case numbers
     }
 
+    internal struct Laid: UnkeptEffect, WarpStep {
+        let map: WarpMap
+        let share: Varying
+
+        func maps(in _: EffectFrame) -> [WarpMap] { [map] }
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.map.picture == rhs.map.picture && lhs.share == rhs.share }
+    }
+
     public var steps: [any WarpStep]
     public var share: Varying
     public var edges: Edges?
@@ -98,10 +107,10 @@ public struct Warp: DrawnEffect {
             moments: UInt32(moments), frames: 1, interval: 0, time: Float(frame.context.time), origin: .init(), whole: .init(), region: .init())
     }
 
-    private func reach(of sampling: Warp_sampling, over moments: AuthoredRecord, extent: SIMD2<Float>) -> SIMD2<Float> {
+    private func reach(of stated: Warp_sampling, moments count: Int = 1, over moments: AuthoredRecord, extent: SIMD2<Float>) -> SIMD2<Float> {
         let whole = Warp_box(low: .zero, high: extent)
-        var chains = moments.bytes
-        chains.count = RecordArena.aligned(chains.count)
+        var (sampling, chains) = (stated, moments.bytes)
+        (sampling.moments, chains.count) = (UInt32(count), RecordArena.aligned(chains.count))
         let farthest = withUnsafePointer(to: sampling) { sampling in
             unsafe chains.withUnsafeBytes { bytes in unsafe imaging_warp_reach(sampling, bytes.baseAddress.unsafelyUnwrapped, bytes.count, extent, whole).farthest }
         }
@@ -118,27 +127,62 @@ public struct Warp: DrawnEffect {
         let maps = Array(moments.joined())
         let shown = held == nil ? maps.map { entry in entry.map.picture }.shared : (picture: nil, refusal: nil)
         let fits = moments.allSatisfy { maps in maps.count <= Int(warp_most_maps) } && maps.allSatisfy { entry in entry.map.rows <= Int(warp_most_rows) }
-        let chains = moments.map { maps in AuthoredRecord.step(maps.map { entry in entry.map.step(share: entry.step.share, border: entry.step.border, holding: held ?? [:]) }) }
+        func chain(_ maps: some Collection<(step: any WarpStep, map: WarpMap)>) -> AuthoredRecord {
+            .step(maps.map { entry in entry.map.step(share: entry.step.share, border: entry.step.border, holding: held ?? [:]) })
+        }
+        let chains = moments.map { maps in chain(maps) }
         let joined = chains.dropFirst().reduce(chains[0]) { chain, next in chain.followed(by: next) }
+        let measured = moments.flatMap { maps in maps.indices.filter { index in maps[index].map.measures != nil }.map { last in chain(maps[...last]) } }
+        let farthest = measured.reduce(reach(of: sampling, moments: moments.count, over: joined, extent: extent)) { held, part in
+            simd_max(held, reach(of: sampling, over: part, extent: extent))
+        }
         let record = AuthoredRecord(effect_warp(sampling: sampling, numbers: content == .numbers ? 1 : 0, reserved: 0), share.members(at: \.sampling.share, reach: .element))
         return maps.isEmpty
             ? .unchanged
             : EffectDraw(
-                authored: record.followed(by: joined), picture: shown.picture, reach: CGSize(reach(of: sampling, over: joined, extent: extent)), reads: held.map { held in Array(held.values) } ?? [],
+                authored: record.followed(by: joined), picture: shown.picture, reach: CGSize(farthest), reads: held.map { held in Array(held.values) } ?? [],
                 needsTextures: maps.contains { entry in entry.map.needsTexture }, refusal: maps.firstNonNil { entry in entry.map.refusal } ?? (fits ? shown.refusal : .textureInputs))
     }
 
-    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { draw(in: frame).refusals + steps.flatMap { step in step.maps(in: frame).flatMap(\.refusals) + ((step as? UnreadEffect)?.refusals(in: frame) ?? []) } }
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
+        draw(in: frame).refusals + steps.flatMap { step in step.maps(in: frame).flatMap(\.refusals) + ((step as? UnreadEffect)?.refusals(in: frame) ?? []) }
+    }
 
-    public func reach(in _: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { .whole }
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
+        let measured = steps.flatMap { step in step.maps(in: frame).compactMap(\.measures) }
+        return try reach(of: draws(in: frame), in: frame) + measured.reduce(PictureWindows.Reach.none, +)
+    }
+
+    // --- [TEXTURES]
+
+    private func laid(over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Self {
+        var laid = with { warp in (warp.steps, warp.edges) = ([], edges ?? steps.first?.edges) }
+        _ = try steps.enumerated().map { index, step throws(RenderingError) in
+            let next = try step.laid(after: laid, over: textures.with { held in held.session = textures.session.instance(index) }, in: frame, into: &graph)
+            laid.steps.append(next)
+        }
+        return laid
+    }
+
+    private func encodeLaid(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let pictures = Set(steps.flatMap { step in step.maps(in: frame) }.compactMap(\.picture))
+        let held = try pictures.map { picture throws(RenderingError) in (picture, try graph.texture(of: picture, over: textures, in: frame)) }
+        try drawn(in: frame, holding: Dictionary(uniqueKeysWithValues: held).compactMapValues(\.self)).encode(textures, in: frame, into: &graph)
+    }
+
+    internal func draft(over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+        let source = try textures.content()
+        func warped() throws(RenderingError) -> any MTLTexture {
+            let draft = try graph.effectTexture(like: source, format: source.pixelFormat.working, label: "Warp.Draft", usage: [.shaderRead, .shaderWrite, .renderTarget])
+            let still = with { warp in (warp.exposure, warp.fringe) = (.instant, .none) }
+            try still.encodeLaid(textures.with { held in held.destination = draft }, in: frame, into: &graph)
+            return draft
+        }
+        return try steps.isEmpty ? source : warped()
+    }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.content()
-        var laid = self
-        laid.steps = try steps.enumerated().map { index, step throws(RenderingError) in try step.laid(over: source, session: textures.session.instance(index), into: &graph) }
-        let pictures = Set(laid.steps.flatMap { step in step.maps(in: frame) }.compactMap(\.picture))
-        let held = try pictures.map { picture throws(RenderingError) in (picture, try graph.texture(of: picture, over: textures, in: frame)) }
-        try laid.drawn(in: frame, holding: Dictionary(uniqueKeysWithValues: held).compactMapValues(\.self)).encode(textures, in: frame, into: &graph)
+        try laid(over: textures, in: frame, into: &graph).encodeLaid(textures, in: frame, into: &graph)
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
@@ -190,7 +234,7 @@ extension WarpStep {
 
     fileprivate func matches(_ other: any WarpStep) -> Bool { self == other as? Self }
 
-    public func laid(over _: any MTLTexture, session _: ComputeEffectSession, into _: inout PassGraph) throws(RenderingError) -> any WarpStep { self }
+    public func laid(after _: Warp, over _: EffectTextures, in _: EffectFrame, into _: inout PassGraph) throws(RenderingError) -> any WarpStep { self }
 
     public func draw(in frame: EffectFrame) -> EffectDraw { Warp { self }.draw(in: frame) }
 

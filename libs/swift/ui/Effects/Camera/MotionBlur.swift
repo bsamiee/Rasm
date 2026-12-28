@@ -69,10 +69,10 @@ public import SwiftUI
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let share = try textures.share(in: frame, into: &graph)
-        let work = imaging_path_blur_work(blur: record(in: frame, share: share.value), motion: motion?.field ?? motion_field(), frame: imaging_blur_frame(frame, of: source)).held
-        let moved = try graph.texture(laying: motion?.picture.holding(.data), atAnySize: true, over: textures, in: frame)
+        let moved = try motion.map { motion throws(RenderingError) in try graph.motion(laying: motion.picture, by: motion.field, over: textures, in: frame) }
+        let work = imaging_path_blur_work(blur: record(in: frame, share: share.value), motion: moved?.field ?? motion_field(), frame: imaging_blur_frame(frame, of: source)).held
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, share: share.picture, motion: moved, into: output))]
+            input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, share: share.picture, motion: moved?.picture, into: output))]
         }
     }
 }

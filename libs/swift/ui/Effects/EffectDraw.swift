@@ -86,7 +86,7 @@ public struct EffectDraw: Sendable {
     private let reach: CGSize
     private let spread: CGSize
     private let reads: [any MTLTexture]
-    private let needsTextures: Bool
+    internal let needsTextures: Bool
     private let time: Double?
     private var limit: EffectLimit?
     private var refusal: RenderingError?
