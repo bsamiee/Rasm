@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
+using System.Numerics.Tensors;
 using MathNet.Numerics.LinearAlgebra;
 using MathNet.Numerics.LinearAlgebra.Factorization;
 using Rasm.Imaging.Cameras;
@@ -86,13 +87,13 @@ public sealed partial class ChartSamples {
            from full in Fault.Unless(decomposed.Rank is 3, ImagingReason.Degenerate, decomposed.Rank)
            let matrix = solved.ToColumnMajorArray()
            let transform = Scaled(matrix, 1d)
-           from finite in Fault.Unless(transform.All(float.IsFinite), ImagingReason.Range, decomposed.L2Norm)
+           from finite in Fault.Unless(TensorPrimitives.IsFiniteAll<float>(transform), ImagingReason.Range, decomposed.L2Norm)
            select (new ColorTransform.Affine(Gamut.Homogeneous(transform, 3)), decomposed.ConditionNumber, Grade(matrix, Neutral(), target.Neutral()));
 
     private static Fin<(SceneExposure Exposure, ChannelMixer Mixer)> Grade(double[] matrix, double source, double target) {
         double exposure = target / source;
         float[] mix = Scaled(matrix, exposure);
-        return source > 0d && target > 0d && double.IsNormal(exposure) && mix.All(float.IsFinite)
+        return source > 0d && target > 0d && double.IsNormal(exposure) && TensorPrimitives.IsFiniteAll<float>(mix)
             ? (new SceneExposure((float)double.Log2(exposure)), new ChannelMixer(new Vector3(mix), new Vector3(mix.AsSpan(3)), new Vector3(mix.AsSpan(6))))
             : Fault.Of(ImagingReason.Range, (source, target));
     }
