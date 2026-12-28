@@ -225,9 +225,8 @@ inline auto material_debris::over(const Surface_state beneath, const Heaped piec
     const Surface_location own = flat_location(along * (1.0F / grain), across, shift);
     const float3 face = color.knots.count > 0U ? color(fallen.years(heap, piece)).rgb : float3(matrix.body.solved().color);
     const float tone = lognormal(variety, normal_quantile(draw.y));
-    const auto made = with<&material_matrix::body>(matrix, with<&material_constituent::color>(matrix.body, metal::saturate(face * tone)));
-    const Surface_state formed =
-        made.formed(beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::wear>(own, Dual<2>(), Dual<2>(), 0.0F), Matrix_face{}).surface();
+    const Surface_state bare = beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::wear>(own, Dual<2>(), Dual<2>(), 0.0F);
+    const Surface_state formed = matrix.colored(metal::saturate(face * tone))(bare);
     const float2 slopes(this->piece.tilt, 2.0F * safe_div(this->piece.thickness, this->piece.width * this->piece.length));
     const Dual<2> rise = fallen.spread > 0.0F ? at.hidden(metal::length_squared(slopes) / 3.0F) : shape.rise;
     return fallen.laid(beneath, formed, piece, heap, shape.edge + this->piece.broken(piece, own), rise, metal::max(0.25F * this->piece.thickness * piece.size, thinnest));

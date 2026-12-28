@@ -14,7 +14,6 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/metals/heat.h"
-#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
@@ -94,8 +93,7 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
         const Dual<2> roped = crest * ropes.height() + (ropes.active() && refolding > 0.0F ? refolded() : Dual<2>());
 
         const float weathered = age * (1.0F + crest.value);
-        const auto body = color.knots.count > 0U ? with<&material_constituent::color>(crust.body, color(weathered).rgb) : crust.body;
-        const auto made = with<&material_matrix::body, &material_matrix::seed>(crust, body, branch(crust.seed, piece.name));
+        const auto made = with<&material_matrix::seed>(color.knots.count > 0U ? crust.colored(color(weathered).rgb) : crust, branch(crust.seed, piece.name));
         const auto filmed = [&](const Surface_state skin) {
             const auto film = with<&material_rind::loss>(glass, with<&material_detachment::age>(glass.loss, age));
             const auto colored =
