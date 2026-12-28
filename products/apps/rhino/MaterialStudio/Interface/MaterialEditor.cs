@@ -10,6 +10,7 @@ using Rasm.RhinoCommon.UI.Views;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Interfaces;
+using Rhino.Render;
 using System.Globalization;
 
 namespace MaterialStudio.Interface;
@@ -19,7 +20,7 @@ namespace MaterialStudio.Interface;
 internal static class MaterialEditor {
     internal static StateScope<MaterialCatalog, MaterialFinish> Finish { get; } = new(static catalog => catalog.Finish) {
         Write = Some<Func<MaterialCatalog, MaterialFinish, Fin<MaterialCatalog>>>(static (catalog, finish) =>
-            catalog with { Sample = new MaterialSample.Formed(finish) }),
+            catalog with { Sample = Some<MaterialAppearance>(finish) }),
     };
 
     // --- [SELECTION]
@@ -65,7 +66,7 @@ internal static class MaterialEditor {
             Help = "Assign to the current layer. Objects set to By Layer inherit the material.",
         },
         Row.Run<MaterialCatalog>("Ground Plane", static catalog => catalog.WithSample(sample =>
-            catalog.Store(sample, Some<ContentTarget>(new ContentTarget.Ground())))) with {
+            catalog.Store(sample, Some<MaterialTarget>(new MaterialTarget.Ground())))) with {
             Help = "Set the ground material and keep Rhino’s ground plane settings.",
         }) { Name = "Apply To" };
 
@@ -85,7 +86,7 @@ internal static class MaterialEditor {
     internal static string Selection(MaterialCatalog catalog)
         => catalog.Targets switch {
             [] => "Select an object or face in Rhino",
-            var targets => string.Join(" · ", targets.GroupBy(static target => target.Part.IsSet)
+            var targets => string.Join(" · ", targets.GroupBy(static target => target.Surface.Face.IsSet)
                 .Select(static group => (group.Key, group.Count()) switch {
                     (false, 1) => "1 object",
                     (true, 1) => "1 face",
@@ -97,7 +98,7 @@ internal static class MaterialEditor {
     internal static Tool<MaterialCatalog> Model { get; } = new("Model",
         new Group<MaterialCatalog>(
             Row.Run<MaterialCatalog>("New PBR", static catalog =>
-                IO.lift(static () => new PhysicalMaterial()).Bind(material => catalog.Draft(new MaterialSample.Physical(material))).OnMainThread),
+                IO.lift(static () => new PhysicalMaterial()).Bind(material => catalog.Draft(material)).OnMainThread),
             s_maps, s_open),
         new Group<MaterialCatalog>(
             Row.Run<MaterialCatalog>("Assign Current Material", static catalog => catalog.Subject
@@ -147,7 +148,7 @@ internal static class MaterialEditor {
             },
             Row.Run<MaterialCatalog>("Add to Model", static catalog => catalog.WithSample(sample => catalog.Store(sample))) with { Shown = static catalog => catalog.Subject.IsNone },
             Row.Run<MaterialCatalog>("Edit Source Design", static catalog => catalog.Physical.Bind(static material => material.Original)
-                .Map(finish => catalog.Draft(new MaterialSample.Formed(finish), catalog.Name)).ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish)))) with {
+                .Map(finish => catalog.Draft(finish, catalog.Name)).ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish)))) with {
                 Shown = static catalog => catalog.Physical.Exists(static material => material.Original.IsSome),
                 Help = "Make an editable draft of the design used to bake this material.",
             },
@@ -156,23 +157,26 @@ internal static class MaterialEditor {
             }),
         PhysicalEditor.Surface,
         PhysicalEditor.Maps,
-        MetalMaterial.Mapping.Under(Finish),
+        DesignMaterial.Mapping.Under(Finish),
         new Group<MaterialCatalog>([
-            Row.Of(static (MaterialCatalog catalog) => catalog.Setup.Placement) with {
+            Row.Of(Property.Of(static (MaterialCatalog catalog) => catalog.Setup.Placement) with {
+                Domain = static _ => new Domain<TextureMappingType>.Offered([TextureMappingType.None, TextureMappingType.OcsMapping,
+                    TextureMappingType.SurfaceParameters, TextureMappingType.PlaneMapping, TextureMappingType.BoxMapping]),
+            }) with {
                 Name = "At pick point",
-                Face = static (_, value) => new Item<Projection>(value switch {
-                    Projection.Existing => "Keep mapping",
-                    Projection.ObjectFrame => "Align object frame",
-                    Projection.Surface => "Surface UV",
-                    Projection.Planar => "Planar",
-                    Projection.Box => "Box",
+                Face = static (_, value) => new Item<TextureMappingType>(value switch {
+                    TextureMappingType.OcsMapping => "Align object frame",
+                    TextureMappingType.SurfaceParameters => "Surface UV",
+                    TextureMappingType.PlaneMapping => "Planar",
+                    TextureMappingType.BoxMapping => "Box",
+                    _ => "Keep mapping",
                 }),
                 Shown = static catalog => catalog.HasMaps,
                 Help = "Project from the picked point. A face gets a separate channel. Frame alignment on a face uses box projection.",
             },
             Row.Of(static (MaterialCatalog catalog) => catalog.Setup.SizeAtPick) with {
                 Name = "Size with second point",
-                Shown = static catalog => catalog.HasMaps && catalog.Setup.Placement is Projection.Planar or Projection.Box or Projection.ObjectFrame,
+                Shown = static catalog => catalog.HasMaps && catalog.Setup.Placement is TextureMappingType.PlaneMapping or TextureMappingType.BoxMapping or TextureMappingType.OcsMapping,
             },
             Row.Of(static (MaterialCatalog catalog) => catalog.Setup.KeepFaces) with { Name = "Keep face overrides" },
             Measure, .. Place.Rows,
@@ -182,7 +186,7 @@ internal static class MaterialEditor {
             },
             Row.Run<MaterialCatalog>("Displace Object Mesh", static catalog => catalog.WithFinish(catalog.Displace)) with {
                 Shown = static catalog => catalog.Finish.Exists(static finish => !finish.Displacement) && !catalog.Targets.IsEmpty
-                    && catalog.Targets.ForAll(static target => !target.Part.IsSet),
+                    && catalog.Targets.ForAll(static target => !target.Surface.Face.IsSet),
                 Help = "Apply the height map to whole objects, including in Shaded view. Avoid combining with PBR displacement.",
             }]) { Name = "Placement" },
         .. PhysicalEditor.Details,

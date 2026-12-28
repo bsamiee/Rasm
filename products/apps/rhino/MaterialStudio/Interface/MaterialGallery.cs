@@ -51,10 +51,10 @@ internal static class MaterialGallery {
         Identity = Some<Func<Variety, Key>>(static variety => variety.Key),
         Face = static (catalog, variety) => variety.Item(catalog.Units),
         Hovered = Some<Func<MaterialCatalog, Option<Variety>, IO<Unit>>>(static (catalog, choice) => choice.Match(
-            Some: variety => IO.lift(variety.Read).Bind(finish => catalog.Preview.Show(new PreviewRequest.Edited(new MaterialSample.Formed(finish), catalog.Targets))),
+            Some: variety => IO.lift(variety.Read).Bind(finish => catalog.Preview.Show(finish, catalog.Target)),
             None: () => catalog.Restore)),
         Activated = Some<Func<MaterialCatalog, Variety, IO<Unit>>>(static (catalog, variety) => IO.lift(variety.Read)
-            .Bind(finish => catalog.Draft(new MaterialSample.Formed(finish), Some(variety.Name)))),
+            .Bind(finish => catalog.Draft(finish, Some(variety.Name)))),
     });
 
     internal static Group<MaterialCatalog> Document { get; } = new(
@@ -85,34 +85,35 @@ internal static class MaterialGallery {
                     None: () => Native(catalog, entry))),
             },
             Hovered = Some<Func<MaterialCatalog, Option<MaterialEntry>, IO<Unit>>>(static (catalog, choice) => choice.Match(
-                Some: entry => catalog.Preview.Show(new PreviewRequest.Stored(entry, catalog.Targets)),
+                Some: catalog.Try,
                 None: () => catalog.Restore)),
             Activated = Some<Func<MaterialCatalog, MaterialEntry, IO<Unit>>>(static (catalog, entry) => catalog.Open(entry)),
             Renamed = Some<Func<MaterialCatalog, MaterialEntry, Edit<string>, IO<Unit>>>(static (catalog, entry, edit) => catalog.Rename(entry, edit)),
         });
 
-    internal static Items<MaterialCatalog, MaterialSample> Surface { get; } = Row.Each<MaterialCatalog, MaterialSample>("Preview", static catalog => Some(catalog.Sample.ToSeq())) with {
+    internal static Items<MaterialCatalog, MaterialAppearance> Surface { get; } = Row.Each<MaterialCatalog, MaterialAppearance>("Preview", static catalog => Some(catalog.Sample.ToSeq())) with {
         Arrangement = new Arrangement.Gallery { Tile = new Sizing.Share(Fraction.MaxValue) },
         Ordered = false,
         Removable = false,
-        Identity = Some<Func<MaterialSample, Key>>(static _ => new Key.Named(nameof(Surface))),
+        Identity = Some<Func<MaterialAppearance, Key>>(static _ => new Key.Named(nameof(Surface))),
         Face = static (catalog, sample) => sample switch {
-            MaterialSample.Formed formed => new Item<MaterialSample>(catalog.Title) {
-                Picture = Some<ItemPicture>(Live(catalog, formed.Finish, catalog.Setup.View, catalog.Subject.Map(static entry => entry.Hash))),
-                Terms = Terms(formed.Finish.Design),
-                Note = Some(catalog.Units.Format(formed.Finish.Width)),
+            MaterialFinish finish => new Item<MaterialAppearance>(catalog.Title) {
+                Picture = Some<ItemPicture>(Live(catalog, finish, catalog.Setup.View, catalog.Subject.Map(static entry => entry.Hash))),
+                Terms = Terms(finish.Design),
+                Note = Some(catalog.Units.Format(finish.Width)),
             },
-            MaterialSample.Physical physical => new Item<MaterialSample>(catalog.Title) {
+            PhysicalMaterial physical => new Item<MaterialAppearance>(catalog.Title) {
                 Picture = Some<ItemPicture>(catalog.Shared(physical).Map(entry => Native(catalog, entry)).IfNone(() =>
-                    new ItemPicture.Live(physical.Material, size => Scopes.Acquired(physical.Material.Create(catalog.Document))
+                    new ItemPicture.Live(physical, size => Scopes.Acquired(physical.Create(catalog.Document))
                         .Bind(content => Picture(content, size)).Bracket().OnMainThread))),
-                Terms = physical.Material.Textures.Choose(static map => map.File.Map(static file => file.To())),
-                Note = physical.Material.Textures.Count switch {
+                Terms = physical.Textures.Choose(static map => map.File.Map(static file => file.To())),
+                Note = physical.Textures.Count switch {
                     0 => "Rhino PBR",
                     1 => "Rhino PBR · 1 map",
                     var count => string.Create(CultureInfo.CurrentCulture, $"Rhino PBR · {count} maps"),
                 },
             },
+            _ => new Item<MaterialAppearance>(catalog.Title),
         },
     };
 
@@ -128,7 +129,7 @@ internal static class MaterialGallery {
             .. design.Images, .. design.Origin.ToSeq()];
 
     private static ItemPicture.Live Live(MaterialCatalog catalog, MaterialFinish finish, material_view_flags view, Option<uint> hash)
-        => new((finish.Design, view, hash, catalog.Setup.Revision), size => MetalMaterial.Resolve(finish.Design, catalog.Document)
+        => new((finish.Design, view, hash, catalog.Setup.Revision), size => DesignMaterial.Resolve(finish.Design, catalog.Document)
             .Bind(design => Picture(design, size, view)));
 
     private static IO<ImageSource> Picture(MaterialDesign design, SKSizeI size, material_view_flags view)

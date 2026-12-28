@@ -34,7 +34,7 @@ internal static class PhysicalEditor {
 
     private static Group<MaterialCatalog> InCatalog(Group<PhysicalMaterial> group)
         => group.Under<MaterialCatalog>(static catalog => catalog.Physical,
-            static (catalog, material) => catalog with { Sample = new MaterialSample.Physical(material) });
+            static (catalog, material) => catalog with { Sample = Some<MaterialAppearance>(material) });
 
     internal static Group<MaterialCatalog> Surface { get; } = InCatalog(new Group<PhysicalMaterial>(
         Color(static material => material.BaseColor),

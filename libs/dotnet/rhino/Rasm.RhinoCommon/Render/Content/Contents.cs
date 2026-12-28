@@ -5,7 +5,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Render.Lighting;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI.Views;
@@ -42,46 +41,6 @@ public closed record ContentSource {
 public closed record ContentReplacement {
     public sealed record With(RenderContent Content) : ContentReplacement;
     public sealed record OfType(Guid TypeId, bool KeepParameters = true) : ContentReplacement;
-}
-
-public closed record ContentTarget {
-    public sealed record Objects(Seq<ObjRef> Rows) : ContentTarget {
-        public RenderMaterial.AssignToSubFaceChoices Faces { get; init; } = RenderMaterial.AssignToSubFaceChoices.Keep;
-        public RenderMaterial.AssignToBlockChoices Blocks { get; init; } = RenderMaterial.AssignToBlockChoices.Always;
-        public bool Interactive { get; init; }
-        public Option<Plane> Frame { get; init; }
-        public Option<TexturePlacement> Mapping { get; init; }
-
-        internal Fin<IO<Unit>> Assignment(RhinoDoc doc, RenderMaterial material) {
-            return Owners(doc, Rows).Map(owners => Assign()
-                >> Frame.Traverse(plane => owners.IterM(id => Calls.Of(() => doc.Objects.FindId(id))
-                    .Bind(owner => TexturePlacement.Framed(owner, plane)))).As().Map(unit)
-                >> Mapping.Traverse(mapping => owners.IterM(id => Calls.Of(() => doc.Objects.FindId(id)).Bind(mapping.Assign))).As().Map(unit));
-
-            IO<Unit> Assign() {
-                (Seq<ObjRef> whole, Seq<ObjRef> parts) = Rows.Partition(row => Faces is RenderMaterial.AssignToSubFaceChoices.Keep || !row.GeometryComponentIndex.IsSet);
-                return when(!whole.IsEmpty, Calls.Accepted(() => material.AssignTo(whole, Faces, Blocks, Interactive))).As()
-                    >> when(!parts.IsEmpty, Calls.Accepted(() => material.AssignTo(parts, RenderMaterial.AssignToSubFaceChoices.Keep, Blocks, Interactive))).As();
-            }
-        }
-    }
-
-    public sealed record Displacement(Seq<ObjRef> Rows, TextureDisplacement Settings) : ContentTarget {
-        internal Fin<IO<Unit>> Assignment(RhinoDoc doc, RenderTexture texture)
-            => from owners in Owners(doc, Rows)
-               from whole in Fault.Unless(Rows.ForAll(static row => !row.GeometryComponentIndex.IsSet), RhinoReason.Unsupported, nameof(Displacement))
-               select owners.IterM(id => Settings.Write(doc, id, texture.Id));
-    }
-
-    public sealed record Layers(Seq<ComponentRef<Layer>> Rows) : ContentTarget;
-    public sealed record Ground : ContentTarget;
-    public sealed record Surroundings(RenderSettings.EnvironmentUsage Usage, bool Overrides = true) : ContentTarget;
-
-    private static Fin<Seq<Guid>> Owners(RhinoDoc doc, Seq<ObjRef> rows)
-        => from selected in Fault.Unless(!rows.IsEmpty, RhinoReason.Missing, nameof(ObjRef))
-           from owners in rows.Traverse(row => Fault.Unless(row.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber,
-               RhinoReason.Mismatched, row.ObjectId).Map(_ => row.ObjectId)).As()
-           select owners.Distinct().Strict();
 }
 
 public sealed record ContentBrowser(RenderContentKind Kinds) {
@@ -177,9 +136,7 @@ public static class Contents {
             ContentSource.Copy { Content: var content } => Calls.Of(content.MakeCopy),
             ContentSource.Instance { Content: var content } => Calls.Of(content.MakeGroupInstance),
             ContentSource.Basic { Material: var material } => Calls.Of<RenderContent>(() => RenderMaterial.FromMaterial(material, doc)),
-            ContentSource.Physical { Material: MetalMaterial formed, Textures: RenderTexture.TextureGeneration.Allow } =>
-                formed.Prepare().Bind(bake => IO.lift(formed.Binding.Read).Bind(finish =>
-                    bake.Physical(doc, finish, Conversions.Present(formed.Name))).OnMainThread).Map<RenderContent>(identity),
+            ContentSource.Physical { Material: IAppearanceContent held, Textures: var textures } => held.Physical(doc, textures).Map<RenderContent>(identity),
             ContentSource.Physical { Material: var material, Textures: var textures } =>
                 IO.lift(() => (Native: material.TypeId == ContentUuids.PhysicallyBasedMaterialType, Owner: material.DocumentAssoc ?? doc))
                     .Bind(origin => origin switch {
@@ -196,9 +153,6 @@ public static class Contents {
             ContentSource.Sky => Calls.Of(() => RenderContentType.NewContentFromTypeId(ContentUuids.BasicEnvironmentType, doc)),
         }, created =>
             from associated in IO.lift(() => created.DocumentAssoc ??= doc)
-            from original in source is ContentSource.Physical { Material: MetalMaterial formed, Textures: not RenderTexture.TextureGeneration.Allow }
-                ? IO.lift(formed.Binding.Read).Bind(finish => Edit(created, MetalMaterial.Remember(finish))).Map(unit)
-                : unitIO
             from named in name.Traverse(title => IO.lift(() => created.SetName(title, renameEvents: false, ensureNameUnique: false))).As()
             from configured in source is ContentSource.Sky { DocumentSun: var sun, Intensity: var intensity }
                 ? from environment in IO.lift(() => Conversions.Cast<RenderEnvironment>(created, source))
@@ -261,7 +215,7 @@ public static class Contents {
         => IO.lift(() => roots.Distinct().Bind(Tree).Choose(content =>
             Optional(doc.RuntimeData.TryGetValue<Func<RenderContent, CancellationToken, Task>>((typeof(RenderContent), content.TypeId)))
                 .Map(prepare => IO.liftAsync(env => prepare(content, env.Token).ToUnit()))
-                || Optional(content as MetalMaterial).Map(static material => material.Prepare().Map(unit))).Strict())
+                || Optional(content as IAppearanceContent).Map(static held => held.Prepare())).Strict())
             .OnMainThread.Bind(static work => work.IterM(identity));
 
     public static unsafe IO<Unit> Attach(RhinoDoc doc, params Seq<RenderContent> contents) {
@@ -286,21 +240,6 @@ public static class Contents {
             };
         }
     }
-
-    public static IO<Unit> Assign(RhinoDoc doc, RenderContent content, ContentTarget target)
-        => IO.lift(Fin<IO<Unit>> () => (content, target) switch {
-            (RenderMaterial material, ContentTarget.Objects objects) => objects.Assignment(doc, material),
-            (RenderTexture texture, ContentTarget.Displacement displacement) => displacement.Assignment(doc, texture),
-            (RenderMaterial, ContentTarget.Layers { Rows.IsEmpty: true }) => Fault.Of(RhinoReason.Missing, nameof(Layer)),
-            (RenderMaterial material, ContentTarget.Layers { Rows: var rows }) => rows.IterM(row => Layers.Table.Put(doc, Some(row), [
-                Step.Set<Layer, RenderMaterial>(static layer => layer.RenderMaterial, static (layer, value) => layer.RenderMaterial = value, material)]).Map(unit)),
-            (RenderMaterial material, ContentTarget.Ground) => RenderSettingsSource.Edit(doc, RenderSettingsSource.Part(static settings => settings.GroundPlane,
-                Step.Set<GroundPlane, Guid>(static ground => ground.MaterialInstanceId, static (ground, id) => ground.MaterialInstanceId = id, material.Id))),
-            (RenderEnvironment environment, ContentTarget.Surroundings { Usage: var usage, Overrides: var overrides }) =>
-                IO.lift(() => new EnvironmentUse(usage, Some(environment.Id), overrides)).Bind(row => RenderEnvironments.Write(doc, row)),
-            (_, ContentTarget.Objects or ContentTarget.Displacement or ContentTarget.Layers or ContentTarget.Ground or ContentTarget.Surroundings) =>
-                Fault.Of(RhinoReason.Mismatched, (content.GetType(), target)),
-        }).Bind(apply => Commits.Commit(doc, content.Name, Attach(doc, content) >> apply)).Map(static _ => unit).OnMainThread;
 
     public static IO<Seq<Guid>> Purge(RhinoDoc doc, RenderContentKind kinds)
         => (from before in Rows(doc, kinds).Map(static rows => rows.Map(static content => content.Id).Strict())
