@@ -181,18 +181,10 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
             from opened in Edit(workspace, new ViewportStyleChoice(id, name, Some(style)))
             select opened).OnMainThread;
 
-    private static IO<FilePath> StyleFile(RhinoDoc doc, FileChoice choice, Option<string> suggested = default) {
-        const string Suffix = ".ini";
-        string prompt = Wording.Write(LocalText.Culture, choice == FileChoice.Open ? "Style.Import" : "Style.Export");
-        return Prompt.Of(prompt, new ValueRequest<string>(new Domain<string>.File(new FileRules(choice) {
-            Kinds = [(Wording.Write(LocalText.Culture, "Views.ViewportStyle"), [Suffix])],
-        })) {
-            Default = suggested.Map(static name => name + Suffix),
-        }).Ask(doc)
-            .Bind(entered => IO.lift(FilePath.From(choice == FileChoice.Save && !Path.HasExtension(entered.Value)
-                ? entered.Value + Suffix
-                : entered.Value)));
-    }
+    private static IO<FilePath> StyleFile(RhinoDoc doc, FileChoice choice, Option<string> suggested = default)
+        => Prompt.Of(Wording.Write(LocalText.Culture, choice == FileChoice.Open ? "Style.Import" : "Style.Export"), new FileRequest(new FileRules(choice) {
+            Kinds = [(Wording.Write(LocalText.Culture, "Views.ViewportStyle"), [".ini"])],
+        }) { Default = suggested.Map(static name => $"{name}.ini") }).Ask(doc);
 
     // --- [LIFECYCLE]
 

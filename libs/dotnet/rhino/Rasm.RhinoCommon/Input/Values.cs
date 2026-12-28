@@ -41,6 +41,14 @@ public sealed partial class MeshingInterface {
 
 public sealed record MeshingAnswer(MeshingParameters Parameters, MeshingInterface Interface);
 
+public sealed record FileRequest(FileRules Rules) : Request<FilePath> {
+    public Option<string> Default { get; init; }
+
+    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<FilePath, IO<T>> answered)
+        => new ValueRequest<string>(new Domain<string>.File(Rules)) { Default = Default }
+            .Ask(doc, prompt, entered => IO.lift(FilePath.From(entered.Value)).Bind(answered));
+}
+
 public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> where T : notnull {
     public Option<T> Default { get; init; }
     public TextEntry Entry { get; init; } = TextEntry.Token;

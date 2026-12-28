@@ -113,12 +113,10 @@ internal closed record OutputExport {
             Lut or StMap or Reference =>
                 from extension in IO.lift(Extension.ToFin(Fault.Of(FinishingReason.Missing, this)))
                 from document in IO.lift(() => Conversions.Present(doc.Path).Traverse(static path => FilePath.From(path)).As()).OnMainThread
-                from entered in Prompt.Of(Wording.Write(LocalText.Culture, "Export.FilePrompt"),
-                    new ValueRequest<string>(new Domain<string>.File(new FileRules(FileChoice.Save) { Kinds = [(GetType().Name, [extension.To()])] })) {
+                from path in Prompt.Of(Wording.Write(LocalText.Culture, "Export.FilePrompt"),
+                    new FileRequest(new FileRules(FileChoice.Save) { Kinds = [(GetType().Name, [extension.To()])] }) {
                         Default = document.Bind(path => new Stem.DocumentName().Of(Some(path)).ToOption().Map(stem => path.Folder[stem, extension].To())),
                     }).Ask(doc)
-                from path in IO.lift(FilePath.From(Path.HasExtension(entered.Value) ? entered.Value : entered.Value + extension.To())
-                    .Bind(path => Fault.Unless(path.Extension == Some(extension), RhinoReason.Mismatched, extension).Map(_ => path)))
                 from written in FilePublication.Write(path, stream => Encoded(doc, stack, stream, report: Some<Func<Seq<string>, IO<Unit>>>(
                     static effects => IO.lift(() => RhinoApp.WriteLine(Wording.LutOmitted(effects, LocalText.Culture))).OnMainThread)), FileWriteMode.Overwrite)
                 select written,

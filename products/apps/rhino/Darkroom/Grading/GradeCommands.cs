@@ -166,18 +166,10 @@ internal static class GradeCommands {
            from said in Notice.Tell(Wording.Write(LocalText.Culture, "Notice.Look.Exported", ("file", Path.GetFileName(file.To()))))
            select unit;
 
-    private static IO<FilePath> LookFile(RhinoDoc doc, FileChoice choice) {
-        string suffix = $".{CodecKind.Json.Key}";
-        string prompt = Wording.Write(LocalText.Culture, choice == FileChoice.Open ? "Look.Import" : "Look.Export");
-        return from entered in Prompt.Of(prompt, new ValueRequest<string>(new Domain<string>.File(new FileRules(choice) {
-            Kinds = [(Wording.Write(LocalText.Culture, "Command.WhichLook"), [suffix])],
-        }))).Ask(doc)
-               let path = choice == FileChoice.Save && !Path.HasExtension(entered.Value) ? entered.Value + suffix : entered.Value
-               from file in IO.lift(FilePath.From(path))
-               from format in IO.lift(Fault.Unless(file.Extension.Exists(extension => CodecKind.TryGet(extension.Name, out CodecKind? kind) && kind == CodecKind.Json),
-                   RhinoReason.Mismatched, suffix))
-               select file;
-    }
+    private static IO<FilePath> LookFile(RhinoDoc doc, FileChoice choice)
+        => Prompt.Of(Wording.Write(LocalText.Culture, choice == FileChoice.Open ? "Look.Import" : "Look.Export"), new FileRequest(new FileRules(choice) {
+            Kinds = [(Wording.Write(LocalText.Culture, "Command.WhichLook"), [$".{CodecKind.Json.Key}"])],
+        })).Ask(doc);
 
     private static IO<Unit> Edited(CommandRun run, LookLibrary library, LookEdit edit)
         => LookLibrary.Edit(run.Document, edit, Wording.Undo(edit, library, LocalText.Culture));

@@ -300,9 +300,7 @@ internal static partial class QueueRun {
            from path in keyed.Match(
                Some: static held => IO.lift(FilePath.From(held)),
                None: () => Prompt.Of(Wording.Write(LocalText.Culture, "Queue.JobFilePrompt"),
-                   new ValueRequest<string>(new Domain<string>.File(new FileRules(FileChoice.Open) { Kinds = [(nameof(QueueJob), Seq(".json"))] })))
-                   .Ask(run.Document)
-                   .Bind(static entered => IO.lift(FilePath.From(entered.Value))))
+                   new FileRequest(new FileRules(FileChoice.Open) { Kinds = [(nameof(QueueJob), Seq(".json"))] })).Ask(run.Document))
            from job in QueueJob.Read(path)
            from settings in Settings
            let work =

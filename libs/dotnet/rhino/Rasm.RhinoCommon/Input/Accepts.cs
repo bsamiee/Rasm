@@ -126,9 +126,16 @@ internal static class PromptInput {
         internal Fin<string> Entered(string value, [CallerMemberName] string subject = "")
             => domain switch {
                 Domain<string>.Text text => new OptionGrammar.QuotedText(text.Rules).Matches(subject, value).Map(_ => value),
-                Domain<string>.File file => new OptionGrammar.FilePath(file.Rules).Matches(subject, value).Map(_ => value),
+                Domain<string>.File { Rules: var rules } => Filed(rules, value, subject),
                 Domain<string>.Any or Domain<string>.Measured or Domain<string>.Offered => domain.Admitted(value),
             };
+    }
+
+    private static Fin<string> Filed(FileRules rules, string value, string subject) {
+        string path = rules.Kinds.Bind(static kind => kind.Extensions).Head
+            .Filter(_ => rules.Choice == FileChoice.Save && Path.GetFileName(value).Length > 0 && !Path.HasExtension(value))
+            .Map(extension => $"{value}.{extension.TrimStart('.')}").IfNone(value);
+        return new OptionGrammar.FilePath(rules).Matches(subject, path).Map(_ => path);
     }
 
     extension<T>(Domain<T> domain) where T : notnull {

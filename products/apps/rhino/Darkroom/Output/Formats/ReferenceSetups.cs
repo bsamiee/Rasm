@@ -111,11 +111,9 @@ internal static class ReferenceSetups {
             .Ask(doc).Map(static entered => entered.Value);
 
     private static IO<FilePath> Filed(RhinoDoc doc, FileChoice choice, string prompt, params Seq<string> kinds)
-        => from entered in Prompt.Of(Wording.Write(LocalText.Culture, prompt), new ValueRequest<string>(new Domain<string>.File(new FileRules(choice) {
+        => Prompt.Of(Wording.Write(LocalText.Culture, prompt), new FileRequest(new FileRules(choice) {
             Kinds = [(Wording.Write(LocalText.Culture, prompt), kinds.Map(static kind => $".{kind.TrimStart('.')}"))],
-        }))).Ask(doc)
-           from file in IO.lift(FilePath.From(choice == FileChoice.Save && !Path.HasExtension(entered.Value) ? $"{entered.Value}.{kinds[0]}" : entered.Value))
-           select file;
+        })).Ask(doc);
 
     private static string Said(string message, string name) => Wording.Write(LocalText.Culture, message, ("name", name));
 }
