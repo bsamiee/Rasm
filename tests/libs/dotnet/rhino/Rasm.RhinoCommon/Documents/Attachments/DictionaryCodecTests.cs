@@ -38,9 +38,12 @@ public sealed class DictionaryCodecTests(Fixtures fixtures) {
 
         using File3dm saved = Assert.IsType<File3dm>(File3dm.Read(path));
         ArchivableDictionary root = Assert.IsType<File3dmObject>(saved.Objects.FindId(id)).Geometry.UserDictionary;
-        ArchivableDictionary doors = Assert.IsType<ArchivableDictionary>(root["Doors"]);
-        Assert.Equal(("Design", 3, key), (Assert.IsType<string>(root["Custodian"]), doors.Version, Assert.Single(doors.Keys)));
-        Assert.Equal(bytes, Assert.IsType<byte[]>(doors[key]));
+        Assert.True(root.TryGetValue("Doors", out object branch));
+        ArchivableDictionary doors = Assert.IsType<ArchivableDictionary>(branch);
+        Assert.True(root.TryGetValue("Custodian", out object custodian));
+        Assert.Equal(("Design", 3, key), (Assert.IsType<string>(custodian), doors.Version, Assert.Single(doors.Keys)));
+        Assert.True(doors.TryGetValue(key, out object data));
+        Assert.Equal(bytes, Assert.IsType<byte[]>(data));
     }
 
     [Fact]
@@ -124,8 +127,10 @@ public sealed class DictionaryCodecTests(Fixtures fixtures) {
         await Expect.FailReasonAsync(s_count.Save<Point>(18).Run(geometry), RhinoReason.Unreadable);
         await Expect.FailReasonAsync(s_count.Edit<Point>(static _ => Option<int>.None).Run(geometry), RhinoReason.Unreadable);
 
-        ArchivableDictionary retained = Assert.IsType<ArchivableDictionary>(geometry.UserDictionary[s_count.Name]);
+        Assert.True(geometry.UserDictionary.TryGetValue(s_count.Name, out object restored));
+        ArchivableDictionary retained = Assert.IsType<ArchivableDictionary>(restored);
         Assert.Equal((5, "Opaque"), (retained.Version, Assert.Single(retained.Keys)));
-        Assert.Equal(opaque, Assert.IsType<byte[]>(retained["Opaque"]));
+        Assert.True(retained.TryGetValue("Opaque", out object payload));
+        Assert.Equal(opaque, Assert.IsType<byte[]>(payload));
     }
 }
