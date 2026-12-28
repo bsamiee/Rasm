@@ -251,7 +251,8 @@ struct Print_place {
     Plate_films wide;
 };
 
-struct Print_face : Laid_inks {
+struct Print_face {
+    Laid_inks inks;
     float3 facing;
     float3 edge;
     float mirrored;
@@ -534,12 +535,12 @@ static inline auto print_face(const device Print_process& process, const Table i
             const auto laid = [&](const float2 film, const Wet_ink before) {
                 return laid_ink(plate, ink, before, metal::saturate(film.x), safe_div(film.y, film.x * before.beneath(plate).area.taken()));
             };
-            const Laid_ink here = laid(near, held.near);
-            const Laid_ink around = laid(wide, held.wide);
+            const Laid_ink here = laid(near, held.inks.near);
+            const Laid_ink around = laid(wide, held.inks.wide);
             const float3 tint = (here.passed() * here.passed()).color();
             const float beneath = held.mirrored * (1.0F - own);
             return Print_face{
-                Laid_inks{ink_over(held.light, here, around, contrast), here.wet, around.wet},
+                Laid_inks{ink_over(held.inks.light, here, around, contrast), here.wet, around.wet},
                 held.facing * tint + facing.rgb * own,
                 held.edge * tint + edge.rgb * own,
                 beneath + own,
