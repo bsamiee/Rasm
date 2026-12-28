@@ -120,28 +120,28 @@ struct Constituent_mixture {
             const float3 path(solved.free_path);
             const float3 scattered(solved.scattering);
             const auto crossed = [&] {
-                const float unturned = solved.transmitted(thickness).a;
-                const float turned = 1.0F - unturned + faintest;
+                const float direct = solved.transmitted(thickness).a;
+                const float diffused = 1.0F - direct + faintest;
                 const auto light = solved.matter().sheet(thickness);
                 return Slab{
-                    light * turned, turned * (light.reflected + faintest) * path, turned, unturned * metal::exp(-thickness * (float3(solved.absorption) + scattered)), unturned * scattered, unturned
+                    light * diffused, diffused * (light.reflected + faintest) * path, diffused, direct * metal::exp(-thickness * (float3(solved.absorption) + scattered)), direct * scattered, direct
                 };
             };
             const float3 color(solved.color);
             return thickness > 0.0F ? crossed() : Slab{.diffuse = {color, float3(0.0F)}, .traveled = (color + faintest) * path, .turned = 1.0F};
         }
 
-        [[gnu::always_inline]] auto matched(const material_constituent body, const float thickness) const -> material_constituent {
-            const auto cloud = body.matching(diffuse * float3(safe_div(1.0F, turned)), thickness, safe_div(traveled, diffuse.reflected + faintest * turned));
+        [[gnu::always_inline]] auto matched(const material_constituent body, const float depth) const -> material_constituent {
+            const auto cloud = body.matching(diffuse * float3(safe_div(1.0F, turned)), depth, safe_div(traveled, diffuse.reflected + faintest * turned));
             const float reduced = 1.0F - body.asymmetry;
             const auto crossed = [&]() -> metal::float2x3 {
                 const float3 hue = safe_div(veiled, float3(shading::channel_mean(veiled)), float3(1.0F));
                 const float3 lost = -metal::log(metal::max(collimated, FLT_MIN));
                 const float3 most = lost / (reduced + hue);
                 const float scattered = metal::min(-metal::log(metal::max(unturned, FLT_MIN)) / reduced, metal::min3(most.x, most.y, most.z));
-                return {metal::max((lost - scattered * (reduced + hue)) / thickness, material_constituent::clearest), metal::max(scattered * hue / thickness, material_constituent::clearest)};
+                return {metal::max((lost - scattered * (reduced + hue)) / depth, material_constituent::clearest), metal::max(scattered * hue / depth, material_constituent::clearest)};
             };
-            const auto losses = thickness > 0.0F ? crossed() : metal::float2x3(0.0F);
+            const auto losses = depth > 0.0F ? crossed() : metal::float2x3(0.0F);
             return with<&material_constituent::absorption, &material_constituent::scattering>(cloud, losses[0], losses[1]);
         }
 
@@ -149,7 +149,9 @@ struct Constituent_mixture {
             return {a.diffuse + b.diffuse, a.traveled + b.traveled, a.turned + b.turned, a.collimated + b.collimated, a.veiled + b.veiled, a.unturned + b.unturned};
         }
 
-        friend auto operator*(const Slab a, const float share) -> Slab { return {a.diffuse * share, a.traveled * share, a.turned * share, a.collimated * share, a.veiled * share, a.unturned * share}; }
+        friend auto operator*(const Slab a, const float factor) -> Slab {
+            return {a.diffuse * factor, a.traveled * factor, a.turned * factor, a.collimated * factor, a.veiled * factor, a.unturned * factor};
+        }
     };
 
     float thickness MEANING("Thickness of the piece, which settles what its patches let through, 0 where no light leaves its back") = 0.0F;
@@ -393,11 +395,11 @@ inline auto material_constituent::pigmented(const metal_colorant_rows pigments) 
         const Pigment plain{banded(lost), banded(body.scattering)};
         const Pigment whole =
             fold(kinds, plain * metal::max(1.0F - solids, 0.0F), [&](const uint index, const Pigment held) { return held + Pigment::from(pigments.first[index], clean.ior, solids); });
-        const float3 color = whole.opaque().mapped([&](const float4 within) { return saunderson_external(within, clean.ior); }).color();
+        const float3 reflected = whole.opaque().mapped([&](const float4 within) { return saunderson_external(within, clean.ior); }).color();
         const float3 turned = metal::max(whole.scattering.color(), 0.0F) / shading::two_stream_scattering;
         const float3 absorbed = metal::any(turned > 0.0F) ? float3(0.0F) : (1.0F - solids) * float3(clean.absorption);
         return with<&material_constituent::color, &material_constituent::free_path, &material_constituent::absorption, &material_constituent::scattering, &material_constituent::asymmetry>(
-            clean, metal::saturate(color), float3(0.0F), absorbed, turned, 0.0F);
+            clean, metal::saturate(reflected), float3(0.0F), absorbed, turned, 0.0F);
     };
     return solids > 0.0F ? stirred() : *this;
 }
