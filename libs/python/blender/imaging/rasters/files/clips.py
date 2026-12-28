@@ -123,7 +123,7 @@ def write_clips(paths: Sequence[pathlib.Path], size: tuple[int, int], rate: floa
     30000 / 1001.
 
     Returns:
-        The paths, the first fault among the pictures, or an `UNWRITABLE` fault. Clips begun before a fault stay cut short.
+        The paths, the first fault among the pictures, `ABSENT` without a picture, or an `UNWRITABLE` fault. Clips begun before a fault stay cut short.
     """
     width, height = size
     exact = Fraction(rate).limit_denominator(1001)
@@ -146,7 +146,7 @@ def write_clips(paths: Sequence[pathlib.Path], size: tuple[int, int], rate: floa
             clips = tuple(opened(path, files) for path in paths)
             written = completed(picture.map(lambda planes: seq.iter(lambda pair: appended(*pair))(zip(clips, planes, strict=True))) for picture in pictures)
             seq.iter(lambda clip: clip[0].mux(clip[1].encode()))(clips)
-            return written.map(lambda _: tuple(paths))
+            return written.filter_with(bool, lambda _: Fault.of(Reason.ABSENT, tuple(paths), member="picture")).map(lambda _: tuple(paths))
     except (av.FFmpegError, OSError) as error:
         return Error(Fault.of(Reason.UNWRITABLE, tuple(paths), error))
 
