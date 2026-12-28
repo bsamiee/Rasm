@@ -25,9 +25,11 @@ minimum-libc-version = { glibc = "2.34" }
 [manifest]
 members = [
     "imaging-stubs-tests",
-    "rasm-bench-blender-libraries",
     "rasm-bench-darkroom",
     "rasm-bench-extension",
+    "rasm-bench-lighting-design",
+    "rasm-bench-rasters",
+    "rasm-bench-render-jobs",
     "rasm-blender-addons",
     "rasm-blender-blend-files",
     "rasm-blender-compositing",
@@ -1452,26 +1454,6 @@ wheels = [
 ]
 
 [[package]]
-name = "rasm-bench-blender-libraries"
-version = "0.1.0"
-source = { virtual = "../../../tests/benchmarks/python/blender/libraries" }
-dependencies = [
-    { name = "expression" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "opencolorio" },
-    { name = "openexr" },
-    { name = "psdtags" },
-    { name = "pytest" },
-    { name = "rasm-lighting-design" },
-    { name = "rasm-rasters" },
-    { name = "rasm-records" },
-    { name = "rasm-render-jobs" },
-    { name = "rasm-testing", extra = ["arrays", "ocio"] },
-    { name = "tifffile" },
-]
-
-[[package]]
 name = "rasm-bench-darkroom"
 version = "0.1.0"
 source = { virtual = "../../../tests/benchmarks/python/blender/darkroom" }
@@ -1505,6 +1487,46 @@ dependencies = [
     { name = "rasm-blender-render" },
     { name = "rasm-blender-review" },
     { name = "rasm-testing", extra = ["arrays"] },
+]
+
+[[package]]
+name = "rasm-bench-lighting-design"
+version = "0.1.0"
+source = { virtual = "../../../tests/benchmarks/python/blender/scenes/lighting_design" }
+dependencies = [
+    { name = "numpy" },
+    { name = "pytest" },
+    { name = "rasm-lighting-design" },
+    { name = "rasm-testing", extra = ["arrays"] },
+]
+
+[[package]]
+name = "rasm-bench-rasters"
+version = "0.1.0"
+source = { virtual = "../../../tests/benchmarks/python/blender/imaging/rasters" }
+dependencies = [
+    { name = "expression" },
+    { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "openexr" },
+    { name = "psdtags" },
+    { name = "pytest" },
+    { name = "rasm-rasters" },
+    { name = "rasm-records" },
+    { name = "rasm-testing", extra = ["arrays", "ocio"] },
+    { name = "tifffile" },
+]
+
+[[package]]
+name = "rasm-bench-render-jobs"
+version = "0.1.0"
+source = { virtual = "../../../tests/benchmarks/python/blender/rendering/render_jobs" }
+dependencies = [
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "pytest" },
+    { name = "rasm-render-jobs" },
+    { name = "rasm-testing" },
 ]
 
 [[package]]
