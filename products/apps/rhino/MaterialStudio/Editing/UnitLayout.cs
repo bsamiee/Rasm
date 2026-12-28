@@ -18,35 +18,33 @@ namespace MaterialStudio.Editing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record UnitLayout(MaterialDesign Design, MaterialPart<material_units> Units) {
+internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<material_units> Units) {
     private const double Smallest = 0.004;
     private const float Lengths = 4f;
     private const float Weight = 1f / 96f;
 
     private static readonly SKColor s_ink = new(0x80, 0x80, 0x80);
-    private static readonly Seq<MaterialPreset> s_bonds = Presets(nameof(material_bond));
+    private static readonly Seq<MaterialPreset> s_bonds = MaterialListing.Current.Presets<material_bond>().Strict();
     private static readonly Seq<MaterialPreset> s_patterns = (s_bonds
-        + Presets(nameof(material_cell)).Filter(static cell => !s_bonds.Exists(bond => string.Equals(bond.Name, cell.Name, StringComparison.Ordinal)))).Strict();
+        + MaterialListing.Current.Presets<material_cell>().Filter(static cell => !s_bonds.Exists(bond => string.Equals(bond.Name, cell.Name, StringComparison.Ordinal)))).Strict();
 
     private static readonly Seq<MaterialPreset<material_joint_width>> s_joints = [
         MaterialPresets.material_joint_width_perpend, MaterialPresets.material_joint_width_bed, MaterialPresets.material_joint_width_collar, MaterialPresets.material_joint_width_tight,
     ];
 
     private readonly MaterialRows _joints = Units.Rows(static (ref material_units units) => ref units.joints);
-    private readonly MaterialPart<material_bond> _bond = Units.Part(static (ref material_units units) => ref units.bond);
-    private readonly MaterialPart<material_cell> _cell = Units.Part(static (ref material_units units) => ref units.cell);
+    private readonly MaterialControl<material_bond> _bond = Units.Control(static (ref material_units units) => ref units.bond);
+    private readonly MaterialControl<material_cell> _cell = Units.Control(static (ref material_units units) => ref units.cell);
 
     internal static Func<MaterialDesign, Seq<UnitLayout>> Of { get; } = memo<MaterialDesign, Seq<UnitLayout>>(static design =>
-        design.Parts<material_units>().Map(units => new UnitLayout(design, units)).Filter(static layout => layout.Numbers is ( > 0d, > 0d, _, _)).Strict());
-
-    private static Seq<MaterialPreset> Presets(string record) => MaterialListing.Current.Record(record).ToSeq().Bind(static held => held.Presets).Strict();
+        design.Controls<material_units>().Map(units => new UnitLayout(design, units)).Filter(static layout => layout.Numbers is ( > 0d, > 0d, _, _)).Strict());
 
     // --- [SIZES]
 
     private Option<material_division> Outer => _bond.Rows(static (ref material_bond bond) => ref bond.divisions).In<material_division>(Design).Head.Map(static outer => outer.Row);
 
     private Option<int> Bed
-        => Outer.Bind(outer => Drawing.Match(Some: drawing => drawing.In(Design).Map(static drawn => drawn.bed), None: () => outer.joint)).Map(static joint => int.Max(0, (int)joint - 1));
+        => Outer.Bind(outer => Drawing.Match(Some: drawing => drawing.Read(Design).Map(static drawn => drawn.bed), None: () => outer.joint)).Map(static joint => int.Max(0, (int)joint - 1));
 
     internal Field<MaterialDesign, double> Length => Sized("Length", static (ref material_units units) => ref units.size.X);
 
@@ -72,9 +70,9 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialPart<material_u
     private Field<MaterialDesign, double> Jointed(string name, Option<int> row, MaterialMember<material_units, float> gap)
         => row.Map(static number => $"[{number}]").Match(
             Some: entry => {
-                MaterialPart<material_joint_width> joint = _joints.Row<material_joint_width>(entry);
-                return Measured(name, _joints.Control(entry, static (ref material_joint_width held) => ref held.width), 0d, (design, width) =>
-                    joint.In(design).ToFin(Fault.Of(RhinoReason.Missing, name)).Bind(held => joint.Property.Written(design, held with {
+                MaterialControl<material_joint_width> joint = _joints.Row<material_joint_width>(entry);
+                return Measured(name, joint.Control(static (ref material_joint_width held) => ref held.width), 0d, (design, width) =>
+                    joint.Read(design).ToFin(Fault.Of(RhinoReason.Missing, name)).Bind(held => joint.Property.Written(design, held with {
                         width = (float)width,
                         least = float.Min(held.least, (float)width),
                         most = float.Max(held.most, (float)width),
@@ -87,7 +85,7 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialPart<material_u
 
     private Field<MaterialDesign, double> Measured(string name, MaterialControl<float> control, double least, Func<MaterialDesign, double, Fin<MaterialDesign>> write) {
         Option<Field<MaterialDesign>> listed = control.Field(Design);
-        return Row.Of<MaterialDesign, double>(name, design => control.In(design).Map(static held => (double)held.Value), write,
+        return Row.Of<MaterialDesign, double>(name, design => control.Read(design).Map(static held => (double)held), write,
             design => new Domain<double>.Measured(listed.Bind(field => field.Property.Measure(design)).IfNone(Scale.Length).Above(least)),
             Some(new Key.Named(name).Under(Units.Property.Key))) with {
             Help = listed.Bind(static field => field.Help),
@@ -96,12 +94,12 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialPart<material_u
 
     // --- [DRAWINGS]
 
-    internal Option<MaterialPart<material_bond_drawing>> Drawing
+    internal Option<MaterialControl<material_bond_drawing>> Drawing
         => Outer.Filter(static outer => outer.drawing > 0u).Map(outer => _bond.Rows(static (ref material_bond bond) => ref bond.drawings).Row<material_bond_drawing>($"[{outer.drawing - 1u}]"));
 
     internal float Proportion(material_bond_drawing drawing) {
         (double length, double height, double beside, double above) = Numbers;
-        double breadth = Units.In(Design).Map(static held => (double)held.breadth).Filter(static depth => depth > 0d).IfNone((length - beside) / 2d);
+        double breadth = Units.Read(Design).Map(static held => (double)held.breadth).Filter(static depth => depth > 0d).IfNone((length - beside) / 2d);
         Vector3 unit = new((float)length, (float)height, (float)breadth);
         return (Vector3.Dot(drawing.across, unit) + (float)beside) / (Vector3.Dot(drawing.rise, unit) + (float)above);
     }
@@ -142,7 +140,7 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialPart<material_u
         (double length, _, double beside, double above) = Numbers;
         float unit = (float)(length + beside);
         float scale = size.Width / (Lengths * unit);
-        return (from held in IO.lift(Units.In(Design).ToFin(Fault.Of(RhinoReason.Missing, nameof(material_units))))
+        return (from held in IO.lift(Units.Read(Design).ToFin(Fault.Of(RhinoReason.Missing, nameof(material_units))))
                 from plain in IO.lift(() => MaterialDesign.Of(nameof(material_units), new material_units { size = held.size, breadth = held.breadth, joint = new((float)beside, (float)above) }))
                 from layout in IO.lift(Of(plain).Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(material_units))))
                 from laid in IO.lift(() => layout.Laid(pattern))

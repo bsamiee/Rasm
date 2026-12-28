@@ -259,7 +259,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
             ContentField.Of<MaterialFinish, int>("texels", static finish => finish.Texels, static (finish, value) => finish with { Texels = value }),
         ],
         Form = [static scope => IO.lift(static () => s_host.Value.Map(static host => host.Clock).ToFin(Fault.Of(RhinoReason.Missing, typeof(TimeProvider))))
-            .Bind(clock => Seq(Mapping, MaterialControls.Of(MaterialGrouping.Stage).Under<MaterialFinish>(static finish => Some(finish.Design),
+            .Bind(clock => Seq(Mapping, MaterialEditor.Of(MaterialGrouping.Stage).Under<MaterialFinish>(static finish => Some(finish.Design),
                 static (finish, design) => finish with { Design = design })).In(clock, ContentDefinition.Selected<MaterialFinish>)(scope))],
         Embedded = Pictures,
     };
@@ -473,7 +473,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
         };
 
     private static Fin<MaterialEdit> Edited(string place, MaterialParameter parameter, object? value)
-        => value is string name ? MaterialEdit.Choose(place, name) : Lanes(place, parameter, value).Map(lanes => MaterialEdit.Set(place, lanes));
+        => value is string name ? MaterialEdit.Set(place, name) : Lanes(place, parameter, value).Map(lanes => MaterialEdit.Set(place, lanes));
 
     private static Fin<Seq<double>> Lanes(string place, MaterialParameter parameter, object? value)
         => (parameter, value) switch {

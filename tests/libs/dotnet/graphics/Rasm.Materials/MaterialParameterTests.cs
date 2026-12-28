@@ -1,12 +1,11 @@
 using Rasm.Imaging.Shading;
-using Rasm.Materials.Designs;
 using Xunit;
 
 namespace Rasm.Materials.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class ControlMovesTests {
+public sealed class MaterialParameterTests {
     private static readonly MaterialParameter.Number s_share = new() {
         Name = "share", Title = "Share", Offset = 0, Lanes = 1, Scalar = parameter_scalar.float32, Least = 0d, Most = 1d, UsualLeast = 0d, UsualMost = 1d,
     };

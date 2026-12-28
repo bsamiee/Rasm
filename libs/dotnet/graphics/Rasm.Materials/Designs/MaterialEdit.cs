@@ -73,23 +73,6 @@ internal closed record Change(string Place) {
     }
 }
 
-[Description("Changes in the order they apply, or everything that keeps them from it, and the pictures they name")]
-internal sealed record Changes(Fin<Seq<Change>> Rows) {
-    internal HashMap<string, PixelFrame> Pictures { get; init; }
-
-    internal Changes In(string place) => this with { Rows = Rows.Map(held => held.Map(change => change with { Place = place + change.Place }).Strict()) };
-
-    [Description("Removals last and from the end, so that none moves the place of another")]
-    internal Changes Settled() => this with {
-        Rows = Rows.Map(static held => held.Partition(static change => change is Change.Bare { Kind: material_edit_kind.restore }) switch {
-            var (removed, kept) => (kept + removed.Rev()).Strict(),
-        }),
-    };
-
-    public static Changes operator +(Changes first, Changes then)
-        => new((first.Rows, then.Rows).Apply(static (earlier, later) => (earlier + later).Strict()).As()) { Pictures = first.Pictures + then.Pictures };
-}
-
 [Description("What a stage starts from: a preset by its name, which the design keeps, or a record of its own")]
 internal closed record StageStart(string Stage) {
     internal sealed record Listed(string Stage, Option<string> Preset) : StageStart(Stage);
@@ -129,12 +112,16 @@ internal closed record StageStart(string Stage) {
 public sealed class MaterialEdit {
     public static MaterialEdit Empty { get; } = Of();
 
-    [Description("Lowered against the listing of the design it changes, which names the members of every record")]
-    internal Func<MaterialListing, Changes> Lowered { get; }
+    [Description("Changes in the order they apply, or everything that keeps them from it")]
+    internal Fin<Seq<Change>> Changes { get; }
 
-    private MaterialEdit(Func<MaterialListing, Changes> lowered) => Lowered = lowered;
+    [Description("Held in memory, by the paths the changes name them with")]
+    internal HashMap<string, PixelFrame> Pictures { get; private init; }
 
-    public static MaterialEdit operator +(MaterialEdit first, MaterialEdit then) => new(listing => first.Lowered(listing) + then.Lowered(listing));
+    private MaterialEdit(Fin<Seq<Change>> changes) => Changes = changes;
+
+    public static MaterialEdit operator +(MaterialEdit first, MaterialEdit then)
+        => new((first.Changes, then.Changes).Apply(static (earlier, later) => (earlier + later).Strict()).As()) { Pictures = first.Pictures + then.Pictures };
 
     // --- [STAGES]
 
@@ -145,13 +132,10 @@ public sealed class MaterialEdit {
     public static MaterialEdit Add<TRecord>(string name, TRecord record, StageList? list = null, Option<string> on = default, Option<string> with = default) where TRecord : unmanaged
         => Added(name, StageStart.Of(record), list, on, with);
 
-    public static MaterialEdit Add(string name, MaterialRecord record, Option<MaterialPreset> preset = default, StageList? list = null, Option<string> on = default, Option<string> with = default)
+    public static MaterialEdit Add(Option<string> name, MaterialRecord record, Option<MaterialPreset> preset = default, StageList? list = null, Option<string> on = default, Option<string> with = default)
         => Added(name, StageStart.Of(record, preset), list, on, with);
 
-    [Description("Adds every stage and field of a surface composed in code")]
-    public static MaterialEdit Add(MaterialSurface surface, StageList? list = null) => new(listing => surface.Laid(listing, list ?? StageList.Formed).Lowered(listing));
-
-    private static MaterialEdit Added(string name, StageStart start, StageList? list, Option<string> on, Option<string> with)
+    private static MaterialEdit Added(Option<string> name, StageStart start, StageList? list, Option<string> on, Option<string> with)
         => start.At($"{(list ?? StageList.Formed).Place}[]", name, on, with);
 
     [Description("Adds or replaces a field that any control can follow by its name")]
@@ -176,10 +160,10 @@ public sealed class MaterialEdit {
 
     [Description("Gives a stage, field, chain, entry or named state another name, everywhere it is used")]
     public static MaterialEdit Rename(string place, string name)
-        => place.StartsWith("variants.", StringComparison.Ordinal) ? Copy(place, $"variants.{name}") + Remove(place) : Said($"{place}.name", name);
+        => place.StartsWith("variants.", StringComparison.Ordinal) ? Copy(place, $"variants.{name}") + Remove(place) : Set($"{place}.name", name);
 
     [Description("Starts a stage, field, part or entry from a preset")]
-    public static MaterialEdit Preset(string place, string preset) => Said($"{place}.base", preset);
+    public static MaterialEdit Preset(string place, string preset) => Set($"{place}.base", preset);
 
     [Description("Moves a stage, field or entry in front of the one at the place")]
     public static MaterialEdit Move(string from, string to) => Of(new Change.Named(to, material_edit_kind.move, from));
@@ -195,18 +179,15 @@ public sealed class MaterialEdit {
     [Description("Sets the numbers of a control in the unit of its record. A field it followed is kept for later")]
     public static MaterialEdit Set(string place, params Seq<double> lanes) => Of(new Change.Lanes(place, lanes.Strict()));
 
-    [Description("Sets what a control names: a case, an entry of a list, a surface, a field or a word")]
-    public static MaterialEdit Choose(string place, string name) => Said(place, name);
-
-    [Description("Shows a picture from a file, by a path that may be relative to the design")]
-    public static MaterialEdit Picture(string place, string path) => Said(place, path);
+    [Description("Sets what a control names: a case, an entry of a list, a surface, a field, a word, or the file of a picture, whose path may be relative to the design")]
+    public static MaterialEdit Set(string place, string name) => Json(place, () => JsonValue.Create(name));
 
     [Description("Shows a picture held in memory. Saving the design writes it beside")]
-    public static MaterialEdit Picture(string place, PixelFrame picture) {
+    public static MaterialEdit Set(string place, PixelFrame picture) {
         UInt128 content = new XxHash128().Integer(picture.Extent.Width).Integer(picture.Extent.Height)
             .Text(string.Create(CultureInfo.InvariantCulture, $"{picture.Content}")).Bytes(MemoryMarshal.AsBytes(picture.Block)).GetCurrentHashAsUInt128();
         string name = string.Create(CultureInfo.InvariantCulture, $"{content:x32}.exr");
-        return Of(new Changes(Seq<Change>(new Change.Text(place, JsonValue.Create(name).ToJsonString()))) { Pictures = HashMap((name, picture)) });
+        return Set(place, name) + Holding(HashMap((name, picture)));
     }
 
     [Description("Lets the tool of a lay follow a drawing at the size it states: along its strokes, each as wide as it is drawn, or clearing what its fills cover")]
@@ -227,7 +208,7 @@ public sealed class MaterialEdit {
     // --- [STATES]
 
     [Description("Makes these edits part of a named state of the design, as after 30 years, and leaves the design as it is")]
-    public MaterialEdit In(string state) => new(listing => Lowered(listing).In($"variants.{state}."));
+    public MaterialEdit In(string state) => Arranged(held => held.Map(change => change with { Place = $"variants.{state}.{change.Place}" }));
 
     [Description("Refuses or admits later edits of a named state. Admitting them makes the state where there is none")]
     public static MaterialEdit Approve(string state, bool approved = true) => Stated($"variants.{state}", ("approved", JsonValue.Create(approved)));
@@ -246,29 +227,29 @@ public sealed class MaterialEdit {
     [Description("Keeps the material as it is, by making every value the presets have moved the author's own")]
     public static MaterialEdit Keep(string place = "") => Of(new Change.Bare(place, material_edit_kind.keep));
 
-    // --- [LOWERING]
+    // --- [CHANGES]
 
-    internal static MaterialEdit Of(params Seq<Change> changes) => Of(new Changes(changes.Strict()));
+    internal static MaterialEdit Of(params Seq<Change> changes) => new(changes.Strict());
 
-    [Description("Hands over pictures held in memory, by the paths the design names them with")]
-    internal static MaterialEdit Holding(HashMap<string, PixelFrame> pictures) => Of(new Changes(Seq<Change>()) { Pictures = pictures });
+    internal static MaterialEdit Holding(HashMap<string, PixelFrame> pictures) => new(Seq<Change>()) { Pictures = pictures };
 
-    internal static MaterialEdit Failed(Error error) => Of(new Changes(error));
+    internal static MaterialEdit Failed(Error error) => new(error);
 
-    private static MaterialEdit Of(Changes changes) => new(_ => changes);
+    [Description("An edit at a place that may not be there")]
+    internal static MaterialEdit At(Fin<string> place, Func<string, MaterialEdit> edit) => place.Match(Succ: edit, Fail: Failed);
 
-    internal MaterialEdit Settled() => new(listing => Lowered(listing).Settled());
+    [Description("Removals last and from the end, so that none moves the place of another")]
+    internal MaterialEdit Settled()
+        => Arranged(static held => held.Partition(static change => change is Change.Bare { Kind: material_edit_kind.restore }) switch { var (removed, kept) => kept + removed.Rev() });
 
-    internal static MaterialEdit Stated(string place, params Seq<(string Key, Option<JsonNode> Value)> members) => Json(place, () => Members(members));
+    private MaterialEdit Arranged(Func<Seq<Change>, Seq<Change>> order) => new(Changes.Map(held => order(held).Strict())) { Pictures = Pictures };
 
-    internal static JsonObject Members(params Seq<(string Key, Option<JsonNode> Value)> members)
-        => new(members.Choose(static member => member.Value.Map(value => new KeyValuePair<string, JsonNode?>(member.Key, value))));
+    internal static MaterialEdit Stated(string place, params Seq<(string Key, Option<JsonNode> Value)> members)
+        => Json(place, () => new JsonObject(members.Choose(static member => member.Value.Map(value => new KeyValuePair<string, JsonNode?>(member.Key, value)))));
 
     internal static MaterialEdit Json(string place, Func<JsonNode> value)
-        => Of(new Changes(Try.lift(() => value().ToJsonString()).Run().MapFail(error => Fault.Of(MaterialReason.Malformed, new MaterialRefusal(place), inner: error))
-            .Map(json => Seq<Change>(new Change.Text(place, json)))));
+        => new(Try.lift(() => value().ToJsonString()).Run().MapFail(error => Fault.Of(MaterialReason.Malformed, new MaterialRefusal(place), inner: error))
+            .Map(json => Seq<Change>(new Change.Text(place, json))));
 
     internal static Option<JsonNode> Text(Option<string> text) => text.Map<JsonNode>(static held => JsonValue.Create(held));
-
-    private static MaterialEdit Said(string place, string text) => Json(place, () => JsonValue.Create(text));
 }

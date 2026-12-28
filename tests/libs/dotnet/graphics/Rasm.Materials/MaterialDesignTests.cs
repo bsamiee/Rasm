@@ -22,10 +22,11 @@ public sealed class MaterialDesignTests(Fixtures fixtures) : IDisposable {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         string file = Path.Join(folder.FullName, "wall.json");
         MaterialDesign wall = MaterialDesign.Of("wall", MaterialPresets.material_fired_clay_clinker, _library).ThrowIfFail();
-        MaterialRows lots = wall.Rows("wall", static (ref material_fired_clay stage) => ref stage.units.lots);
+        MaterialControl<material_fired_clay> clay = wall.Control<material_fired_clay>("wall");
+        MaterialRows lots = clay.Rows(static (ref material_fired_clay stage) => ref stage.units.lots);
         MaterialDesign design = wall.Edit(
             lots.Set(("red", new material_lot { share = 6f }), ("pale", new material_lot { share = 3f }), ("burnt", new material_lot { share = 1f })),
-            wall.Rows("wall", static (ref material_fired_clay stage) => ref stage.kiln.lots).Set(
+            clay.Rows(static (ref material_fired_clay stage) => ref stage.kiln.lots).Set(
                 ("red", new material_fired_lot { temperature = -20f }), ("pale", new material_fired_lot { temperature = -90f }), ("burnt", new material_fired_lot { temperature = 80f })),
             MaterialEdit.Field("repair", new field_stroke()),
             MaterialEdit.Add("render", MaterialPresets.material_plaster_limewash, StageList.Weathered, on: "wall"),
@@ -82,18 +83,5 @@ public sealed class MaterialDesignTests(Fixtures fixtures) : IDisposable {
         Assert.Equal(Some<Seq<double>>([1.33f]), driven.Lanes("film_ior"));
         Assert.Equal(Some(((int)Marshal.OffsetOf<material_texture>(nameof(material_texture.film)), 1, parameter_scalar.float32)),
             MaterialListing.Current.Place(driven.Stage, "film").Map(static place => (place.Offset, place.Parameter.Lanes, ((MaterialParameter.Valued)place.Parameter).Scalar)));
-    }
-
-    // --- [SURFACES]
-
-    [Fact]
-    public void ASurfaceUsedTwiceIsLaidOnceAndBeforeWhatReadsIt() {
-        MaterialSurface stone = MaterialSurface.Of(new material_texture { ior = 1.5f }).Named("stone");
-        MaterialSurface wet = stone.Then(new material_texture { ior = 1.33f }).Named("wet");
-
-        MaterialDesign design = MaterialDesign.Of(stone.Joined(wet, new material_mixture { share = 0.5f }).Named("joined"), _library).ThrowIfFail();
-
-        Assert.Equal(["stone", "wet", "joined"], design.Steps.Map(static step => step.Key));
-        Assert.Equal((Some("stone"), Some("wet")), design.Step("joined").Map(static step => (step.Before.Map(static prior => prior.Key), step.Second.Map(static prior => prior.Key))).IfNone(default((Option<string>, Option<string>))));
     }
 }

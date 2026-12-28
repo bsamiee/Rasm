@@ -19,7 +19,7 @@ internal static class StateEditor {
 
     // --- [STATES]
 
-    internal static Field<MaterialDesign, Option<string>> Shown { get; } = MaterialControls.State with {
+    internal static Field<MaterialDesign, Option<string>> Shown { get; } = MaterialEditor.State with {
         Shown = static design => !design.States.IsEmpty,
         Face = static (design, state) => new Item<Option<string>>(state.IfNone(Built)) { Note = Approved(design, state) ? Some(nameof(Approved)) : None },
         Help = "Edits go to the state shown here. A change to the material as built reaches every state that did not set that value itself.",

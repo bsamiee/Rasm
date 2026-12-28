@@ -121,24 +121,19 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         return whole.Bound.Map(static held => held.Text).IfFail(whole._text);
     }
 
-    [Description("Starts from no stage at all")]
-    public static Fin<MaterialDesign> Empty(MaterialLibrary? library = null) => Read(library, new JsonObject { ["formed"] = new JsonArray() });
-
     [Description("Starts from one stage and one of its presets, which the design keeps")]
-    public static Fin<MaterialDesign> Of(MaterialRecord stage, MaterialPreset preset, Option<string> name = default, MaterialLibrary? library = null)
-        => Read(library, new JsonObject {
-            ["formed"] = new JsonArray(MaterialEdit.Members(("stage", MaterialEdit.Text(stage.Name)), ("base", MaterialEdit.Text(preset.Name)), ("name", MaterialEdit.Text(name)))),
-        });
+    public static Fin<MaterialDesign> Of<TStage>(string name, MaterialPreset<TStage> preset, MaterialLibrary? library = null) where TStage : unmanaged => Of(MaterialEdit.Add(name, preset), library);
 
-    public static Fin<MaterialDesign> Of<TStage>(string name, MaterialPreset<TStage> preset, MaterialLibrary? library = null) where TStage : unmanaged
-        => Of(MaterialSurface.Of(preset).Named(name), library);
+    public static Fin<MaterialDesign> Of<TStage>(string name, TStage record, MaterialLibrary? library = null) where TStage : unmanaged => Of(MaterialEdit.Add(name, record), library);
 
-    public static Fin<MaterialDesign> Of<TStage>(string name, TStage record, MaterialLibrary? library = null) where TStage : unmanaged
-        => Of(MaterialSurface.Of(record).Named(name), library);
+    [Description("Starts from a listed stage. The design holds its text where the native library is missing")]
+    public static Fin<MaterialDesign> Of(MaterialRecord stage, MaterialPreset preset, MaterialLibrary? library = null)
+        => Read(new JsonObject { ["formed"] = new JsonArray(new JsonObject { ["stage"] = stage.Name, ["base"] = preset.Name }) }.ToJsonString(), library);
 
-    public static Fin<MaterialDesign> Of(MaterialSurface surface, MaterialLibrary? library = null) => Empty(library).Bind(design => design.Edit(MaterialEdit.Add(surface)));
+    [Description("A material composed in code: its fields and stages are added to a design that has none")]
+    public static Fin<MaterialDesign> Of(MaterialEdit stages, MaterialLibrary? library = null) => Read("""{ "formed": [] }""", library).Bind(design => design.Edit(stages));
 
-    private static Fin<MaterialDesign> Read(MaterialLibrary? library, JsonObject text) => Optional(library).Match(Some: held => held.Design(text.ToJsonString()), None: () => From(text.ToJsonString()));
+    internal static Fin<MaterialDesign> Read(string text, MaterialLibrary? library) => Optional(library).Match(Some: held => held.Design(text), None: () => From(text));
 
     internal static unsafe Fin<MaterialDesign> Of(MaterialLibrary library, string text, Option<string> origin) {
         using PinnedMemory pins = new();
@@ -159,7 +154,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     public static IO<MaterialDesign> Open(string path, MaterialLibrary? library = null)
         => from file in IO.lift(() => Path.GetFullPath(path))
            from text in IO.liftAsync(environment => File.ReadAllTextAsync(file, environment.Token))
-           from design in IO.lift(() => Optional(library).Match(Some: held => held.Design(text), None: () => From(text)))
+           from design in IO.lift(() => Read(text, library))
            select design.At(Path.GetDirectoryName(file) ?? file);
 
     [Description("Writes the design, and beside it the pictures it holds in memory. Paths of other pictures start from the new folder. Answers the design as it lies there")]
@@ -183,7 +178,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         => Shown.Match(
             Some: shown => shown.Whole.Placed(origin, resolve).Bind(whole => whole.In(shown.State)),
             None: () => (this with { Origin = origin }).Edit([.. Images.Filter(static image => image.Picture.IsNone && image.Path.Length > 0).DistinctBy(static image => image.Place)
-                .Select(image => MaterialEdit.Picture(image.Place, origin.Match(Some: folder => Path.GetRelativePath(folder, resolve(image.Path)), None: () => resolve(image.Path))))]));
+                .Select(image => MaterialEdit.Set(image.Place, origin.Match(Some: folder => Path.GetRelativePath(folder, resolve(image.Path)), None: () => resolve(image.Path))))]));
 
     [Description("Every picture it shows, by its full path")]
     public Seq<MaterialImage> Images
@@ -213,32 +208,27 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     public Option<MaterialStep> Step(string key)
         => (Steps + Fields).Find(step => step.Name == Some(key)) || (Steps + Fields).Find(step => string.Equals(step.Place, key, StringComparison.Ordinal));
 
-    [Description("A control by its stage and its member. The stage may be one an edit is about to add")]
-    public MaterialControl<TControl> Control<TStage, TControl>(string step, MaterialMember<TStage, TControl> member) where TStage : unmanaged where TControl : unmanaged
-        => MaterialMembers.Control(Listing, step, "", member);
+    [Description("A whole stage or field as the record it is, through which its controls, parts and lists are named. It may be one an edit is about to add")]
+    public MaterialControl<TStage> Control<TStage>(string step) where TStage : unmanaged => new(Listing, step, "", Step(step).Match(Some: static held => held.Entry("").Bind(static entry => entry.Name), None: () => Some(step)));
 
-    [Description("A part of a stage as the record it is")]
-    public MaterialPart<TPart> Part<TStage, TPart>(string step, MaterialMember<TStage, TPart> member) where TStage : unmanaged where TPart : unmanaged
-        => new(Listing, step, MaterialMembers.Place(Listing, member).Map(static place => place.Path));
+    [Description("One control or part of a stage, named by its member")]
+    public MaterialControl<TControl> Control<TStage, TControl>(string step, MaterialMember<TStage, TControl> member) where TStage : unmanaged where TControl : unmanaged => Control<TStage>(step).Control(member);
 
     [Description("Every part of one record, in any stage or field. A stage that is that record counts as one")]
-    public Seq<MaterialPart<TPart>> Parts<TPart>() where TPart : unmanaged
-        => toSeq((Steps + Fields).DistinctBy(static step => step.Place)).Bind(step => (string.Equals(step.Stage.Name, typeof(TPart).Name, StringComparison.Ordinal) ? "".Cons(step.Parts<TPart>()) : step.Parts<TPart>())
-            .Map(path => new MaterialPart<TPart>(Listing, step.Key, path, step.Entry(path).Bind(static entry => entry.Name)))).Strict();
-
-    [Description("A list of a stage, or an array of records it holds")]
-    public MaterialRows Rows<TStage, TList>(string step, MaterialMember<TStage, TList> member) where TStage : unmanaged where TList : unmanaged => MaterialMembers.Rows(Listing, step, "", member);
+    public Seq<MaterialControl<TPart>> Controls<TPart>() where TPart : unmanaged
+        => toSeq((Steps + Fields).DistinctBy(static step => step.Place)).Bind(step => step.Records.Filter(static held => MaterialPath.Names<TPart>(held.Record))
+            .Map(held => new MaterialControl<TPart>(Listing, step.Key, held.Path, step.Entry(held.Path).Bind(static entry => entry.Name)))).Strict();
 
     [Description("What an editor shows for the control at a place, as a refused edit or a comparison names it")]
-    public Option<Field<MaterialDesign>> Field(string place) => Located(place).Bind(static held => MaterialControls.Field(held.Step, held.Path));
+    public Option<Field<MaterialDesign>> Field(string place) => Located(place).Bind(static held => MaterialEditor.Field(held.Step, held.Path));
 
     [Description("Every control that follows a field, as an editor shows it")]
     public Seq<Field<MaterialDesign>> Followers(string field)
-        => toSeq((Steps + Fields).Bind(step => step.Following(field).Choose(path => MaterialControls.Field(step, path))).DistinctBy(static row => row.Property.Key)).Strict();
+        => toSeq((Steps + Fields).Bind(step => step.Following(field).Choose(path => MaterialEditor.Field(step, path))).DistinctBy(static row => row.Property.Key)).Strict();
 
     [Description("What a saved design would state at a place")]
     internal Option<JsonNode> Stated(string place)
-        => Bound.ToOption().Bind(held => held.Stated(Located(place).Map(static at => MaterialMembers.Joined(at.Step.Place, at.Step.Numbered(at.Path))).IfNone(place)));
+        => Bound.ToOption().Bind(held => held.Stated(Located(place).Map(static at => MaterialPath.Joined(at.Step.Place, at.Step.Numbered(at.Path))).IfNone(place)));
 
     internal Option<string> Json(string place) => Stated(place).Map(static node => node.ToJsonString());
 
@@ -252,8 +242,8 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
 
     [Description("Stage or field that holds a place, and the rest of the place inside it, as wall and kiln.heat")]
     public Option<(MaterialStep Step, string Path)> Located(string place)
-        => toSeq((Steps + Fields).Bind(static step => Seq((Step: step, At: step.Place), (Step: step, At: step.Key))).Filter(held => MaterialMembers.Within(place, held.At))
-            .OrderByDescending(static held => held.At.Length)).Head.Map(held => (held.Step, place[held.At.Length..].TrimStart('.')));
+        => toSeq((Steps + Fields).Bind(static step => Seq((Step: step, At: step.Place), (Step: step, At: step.Key))).Filter(held => MaterialPath.Within(place, held.At))
+            .OrderByDescending(static held => held.At.Length)).Head.Map(held => (held.Step, MaterialPath.Inside(place, held.At)));
 
     // --- [EDITING]
 
@@ -264,15 +254,15 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
             Some: held => this with { Collected = Some(held + edit) },
             None: () => Shown.Match(
                 Some: shown => shown.Whole.Edit(edit.In(shown.State)).Bind(whole => whole.In(shown.State)),
-                None: () => Bound.Bind(held => Applied(held, edit.Lowered(held.Library.Listing)))));
+                None: () => Bound.Bind(held => Applied(held, edit))));
     }
 
-    private Fin<MaterialDesign> Applied(Held held, Changes changes)
-        => from rows in changes.Rows
+    private Fin<MaterialDesign> Applied(Held held, MaterialEdit edit)
+        => from rows in edit.Changes
            from ready in rows.Traverse(change => change is Change.Laid laid
                ? laid.Part.Under(held.Library, Origin).Map(part => (Change: (Change)(laid with { Part = part }), part.Pictures))
                : Fin.Succ((Change: change, Pictures: HashMap<string, PixelFrame>()))).As()
-           from made in ready.IsEmpty ? this : Changed(held, ready.Map(static row => row.Change).Strict(), ready.Fold(Pictures + changes.Pictures, static (pictures, row) => pictures + row.Pictures))
+           from made in ready.IsEmpty ? this : Changed(held, ready.Map(static row => row.Change).Strict(), ready.Fold(Pictures + edit.Pictures, static (pictures, row) => pictures + row.Pictures))
            select made;
 
     private unsafe Fin<MaterialDesign> Changed(Held held, Seq<Change> changes, HashMap<string, PixelFrame> pictures) {
@@ -315,6 +305,13 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         => (Library.Exists(own => ReferenceEquals(own, library)) ? Fin.Succ(this) : library.Design(To(), Origin).Map(read => read with { Pictures = Pictures })
                 .Bind(read => State.Match(Some: read.In, None: () => Fin.Succ(read))))
             .Bind(design => design.Origin == origin ? design : design.Placed(origin, identity));
+
+    [Description("The design with one control a part of its usual range away, to see where it acts, and the times such a move goes into that range")]
+    internal Fin<(MaterialDesign Design, double Times)> Moved(string place, double part)
+        => from held in Located(place).ToFin(Fault.Of(MaterialReason.Absent, new MaterialRefusal(place)))
+           from moved in held.Step.Moved(held.Path, part).ToFin(Fault.Of(MaterialReason.Unfit, new MaterialRefusal(place)))
+           from varied in Edit(moved.Edit)
+           select (varied, moved.Times);
 
     // --- [STATES]
 

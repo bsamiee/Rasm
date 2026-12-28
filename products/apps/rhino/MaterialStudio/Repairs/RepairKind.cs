@@ -68,23 +68,22 @@ internal sealed record RepairPlan(MaterialDesign Design, string Name, double Dat
     internal string Named(string part) => $"{Name} {part}";
 
     private Option<double> Course
-        => Conversions.Present(WholeBricks, Design.Steps.Bind(static step => (step.Parts<material_units>().Map(static part => $"{part}.") + (step.Record<material_units>().IsSome ? Seq("") : []))
-            .Choose(part => step.Lanes($"{part}{nameof(material_units.size)}")).Choose(static size => size.At(1))).Filter(static height => height > 0d).Head).Flatten();
+        => Conversions.Present(WholeBricks, Design.Controls<material_units>().Choose(units => units.Read(Design)).Map(static units => (double)units.size.Y).Filter(static height => height > 0d).Head).Flatten();
 
     // --- [FIELDS]
 
     internal MaterialEdit Dated
         => (Design.Step(Years).IsSome ? MaterialEdit.Empty : MaterialEdit.Field(Years, new field_value { most = Span, unit = parameter_unit.year }))
             + MaterialEdit.Field(Named(Since), new field_combination { operation = field_operation.difference, other = new Vector4((float)Date), share = 1f })
-            + MaterialEdit.Choose($"{Named(Since)}.{nameof(field_combination.first)}", Years)
+            + MaterialEdit.Set($"{Named(Since)}.{nameof(field_combination.first)}", Years)
             + MaterialEdit.Field(Named(Strokes), new field_stroke { width = 1f, reach = Felt + (float)Course.IfNone(0d) })
             + Design.Control(Named(Strokes), static (ref field_stroke stroke) => ref stroke.width).Follow(Named(Since), (-Day, 0f), (-Day, 1f));
 
     internal MaterialEdit Lightly
         => MaterialEdit.Field(Named(Left), new field_combination { operation = field_operation.over, mask_lane = field_lane.z, share = 1f })
-            + MaterialEdit.Choose($"{Named(Left)}.{nameof(field_combination.first)}", Years)
-            + MaterialEdit.Choose($"{Named(Left)}.{nameof(field_combination.second)}", Named(Since))
-            + MaterialEdit.Choose($"{Named(Left)}.{nameof(field_combination.mask)}", Named(Strokes));
+            + MaterialEdit.Set($"{Named(Left)}.{nameof(field_combination.first)}", Years)
+            + MaterialEdit.Set($"{Named(Left)}.{nameof(field_combination.second)}", Named(Since))
+            + MaterialEdit.Set($"{Named(Left)}.{nameof(field_combination.mask)}", Named(Strokes));
 
     // --- [CONTROLS]
 
@@ -97,10 +96,10 @@ internal sealed record RepairPlan(MaterialDesign Design, string Name, double Dat
 
     internal MaterialEdit Covered<TStage>(MaterialMember<TStage, float> amount, float most) where TStage : unmanaged
         => MaterialEdit.Field(Named(Bare), new field_combination { operation = field_operation.above, softness = Feather, share = 1f })
-            + MaterialEdit.Choose($"{Named(Bare)}.{nameof(field_combination.first)}", Named(Strokes))
+            + MaterialEdit.Set($"{Named(Bare)}.{nameof(field_combination.first)}", Named(Strokes))
             + MaterialEdit.Field(Named(Cover), new field_combination { operation = field_operation.over, first_lane = field_lane.z, share = 1f })
-            + MaterialEdit.Choose($"{Named(Cover)}.{nameof(field_combination.first)}", Named(Strokes))
-            + MaterialEdit.Choose($"{Named(Cover)}.{nameof(field_combination.mask)}", Named(Bare))
+            + MaterialEdit.Set($"{Named(Cover)}.{nameof(field_combination.first)}", Named(Strokes))
+            + MaterialEdit.Set($"{Named(Cover)}.{nameof(field_combination.mask)}", Named(Bare))
             + Design.Control(Name, amount).Follow(Named(Cover), (0d, 0f), (1d, most));
 
     // --- [SURFACES]
@@ -116,17 +115,14 @@ internal sealed record RepairPlan(MaterialDesign Design, string Name, double Dat
         => (from wall in Design.Lifted(StageList.Formed.Place)
             from plain in wall.Edit([.. RepairEvent.Of(wall).Filter(held => wall.Step(held.Name).IsSome).Map(static held => MaterialEdit.Remove(held.Name))])
             from drawn in plain.Edit([.. from step in plain.Steps
-                                         from path in Draws(plain, step.Stage, "")
+                                         from path in Draws(step.Stage)
                                          from seed in step.Lanes(path).Bind(static lanes => lanes.Head).ToSeq()
                                          select MaterialEdit.Set($"{step.Place}.{path}", seed + 1d)])
             select MaterialEdit.Lay(Renamed(drawn), StageList.With(Name))).IfFail(MaterialEdit.Empty);
 
-    private static Seq<string> Draws(MaterialDesign design, MaterialRecord record, string path)
-        => string.Equals(record.Name, nameof(material_units), StringComparison.Ordinal) ? [] : record.Parameters.Bind(parameter => parameter switch {
-            MaterialParameter.Number { Seed: true } => Seq($"{path}{parameter.Name}"),
-            MaterialParameter.Part { Count.IsNone: true } part => MaterialListing.Current.Record(part.Record).ToSeq().Bind(inner => Draws(design, inner, $"{path}{part.Name}.")),
-            _ => Seq<string>(),
-        });
+    private static Seq<string> Draws(MaterialRecord record)
+        => record.Name is nameof(material_units) ? [] : MaterialListing.Current.Places(record).Filter(static place => place.Parameter is MaterialParameter.Number { Seed: true }
+            && place.Around.ForAll(static outer => outer is { Entry.IsNone: true, Parameter: not MaterialParameter.Part { Record: nameof(material_units) } })).Map(static place => place.Path);
 
     private MaterialDesign Renamed(MaterialDesign part)
         => part.Edit([.. from step in part.Steps

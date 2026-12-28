@@ -57,13 +57,14 @@ internal static class BondEditor {
 
     private static Option<Row<StudioState>> Drawing(UnitLayout layout)
         => from drawing in layout.Drawing
-           from held in drawing.In(layout.Design)
+           from held in drawing.Read(layout.Design)
+           let squares = drawing.Rows(static (ref material_bond_drawing drawn) => ref drawn.marks).Squares
            let letters = drawing.Rows(static (ref material_bond_drawing drawn) => ref drawn.letters).In<material_bond_letter>(layout.Design)
                .Map(static (letter, index) => letter.Name.IfNone(() => string.Create(CultureInfo.InvariantCulture, $"[{index}]"))).Strict()
            from first in letters.Head
            select (Row<StudioState>)(Row.Of<StudioState, DrawnBond>(nameof(Drawing),
-               state => state.Finish.Bind(finish => drawing.Squares.Read(finish.Design)).Map(squares => new DrawnBond(squares, state.Bench.Pen.Filter(pen => pen.Kind is Open || letters.Exists(letter => letter == pen.Kind)).IfNone(new CellPen<string>(first)))),
-               (state, drawn) => Drawn(state with { Bench = state.Bench with { Pen = Some(drawn.Pen) } }, drawing.Squares, drawn.Squares),
+               state => state.Finish.Bind(finish => squares.Read(finish.Design)).Map(cells => new DrawnBond(cells, state.Bench.Pen.Filter(pen => pen.Kind is Open || letters.Exists(letter => letter == pen.Kind)).IfNone(new CellPen<string>(first)))),
+               (state, drawn) => Drawn(state with { Bench = state.Bench with { Pen = Some(drawn.Pen) } }, squares, drawn.Squares),
                key: Some(new Key.Named(nameof(DrawnBond)).Under(layout.Units.Property.Key)))
                .Drawn(bound => new CellEditor<string>(
                    bound.Focused(static bond => Some(bond.Squares), static (bond, squares) => bond with { Squares = squares }),
