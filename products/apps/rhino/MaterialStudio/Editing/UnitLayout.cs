@@ -24,12 +24,9 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
     private const float Weight = 1f / 96f;
 
     private static readonly SKColor s_ink = new(0x80, 0x80, 0x80);
-    private static readonly Seq<MaterialPreset> s_bonds = MaterialListing.Current.Presets<material_bond>().Strict();
-    private static readonly Seq<MaterialPreset> s_patterns = (s_bonds
-        + MaterialListing.Current.Presets<material_cell>().Filter(static cell => !s_bonds.Exists(bond => string.Equals(bond.Name, cell.Name, StringComparison.Ordinal)))).Strict();
+    private static readonly Seq<MaterialPreset> s_bonds = toSeq(MaterialListing.Current.Presets<material_bond>().OrderBy(Interlocks)).Strict();
 
     private readonly MaterialControl<material_bond> _bond = Units.Control(static (ref material_units units) => ref units.bond);
-    private readonly MaterialControl<material_cell> _cell = Units.Control(static (ref material_units units) => ref units.cell);
 
     internal static Func<MaterialDesign, Seq<UnitLayout>> Of { get; } = memo<MaterialDesign, Seq<UnitLayout>>(static design =>
         design.Controls<material_units>().Map(units => new UnitLayout(design, units)).Filter(static layout => layout.Numbers is ( > 0d, > 0d, _, _)).Strict());
@@ -90,28 +87,27 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
         get {
             (double Length, double Height, double Beside, double Above) numbers = Numbers;
             return (Row.Of<MaterialDesign, MaterialPreset>("Pattern",
-                design => (new UnitLayout(design, Units).Bed.IsSome ? _bond.Base(design) : _cell.Base(design))
-                    .Bind(static name => s_patterns.Find(held => string.Equals(held.Name, name, StringComparison.Ordinal))),
-                (design, pattern) => new UnitLayout(design, Units).Laid(pattern), static _ => new Domain<MaterialPreset>.Offered(s_patterns),
+                design => _bond.Base(design).Bind(static name => s_bonds.Find(bond => string.Equals(bond.Name, name, StringComparison.Ordinal))),
+                (design, bond) => design.Edit(Laid(bond)), static _ => new Domain<MaterialPreset>.Offered(s_bonds),
                 Some(new Key.Named(nameof(MaterialPreset)).Under(Units.Property.Key))) with {
-                Face = (_, pattern) => new Item<MaterialPreset>(pattern.Title) { Section = s_bonds.Exists(bond => bond == pattern) ? "Bonds" : "Patterns", Terms = pattern.Synonyms }
-                    .Styled(picture: Some<ItemPicture>(new ItemPicture.Live((pattern.Name, numbers), size => Drawn(pattern, size)))),
+                Face = (_, bond) => new Item<MaterialPreset>(bond.Title) { Section = Interlocks(bond) ? "Patterns" : "Bonds", Terms = bond.Synonyms }
+                    .Styled(picture: Some<ItemPicture>(new ItemPicture.Live((bond.Name, numbers), size => Drawn(bond, size)))),
                 Help = "Each is drawn at the size and joints of this material. Rest on one to see it on the wall. A new bond lets go of kept bricks.",
             }).Styled(arrangement: Some<Arrangement>(MaterialGallery.Tiles));
         }
     }
 
-    private Fin<MaterialDesign> Laid(MaterialPreset pattern)
-        => Design.Edit(s_bonds.Exists(bond => bond == pattern) ? _bond.Set(new MaterialPreset<material_bond>(pattern.Name))
-            : _bond.Set(default(material_bond)) + _cell.Set(new MaterialPreset<material_cell>(pattern.Name)) + Units.Control(static (ref material_units units) => ref units.tessellation).Set(material_tessellation.cell));
+    private static bool Interlocks(MaterialPreset bond) => !bond.Rows.ContainsKey(nameof(material_bond.divisions));
 
-    private IO<SKImage> Drawn(MaterialPreset pattern, SKSizeI size)
+    private MaterialEdit Laid(MaterialPreset bond) => _bond.Set(new MaterialPreset<material_bond>(bond.Name));
+
+    private IO<SKImage> Drawn(MaterialPreset bond, SKSizeI size)
         => (from held in IO.lift(Units.Read(Design).ToFin(Fault.Of(RhinoReason.Missing, nameof(material_units))))
             let unit = held.size.X + held.joint.X
             let scale = size.Width / (Lengths * unit)
             from plain in IO.lift(() => MaterialDesign.Of(nameof(material_units), new material_units { size = held.size, breadth = held.breadth, joint = held.joint }))
             from layout in IO.lift(Of(plain).Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(material_units))))
-            from laid in IO.lift(() => layout.Laid(pattern))
+            from laid in IO.lift(() => plain.Edit(layout.Laid(bond)))
             from read in MaterialPieces.Of(laid, new LayoutRequest(new LayoutFace(new(-unit, -unit, 0f), new((Lengths + 1f) * unit, size.Height / scale + unit, 0f))))
             from surface in Scopes.Acquired(Calls.Of(() => SKSurface.Create(new SKImageInfo(size.Width, size.Height))))
             from outlines in Scopes.Acquired(Calls.Of(() => SKPath.ParseSvgPathData(read.Drawing().Transformed(new(scale, 0f, 0f, -scale, 0f, size.Height)).To())))
