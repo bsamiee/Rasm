@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from importlib import metadata
 from itertools import chain
 from pathlib import Path
+import shlex
 import sys
 from typing import Annotated, Final
 from uuid import uuid4
@@ -16,14 +17,17 @@ from cyclopts.types import NonNegativeInt, PositiveFloat, PositiveInt
 from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
+import platformdirs
 
-from rasm.mahak.drawing import shaders
 from rasm.mahak.judges import Judge
 from rasm.mahak.record import appended, Grade, recorded, standing
+from rasm.mahak.rendering.shaders import shaders
+from rasm.mahak.rendering.workers import Renderer
 from rasm.mahak.rounds import compare, Study
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.catalog import Catalog, Subject
 from rasm.mahak.subjects.designs import Design
+from rasm.mahak.subjects.maps import Maps
 from rasm.mahak.tasks import gathered
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import View
@@ -79,8 +83,9 @@ async def graded(
     lights: Annotated[tuple[Light, ...], Parameter(consume_multiple=True)] = tuple(Light),
     pixels: PositiveInt | None = None,
     rate: PositiveFloat | None = None,
-    sandboxes: PositiveInt = 48,
-    pins: Annotated[tuple[Path, ...], Parameter(consume_multiple=True)] = (),
+    worker: str = "",
+    sandboxes: PositiveInt = 1,
+    blender: Path | None = None,
     library: Annotated[tuple[Path, ...], Parameter(consume_multiple=True)] = (),
     commit: str = "",
     seed: NonNegativeInt = 0,
@@ -100,8 +105,9 @@ async def graded(
         lights: Lights to draw among those of each planned view.
         pixels: Native still width to evaluate for shader views.
         rate: Frames per second of loose numbered sequences. Omit to retain their order without assuming a cadence.
-        sandboxes: Concurrent Cycles drawing workers.
-        pins: Files stating the versions a drawing worker runs, such as lock files, so its views are drawn again once they change.
+        worker: Words that run a shell line on another machine that has Mahak installed, such as `ssh studio`. This one draws without them.
+        sandboxes: Workers drawing side by side.
+        blender: Blender that draws on this machine.
         library: Folders holding references by title, each a map set or a folder with a `captures.json`.
         commit: Revision supplying the CPU-lowered shader source, using the working tree when omitted.
         seed: Controls the deterministic sampling of physical or pixel positions.
@@ -146,11 +152,13 @@ async def graded(
             return 0
         case Ok(history), Ok(selected_models), Ok(real):
             work = tuple({outcome.ok.word: outcome.ok for outcome in found if isinstance(outcome, Ok)}.values())
-            owns_design = any(isinstance(subject.source, Design) for subject in (*work, real) if subject is not None)
-            with shaders(root, commit) if owns_design else nullcontext() as source:
+            sources = tuple(subject.source for subject in (*work, real) if subject is not None)
+            cache = platformdirs.user_cache_path(_CONSOLE.name, ensure_exists=True)
+            drawing = any(isinstance(source, Design | Maps) for source in sources) or any(subject.reference is not None or subject.title for subject in work)
+            opened = await Renderer.open(tuple(shlex.split(worker)), CapacityLimiter(sandboxes), cache, blender) if drawing else Ok(None)
+            sys.stderr.writelines(f"{fault.message}\n" for fault in (opened.error if isinstance(opened, Error) else ()))
+            with shaders(root / "libs/cpp", commit) if any(isinstance(source, Design) for source in sources) else nullcontext() as source:
                 plan = Study(
-                    root=root,
-                    pins=tuple(path.resolve() for path in pins),
                     shaders=source,
                     views=views,
                     lights=frozenset(lights),
@@ -159,7 +167,8 @@ async def graded(
                     identifier=study or uuid4().hex,
                     judges={judge: (selected_models.get(judge, judge.model), CapacityLimiter(4)) for judge in judges or ()},
                     history=history,
-                    drawing=CapacityLimiter(sandboxes),
+                    cache=cache,
+                    renderer=opened.default_value(None),
                 )
                 done = await gathered(*(shown(plan, subject, real) for subject in work))
             return int(not all(done) or any(isinstance(outcome, Error) for outcome in found))

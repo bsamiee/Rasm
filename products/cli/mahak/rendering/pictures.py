@@ -7,7 +7,6 @@ from itertools import batched, chain, product
 from pathlib import Path
 import re
 import shlex
-import sys
 from typing import Annotated, override
 
 from anyio import CapacityLimiter, to_thread
@@ -119,7 +118,7 @@ async def draw(
 ) -> AsyncGenerator[Outcome[Picture]]:
     """Draw subjects square on at any width and light, and keep each picture that is already there.
 
-    Without subjects it draws the request on standard input and answers with the pictures on standard output, which is
+    Without subjects it draws the request the current folder holds and prints the path of each finished window, which is
     how another machine draws.
 
     Args:
@@ -134,7 +133,7 @@ async def draw(
         source: Include root of the material library, which forms preset chains and designs.
         revision: Revision of the material library, or the files as they stand.
         seed: Seed of the place on the surface, which every light and revision shares.
-        worker: Words put before `mahak draw` to draw on another machine.
+        worker: Words that run a shell line on another machine that has Mahak installed, such as `ssh studio`.
         parallel: Workers drawing side by side.
         blender: Blender that draws.
 
@@ -142,11 +141,8 @@ async def draw(
         Every picture asked for as its subject is done, or the faults that left it undrawn.
     """
     match subjects, width:
-        case (), _ if sys.stdin.isatty():
-            yield Error(Fault.of(Reason.UNMET, "draw", member="a subject"))
-            return
         case (), _:
-            answered = await to_thread.run_sync(workers.draw, sys.stdin.buffer, sys.stdout.buffer, blender)
+            answered = await to_thread.run_sync(workers.draw, Path(), blender)
             for faults in (answered.error,) if isinstance(answered, Error) else ():
                 yield Error(faults)
             return
