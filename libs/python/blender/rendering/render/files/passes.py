@@ -1,5 +1,6 @@
 """Files the view layers of a scene write their passes to."""
 
+from collections import Counter
 from collections.abc import Mapping
 from contextlib import ExitStack
 from enum import auto, Enum
@@ -11,6 +12,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -307,9 +309,25 @@ def _pass_group(scene: bpy.types.Scene, files: Mapping[str, PassFiles], path: Ou
 
         return sources(scene, layer, rendered, source, chosen, flags).bind(placed).bind(lambda outputs: Graph.of(bpy.types.CompositorNodeTree, rendered, *outputs)).map(framed)
 
+    def apart(frames: dict[str, Graph]) -> Outcome[None]:
+        """Refuses a path that two files would share, as the later one would replace the other without a word."""
+        paths = Counter(
+            path
+            for graph in frames.values()
+            for node in graph.nodes.values()
+            for held in node.content.to_list()
+            if isinstance(held, FileItems)
+            for name in (str(node.members["file_name"]),)
+            for path in ((name,) if name else tuple(item.name for item in held.items.values()))
+        )
+        clashes = (Fault.of(BlenderReason.REQUIRED, f"{{layer}} or {{pass}} in output template to tell {count} files at {path} apart") for path, count in paths.items() if count > 1)
+        return accumulated(map(Error, clashes)).map(lambda _: None)
+
     def grouped(frames: dict[str, Graph]) -> Outcome[NodeGroup]:
         passed = NodeGroup.of(PASS_FILES.key, Interface(outputs=(COLOR_RESULT,), inputs=(COLOR_INPUT,)), {COLOR_RESULT.key: group_input(COLOR_INPUT)}, bpy.types.CompositorNodeTree)
-        return passed.bind(lambda group: Graph.merged(group.graph.kind, (group.graph, *(frames[name] for name in keys))).map(lambda graph: msgspec.structs.replace(group, graph=graph)))
+        return combined(passed, apart(frames)).bind(
+            lambda group, _: Graph.merged(group.graph.kind, (group.graph, *(frames[name] for name in keys))).map(lambda graph: msgspec.structs.replace(group, graph=graph))
+        )
 
     return render_layers(scene, keys, frame, held).bind(grouped)
 
@@ -359,7 +377,7 @@ def write_passes(scene: bpy.types.Scene, files: Mapping[str, PassFiles], path: O
         scope: Scope that takes everything back when it closes.
 
     Returns:
-        Whether anything changed, or the fault of a missing layer, a pass its engine does not write, or a path that cannot be composed.
+        Whether anything changed, or the fault of a missing layer, a pass its engine does not write, or a path that cannot be composed or that two files would share.
     """
     return reconcile_passes(scene, files, Ok(path), namespace, scope=scope)
 
