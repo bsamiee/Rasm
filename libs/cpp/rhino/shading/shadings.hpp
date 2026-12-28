@@ -117,7 +117,7 @@ private:
 
     auto show(const View& view, std::vector<Finish> finishes) -> void;
 
-    auto redraw(const std::optional<ON_UUID>& viewport = std::nullopt) const -> void;
+    auto redraw() const -> void;
 };
 
 struct Shadings {

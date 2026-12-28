@@ -306,33 +306,24 @@ auto shown_at(constant rhino_shading_grid& grid,
     return {((metal::all(weights > 0.0F) ? texel : best) + 0.5F) / float2(extent), metal::any(weights > 0.0F)};
 }
 
-template <uint Map>
-auto channels_of() -> uint {
-    return Map < 4U ? first_channels[Map % 4U] : Map < 8U ? middle_channels[Map % 4U] : last_channels[Map % 4U];
-}
-
-template <uint Map>
-[[gnu::always_inline]] auto varied(material_texel texel, const metal::texture2d<float> map, const Shown_texel shown) -> material_texel {
-    constexpr metal::sampler smooth(metal::filter::linear, metal::address::clamp_to_edge);
-    const metal::uchar4 channels = as_type<metal::uchar4>(channels_of<Map>());
-    thread float* const lanes = reinterpret_cast<thread float*>(&texel);
-    const auto fill = [&](const uint channel, const float value) { channel != 0xFFU ? void(lanes[channel] = value) : void(); };
-    const auto sampled = [&] {
-        const float4 value = map.sample(smooth, shown.at, metal::level(0.0F));
-        fill(channels.x, value.x);
-        fill(channels.y, value.y);
-        fill(channels.z, value.z);
-        fill(channels.w, value.w);
-    };
-    const bool maps_here = channels_of<Map>() != rhino_shading_absent && shown.found;
-    maps_here ? sampled() : void();
-    return texel;
-}
-
 template <uint... Map>
 [[gnu::always_inline]] auto varied(material_texel texel, const metal::array<metal::texture2d<float>, rhino_shading_most_maps> maps, const Shown_texel shown, metal::integer_sequence<uint, Map...>)
     -> material_texel {
-    ((texel = varied<Map>(texel, maps[Map], shown)), ...);
+    constexpr metal::sampler smooth(metal::filter::linear, metal::address::clamp_to_edge);
+    thread float* const lanes = reinterpret_cast<thread float*>(&texel);
+    const auto fill = [&](const uint channel, const float value) { channel != 0xFFU ? void(lanes[channel] = value) : void(); };
+    const auto vary = [&](const uint packed, const metal::texture2d<float> map) {
+        const auto sampled = [&] {
+            const metal::uchar4 channels = as_type<metal::uchar4>(packed);
+            const float4 value = map.sample(smooth, shown.at, metal::level(0.0F));
+            fill(channels.x, value.x);
+            fill(channels.y, value.y);
+            fill(channels.z, value.z);
+            fill(channels.w, value.w);
+        };
+        (packed != rhino_shading_absent && shown.found) ? sampled() : void();
+    };
+    (vary(Map < 4U ? first_channels[Map % 4U] : Map < 8U ? middle_channels[Map % 4U] : last_channels[Map % 4U], maps[Map]), ...);
     return texel;
 }
 

@@ -192,10 +192,11 @@ auto Shading::ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) 
 
 auto Shading::hide(const CRhinoDisplayPipeline& pipeline) const -> std::expected<void, values::Rhino_error> {
     const auto found = viewports.find(viewport::drawn_viewport_of(pipeline));
+    const auto* const live = found != viewports.end() ? &found->second : nullptr;
     const auto drawn = [&](const Viewport& held, const CRhinoObject& object) {
-        const auto& objects = held.now->scene->objects;
-        const auto instance = objects.find(object.ModelObjectId());
-        return held.now->scene->source.surfaces == surfaces && instance != objects.end() && held.number_of(instance->second) != 0U;
+        const Scene& seen = *held.now->scene;
+        const auto instance = seen.objects.find(object.ModelObjectId());
+        return seen.source.surfaces == surfaces && instance != seen.objects.end() && held.number_of(instance->second) != 0U;
     };
     return values::build_from(
         [&](CDisplayPipelineAttributes& attributes, const CRhinoObject& object, const Viewport& held) {
@@ -203,10 +204,7 @@ auto Shading::hide(const CRhinoDisplayPipeline& pipeline) const -> std::expected
         },
         values::present(m_pDisplayAttrs, values::Rhino_error::missing),
         values::present(m_pChannelAttrs, values::Rhino_error::missing).and_then([](const CChannelAttributes& held) static { return values::present(held.m_pObject, values::Rhino_error::missing); }),
-        values::present(awaited                    ? &*awaited
-                        : found != viewports.end() ? &found->second
-                                                   : nullptr,
-            values::Rhino_error::missing));
+        values::present(awaited ? &*awaited : live, values::Rhino_error::missing));
 }
 
 auto Shading::shade(CRhinoDisplayPipeline& pipeline, bool translucent) -> std::expected<void, values::Rhino_error> {
@@ -224,11 +222,8 @@ auto Shading::shade(CRhinoDisplayPipeline& pipeline, bool translucent) -> std::e
                 return draw(viewports[std::bit_cast<ON_UUID>(pass.metadata.get().viewport)], rhino_shading_event_kind_changed);
             };
             const auto in_output = [&] {
-                return values::present(!translucent ? &awaited.emplace()
-                                       : awaited    ? &*awaited
-                                                    : nullptr,
-                    values::Rhino_error::missing)
-                    .and_then([&](Viewport& into) { return draw(into, rhino_shading_event_kind_finish_before_return); });
+                auto* const begun = translucent ? (awaited ? &*awaited : nullptr) : &awaited.emplace();
+                return values::present(begun, values::Rhino_error::missing).and_then([&](Viewport& into) { return draw(into, rhino_shading_event_kind_finish_before_return); });
             };
             return values::require(live || magic_enum::enum_flags_test(flags, wanted), values::Rhino_error::declined).and_then([&] { return live ? in_view() : in_output(); });
         });
@@ -403,17 +398,15 @@ auto Shading::show(const View& view, std::vector<Finish> finishes) -> void {
     const auto stale = [&] { return awaits ? std::nullopt : std::optional{view.viewport_id}; };
     const auto into = borrowed(awaits ? &*awaited : found != viewports.end() ? &found->second : nullptr);
     std::ranges::for_each(into, keep);
-    std::ranges::for_each(stale(), [this](const ON_UUID& id) { redraw(id); });
+    std::ranges::for_each(stale(), [this](const ON_UUID& id) {
+        std::ignore = viewport::resolve_viewport(document, std::bit_cast<rhino_uuid>(id)).transform([](const CRhinoViewport& shown) static {
+            std::ranges::for_each(borrowed(shown.ParentView()), [](CRhinoView& held) static { held.Redraw(); });
+        });
+    });
 }
 
-auto Shading::redraw(const std::optional<ON_UUID>& viewport) const -> void {
-    const auto one = [&](const ON_UUID& id) {
-        std::ignore = viewport::resolve_viewport(document, std::bit_cast<rhino_uuid>(id)).transform([](const CRhinoViewport& shown) static {
-            std::ranges::for_each(borrowed(shown.ParentView()), [](CRhinoView& view) static { view.Redraw(); });
-        });
-    };
-    const auto all = [this] { std::ignore = values::document_of(document).transform([](CRhinoDoc& shown) static { shown.Redraw(); }); };
-    viewport ? one(*viewport) : all();
+auto Shading::redraw() const -> void {
+    std::ignore = values::document_of(document).transform([](CRhinoDoc& shown) static { shown.Redraw(); });
 }
 
 // --- [REGISTRY]
