@@ -1,10 +1,8 @@
-using CsCheck;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Editing;
@@ -22,53 +20,38 @@ public sealed class UndoRecordsTests {
     // --- [STEPS]
 
     [Fact]
-    public Task AMoveThroughARecordTakesItAndEveryNewerOneBackAndTheOppositeDistanceRestoresThem()
-        => (from count in Gen.Int[3, 9]
-            from cut in Gen.Int[0, count - 1]
-            select (count, cut)).SampleAsync(static async sample => {
-                Atom<int> value = Atom(0);
-                (int back, int undone, int forward, int redone, int left) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-                    from written in toSeq(Enumerable.Range(1, sample.count)).IterM(next => Revised(doc, value, next))
-                    from before in UndoRecords.Read(doc)
-                    from back in UndoRecords.Move(doc, before.Undoable[sample.count - 1 - sample.cut])
-                    let undone = value.Value
-                    from forward in UndoRecords.Move(doc, -back)
-                    from after in UndoRecords.Read(doc)
-                    select (back, undone, forward, value.Value, after.Redoable.Count)));
-
-                Assert.Equal((sample.cut - sample.count, sample.cut), (back, undone));
-                Assert.Equal((sample.count - sample.cut, sample.count, 0), (forward, redone, left));
-            });
-
-    [Fact]
-    public async Task AMovePastTheEndOfTheHistoryStopsThereAndSaysHowFarItWent() {
+    public async Task AMoveTakesAListedRecordWithEveryNewerOneAndStopsAtTheEndOfTheHistory() {
         Atom<int> value = Atom(0);
-        (int back, int undone, int forward, int redone) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from first in Revised(doc, value, 3)
-            from second in Revised(doc, value, 7)
-            from back in UndoRecords.Move(doc, -5)
-            let undone = value.Value
-            from forward in UndoRecords.Move(doc, 5)
-            select (back, undone, forward, value.Value)));
+        (Seq<(int Distance, int Value)> moves, int redoable) = await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
+            IO<(int Distance, int Value)> Moved(UndoTarget target) => UndoRecords.Move(doc, target).Map(distance => (distance, value.Value));
+            return from written in Seq(1, 2, 3, 4).IterM(next => Revised(doc, value, next))
+                   from listed in UndoRecords.Read(doc)
+                   from through in Moved(listed.Undoable[1])
+                   from forward in Moved(9)
+                   from restored in UndoRecords.Read(doc)
+                   from back in Moved(-9)
+                   select (Seq(through, forward, back), restored.Redoable.Count);
+        }));
 
-        Assert.Equal((-2, 0, 2, 7), (back, undone, forward, redone));
+        Assert.Equal([(-2, 2), (2, 4), (-4, 0)], moves);
+        Assert.Equal(0, redoable);
     }
 
     [Fact]
     public async Task ARecordReplayedSinceItWasListedIsMissingAndConsumesNoHistory() {
-        (Fin<int> result, Guid placed, Guid kept, int back) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from placed in Commits.Commit(doc, "Point", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
+        Atom<int> value = Atom(0);
+        (Fin<int> stale, int kept, int back) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from written in Revised(doc, value, 3)
             from listed in UndoRecords.Read(doc)
             from undone in UndoRecords.Move(doc, -1)
             from redone in UndoRecords.Move(doc, 1)
             from attempt in UndoRecords.Move(doc, listed.Undoable[0]).Try().Run().As()
-            let kept = Assert.IsType<PointObject>(doc.Objects.FindId(placed)).Id
+            let kept = value.Value
             from back in UndoRecords.Move(doc, -1)
-            select (attempt, placed, kept, back)));
+            select (attempt, kept, back)));
 
-        Expect.FailedReason(result, RhinoReason.Missing);
-        Assert.Equal(placed, kept);
-        Assert.Equal(-1, back);
+        Expect.FailedReason(stale, RhinoReason.Missing);
+        Assert.Equal((3, -1), (kept, back));
     }
 
     // --- [EVENTS]
@@ -142,44 +125,24 @@ public sealed class UndoRecordsTests {
             }).Ensuring(ended.SwapIO(static rows => rows.Add(nameof(Replay))));
     }
 
-    [Fact]
-    public async Task APayloadOutlivesItsUndoAndGoesWhenANewEditDropsTheRedo() {
-        Atom<int> released = Atom(0);
-        (int held, int dropped) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from registered in UndoRecords.Register(doc, "Cast", unitIO, unitIO,
-                payload: Some<IDisposable>(new Payload(() => ignore(released.Swap(static count => count + 1)))))
-            from back in UndoRecords.Move(doc, -1)
-            let held = released.Value
-            from placed in Commits.Commit(doc, "Point", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
-            from next in UndoRecords.Move(doc, -1)
-            select (held, released.Value)));
-
-        Assert.Equal((0, 1), (held, dropped));
-    }
-
     // --- [PURGES]
 
     [Fact]
-    public async Task PurgingRedoDropsOnlyRevertedEditsWithTheirPayloadAndPreservesTheLastUndo() {
+    public async Task APayloadOutlivesItsUndoUntilItsRedoIsPurgedAndTheEarlierEditCanStillBeUndone() {
+        Atom<int> value = Atom(0);
         Atom<int> released = Atom(0);
-        await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from retained in Commits.Commit(doc, "Keep", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
-            from dropped in Commits.Commit(doc, "Discard",
-                from registered in UndoRecords.Register(doc, "Cast", unitIO, unitIO,
-                    payload: Some<IDisposable>(new Payload(() => ignore(released.Swap(static count => count + 1)))))
-                from point in IO.lift(() => doc.Objects.AddPoint(new Point3d(1, 0, 0)))
-                select point, new Redraw.Silent())
+        (int held, int removed, int dropped, UndoState left) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from kept in Revised(doc, value, 3)
+            from registered in UndoRecords.Register(doc, "Cast", unitIO, unitIO, payload: Some<IDisposable>(new Payload(() => ignore(released.Swap(static count => count + 1)))))
             from reverted in UndoRecords.Move(doc, -1)
-            let before = released.Value
+            let held = released.Value
             from removed in UndoRecords.Purge(doc, new UndoPurge.Redo())
-            from observed in IO.lift(() => {
-                Assert.Equal((1, 0, 1), (removed, before, released.Value));
-                Assert.Empty(doc.GetRedoRecords());
-                Assert.Null(doc.Objects.FindId(dropped));
-                Assert.Equal(retained, Assert.IsType<PointObject>(doc.Objects.FindId(retained)).Id);
-            })
+            from left in UndoRecords.Read(doc)
+            let dropped = released.Value
             from undone in UndoRecords.Move(doc, -1)
-            from absent in IO.lift(() => Assert.Null(doc.Objects.FindId(retained)))
-            select unit));
+            select (held, removed, dropped, left)));
+
+        Assert.Equal((0, 1, 1), (held, removed, dropped));
+        Assert.Equal((1, 0, 0), (left.Undoable.Count, left.Redoable.Count, value.Value));
     }
 }

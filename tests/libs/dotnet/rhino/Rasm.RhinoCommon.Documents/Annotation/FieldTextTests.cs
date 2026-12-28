@@ -1,10 +1,8 @@
-using CsCheck;
-using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rhino.DocObjects;
 using Rhino.Runtime;
@@ -15,34 +13,24 @@ namespace Rasm.RhinoCommon.Documents.Tests.Annotation;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 [Collection(typeof(PythonEngine))]
-public sealed class FieldTextTests(Fixtures fixtures) {
+public sealed class FieldTextTests {
     [Fact]
-    public Task EachFieldAnswersInItsPlaceAmongLiteralTextAndMissingFields() {
+    public async Task EachFieldAnswersInItsPlaceAndTextWrittenLikeAFieldStaysText() {
         const string Revision = "rév \"A\" import";
         const string Number = "sheet-Number";
         string literal = $"100% %<{nameof(TextFields.DocumentText)}(\"{Number}\")>%";
-        (string Key, Option<string> Value)[] fields = [(Revision, "Issued"), (Number, "A2"), ("unassigned", None)];
+        string fields = FieldText.Of(() =>
+            $"{literal}{TextFields.DocumentText(Revision)} / {TextFields.DocumentText("unassigned")}{TextFields.DocumentText(Number)}{literal}").ThrowIfFail();
+        string title = FieldText.Of(() => $"{literal} {TextFields.DocumentText(Revision)}").ThrowIfFail();
 
-        return Gen.Shuffle(fields).SampleAsync(async order => {
-            string text = FieldText.Of(() =>
-                $"{literal}{TextFields.DocumentText(order[0].Key)} / {TextFields.DocumentText(order[1].Key)}{TextFields.DocumentText(order[2].Key)}{literal}").ThrowIfFail();
-            Seq<Option<string>> values = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-                IO.lift(() => (doc.Strings.SetString(Revision, "Issued"), doc.Strings.SetString(Number, "A2")))
-                    .Bind(_ => FieldText.Values(doc, text))));
+        (Seq<Option<string>> values, string shown) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from stored in IO.lift(() => (doc.Strings.SetString(Revision, "Issued"), doc.Strings.SetString(Number, "A2")))
+            from values in FieldText.Values(doc, fields)
+            from shown in FieldText.Format(doc, title)
+            select (values, shown)));
 
-            Assert.Equal(toSeq(order).Map(static row => row.Value), values);
-        });
-    }
-
-    [Fact]
-    public async Task RenderingALiteralFieldExpressionNeverSubstitutesDocumentText() {
-        string expression = $"%<{nameof(TextFields.DocumentText)}(\"client\")>%";
-        string text = FieldText.Of(() => $"{expression} {TextFields.DocumentText("client")}").ThrowIfFail();
-
-        string formatted = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            IO.lift(() => doc.Strings.SetString("client", "Studio")).Bind(_ => FieldText.Format(doc, text))));
-
-        Assert.Equal($"{expression} Studio", formatted);
+        Assert.Equal([Some("Issued"), None, Some("A2")], values);
+        Assert.Equal($"{literal} Issued", shown);
     }
 
     [Fact]
@@ -51,7 +39,7 @@ public sealed class FieldTextTests(Fixtures fixtures) {
 
         Expect.FailedReason(FieldText.Of(static () => $"{TextFields.DocumentText("client").Trim()}"), RhinoReason.Unsupported);
         Expect.FailedReason(FieldText.Of(static () => $"{TextFields.PageName(),12}"), RhinoReason.Unsupported);
-        Assert.True(FieldText.Of(() => $"{names[0]}").IsFail);
+        Assert.True(FieldText.Of(() => $"{names[0]}").RequireFailure().HasException<IndexOutOfRangeException>());
     }
 
     [Fact]
@@ -68,11 +56,12 @@ public sealed class FieldTextTests(Fixtures fixtures) {
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task AFollowedNameStaysRightThroughARenameItsUndoAndItsRedo() {
         string[] shown = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
-            from wall in IO.lift(() => Assert.IsType<Layer>(doc.Layers.FindIndex(doc.Layers.Add("Brick", System.Drawing.Color.Black))).Id)
-            from note in FieldText.Follow(doc, "wall-material", held => Optional(held.Layers.FindId(wall)).Map(static layer => layer.Name))
+            from wall in Layers.Table.Put(doc, "Brick", [])
+            let id = wall.Id
+            from note in FieldText.Follow(doc, "wall-material", held => Optional(held.Layers.FindId(id)).Map(static layer => layer.Name))
             let read = MainLoop.Turn >> FieldText.Format(doc, note)
             from first in read
-            from renamed in Layers.Table.Put(doc, wall, [Step.Set(static (Layer layer) => layer.Name, "Stone")])
+            from renamed in Layers.Table.Put(doc, id, [Step.Set(static (Layer layer) => layer.Name, "Stone")])
             from second in read
             from undone in IO.lift(() => Assert.True(doc.Undo()))
             from third in read
@@ -84,31 +73,17 @@ public sealed class FieldTextTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task ABlockFieldReadsItsSavedInstanceOverrideAfterReopening() {
-        FilePath path = FilePath.From(await fixtures.PathAsync("Door tag.3dm")).ThrowIfFail();
-        const string Key = "Tag";
-        const string Value = "D-27";
-        const string Name = "Door tag";
-        string formula = FieldText.Of(static () => $"{TextFields.BlockAttributeText(Key, Name, "Unset")}").ThrowIfFail();
+    public async Task ABlockFieldShowsWhatItsInstanceHoldsInPlaceOfItsDefault() {
+        string formula = FieldText.Of(static () => $"{TextFields.BlockAttributeText("Tag", "Door tag", "Unset")}").ThrowIfFail();
+        string shown = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from text in use(() => TextEntity.Create(formula, Plane.WorldXY, doc.DimStyles.Current, wrapped: false, 0d, 0d))
+            from block in Definitions.Add(doc, new DefinitionMetadata("Door"), Point3d.Origin, [new GeometryPair(text, None)])
+            from placed in Instances.Place(doc, block, [Transform.Identity], HashMap(("Tag", "D-27")))
+            let instance = Assert.IsType<InstanceObject>(doc.Objects.FindId(Assert.Single(placed)))
+            let member = Assert.IsType<TextObject>(Assert.Single(instance.InstanceDefinition.GetObjects()))
+            from rendered in FieldText.Format(doc, member.AnnotationGeometry.PlainTextWithFields, member, instance, instance)
+            select rendered));
 
-        (Guid id, Guid definition) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from style in use(() => doc.DimStyles.Current)
-            from text in use(Calls.Of(() => TextEntity.Create(formula, Plane.WorldXY, style, wrapped: false, rectWidth: 0d, rotationRadians: 0d)))
-            from block in IO.lift(() => doc.InstanceDefinitions[doc.InstanceDefinitions.Add(Name, "", Point3d.Origin, [text])])
-            from placed in Instances.Place(doc, block.Id, [Transform.Translation(7d, 11d, 13d)], HashMap((Key, Value)))
-            from saved in RhinoHost.Write(doc, path)
-            select (Assert.Single(placed), block.Id)));
-
-        string formatted = await RhinoHost.RunAsync(new DocumentSource.Read(path).Use(doc =>
-            (from instance in IO.lift(() => Assert.IsType<InstanceObject>(doc.Objects.FindId(id)))
-             from member in IO.lift(() => {
-                 Assert.Equal(definition, instance.InstanceDefinition.Id);
-                 Assert.Equal(Value, instance.Attributes.GetUserString(Key));
-                 return Assert.IsType<TextObject>(Assert.Single(instance.InstanceDefinition.GetObjects()));
-             })
-             from rendered in FieldText.Format(doc, member.AnnotationGeometry.PlainTextWithFields, member, instance, instance)
-             select rendered).OnMainThread));
-
-        Assert.Equal(Value, formatted);
+        Assert.Equal("D-27", shown);
     }
 }

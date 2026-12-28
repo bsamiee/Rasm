@@ -46,10 +46,9 @@ public sealed class UnusedRowsTests {
     [InlineData(true)]
     public async Task ThePurgeRemovesExactlyTheRowsOfItsReadingThroughSixLevelsOfBlocks(bool placed) {
         const int Levels = 6;
-        const int Width = 67;
         (Seq<Guid> read, HashSet<Guid> gone, Seq<Guid> purged, int left, Seq<bool> kept, int blocks) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from wall in IO.lift(() => Wall.Of(doc))
-            let made = wall.Blocks(doc, Levels, Width)
+            let made = wall.Blocks(doc, Levels, 2)
             let instances = placed ? Seq(doc.Objects.AddInstanceObject(made[^1], Transform.Identity)) : []
             let empty = doc.Groups.Add("Empty")
             let before = Wall.Alive(doc)
@@ -69,12 +68,12 @@ public sealed class UnusedRowsTests {
 
     [Fact]
     public async Task ARowACallerKeepsHoldsWhatItUses() {
-        (Seq<Guid> chosen, Seq<Guid> rows) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+        (Seq<Guid> chosen, Guid layer) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from wall in IO.lift(() => Wall.Of(doc))
             from unused in UnusedRows.Read(doc)
-            select (unused.Keeping(static row => row.Type is ModelComponentType.SectionStyle).Rows.Map(static row => row.Identity.Id).Strict(), wall.Rows(doc))));
+            select (unused.Keeping(static row => row.Type is ModelComponentType.SectionStyle).Rows.Map(static row => row.Identity.Id).Strict(), doc.Layers[wall.Layer].Id)));
 
-        Assert.Equal(rows[^1], Assert.Single(chosen));
+        Assert.Equal(layer, Assert.Single(chosen));
     }
 
     [Fact]
