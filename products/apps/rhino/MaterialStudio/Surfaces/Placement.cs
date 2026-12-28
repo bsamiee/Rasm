@@ -561,7 +561,7 @@ internal static class Placement {
         => from appearance in candidate.Appearance.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialAppearance)))
            from target in walls.ToFin(Fault.Of(RhinoReason.Missing, nameof(SurfaceTarget)))
            let row = held.On(appearance, target)
-           select state.Assign(candidate with { Appearance = Some(row.Appearance) }, row.Target, row.Placement);
+           select state.Assign(candidate with { Appearance = Some(row.Appearance) }, row.Target, row.Placement) >> held.Courses(state.Document, target, candidate.Finish);
 
     private static IO<Unit> Settled(StudioState state, IO<Unit> assigned)
         => Commits.Commit(state.Document, "Set Out the Bond", assigned >> state.SetOut("Set Out the Bond", static bench => bench.Laid));

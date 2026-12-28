@@ -2,6 +2,8 @@ using Rasm.Geometry;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Layouts;
 using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.Render.Materials;
@@ -254,6 +256,29 @@ internal sealed record SettingOut(Seq<WallFace> Faces, Seq<WallFace> Apart, Leng
     }
 
     // --- [PLACING]
+
+    private static readonly DictionaryCodec<Seq<Placed<double>>> s_courses = DictionaryCodec.Placed<double>("WallCourses", version: 1);
+
+    internal IO<Unit> Courses(RhinoDoc doc, MaterialTarget target, Option<MaterialFinish> finish) {
+        Option<LaidBond> bond = finish.Bind(Bond);
+        return target is MaterialTarget.Surfaces surfaces
+            ? toSeq(Started(Vector2d.Zero).Filter(wall => surfaces.Rows.Contains(wall.Face.Target)).GroupBy(static wall => wall.Face.Target.Object))
+                .IterM(wall => {
+                    Seq<Placed<double>> levels = toSeq(wall).Choose(row => bond.Map(laid => {
+                        Plane frame = row.Face.Frame;
+                        double step = laid.Brick.Height + laid.Joint.Above;
+                        double first = row.Start.Y + step * double.Floor((row.Face.Up.T0 - row.Start.Y) / step);
+                        return new Placed<double>(frame.PointAt(row.Start.X, first), frame.XAxis, frame.YAxis * step, frame.ZAxis,
+                            double.Ceiling((row.Face.Up.T1 - first) / step));
+                    })).Strict();
+                    return s_courses.Edit(doc, new ObjectTarget.Ids([wall.Key]), before => {
+                        Seq<Placed<double>> kept = before.IfNone([]).Filter(course => !wall.Any(row =>
+                            row.Face.Frame.ZAxis.IsParallelTo(course.Z) is 1 && double.Abs(row.Face.Frame.DistanceTo(course.Origin)) <= Tolerance)).Strict();
+                        return Conversions.Present(!levels.IsEmpty || !kept.IsEmpty, (kept + levels).Strict());
+                    }).Map(unit);
+                })
+            : unitIO;
+    }
 
     private Vector2d Start(int face, Vector2d lead) => new(Along - lead.X + Shift(Home, face), Up - lead.Y);
 
