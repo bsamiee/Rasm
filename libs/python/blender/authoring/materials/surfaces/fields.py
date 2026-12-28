@@ -230,7 +230,7 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
             tiles.summary.listing,
             tiles.limits,
             lambda pack, _: sources[pack],
-            mesh_height if isinstance(mesh_height, float) else None,
+            mesh_height if isinstance(mesh_height, int | float) else None,
             uv_map=uv_map or tiles.summary.uv_map or "",
             repeat=repeat,
             extension="REPEAT" if periodic else "EXTEND",
