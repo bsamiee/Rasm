@@ -28,6 +28,16 @@ public sealed record Stage(SKRect Bounds, float Scale) {
     public Option<StageRegion> Active => ActiveRegion.Bind(key => Regions.Find(held => held.Key == key)) || Regions.Head;
 
     public Option<SKRect> Detached(Option<Key> region) => region.Bind(key => Regions.Find(held => held.Key == key)).Bind(static held => held.Window);
+
+    public static Option<(UnitPoint Edge, SKRect Frame)> Edged(SKRect covered, SKRect panel)
+        => panel.IsEmpty || covered.IsEmpty ? None : Some(Seq(
+                (Edge: UnitPoint.Trailing, Exposed: (panel.Right - covered.Right) / panel.Width),
+                (Edge: UnitPoint.Leading, Exposed: (covered.Left - panel.Left) / panel.Width),
+                (Edge: UnitPoint.Bottom, Exposed: (panel.Bottom - covered.Bottom) / panel.Height),
+                (Edge: UnitPoint.Top, Exposed: (covered.Top - panel.Top) / panel.Height))
+            .MaxBy(static side => float.Min(side.Exposed, 1f)))
+            .Filter(static side => side.Exposed > 0f)
+            .Map(side => (side.Edge, SKRect.Create(panel.Left - covered.Left, panel.Top - covered.Top, panel.Width, panel.Height)));
 }
 
 public closed record ToneField {

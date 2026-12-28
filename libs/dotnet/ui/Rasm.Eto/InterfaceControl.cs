@@ -8,14 +8,12 @@ using Eto.Drawing;
 using Eto.Forms;
 using Foundation;
 using Rasm.Editing;
-using Rasm.Editing.Values;
 using Rasm.Eto.Panes;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Mounting;
-using Rasm.Skia.Rendering;
 using Rasm.Traversals;
 using SkiaSharp;
 
@@ -54,16 +52,6 @@ public closed record PaneHost {
                     .Bind(static window => Optional(window.ContentView))
                     .Map(view => (entry.Key, view)))))).Bind(bound => host.Cover(bound.Origin, bound.Views));
 
-    internal static Option<(UnitPoint Edge, SKRect Frame)> Edged(SKRect union, SKRect docked)
-        => docked.IsEmpty || union.IsEmpty ? None : Some(Seq(
-                (Edge: UnitPoint.Trailing, Exposed: (docked.Right - union.Right) / docked.Width),
-                (Edge: UnitPoint.Leading, Exposed: (union.Left - docked.Left) / docked.Width),
-                (Edge: UnitPoint.Bottom, Exposed: (docked.Bottom - union.Bottom) / docked.Height),
-                (Edge: UnitPoint.Top, Exposed: (union.Top - docked.Top) / docked.Height))
-            .MaxBy(static side => float.Min(side.Exposed, 1f)))
-            .Filter(static side => side.Exposed > 0f)
-            .Map(side => (side.Edge, SKRect.Create(docked.Left - union.Left, docked.Top - union.Top, docked.Width, docked.Height)));
-
     internal static SKRect RegionUnion(Seq<RectangleF> frames, SKPoint origin)
         => frames.Select(frame => SKRect.Create(frame.X - origin.X, frame.Y - origin.Y, frame.Width, frame.Height)).Aggregate(SKRect.Union);
 
@@ -84,27 +72,6 @@ public closed record PaneHost {
 
     internal static Unit Observed(Fin<Unit> result, string operation, Option<Action<Error>> faulted)
         => result.IfFail(error => Recorded(operation, error, faulted));
-
-    // --- [PAINTING]
-
-    internal static void Prefetch(Painter painter, Painting painting, float scale, Action invalidate, Action<Error> faulted, CancellationToken token) {
-        ResourceLease lease = painting.Retain();
-        EnvIO scope = EnvIO.New(token: token);
-        painter.Prefetch(painting, scale, Some(invalidate))
-            .Try().Run().As()
-            .Map(result => Observed(result, nameof(Painter.Prefetch), Some(faulted)))
-            .Ensuring(IO.lift(Released))
-            .Fork().RunSafe(scope)
-            .IfFail(error => {
-                Released();
-                _ = Recorded(nameof(Painter.Prefetch), error, Some(faulted));
-            });
-
-        void Released() {
-            lease.Dispose();
-            scope.Dispose();
-        }
-    }
 
     // --- [DISPATCH]
 

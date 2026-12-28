@@ -364,7 +364,7 @@ public sealed class AppKitPaneHost : IPaneHost {
                 (_, false, false) when ReferenceEquals(_docked, staging) => Some((UnitPoint.Center, area)),
                 (var window, false, false) => Across(_docked, _docked.Bounds, staging).Bind(placed => {
                     SKRect frame = Flat(placed);
-                    return PaneHost.Edged(area, frame) || Some((Edge: UnitPoint.Center, Frame: frame)).Filter(_ => !Equals(window, staging.Window));
+                    return Skia.Layout.Stage.Edged(area, frame) || Some((Edge: UnitPoint.Center, Frame: frame)).Filter(_ => !Equals(window, staging.Window));
                 }),
             },
             Regions = _overlays.Bind(held => toSeq(held.Views.AsIterable())
@@ -793,7 +793,7 @@ public sealed class AppKitPaneHost : IPaneHost {
                 _ = entry.View.InvalidateBacking(releaseSurfaces: false);
                 _ = SyncPacing();
             }));
-            PaneHost.Prefetch(active, painting, scale, invalidate, ReportFailure, _prefetching.Token);
+            active.Prefetch(painting, scale, invalidate, error => ignore(PaneHost.Recorded(nameof(Painter.Prefetch), error, Some(ReportFailure))), _prefetching.Token);
         });
     }
 

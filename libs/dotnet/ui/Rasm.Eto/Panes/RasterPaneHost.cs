@@ -220,7 +220,7 @@ public sealed class RasterPaneHost : IPaneHost {
             CurrentScale) {
             Panel = Some(docked).Filter(frame => Docked.Loaded && Docked.Visible && !frame.IsEmpty)
                 .Bind(frame => _covered.Match(
-                    Some: held => PaneHost.Edged(held.Bounds, frame),
+                    Some: held => Skia.Layout.Stage.Edged(held.Bounds, frame),
                     None: () => Some((UnitPoint.Center, SKRect.Create(frame.Size))))),
             Regions = _covered.ToSeq().Bind(held => toSeq(held.Regions.AsIterable()).Map(region =>
                 new StageRegion(region.Key, PaneHost.RegionUnion([region.Value.Frame], held.Bounds.Location)) {
@@ -628,7 +628,7 @@ public sealed class RasterPaneHost : IPaneHost {
             if (_disposed || !_changes.Ledger.Owns(ticket)) return;
             _panes.Find(ticket.Pane).Iter(held => ignore(Invalidated(held, [SKRect.Create(held.Seat.Frame.Size)])));
         }));
-        PaneHost.Prefetch(_painter, painting, scale, invalidate, ReportFailure, _prefetching.Token);
+        _painter.Prefetch(painting, scale, invalidate, error => ignore(PaneHost.Recorded(nameof(Painter.Prefetch), error, Some(ReportFailure))), _prefetching.Token);
     }
 
     // --- [TRANSFER]

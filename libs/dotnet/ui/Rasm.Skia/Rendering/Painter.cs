@@ -67,11 +67,26 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
         }
     }
 
-    public IO<Unit> Prefetch(Painting painting, float scale, Option<Action> invalidate = default)
-        => IO.liftAsync(async env => {
-            await _cache.PrefetchAsync(painting, scale, invalidate.ValueUnsafe(), env.Token).ConfigureAwait(false);
+    public void Prefetch(Painting painting, float scale, Action invalidate, Action<Error> faulted, CancellationToken token) {
+        ResourceLease lease = painting.Retain();
+        EnvIO scope = EnvIO.New(token: token);
+        _ = IO.liftAsync(async env => {
+            await _cache.PrefetchAsync(painting, scale, invalidate, env.Token).ConfigureAwait(false);
             return unit;
-        });
+        }).Try().Run().As()
+            .Map(result => result.IfFail(error => fun(() => faulted(error))()))
+            .Ensuring(IO.lift(Released))
+            .Fork().RunSafe(scope)
+            .IfFail(error => {
+                Released();
+                faulted(error);
+            });
+
+        void Released() {
+            lease.Dispose();
+            scope.Dispose();
+        }
+    }
 
     // --- [PANES]
 
