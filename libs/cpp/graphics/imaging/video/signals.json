@@ -148,6 +148,7 @@
         "capture": { "title": "Capture", "source": "Estimated. Signal values without the gamma of a set, each line put straight by its own sync, as a time base corrector does", "base": "comb", "decoder": "comb_filter", "leveling": 1.0, "gamma": 1.0, "flywheel": 0.0 },
         "capture_pal": { "title": "Capture, PAL", "base": "capture", "decoder": "delay_line" }
     },
+    "Video_link": { "wire": { "source": "One run of a clean wire", "copies": 1 } },
     "Video_path": {
         "ntsc": { "title": "NTSC", "standard": "ntsc", "links": [{ "channel": "cable", "copies": 1 }], "receiver": "portable" },
         "comb": { "title": "NTSC with a comb filter", "standard": "ntsc", "links": [{ "channel": "cable", "copies": 1 }], "receiver": "comb" },
