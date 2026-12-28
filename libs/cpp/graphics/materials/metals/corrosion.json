@@ -267,7 +267,8 @@
         },
         "marine_steel": {
             "base": "steel",
-            "source": "Metal lost after 6, 12 and 24 months in 81 mg/(m² d) of chloride is 25, 121 and 301 µm in a model of the mean, against 25, 217 and 286 measured above the East China Sea, the rust 68, 94 and 97 µm thick against 62, 180 and 85. No steady law reaches the second half of the first year, when a coupon lost eight times what the first half took, and the five deepest pits of a panel 83, 135 and 171 µm against 85, 142 and 170, Materials 2026, 19:1189. Size and tones of the dark knobs, of the orange between them and of the bare scale, and the number of pits are estimates",
+            "source": "Metal lost after 6, 12 and 24 months in 81 mg/(m² d) of chloride is 25, 200 and 320 µm in a model of the mean, against 25, 217 and 286 measured above the East China Sea, and the five deepest pits of a panel 83, 135 and 171 µm against 85, 142 and 170, Materials 2026, 19:1189. Loss by the sea starts over once rust shuts out the air, as Melchers 2013, Corros. Sci. 68:186, reads it off decades of coupons. When it does and how fast it runs follow those three panels. Size and tones of the dark knobs, of the orange between them and of the bare scale, and the number of pits are estimates",
+            "metal": { "exponent": 0.1, "steady": 1.0, "restart": 0.45, "restarted": 10.0 },
             "outer": {
                 "lepidocrocite": { "matter": { "sealed": { "color": [0.05, 0.021, 0.012], "roughness": 0.74 }, "burial": 5e-5 }, "limit": 0.00035 },
                 "goethite": { "matter": { "burial": 5e-5 }, "limit": 0.00035 },
@@ -279,8 +280,8 @@
             "pitting": { "sites": { "spacing": 0.007, "delay": 0.3, "speed": 0.0055, "speed_spread": 1.0, "raggedness": 0.4, "generations": 2 }, "depth": 0.15, "rim": 0.1, "width": 0.5, "largest": 0.0012, "cleared": 0.6, "chloride": 300.0 },
             "bleed": 0.01,
             "shedding": { "fronts": { "sites": { "spacing": 0.04, "delay": 2.2, "speed": 0.037, "speed_spread": 1.0, "generations": 3 } }, "age": 500.0, "sheet": 5.9e-5, "tread": 0.0036 },
-            "regrowth": 4.5,
-            "corrosivity": -0.23
+            "regrowth": 0.25,
+            "corrosivity": -1.45
         },
         "lapped_steel": {
             "base": "steel",
@@ -690,13 +691,13 @@
             "leaks": { "run": { "length": 0.06, "width": 0.001 }, "retention": 0.0004, "thickness": 5e-6 }
         },
         "pinpoint_rust": {
-            "source": "Rust breaking through white paint in clouds of pimples, Poly Haven rusty_metal_02, CC0, 1 m by its publisher. In a model of these sites spots cover 2.4 percent of the face against 2.4 measured, with 0.90, 0.24, 0.057, 0.015 and 0.003 a cm² wider than 0.6, 1.2, 2.4, 4.8 and 9.6 mm against 1.19, 0.34, 0.071, 0.013 and 0.002, and their share strays by 3.5, 1.9, 1.0 and 0.7 of its mean in windows of 5, 20, 80 and 160 mm against 3.3, 2.1, 1.1 and 0.75. The stain falls by 2.72 over 5 mm. Years and the shares of the pigments are estimates",
+            "source": "Rust breaking through white paint in clouds of pimples, Poly Haven rusty_metal_02, CC0, 1 m by its publisher. In a model of these sites spots cover 2.4 percent of the face against 2.4 measured, with 1.23, 0.31, 0.073, 0.015 and 0.002 a cm² wider than 0.6, 1.2, 2.4, 4.8 and 9.6 mm against 1.19, 0.34, 0.071, 0.013 and 0.002, their share straying as in windows of 5 to 160 mm of that map. The stain falls by 2.72 over 5 mm. Years and the shares of the pigments are estimates",
             "synonyms": ["rust pimples", "rust spots through white paint"],
             "base": "weathered_steel",
             "paint": {
                 "coats": { "color": { "pigments": { "base": "cream", "colorants": { "ivory_black": { "share": 0.006 } }, "chalking": 0.04 }, "cracks": { "loss": 0.0 } } },
                 "loss": {
-                    "fronts": { "preference": { "edge": 0.0, "seam": 0.8, "pit": 0.0, "moisture": 0.0, "runoff": 0.0, "clustering": 0.314, "cluster": 0.14 }, "sites": { "spacing": 0.0953, "delay": 55.5, "speed": 0.00098, "speed_spread": 0.66, "raggedness": 0.3, "generations": 7 }, "wander": 0.0, "seed": 95 },
+                    "fronts": { "preference": { "edge": 0.0, "seam": 0.8, "pit": 0.0, "moisture": 0.0, "runoff": 0.0, "clustering": 0.314, "cluster": 0.14 }, "sites": { "spacing": 0.0446, "delay": 29.3, "speed": 0.000466, "speed_spread": 0.357, "raggedness": 0.5, "generations": 5 }, "wander": 0.0, "seed": 95 },
                     "age": 10.0,
                     "border_delay": 0.0,
                     "holding": 0.0,

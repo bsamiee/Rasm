@@ -1,7 +1,13 @@
 {
     "material_deposit": {
         "magnetite": { "fresh": { "color": [0.07, 0.07, 0.075], "roughness": 0.4 }, "aged": { "color": [0.07, 0.07, 0.075], "roughness": 0.4 }, "scattering": 200000.0, "ior": 2.42 },
-        "chromium_spinel": { "source": "Absorption fitted to the minutes of Higginson 2015, Mater. High Temp. 32:113, as an extinction near 0.2 in green light", "fresh": { "color": [0.08, 0.1, 0.07], "roughness": 0.4 }, "aged": { "color": [0.08, 0.1, 0.07], "roughness": 0.4 }, "scattering": 870000.0, "ior": 2.5 },
+        "chromium_spinel": {
+            "source": "Absorption fitted to the minutes of Higginson 2015, Mater. High Temp. 32:113, an extinction of 0.49 in blue and red light and 0.6 in green under a film that scatters little",
+            "fresh": { "color": [0.041, 0.0286, 0.028], "roughness": 0.4 },
+            "aged": { "color": [0.041, 0.0286, 0.028], "roughness": 0.4 },
+            "scattering": 400000.0,
+            "ior": 2.5
+        },
         "titania": { "fresh": { "color": [0.8, 0.8, 0.8], "roughness": 0.3 }, "aged": { "color": [0.8, 0.8, 0.8], "roughness": 0.3 }, "scattering": 100.0, "ior": 2.35 }
     },
     "material_tarnish": {
@@ -29,13 +35,13 @@
         "blued": { "synonyms": ["gun blue"], "base": "temper", "growth": { "heat": { "temperature": 568.0, "beyond": 0.0 } }, "size": 0.12, "seed": 7 },
         "straw": { "base": "blued", "thickness": 0.026, "spread": 0.4, "size": 0.06, "seed": 8 },
         "stainless": {
-            "source": "BSSA, Heat tint colours on 1.4301 after an hour in air: pale yellow 563 K, dark purple 723 K, blue 813 K, dark blue 873 K. Thickness strays by 0.3 from grain to grain, as bright annealed 304 grays by the minute at 923 K (Higginson 2015, Mater. High Temp. 32:113)",
+            "source": "BSSA, Heat tint colours on 1.4301 after an hour in air: pale yellow 563 K, dark purple 723 K, blue 813 K, dark blue 873 K. Thickness strays by 0.43 from grain to grain, as bright annealed 304 grays by the minute at 923 K, its purple 41, 10, 2 in CIELAB where this film computes 42, 12, 9 and 40, 10, -3 a minute apart (Higginson 2015, Mater. High Temp. 32:113)",
             "matter": "chromium_spinel",
             "thickness": 0.054,
             "growth": { "heat": { "temperature": 900.0, "ambient": 420.0, "reach": 0.05, "beyond": { "field": { "stage": "field_ramp", "start": [0.008, 0.0, 0.0], "end": [1.008, 0.0, 0.0] } } }, "hold": 3600.0, "period": 3600.0, "reference": 813.0, "order": 0.16, "activation": 1330.0 },
             "spread": 0.05,
             "size": 0.03,
-            "grain": 0.3,
+            "grain": 0.43,
             "seed": 98
         },
         "steel_weld": {

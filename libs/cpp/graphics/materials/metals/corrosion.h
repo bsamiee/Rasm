@@ -244,7 +244,7 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
     -> Corrosion_layers {
     constexpr float heaped = 0.35F;
     const float vigor = taken_up(climate.chloride, system.pitting.chloride);
-    const auto dug = [&]() -> Corrosion_layers {
+    const auto dug = [&]() __attribute__((always_inline)) -> Corrosion_layers {
         const Front pit = system.attack.within(system.pitting.sites, 5U)(held, since * vigor);
         const auto [extent, inward] = material_crust::mound(pit, system.pitting.largest * (1.0F - (1.0F - vigor) * (1.0F - taken_up(climate.sulfur, system.pitting.sulfur))));
         const Dual<2> rim = saturate(1.0F - abs(inward - 0.5F * system.pitting.width) * (2.0F / system.pitting.width)) * pit.covered;
@@ -270,7 +270,7 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
 [[gnu::always_inline]] static inline auto shed(
     const material_corrosion_system& system, const Surface_state held, const Corrosion_balance spent, const float years, const float first_year, const Corrosion_layers under) -> Corrosion_layers {
     const Dual<2> whole = under.outer.depth;
-    const auto fallen_from = [&]() -> Corrosion_layers {
+    const auto fallen_from = [&]() __attribute__((always_inline)) -> Corrosion_layers {
         const Layer_loss gone = with<&material_detachment::age>(system.shedding, metal::min(system.shedding.age, years)).lost(held);
         const Dual<2> fallen = system.shedding.removed(gone, whole);
         const float bared = metal::saturate(safe_div(fallen.value, whole.value));
@@ -312,13 +312,12 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
             const float part = held.whole > 0.0F ? phase_progress(-metal::log(1.0F - metal::min(share / whole, certain)), 1.0F, draws[row], own.separation) : 1.0F;
             const auto mean = [&](const auto member) { return metal::mix(held.matter.*member, own.*member, part); };
             const material_tone tone = own.tone(layer);
-            const material_deposit shown{
-                .fresh = held.whole > 0.0F ? held.matter.fresh.turned(tone, part) : tone,
-                .scattering = mean(&material_deposit::scattering),
-                .porosity = mean(&material_deposit::porosity),
-                .ior = mean(&material_deposit::ior),
-                .fuzz = mean(&material_deposit::fuzz)
-            };
+            const auto shown = with<&material_deposit::fresh, &material_deposit::scattering, &material_deposit::porosity, &material_deposit::ior, &material_deposit::fuzz>(material_deposit{},
+                held.whole > 0.0F ? held.matter.fresh.turned(tone, part) : tone,
+                mean(&material_deposit::scattering),
+                mean(&material_deposit::porosity),
+                mean(&material_deposit::ior),
+                mean(&material_deposit::fuzz));
             return Shown{shown, whole};
         };
         return share > 0.0F ? joined() : held;
