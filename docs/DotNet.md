@@ -511,7 +511,8 @@ Rhino plug-ins:
 - `LibraryScope="System"` leaves resolution to the runtime
 - Rhino bindings use `LibraryScope="Process"` because plug-ins register classes and commands in the same host. On macOS the resolver tries the library’s install name before the adjacent file, and each binding checks its headers against the loaded image
 - A managed library that registers Objective-C classes declares `<AssemblyMetadata Include="ObjectiveCClasses" Value="true" />`. Mac shells share the library and its packaged dependencies only when their module identities match. Install matching builds of plug-ins that share the library. Each shell still loads its own product body
-- `Rasm.RhinoCommon.targets` writes `manifest.yml` from the project’s assembly and package properties
+- `Rasm.RhinoCommon.targets` writes `manifest.yml` from the project’s assembly and package properties. It lists the SDK publish files in `yak-files.json` by `SupportedPlatform`, omitting assemblies and runtime folders for other systems
+- The lists include each native library for the selected runtimes under `runtimes/<rid>/native/`. A local publish copies the libraries present. A pack needs them all, including those a release builds on other machines
 - `nx pack` builds one Yak archive per key (`mac`, `win`, or both) from a single publish. Each list gives sorted paths from the publish folder with `/`, including `manifest.yml` and excluding `yak-files.json`
 - Without `yak-files.json`, the Nx plugin packs the publish folder apart from earlier archives, targeting `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items
 - `nx install` takes the archive for the running system or a universal archive, replaces the entire Yak package directory and removes case-insensitive duplicates

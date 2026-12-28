@@ -125,9 +125,50 @@
         </ItemGroup>
     </Target>
 
+    <Target Name="SelectPlugInLibraries" AfterTargets="ResolveNativeAssets" Condition="'$(PlugInId)' != ''">
+        <ItemGroup>
+            <_PlugInNative Include="@(_LoadedNativeAsset->Distinct())" Condition="$([System.String]::Copy(';$(NativeRuntimeIdentifiers);').Contains(';%(_LoadedNativeAsset.RuntimeIdentifier);'))"
+                RelativePath="runtimes/%(_LoadedNativeAsset.RuntimeIdentifier)/native/%(_LoadedNativeAsset.Filename)%(_LoadedNativeAsset.Extension)" />
+            <_BoundNativeAsset Include="@(_PlugInNative->HasMetadata('BindingDigest')->Exists())" Exclude="@(_RuntimeNativeAsset)" Condition="'$(_IsPublishing)' == 'true'" />
+        </ItemGroup>
+    </Target>
+
+    <UsingTask TaskName="WriteYakFiles" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+        <ParameterGroup>
+            <Destination Required="true" />
+            <Platforms ParameterType="System.String[]" Required="true" />
+            <Projects ParameterType="Microsoft.Build.Framework.ITaskItem[]" />
+            <Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+        </ParameterGroup>
+        <Task>
+            <Using Namespace="System.Runtime.Serialization.Json" />
+            <Code Type="Fragment" Language="cs"><![CDATA[
+                var names = StringComparer.OrdinalIgnoreCase;
+                var assemblies = (Projects ?? Array.Empty<ITaskItem>()).ToLookup(item => item.GetMetadata("Filename"), item => item.GetMetadata("SupportedPlatforms"), names);
+                var paths = Files.Select(item => item.GetMetadata("RelativePath").Replace('\\', '/')).Distinct(StringComparer.Ordinal).OrderBy(path => path, StringComparer.Ordinal);
+                bool Included(string path, string platform) {
+                    var runtime = path.Split('/').SkipWhile(part => !names.Equals(part, "runtimes")).Skip(1).FirstOrDefault()?.Split('-')[0];
+                    var assembly = Path.GetFileNameWithoutExtension(path);
+                    var owner = assembly.EndsWith(".resources", StringComparison.OrdinalIgnoreCase) ? Path.GetFileNameWithoutExtension(assembly) : assembly;
+                    return runtime switch {
+                        "osx" or "unix" => names.Equals(platform, "macOS"),
+                        "win" => names.Equals(platform, "Windows"),
+                        null or "any" => assemblies[owner].All(systems => systems.Length == 0 || systems.Split(';').Contains(platform, names)),
+                        _ => false,
+                    };
+                }
+                var lists = Platforms.Distinct(names).Where(system => names.Equals(system, "macOS") || names.Equals(system, "Windows"))
+                    .ToDictionary(system => names.Equals(system, "macOS") ? "mac" : "win", system => paths.Where(path => Included(path, system)).ToArray());
+                using var output = File.Create(Destination);
+                new DataContractJsonSerializer(lists.GetType(), new DataContractJsonSerializerSettings { UseSimpleDictionaryFormat = true }).WriteObject(output, lists);
+            ]]></Code>
+        </Task>
+    </UsingTask>
+
     <Target Name="WriteYakManifest" AfterTargets="ComputeFilesToPublish" BeforeTargets="CopyFilesToPublishDirectory" Condition="'$(PlugInId)' != ''">
         <PropertyGroup>
             <_YakManifest>$(IntermediateOutputPath)manifest.yml</_YakManifest>
+            <_YakFiles>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'yak-files.json'))</_YakFiles>
             <_YakDescription>$(Description.Replace(`'`, `''`))</_YakDescription>
         </PropertyGroup>
         <ItemGroup>
@@ -141,11 +182,15 @@
             <_YakManifestLine Include="icon: icon.png" Condition="'$(_PackageIcon)' != ''" />
             <_YakManifestLine Include="keywords:" />
             <_YakManifestLine Include="@(_YakKeyword->Distinct()->'- %(Identity)')" />
-            <_PlugInNative Include="@(_ReferencedNativeAsset->Distinct()->Exists())" Exclude="@(_RuntimeNativeAsset)" />
-            <ResolvedFileToPublish Include="@(_PlugInNative)" RelativePath="runtimes/%(_PlugInNative.RuntimeIdentifier)/native/%(_PlugInNative.Filename)%(_PlugInNative.Extension)" CopyToPublishDirectory="IfDifferent" />
+            <ResolvedFileToPublish Remove="@(_RuntimeNativeAsset);@(ResolvedFileToPublish->WithMetadataValue('Extension', '.mtl4archive'))" />
             <ResolvedFileToPublish Include="$(_YakManifest)" RelativePath="manifest.yml" CopyToPublishDirectory="IfDifferent" />
-            <FileWrites Include="$(_YakManifest)" />
+            <FileWrites Include="$(_YakManifest);$(_YakFiles)" />
         </ItemGroup>
         <WriteLinesToFile File="$(_YakManifest)" Lines="@(_YakManifestLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteYakFiles Destination="$(_YakFiles)" Platforms="@(SupportedPlatform)" Projects="@(_ResolvedProjectReferencePaths)" Files="@(ResolvedFileToPublish);@(_PlugInNative)" />
+        <ItemGroup>
+            <ResolvedFileToPublish Include="@(_PlugInNative->Exists())" CopyToPublishDirectory="IfDifferent" />
+            <ResolvedFileToPublish Include="$(_YakFiles)" RelativePath="yak-files.json" CopyToPublishDirectory="IfDifferent" />
+        </ItemGroup>
     </Target>
 </Project>

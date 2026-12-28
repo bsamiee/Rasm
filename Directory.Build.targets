@@ -198,11 +198,12 @@
         <PropertyGroup>
             <_RunsHere Condition="'@(SupportedPlatform)' == '' or $([MSBuild]::IsOSPlatform('%(SupportedPlatform.Identity)'))">true</_RunsHere> <!-- A project of other systems compiles here and loads nothing -->
         </PropertyGroup>
-        <ItemGroup Condition="'$(_RunsHere)' == 'true'">
+        <ItemGroup>
             <_LoadedNativeAsset Include="@(NativeAsset);@(_ReferencedNativeAsset)" />
+        </ItemGroup>
+        <ItemGroup Condition="'$(_RunsHere)' == 'true'">
             <_RuntimeNativeAsset Include="@(_LoadedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->Distinct())" />
             <_BoundNativeAsset Include="@(_RuntimeNativeAsset->HasMetadata('BindingDigest'))" />
-            <_BoundNativeAsset Include="@(_ReferencedNativeAsset->HasMetadata('BindingDigest')->Exists())" Exclude="@(_RuntimeNativeAsset)" Condition="'$(PlugInId)' != '' and '$(_IsPublishing)' == 'true'" />
         </ItemGroup>
         <Error Condition="'@(_RuntimeNativeAsset)' != '' and !Exists('%(_RuntimeNativeAsset.FullPath)')" Text="$(MSBuildProjectName) lacks %(_RuntimeNativeAsset.FullPath), which nx build %(_RuntimeNativeAsset.NxImplicitDependency) -c $(NativePreset) writes" />
         <ItemGroup>
