@@ -320,7 +320,7 @@ internal sealed class UsdCrate {
     internal UsdCrate(ReadOnlyMemory<byte> data) {
         _data = data;
         int table = checked((int)Whole(16));
-        FrozenDictionary<string, int> sections = Enumerable.Range(0, checked((int)Whole(table))).Select(index => table + sizeof(ulong) + (32 * index))
+        FrozenDictionary<string, int> sections = Enumerable.Range(0, checked((int)Whole(table))).Select(index => table + sizeof(ulong) + 32 * index)
             .ToFrozenDictionary(at => Encoding.ASCII.GetString(data.Span.Slice(at, 16)).TrimEnd('\0'), at => checked((int)Whole(at + 16)), StringComparer.Ordinal);
         int tokens = sections["TOKENS"];
         _tokens = Encoding.UTF8.GetString(Expanded(Block(tokens + 16).Data, checked((int)Whole(tokens + 8)))).Split('\0');
@@ -352,7 +352,7 @@ internal sealed class UsdCrate {
         byte[] target = new byte[size];
         int read = 1;
         int written = 0;
-        for (int chunk = 0; chunk < int.Max(source.Span[0], (byte)1); chunk++) {
+        for (int chunk = 0; chunk < int.Max(source.Span[0], 1); chunk++) {
             int length = source.Span[0] is 0 ? source.Length - 1 : BinaryPrimitives.ReadInt32LittleEndian(source.Span[read..]);
             read += source.Span[0] is 0 ? 0 : sizeof(int);
             int count = LZ4Codec.Decode(source.Span.Slice(read, length), target.AsSpan(written, int.Min(size - written, CompressedChunk)));
@@ -365,12 +365,12 @@ internal sealed class UsdCrate {
 
     private (int[] Values, int Next) Packed(int at, int count) {
         (ReadOnlyMemory<byte> block, int next) = Block(at);
-        int codes = ((2 * count) + 7) / 8;
-        ReadOnlySpan<byte> source = count is 0 ? [] : Expanded(block, sizeof(int) + codes + (sizeof(int) * count));
+        int codes = (2 * count + 7) / 8;
+        ReadOnlySpan<byte> source = count is 0 ? [] : Expanded(block, sizeof(int) + codes + sizeof(int) * count);
         int common = count is 0 ? 0 : BinaryPrimitives.ReadInt32LittleEndian(source);
         int[] values = new int[count];
         for ((int index, int cursor, int previous) = (0, sizeof(int) + codes, 0); index < count; index++) {
-            (int step, int width) = ((source[sizeof(int) + (index / 4)] >> (2 * (index % 4))) & 3) switch {
+            (int step, int width) = ((source[sizeof(int) + index / 4] >> (2 * (index % 4))) & 3) switch {
                 0 => (common, 0),
                 1 => (unchecked((sbyte)source[cursor]), sizeof(sbyte)),
                 2 => (BinaryPrimitives.ReadInt16LittleEndian(source[cursor..]), sizeof(short)),
@@ -396,7 +396,7 @@ internal sealed class UsdCrate {
             string path = node.Parent switch {
                 null => "",
                 var parent when elements[node.Index] < 0 => $"{parent}.{token}",
-                var parent when token is ['{', ..] || parent.EndsWith('}') => $"{parent}{token}",
+                var parent when token is ['{', ..] || parent.EndsWith('}') => parent + token,
                 var parent => $"{parent}/{token}",
             };
             paths[slots[node.Index]] = path;
@@ -461,20 +461,20 @@ internal sealed class UsdCrate {
             _ => new UsdValue.Unread(),
         };
 
-        static int Lanes(int kind) => 2 + ((kind - 19) / 4);
+        static int Lanes(int kind) => 2 + (kind - 19) / 4;
     }
 
     private Seq<(string Type, string Key, UsdValue Value)> Entries(int at)
-        => toSeq(Enumerable.Range(0, checked((int)Whole(at)))).Map(index => at + sizeof(ulong) + (12 * index))
+        => toSeq(Enumerable.Range(0, checked((int)Whole(at)))).Map(index => at + sizeof(ulong) + 12 * index)
             .Map(entry => ("", _tokens[_strings[BinaryPrimitives.ReadInt32LittleEndian(_data.Span[entry..])]], Value(Whole(entry + 4 + checked((int)Whole(entry + 4)))))).Strict();
 
     private Seq<UsdValue> Listed(int at, Func<int, UsdValue> read) {
         const int Lists = 0b1111110;
         const int Deleted = 0b1000;
         byte header = _data.Span[at];
-        return toSeq(new[] { 2, 4, 32, 64, 8, 16 }).Filter(flag => (header & Lists & flag) != 0).Fold((Items: Seq<UsdValue>(), At: at + 1), (held, flag) => {
+        return toSeq([2, 4, 32, 64, 8, 16]).Filter(flag => (header & Lists & flag) != 0).Fold((Items: Seq<UsdValue>(), At: at + 1), (held, flag) => {
             int count = checked((int)Whole(held.At));
-            int next = held.At + sizeof(ulong) + (sizeof(int) * count);
+            int next = held.At + sizeof(ulong) + sizeof(int) * count;
             return (flag is Deleted ? held.Items : held.Items + toSeq(Integers(held.At + sizeof(ulong), count)).Map(read), next);
         }).Items.Strict();
     }
@@ -493,7 +493,7 @@ internal static class UsdPackage {
                 }
                 let name = Encoding.UTF8.GetBytes(file.Name)
                 let start = held.At + 30 + name.Length + 4
-                let padding = (int)((64 - (start % 64)) % 64)
+                let padding = (int)((64 - start % 64) % 64)
                 from sized in IO.lift(Fault.Unless(start + padding + data.Length < uint.MaxValue, ImagingReason.Oversize, file.Name))
                 let described = Seq<(long Value, int Size)>((10, 2), (1 << 11, 2), (0, 4), ((1 << 5) | 1, 2), (Crc32.HashToUInt32(data.Span), 4), (data.Length, 4), (data.Length, 4), (name.Length, 2))
                 from headed in Sent(stream, (byte[])[.. Fields([(0x04034B50, 4), .. described, (4 + padding, 2)]), .. name, .. Fields([(0x1986, 2), (padding, 2)]), .. new byte[padding]])
@@ -517,8 +517,9 @@ internal static class UsdPackage {
 
     internal static IO<Seq<(string Name, byte[] Data)>> Entries(Func<Stream> open, Func<ZipArchiveEntry, bool> wanted)
         => IO.liftAsync(async env => {
-            await using Stream source = open();
-            await using ZipArchive archive = new(source, ZipArchiveMode.Read);
+            Stream source = open();
+            await using (source.ConfigureAwait(false)) {
+                await using ZipArchive archive = new(source, ZipArchiveMode.Read);
             ImmutableArray<(string Name, byte[] Data)>.Builder files = ImmutableArray.CreateBuilder<(string Name, byte[] Data)>();
             foreach (ZipArchiveEntry entry in archive.Entries.Where(wanted)) {
                 byte[] content = new byte[entry.Length];
@@ -528,5 +529,6 @@ internal static class UsdPackage {
             }
 
             return toSeq(files.DrainToImmutable());
+            }
         });
 }

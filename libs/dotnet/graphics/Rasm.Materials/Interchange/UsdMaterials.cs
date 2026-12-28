@@ -46,7 +46,7 @@ public sealed record UsdMaterials : MaterialFormat {
            let stem = Path.GetFileNameWithoutExtension(file)
            from asset in IO.lift(UsdAsset.Of(maps, stem, Shape, OpenPbr))
            select file.EndsWith(Package, StringComparison.OrdinalIgnoreCase)
-               ? Seq((file, (BlobSource)new BlobSource.Writer(stream => UsdPackage.Write(stream, asset.Files($"{stem}{Text}")))))
+               ? Seq((file, (BlobSource)new BlobSource.Writer(stream => UsdPackage.Write(stream, asset.Files(stem + Text)))))
                : asset.Files(file);
 
     public override IO<Seq<MaterialImport>> Read(string path)
@@ -80,7 +80,7 @@ internal sealed class UsdAsset {
         static point => new Vector4(point.visibility, point.roughness, point.metalness, 1f));
     private static readonly SurfacePicture s_light = SurfacePicture.Light with { Suffix = "preview_emissive" };
     private static readonly SurfacePicture s_presence = new("preview_opacity", [MaterialProperty.GeometryOpacity, MaterialProperty.Conductor, .. SurfacePicture.Clear],
-        static point => new Vector4(point.opacity * (1f - (point.transmission * (1f - point.metalness))), 0f, 0f, 1f));
+        static point => new Vector4(point.opacity * (1f - point.transmission * (1f - point.metalness)), 0f, 0f, 1f));
     private static readonly SurfacePicture s_normal = SurfacePicture.Normal with { Suffix = "preview_normal" };
     private static readonly SurfacePicture s_relief = new("preview_height", [MaterialProperty.CoatHeight], static point => new Vector4(0f, point.height, 0f, 1f)) { Second = LaneFit.Span, Wide = true };
 
@@ -362,7 +362,7 @@ internal sealed class UsdNetwork {
 
     private XDocument Document(UsdPrim surface) {
         bool plain = Identifier(surface) is SurfaceModel.PreviewName;
-        FrozenSet<string> colors = Seq("diffuseColor", "specularColor", "emissiveColor").Choose(input => Linked(surface, $"{Inputs}{input}")).Map(static found => found.Prim.Path).ToFrozenSet(StringComparer.Ordinal);
+        FrozenSet<string> colors = Seq("diffuseColor", "specularColor", "emissiveColor").Choose(input => Linked(surface, Inputs + input)).Map(static found => found.Prim.Path).ToFrozenSet(StringComparer.Ordinal);
         return new(new XElement("materialx", new XAttribute("version", MaterialExpression.Version), new XAttribute("colorspace", "lin_rec709"), _shaders.Map(shader => Element(shader, colors)),
             new XElement("surfacematerial", new XAttribute("name", _material.Name), new XAttribute("type", "material"),
                 Stated(_material.Stated("customData"), UsdAsset.AttributesKey).Bind(static text => text.Word).Map(static text => new XAttribute(MaterialExpression.StatementAttribute, text)).ToSeq(),
@@ -390,7 +390,7 @@ internal sealed class UsdNetwork {
         bool IsCoded() => Read("sourceColorSpace").Filter(static space => space is "sRGB" or "raw").Map(static space => space is "sRGB").IfNone(() =>
             colors.Contains(prim.Path) && Read("file").ForAll(static file => Path.GetExtension(file).ToUpperInvariant() is not (".EXR" or ".HDR")));
 
-        Option<string> Read(string name) => prim.Attribute($"{Inputs}{name}").Bind(Value).Bind(static value => value.Word);
+        Option<string> Read(string name) => prim.Attribute(Inputs + name).Bind(Value).Bind(static value => value.Word);
     }
 
     private XElement Input(UsdAttribute attribute, string category, Seq<XAttribute> coding) {

@@ -268,7 +268,7 @@ public sealed record MaterialX : MaterialFormat {
         private Seq<(string Port, MaterialExpression Value)> Direction(MaterialProperty property, string name) {
             (string width, string axis, MaterialProperty normal) = property is MaterialProperty.CoatAnisotropy
                 ? ("coat_roughness_anisotropy", "geometry_coat_tangent", MaterialProperty.GeometryCoatNormal) : ("specular_roughness_anisotropy", "geometry_tangent", MaterialProperty.GeometryNormal);
-            return (Scalar(property), Scalar(property, 1)).Apply((x, y) => Moment(x, y)).As().Filter(static pair => pair.Strength.Number != Some(0f)).Map(pair => Seq((width, pair.Strength), (axis,
+            return (Scalar(property), Scalar(property, 1)).Apply(Moment).As().Filter(static pair => pair.Strength.Number != Some(0f)).Map(pair => Seq((width, pair.Strength), (axis,
                 Apply("ND_rotate3d_vector3", $"{name}_axis", Apply("ND_tangent_vector3", "tangent_world", Value("world")), pair.Degrees,
                     Triple(normal).IfNone(static () => Apply("ND_normal_vector3", "normal_world", Value("world"))))))).ToSeq().Flatten();
 

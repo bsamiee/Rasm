@@ -44,7 +44,7 @@ public sealed record LayoutChoice(LayoutPlace Place) {
     [Description("Lot it comes from, as a listed piece names it. Omit to leave it to the draw")]
     public Option<LayoutEntry> Lot { get; init; }
 
-    internal unsafe material_unit_choice Parameters(uint wall) {
+    internal material_unit_choice Parameters(uint wall) {
         LayoutDraw drawn = Drawn.IfNone(() => new LayoutDraw(Place, wall));
         material_unit_choice choice = new() { @object = drawn.Object, lot = Lot.Map(static lot => lot.Number).IfNone(0u) };
         (choice.address[0], choice.address[1], choice.address[2], choice.address[3]) = (Place.Along, Place.Course, Place.Leaf, unchecked((int)Place.Zone));
@@ -166,7 +166,7 @@ public sealed record LayoutZone(
     [Description("The zone where another plane has it: its origin there, and its axes as long as a meter of it. A plane seen from behind mirrors it. Copies keep to the axes of the wall")]
     public Fin<LayoutZone> Placed(Complex origin, Complex x, Complex y) {
         (double scale, bool mirrored) = (Complex.Abs(x), x.Cross(y) < 0d);
-        return (mirrored ? Soffit.Mirrored(Complex.Zero, Complex.One) : Fin.Succ(Soffit)).Bind(line => line.Placed(origin, x)).Map(line => this with {
+        return (mirrored ? Soffit.Mirrored(Complex.Zero, Complex.One) : Soffit).Bind(line => line.Placed(origin, x)).Map(line => this with {
             Soffit = mirrored && !line.IsClosed ? line.Reversed() : line,
             Limits = Limits.Map(limit => new LayoutLimit(origin + limit.Point.Real * x + limit.Point.Imaginary * y, limit.Normal.Real * x + limit.Normal.Imaginary * y)).Strict(),
             Rings = Rings.Map(ring => ring with { Crown = Sized(ring.Crown), Springing = Sized(ring.Springing), Width = Sized(ring.Width), Corbel = Sized(ring.Corbel) }).Strict(),
@@ -663,7 +663,7 @@ internal static unsafe class LayoutReading {
         LayoutRoom counted = new(checked((int)list.unit_count), checked((int)list.corner_count), checked((int)list.joint_count), checked((int)list.zone_count),
             checked((int)list.tally_count), checked((int)list.order_count));
         LayoutRoom found = room.Units > 0 ? counted : counted with { Units = 0, Corners = 0, Joints = 0, Zones = 0 };
-        return called.Bind(_ => room.Holds(found) ? Fin.Succ(Read()) : Units(request, call, found));
+        return called.Bind(_ => room.Holds(found) ? Read() : Units(request, call, found));
 
         MaterialPieces Read() {
             Seq<material_unit_tally> laid = toSeq(tallies).Take(found.Tallies).Strict();
@@ -703,7 +703,7 @@ internal static unsafe class LayoutReading {
         nuint count = 0;
         Fin<Unit> called = call(&asked, pins.Of<material_unit_start>(starts), (nuint)room, &count);
         int found = checked((int)count);
-        return called.Bind(_ => found <= room ? Fin.Succ(toSeq(starts).Take(found).Map(Start).Strict()) : Starts(request, call, found));
+        return called.Bind(_ => found <= room ? toSeq(starts).Take(found).Map(Start).Strict() : Starts(request, call, found));
     }
 
     // --- [ROWS]

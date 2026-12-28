@@ -156,7 +156,7 @@ public sealed class PropertyPlane {
     public static PropertyPlane Of(MaterialProperty property, PixelExtent extent, Rectangle window, Func<int, Vector4> value)
         => Of([property.Channel], extent, window, (y, x, block) => {
             for (int at = 0; at < block.Width; at++)
-                block[0, at] = value(((y - window.Y) * window.Width) + x - window.X + at);
+                block[0, at] = value((y - window.Y) * window.Width + x - window.X + at);
         })[0];
 
     internal static PropertyPlane Even(MaterialProperty property, PixelExtent extent, Rectangle window, Vector4 value)
@@ -183,7 +183,7 @@ public sealed class PropertyPlane {
                     MemoryMarshal.Cast<Vector4, float>(block.GetRowSpan(lanes[at].Channel)).AsSpan2D(count, 4).GetColumn(lanes[at].Lane).CopyTo(rows[at][row].AsSpan(left, count));
             }
 
-            return [.. rows.Select(lane => (TensorPrimitives.MinNumber<float>(lane[row]), TensorPrimitives.MaxNumber<float>(lane[row])))];
+            return [.. rows.Select(lane => (TensorPrimitives.MinNumber(lane[row]), TensorPrimitives.MaxNumber(lane[row])))];
         }
     }
 
@@ -322,7 +322,7 @@ internal sealed unsafe class MappedLanes {
                 _ = Parallel.For(part.Top, part.Bottom, y => {
                     using SpanOwner<float> line = SpanOwner<float>.Allocate(part.Width);
                     samples.Read(y, part.X, line.Span.AsSpan2D(part.Width, 1), 0);
-                    RandomAccess.Write(file, MemoryMarshal.AsBytes(line.Span), starts[y - plane.Window.Y] + ((long)sizeof(float) * (part.X - plane.Window.X)));
+                    RandomAccess.Write(file, MemoryMarshal.AsBytes(line.Span), starts[y - plane.Window.Y] + (long)sizeof(float) * (part.X - plane.Window.X));
                 });
             }
         }

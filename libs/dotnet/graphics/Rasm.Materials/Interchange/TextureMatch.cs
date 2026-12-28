@@ -230,11 +230,11 @@ internal static class PictureReading {
         }
 
         internal Vector2 Slope(int x, int y) {
-            Vector4 normal = (this[x, y] * 2f) - Vector4.One;
+            Vector4 normal = this[x, y] * 2f - Vector4.One;
             return new Vector2(-normal.X, normal.Y) / float.Max(normal.Z, 0.05f);
         }
 
-        internal Vector4 this[int x, int y] => Values[(y * Across) + x];
+        internal Vector4 this[int x, int y] => Values[y * Across + x];
 
         internal (float Together, float First, float Second) Compared(Func<int, int, (Vector2 First, Vector2 Second)> pair) {
             Vector3 whole = ParallelEnumerable.Range(1, int.Max(0, Down - 2)).Select(y => Enumerable.Range(1, int.Max(0, Across - 2)).Aggregate(Vector3.Zero, (sum, x) => {
@@ -247,7 +247,7 @@ internal static class PictureReading {
 
     internal static Option<(TextureFile File, Seq<TextureLane> Assumed)> Kind(PixelFrame picture) {
         Coarse coarse = Coarse.Of(picture);
-        float faced = coarse.Values.Average(static texel => float.Abs(((texel.AsVector3() * 2f) - Vector3.One).Length() - 1f) + (texel.Z < 0.5f ? 1f : 0f));
+        float faced = coarse.Values.Average(static texel => float.Abs((texel.AsVector3() * 2f - Vector3.One).Length() - 1f) + (texel.Z < 0.5f ? 1f : 0f));
         float chroma = coarse.Values.Average(static texel => float.Max(texel.X, float.Max(texel.Y, texel.Z)) - float.Min(texel.X, float.Min(texel.Y, texel.Z)));
         return (faced, chroma) switch {
             ( < 0.1f, _) => TextureFile.Of(MaterialProperty.GeometryNormal).Head.Map(static file => (File: file, Assumed: Seq(file.Channels[1]))),

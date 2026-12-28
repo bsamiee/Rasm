@@ -60,7 +60,7 @@ public sealed record MaterialExr : MaterialFormat {
             [] => from property in maps.Values.Properties.Head.ToFin(Fault.Of(ImagingReason.NoSamples, nameof(maps)))
                   from texel in PixelFrame.Row([maps.Values.Texel.Values(property)], new PixelContent.Values())
                   select Seq((Property: property, Pixels: (PixelReader)texel, Range: Option<LaneRange>.None)),
-            var held => Fin.Succ(held.Map(static plane => (plane.Property, Pixels: plane.Stream, Range: Some(plane.Range))).Strict()),
+            var held => held.Map(static plane => (plane.Property, Pixels: plane.Stream, Range: Some(plane.Range))).Strict(),
         }
            select Image(planes, Fields(maps, maps.Values.Omitted(planes.Map(static plane => plane.Property)))) with { DisplayOrigin = maps.DisplayOrigin };
 
@@ -197,7 +197,7 @@ public sealed record MaterialExr : MaterialFormat {
         return [.. channels.AsParallel().Select(channel => lanes.Plane(channel, shape.Extent, shape.Window,
             ranges.TryGetValue(channel.Exchange, out ImmutableArray<float> ends) && ends.Length == 2 * channel.Lanes ? Some(new LaneRange(Ends(ends, 0), Ends(ends, 1))) : None))];
 
-        static Vector4 Ends(ImmutableArray<float> ends, int end) => Enumerable.Range(0, ends.Length / 2).Aggregate(Vector4.Zero, (held, lane) => held.WithElement(lane, ends[(2 * lane) + end]));
+        static Vector4 Ends(ImmutableArray<float> ends, int end) => Enumerable.Range(0, ends.Length / 2).Aggregate(Vector4.Zero, (held, lane) => held.WithElement(lane, ends[2 * lane + end]));
     }
 
     private static Option<Seq<(MaterialProperty Property, int Lane, ImmutableArray<long> Starts)>> Plain(ExrSource file, TexelChannel channel, ExrPlane plane)

@@ -9,7 +9,6 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 using Rasm.Materials.Maps;
 using Wacton.Unicolour;
 
@@ -119,14 +118,14 @@ public sealed class MaterialControl<T> where T : unmanaged {
     public Property<MaterialDesign, T> Property
         => new(MaterialPath.KeyOf(Step, _path.IfFail("")), (_name || _listing.Record(typeof(T).Name).Map(static record => record.Title)).IfNone(typeof(T).Name), Read) {
             Section = [Step],
-            Default = Some<Func<MaterialDesign, Option<T>>>(Standard),
+            Default = Some(Standard),
             Write = Some<Func<MaterialDesign, T, Fin<MaterialDesign>>>((design, value) =>
                 (from held in Held(design)
                  from own in _value
                  where own.In(held.Step, held.Path).Exists(static driven => driven.Followed.IsEmpty)
                  from back in own.Unset(design, Step, held.Path, value)
                  select back).Match(
-                    Some: static back => Fin.Succ(back),
+                    Some: static back => back,
                     None: () => design.Edit(Read(design).Filter(_ => _value.IsNone).Match(Some: held => Between(held, value), None: () => Set(value))))),
         };
 
@@ -263,7 +262,7 @@ public sealed class MaterialRows {
     public Seq<MaterialPreset> Presets => _record.Map(static record => record.Presets).IfFail([]);
 
     public Seq<(Option<string> Name, TRow Row)> In<TRow>(MaterialDesign design) where TRow : unmanaged
-        => (from path in _path.ToOption() from step in design.Step(Step) select step.Names(path).Map((name, index) => (Name: name, Row: step.Record<TRow>($"{path}[{index}]"))))
+        => (from path in _path.ToOption() from step in design.Step(Step) select step.Names(path).Map((name, index) => (Name: name, Row: step.Record<TRow>(string.Create(CultureInfo.InvariantCulture, $"{path}[{index}]")))))
             .ToSeq().Flatten().Choose(static entry => entry.Row.Map(row => (entry.Name, Row: row))).Strict();
 
     [Description("The entry as one record, through which its controls are named")]
@@ -292,7 +291,7 @@ public sealed class MaterialRows {
         get {
             return new(Key, Titled, design => Weighed(design, static (step, place) => step.Lanes(place))) {
                 Section = [Step],
-                Default = Some<Func<MaterialDesign, Option<Shares>>>(Standard),
+                Default = Some(Standard),
                 Write = Some<Func<MaterialDesign, Shares, Fin<MaterialDesign>>>((design, shares) => design.Edit(Standard(design).Map(static usual => usual.Weights) == Some(shares.Weights) ? Unweigh(shares.Rows.Count) : Weigh(shares))),
             };
 
@@ -305,7 +304,7 @@ public sealed class MaterialRows {
                 => from weight in Weight.ToOption()
                    from path in _path.ToOption()
                    from step in design.Step(Step)
-                   from weights in toSeq(Range(0, step.Count(path))).Traverse(index => read(step, $"{path}[{index}].{weight}").Bind(static lanes => lanes.Head)).As()
+                   from weights in toSeq(Range(0, step.Count(path))).Traverse(index => read(step, string.Create(CultureInfo.InvariantCulture, $"{path}[{index}].{weight}")).Bind(static lanes => lanes.Head)).As()
                    from shares in Shares.Of(weights).ToOption()
                    select shares;
         }
@@ -316,7 +315,7 @@ public sealed class MaterialRows {
 
     private MaterialEdit Weighing(Func<string, double, MaterialEdit> edit, Seq<double> weights)
         => (from weight in Weight from place in Place select (Weight: weight, Place: place)).Match(
-            Succ: held => weights.Map((weight, index) => edit($"{held.Place}[{index}].{held.Weight}", weight)).Fold(MaterialEdit.Empty, static (edits, next) => edits + next),
+            Succ: held => weights.Map((weight, index) => edit(string.Create(CultureInfo.InvariantCulture, $"{held.Place}[{index}].{held.Weight}"), weight)).Fold(MaterialEdit.Empty, static (edits, next) => edits + next),
             Fail: MaterialEdit.Failed);
 
     [Description("Member that weighs an entry among the others")]
@@ -394,8 +393,8 @@ public static class MaterialDrawings {
         [Description("Places each repeat below stands further to the right, as CellPen counts them")]
         public Property<MaterialDesign, int> Shift {
             get {
-                MaterialControl<uint> step = drawing.Control(static (ref material_bond_drawing held) => ref held.step);
-                MaterialControl<uint> columns = drawing.Control(static (ref material_bond_drawing held) => ref held.columns);
+                MaterialControl<uint> step = drawing.Control(static (ref held) => ref held.step);
+                MaterialControl<uint> columns = drawing.Control(static (ref held) => ref held.columns);
                 return new(step.Property.Key, nameof(drawing.Shift), design => step.Read(design).Map(static held => -(int)held)) {
                     Section = [drawing.Step],
                     Write = Some<Func<MaterialDesign, int, Fin<MaterialDesign>>>((design, right) => {
@@ -412,10 +411,10 @@ public static class MaterialDrawings {
         public Option<CellGrid<bool>> Cloth(MaterialDesign design)
             => draft.Read(design).Map(held => {
                 int wide = int.Max(1, (int)held.columns);
-                Seq<int> squares = draft.Rows(static (ref material_draft drawn) => ref drawn.squares).In<material_draft_square>(design).Map(static square => (int)square.Row.letter).Strict();
-                Seq<bool> raised = draft.Rows(static (ref material_draft drawn) => ref drawn.letters).In<material_draft_letter>(design).Map(static letter => letter.Row.raised > 0u).Strict();
-                ImmutableArray<int> ends = Lines(draft.Rows(static (ref material_draft drawn) => ref drawn.threading), wide);
-                ImmutableArray<int> picks = Lines(draft.Rows(static (ref material_draft drawn) => ref drawn.treadling), int.Max(1, squares.Count / wide));
+                Seq<int> squares = draft.Rows(static (ref drawn) => ref drawn.squares).In<material_draft_square>(design).Map(static square => (int)square.Row.letter).Strict();
+                Seq<bool> raised = draft.Rows(static (ref drawn) => ref drawn.letters).In<material_draft_letter>(design).Map(static letter => letter.Row.raised > 0u).Strict();
+                ImmutableArray<int> ends = Lines(draft.Rows(static (ref drawn) => ref drawn.threading), wide);
+                ImmutableArray<int> picks = Lines(draft.Rows(static (ref drawn) => ref drawn.treadling), int.Max(1, squares.Count / wide));
                 return new CellGrid<bool>(ends.Length, [
                     .. picks.SelectMany(pick => ends.Select(shaft => pick >= 0 && shaft >= 0 && shaft < wide && squares.At(pick * wide + shaft).Exists(letter => letter > 0 && raised.At(letter - 1).Exists(identity)))),
                 ]);

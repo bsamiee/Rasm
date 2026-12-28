@@ -210,7 +210,7 @@ internal sealed class MaterialGraph {
         ("constant", ["value"], static (v, _) => v[0]), ("dot", ["in"], static (v, _) => v[0]), ("convert", ["in"], static (v, _) => v[0]),
         ("add", ["in1", "in2"], static (v, _) => v[0] + v[1]), ("subtract", ["in1", "in2"], static (v, _) => v[0] - v[1]),
         ("multiply", ["in1", "in2"], static (v, _) => v[0] * v[1]), ("divide", ["in1", "in2"], static (v, _) => v[0] / v[1]),
-        ("modulo", ["in1", "in2"], static (v, _) => v[0] - (v[1] * Vector128.Floor((v[0] / v[1]).AsVector128()).AsVector4())), ("invert", ["in", "amount"], static (v, _) => v[1] - v[0]),
+        ("modulo", ["in1", "in2"], static (v, _) => v[0] - v[1] * Vector128.Floor((v[0] / v[1]).AsVector128()).AsVector4()), ("invert", ["in", "amount"], static (v, _) => v[1] - v[0]),
         ("absval", ["in"], static (v, _) => Vector4.Abs(v[0])), ("floor", ["in"], static (v, _) => Vector128.Floor(v[0].AsVector128()).AsVector4()), ("ceil", ["in"], static (v, _) => Vector128.Ceiling(v[0].AsVector128()).AsVector4()),
         ("round", ["in"], static (v, _) => Vector128.Round(v[0].AsVector128()).AsVector4()), ("sign", ["in"], static (v, _) => Each(v[0], static lane => float.Sign(lane))),
         ("power", ["in1", "in2"], static (v, _) => Paired(v[0], v[1], float.Pow)), ("safepower", ["in1", "in2"], static (v, _) => Paired(v[0], v[1], static (x, y) => float.CopySign(float.Pow(float.Abs(x), y), x))),
@@ -218,18 +218,18 @@ internal sealed class MaterialGraph {
         ("sin", ["in"], static (v, _) => Each(v[0], float.Sin)), ("cos", ["in"], static (v, _) => Each(v[0], float.Cos)), ("tan", ["in"], static (v, _) => Each(v[0], float.Tan)),
         ("asin", ["in"], static (v, _) => Each(v[0], float.Asin)), ("acos", ["in"], static (v, _) => Each(v[0], float.Acos)), ("atan2", ["iny", "inx"], static (v, _) => Paired(v[0], v[1], float.Atan2)),
         ("min", ["in1", "in2"], static (v, _) => Vector4.Min(v[0], v[1])), ("max", ["in1", "in2"], static (v, _) => Vector4.Max(v[0], v[1])),
-        ("clamp", ["in", "low", "high"], static (v, _) => Vector4.Min(Vector4.Max(v[0], v[1]), v[2])), ("mix", ["bg", "fg", "mix"], static (v, _) => v[0] + ((v[1] - v[0]) * v[2])),
-        ("remap", ["in", "inlow", "inhigh", "outlow", "outhigh"], static (v, _) => v[3] + ((v[0] - v[1]) / (v[2] - v[1]) * (v[4] - v[3]))),
+        ("clamp", ["in", "low", "high"], static (v, _) => Vector4.Min(Vector4.Max(v[0], v[1]), v[2])), ("mix", ["bg", "fg", "mix"], static (v, _) => v[0] + (v[1] - v[0]) * v[2]),
+        ("remap", ["in", "inlow", "inhigh", "outlow", "outhigh"], static (v, _) => v[3] + (v[0] - v[1]) / (v[2] - v[1]) * (v[4] - v[3])),
         ("range", ["in", "inlow", "inhigh", "gamma", "outlow", "outhigh", "doclamp"], static (v, _) => {
             Vector4 share = Paired((v[0] - v[1]) / (v[2] - v[1]), Vector4.One / v[3], static (x, y) => y is 1f ? x : float.CopySign(float.Pow(float.Abs(x), y), x));
-            Vector4 placed = v[4] + (share * (v[5] - v[4]));
+            Vector4 placed = v[4] + share * (v[5] - v[4]);
             return v[6].X > 0f ? Vector4.Min(Vector4.Max(placed, v[4]), v[5]) : placed;
         }),
         ("smoothstep", ["in", "low", "high"], static (v, _) => {
             Vector4 share = Vector4.Min(Vector4.Max((v[0] - v[1]) / (v[2] - v[1]), Vector4.Zero), Vector4.One);
-            return share * share * (new Vector4(3f) - (share * 2f));
+            return share * share * (new Vector4(3f) - share * 2f);
         }),
-        ("contrast", ["in", "amount", "pivot"], static (v, _) => ((v[0] - v[2]) * v[1]) + v[2]),
+        ("contrast", ["in", "amount", "pivot"], static (v, _) => (v[0] - v[2]) * v[1] + v[2]),
         ("saturate", ["in", "amount", "lumacoeffs"], static (v, _) => Vector4.Lerp(new Vector4(new Vector3(Vector3.Dot(v[0].AsVector3(), v[2].AsVector3())), v[0].W), v[0], v[1].X)),
         ("luminance", ["in", "lumacoeffs"], static (v, _) => new Vector4(new Vector3(Vector3.Dot(v[0].AsVector3(), v[1].AsVector3())), v[0].W)),
         ("dotproduct", ["in1", "in2"], static (v, lanes) => new Vector4(Vector4.Dot(Kept(v[0], lanes), Kept(v[1], lanes)))),
@@ -332,7 +332,7 @@ internal sealed class MaterialGraph {
         var category when s_images.Contains(category) => Optional(_pictures.GetValueOrDefault(node)).Map(picture => Component(Pictured(node, picture), output)),
         var category when s_operations.TryGetValue(category, out (ImmutableArray<string> Ports, Func<ReadOnlySpan<Vector4>, int, Vector4> Apply) operation) => toSeq(operation.Ports).Traverse(port => Input(node, port)).As()
             .Map(inputs => Component(Signal.From(operation.Apply, Lanes(node, operation.Ports), [.. inputs]), output)),
-        var category when !IsKnown(category) => toSeq(node.Elements("input")).Filter(input => (string?)input.Attribute("type") == (string?)node.Attribute("type")).Choose(Source).Head,
+        var category when !IsKnown(category) => toSeq(node.Elements("input")).Filter(input => string.Equals((string?)input.Attribute("type"), (string?)node.Attribute("type"), StringComparison.Ordinal)).Choose(Source).Head,
         _ => None,
     };
 
@@ -370,7 +370,7 @@ internal sealed class MaterialGraph {
 
     private static Vector4 Unit(Vector4 value) => value.Length() switch { > 0f and var length => value / length, _ => Vector4.Zero };
 
-    private static Vector4 Facing(Vector4 encoded, Vector4 scale) => Unit(new Vector4(((encoded.AsVector3() * 2f) - Vector3.One) * new Vector3(scale.X, scale.Y, 1f), 0f));
+    private static Vector4 Facing(Vector4 encoded, Vector4 scale) => Unit(new Vector4((encoded.AsVector3() * 2f - Vector3.One) * new Vector3(scale.X, scale.Y, 1f), 0f));
 
     // --- [PLACEMENT]
 

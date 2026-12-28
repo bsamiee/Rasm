@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -47,12 +48,12 @@ internal sealed record StageRow(string List, string Place, Option<string> Name, 
 
     [Description("Every entry of every list of stages, those of a chain after the entries that lay it")]
     internal static Seq<StageRow> Of(MaterialDesign design) {
-        Seq<MaterialStep> steps = toSeq(design.Steps.DistinctBy(static step => step.Place)).Strict();
+        Seq<MaterialStep> steps = toSeq(design.Steps.DistinctBy(static step => step.Place, StringComparer.Ordinal)).Strict();
         return toSeq((Seq(StageList.Formed.Place, StageList.Weathered.Place) + steps.Choose(static step => step.Place.LastIndexOf('[') is >= 0 and var start ? Some(step.Place[..start]) : None)).Distinct()
-            .AsEnumerable().OrderBy(static list => list.StartsWith("chains.", StringComparison.Ordinal))).Bind(list => Listed(list)).Strict();
+            .AsEnumerable().OrderBy(static list => list.StartsWith("chains.", StringComparison.Ordinal))).Bind(Listed).Strict();
 
         Seq<StageRow> Listed(string list)
-            => design.Stated(list).ToSeq().Bind(static node => node is JsonArray rows ? toSeq(rows) : []).Map((node, index) => (Node: node, Place: $"{list}[{index}]")).Choose(row => {
+            => design.Stated(list).ToSeq().Bind(static node => node is JsonArray rows ? toSeq(rows) : []).Map((node, index) => (Node: node, Place: string.Create(CultureInfo.InvariantCulture, $"{list}[{index}]"))).Choose(row => {
                 Option<string> chain = Text(row.Node, "chain").Map(static name => $"chains.{name}.stages");
                 string inside = chain.IfNone(row.Place);
                 Seq<MaterialStep> held = steps.Filter(step => MaterialPath.Within(step.Place, inside)).Strict();
@@ -112,7 +113,7 @@ internal sealed record MaterialRewiring(Seq<(string From, string To, string Inpu
         Option<MaterialEdit> Lying(StageRow row, Option<string> below) {
             Option<string> current = design.Step(row.Taking).Bind(static step => step.Before).Map(static step => step.Key);
             string place = $"{row.Key}.{MaterialLinks.Lies}";
-            return Wanted(row, MaterialLinks.Lies, current).Match<Option<MaterialEdit>>(
+            return Wanted(row, MaterialLinks.Lies, current).Match(
                 Some: from => (from == current && (row.On.IsSome || from == below || below.IsNone), from == below) switch {
                     (true, _) => None,
                     (_, true) => row.On.Map(_ => MaterialEdit.Remove(place)),
@@ -124,7 +125,7 @@ internal sealed record MaterialRewiring(Seq<(string From, string To, string Inpu
         Option<MaterialEdit> Joining(StageRow row)
             => Some(row).Filter(static held => !held.Lays).Bind(held => design.Step(held.Making)).Filter(static step => step.Stage.Surfaces > 1).Bind(step => {
                 Option<string> current = step.Second.Map(static second => second.Key);
-                return Wanted(row, MaterialLinks.Joins, current).Flatten().Match<Option<MaterialEdit>>(
+                return Wanted(row, MaterialLinks.Joins, current).Flatten().Match(
                     Some: key => Some(key) == current ? None : Some(MaterialEdit.Set($"{row.Key}.{MaterialLinks.Joins}", Maker(key))),
                     None: () => Some(MaterialEdit.Failed(Refused(MaterialReason.Unfit, row, MaterialLinks.Joins))));
             });
@@ -172,7 +173,7 @@ internal sealed record MaterialRewiring(Seq<(string From, string To, string Inpu
             && !After.Exists(other => (other.To, other.Input) == (link.To, link.Input))).Strict();
         return from led in After.Filter(link => !MaterialLinks.Orders(link.Input) && !Before.Exists(link.Equals)).FoldM(design, static (held, link) => Following(held, $"{link.To}.{link.Input}", Some(link.From))).As()
                from held in ended.FoldM(led, static (held, link) => Following(held, $"{link.To}.{link.Input}", None)).As()
-               from freed in held.Edit([.. toSeq((held.Steps + held.Fields).DistinctBy(static step => step.Place)).Filter(step => !Gone.Contains(step.Key))
+               from freed in held.Edit([.. toSeq((held.Steps + held.Fields).DistinctBy(static step => step.Place, StringComparer.Ordinal)).Filter(step => !Gone.Contains(step.Key))
                    .Bind(step => step.Keeping(Gone.Contains).Map(path => MaterialEdit.Remove($"{step.Key}.{path}.field")))])
                select freed;
     }
@@ -219,7 +220,7 @@ internal static class MaterialLinks {
     // --- [READING]
 
     internal static Seq<MaterialLink> Of(MaterialDesign design)
-        => toSeq((design.Fields + design.Steps).DistinctBy(static step => step.Place)).Bind(step => Surfaces(step).Choose(input => input.Source.Map(from => new MaterialLink(from.Key, step.Key, input.Input)))
+        => toSeq((design.Fields + design.Steps).DistinctBy(static step => step.Place, StringComparer.Ordinal)).Bind(step => Surfaces(step).Choose(input => input.Source.Map(from => new MaterialLink(from.Key, step.Key, input.Input)))
             + (step.Reads + step.Surfaces).Choose(read => MaterialEditor.Field(step, read.Path).Map(field => new MaterialLink(read.Field, step.Key, Input(step, field)) {
                 Lane = step.Numbers(read.Path).Bind(static held => held.Curves.Find(static curve => curve.InUse)).Bind(static curve => FieldDriver.Read(curve.Driver)).Bind(static driver => driver.Lane),
             }))).Strict();
@@ -277,7 +278,7 @@ internal static class MaterialLinks {
 
     internal static Fin<MaterialDesign> With(MaterialDesign design, MaterialDesign part, Option<string> before) {
         HashMap<string, string> own = before.IsSome ? Renamed(Nameless(design), name => design.Step(name).IsSome || part.Step(name).IsSome) : [];
-        return from fresh in Naming(part, Renamed(toSeq(part.Steps.DistinctBy(static step => step.Place)).Filter(step => step.Chain.IsNone && step.Name.Exists(name => design.Step(name).IsSome))
+        return from fresh in Naming(part, Renamed(toSeq(part.Steps.DistinctBy(static step => step.Place, StringComparer.Ordinal)).Filter(step => step.Chain.IsNone && step.Name.Exists(name => design.Step(name).IsSome))
                        .Map(static step => (step.Place, Wanted: step.Title)) + Nameless(part), name => design.Step(name).IsSome || part.Step(name).IsSome || own.Exists(held => string.Equals(held, name, StringComparison.Ordinal))))
                from named in Naming(design, own)
                from laid in before.Map(key => own.Find(key).IfNone(key)).Match(Some: key => Under(named, fresh, key), None: () => named.Edit(MaterialEdit.Lay(fresh)))
@@ -294,7 +295,7 @@ internal static class MaterialLinks {
                                where !row.Inner
                                select Linked(laid, (Joints(laid).Filter(link => !string.Equals(link.Input, Lies, StringComparison.Ordinal) || !(row.Takes(link.To) || first.Takes(link.To)))
                                    + design.Step(row.Taking).Bind(static step => step.Before).Map(below => (From: below.Key, To: first.Key, Input: Lies)).ToSeq()
-                                   + Seq((From: last.Key, To: row.Key, Input: Lies))).Strict(), [], [])).IfNone(Fin.Succ(laid))
+                                   + Seq((From: last.Key, To: row.Key, Input: Lies))).Strict(), [], [])).IfNone(laid)
                select joined;
     }
 

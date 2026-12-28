@@ -55,7 +55,7 @@ internal closed record Change(string Place) {
         internal static Pattern Joined(string name, Func<Func<string, Field>, Field> joined, HashMap<Picture, string> files) {
             Dictionary<Field, string> names = [];
             Field field = joined(Named);
-            Field root = names.ContainsKey(field.Source) ? Field.Of(new field_value()).Following(static (ref field_value value) => ref value.value, field)
+            Field root = names.ContainsKey(field.Source) ? Field.Of(new field_value()).Following(static (ref value) => ref value.value, field)
                 : ReferenceEquals(field, field.Source) ? field : field.Shown;
             return new Pattern($"fields.{name}", root.Source, toHashMap(names.Select(static pair => (pair.Key, pair.Value))), files);
 
@@ -231,13 +231,14 @@ public sealed class MaterialEdit {
                 planes.Add((control, data));
                 return pins.Of<float>(data);
             }
+
             material_print_job job = new() {
                 press = pins.Text(press), size = size, paper = paper, place = place, center = view.Center, texel = view.TexelSize, impression = impression,
                 columns = (uint)extent.Width, rows = (uint)extent.Height, width = (uint)view.Extent.Width, height = (uint)view.Extent.Height, picture = pixels,
                 reflectance = Plane(nameof(material_printed_sheet.color)), stock = Plane(nameof(material_printed_sheet.paper)), relief = Plane(nameof(material_printed_sheet.height)),
                 specular = Plane(nameof(material_printed_sheet.mirrored)), transmission = Plane(nameof(material_printed_sheet.passed)), emission = Plane(nameof(material_printed_sheet.emission)),
             };
-            var status = NativeMethods.material_print_sheet(&job, error);
+            material_status status = NativeMethods.material_print_sheet(&job, error);
             return (status, toSeq(planes).Map(plane => (plane.Control, new PixelFrame(default, view.Extent, view.Extent, new PixelContent.Values(), block => plane.Values.AsSpan().CopyTo(block)))));
         }, press);
     }
@@ -314,8 +315,8 @@ public sealed class MaterialEdit {
     [Description("Shows a picture held in memory. Saving the design writes it beside")]
     public static MaterialEdit Set(string place, PixelFrame picture) {
         UInt128 content = new XxHash128().Integer(picture.Extent.Width).Integer(picture.Extent.Height)
-            .Text(string.Create(CultureInfo.InvariantCulture, $"{picture.Content}")).Bytes(MemoryMarshal.AsBytes(picture.Block)).GetCurrentHashAsUInt128();
-        string name = string.Create(CultureInfo.InvariantCulture, $"{content:x32}.exr");
+            .Text($"{picture.Content}").Bytes(MemoryMarshal.AsBytes(picture.Block)).GetCurrentHashAsUInt128();
+        string name = $"{content:x32}.exr";
         return Set(place, name) + Holding(HashMap((name, picture)));
     }
 

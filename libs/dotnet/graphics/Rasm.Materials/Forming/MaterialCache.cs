@@ -36,7 +36,7 @@ public sealed record MaterialCache(string Folder) {
                                                                              select written).Bracket())
            select maps;
 
-    private Fin<FilePath> FileOf(UInt128 key) => FilePath.From(Path.GetFullPath(Path.Join(Folder, $"{key.ToString("x32", CultureInfo.InvariantCulture)}{ImageFormat.Exr.Extension}")));
+    private Fin<FilePath> FileOf(UInt128 key) => FilePath.From(Path.GetFullPath(Path.Join(Folder, key.ToString("x32", CultureInfo.InvariantCulture) + ImageFormat.Exr.Extension)));
 
     private IO<MaterialMaps> Read(FilePath file)
         => Format.Read(file.To()).Bind(static found => IO.lift(found.Head.Map(static import => import.Maps).ToFin(Fault.Of(ImagingReason.NoSamples, nameof(MaterialMaps)))));
@@ -68,7 +68,7 @@ public sealed record MaterialCache(string Folder) {
             .Rows(properties, static (rows, property) => rows.Integer((int)property)));
 
     private Unit Swept() => Share.Iter(share => {
-        Seq<FileInfo> kept = toSeq(new DirectoryInfo(Folder).EnumerateFiles($"{new string('?', 32)}{ImageFormat.Exr.Extension}").OrderByDescending(static file => file.LastWriteTimeUtc)).Strict();
+        Seq<FileInfo> kept = toSeq(new DirectoryInfo(Folder).EnumerateFiles(new string('?', 32) + ImageFormat.Exr.Extension).OrderByDescending(static file => file.LastWriteTimeUtc)).Strict();
         double room = share * new DriveInfo(Path.GetFullPath(Folder)).AvailableFreeSpace;
         ignore(kept.Zip(kept.Scan(0L, static (sum, file) => sum + file.Length).Tail, static (file, through) => (File: file, Through: through)).Filter(row => row.Through > room).Iter(static row => row.File.Delete()));
     });

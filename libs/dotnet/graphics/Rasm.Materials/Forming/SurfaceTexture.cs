@@ -36,14 +36,14 @@ public abstract class SurfaceTexture : IDisposable {
     }
 
     public void Dispose() {
-        Dispose(true);
+        Dispose(disposing: true);
         GC.SuppressFinalize(this);
     }
 }
 
 [Description("Texels in memory of this process, which the processor forms in place")]
 public sealed unsafe class MemoryTexture : SurfaceTexture {
-    private readonly System.Array? _own;
+    private readonly Array? _own;
 
     [Description("Where the texels lie, for native code of the caller")]
     public shading_texture_memory Memory { get; }
@@ -54,7 +54,7 @@ public sealed unsafe class MemoryTexture : SurfaceTexture {
         TextureScalar.Uint8 or TextureScalar.Int8 or TextureScalar.Unorm8 => sizeof(byte),
     };
 
-    private MemoryTexture(PixelExtent extent, shading_texture_memory memory, System.Array? own) : base(extent) => (Memory, _own) = (memory, own);
+    private MemoryTexture(PixelExtent extent, shading_texture_memory memory, Array? own) : base(extent) => (Memory, _own) = (memory, own);
 
     // --- [CREATION]
 

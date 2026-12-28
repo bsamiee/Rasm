@@ -47,7 +47,7 @@ public sealed record MeasuredSurface(PixelFrame Coverage, UnitsNet.Length Texel,
         static PixelFrame Laid(PixelFrame held, PixelFrame part) => held.Sampled(held.Content, index => {
             (int row, int column) = int.DivRem(index, held.Size.Width);
             (int x, int y) = (held.Origin.X + column - part.Origin.X, held.Origin.Y + row - part.Origin.Y);
-            return x >= 0 && x < part.Size.Width && y >= 0 && y < part.Size.Height ? part[(y * part.Size.Width) + x] : held[index];
+            return x >= 0 && x < part.Size.Width && y >= 0 && y < part.Size.Height ? part[y * part.Size.Width + x] : held[index];
         });
     }
 

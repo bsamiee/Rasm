@@ -80,7 +80,7 @@ public sealed record MaterialMaps {
 
         void Formed(int y, int x, Span2D<Vector4> block) {
             for (int at = 0; at < block.Width; at++) {
-                material_texel formed = texel(((y - window.Y) * window.Width) + x - window.X + at);
+                material_texel formed = texel((y - window.Y) * window.Width + x - window.X + at);
                 for (int index = 0; index < written.Length; index++)
                     block[index, at] = formed.Values(written[index]);
             }
@@ -139,7 +139,7 @@ public sealed record MaterialMaps {
 
         static Vector4 Open(Seq<PropertyPlane> faces) {
             LaneRange range = faces.Tail.Fold(faces[0].Range, static (held, face) => held.Joined(face.Range));
-            Vector4 mean = faces.Fold(Vector4.Zero, static (sum, face) => sum + ((float)face.Window.Width * face.Window.Height * face.Mean)) / faces.Sum(static face => (float)face.Window.Width * face.Window.Height);
+            Vector4 mean = faces.Fold(Vector4.Zero, static (sum, face) => sum + (float)face.Window.Width * face.Window.Height * face.Mean) / faces.Sum(static face => (float)face.Window.Width * face.Window.Height);
             return Vector4.ConditionalSelect(Vector4.Equals(range.Most, new Vector4(float.MaxValue)), range.Most,
                 Vector4.ConditionalSelect(Vector4.Equals(range.Least, new Vector4(-float.MaxValue)), range.Least, mean));
         }
@@ -179,7 +179,7 @@ public sealed record MaterialMaps {
     public Option<Vector4> Sample(Point texel, MaterialProperty property)
         => Window.Contains(texel) ? Plane(property).Map(plane => plane[Index(texel)]) || Sample(texel).Map(sample => sample.Values(property)) : None;
 
-    private int Index(Point texel) => ((texel.Y - Window.Y) * Window.Width) + texel.X - Window.X;
+    private int Index(Point texel) => (texel.Y - Window.Y) * Window.Width + texel.X - Window.X;
 
     // --- [EVALUATION]
 
@@ -306,18 +306,18 @@ public sealed record MaterialMaps {
         (Func<int, int> across, Func<int, int> down) = (Folded(edges.Across, picture.Size.Width), Folded(edges.Down, picture.Size.Height));
         return picture.Size == size ? index => picture[index] : index => {
             (int row, int column) = int.DivRem(index, size.Width);
-            Vector2 at = ((new Vector2(column, row) + new Vector2(0.5f)) * ratio) - new Vector2(blended ? 0.5f : 0f);
+            Vector2 at = (new Vector2(column, row) + new Vector2(0.5f)) * ratio - new Vector2(blended ? 0.5f : 0f);
             (int x, int y) = ((int)float.Floor(at.X), (int)float.Floor(at.Y));
             (float right, float below) = (at.X - x, at.Y - y);
             return blended ? Vector4.Lerp(Vector4.Lerp(At(x, y), At(x + 1, y), right), Vector4.Lerp(At(x, y + 1), At(x + 1, y + 1), right), below) : At(x, y);
         };
 
-        Vector4 At(int x, int y) => picture[(down(y) * picture.Size.Width) + across(x)];
+        Vector4 At(int x, int y) => picture[down(y) * picture.Size.Width + across(x)];
 
         static Func<int, int> Folded(WrapMode mode, int size) => mode switch {
             WrapMode.TransparentBlack or WrapMode.Clamp => at => int.Clamp(at, 0, size - 1),
-            WrapMode.Periodic => at => ((at % size) + size) % size,
-            WrapMode.Mirror => at => (((at % (2 * size)) + (2 * size)) % (2 * size)) switch { var turn => int.Min(turn, (2 * size) - 1 - turn) },
+            WrapMode.Periodic => at => (at % size + size) % size,
+            WrapMode.Mirror => at => ((at % (2 * size) + 2 * size) % (2 * size)) switch { var turn => int.Min(turn, 2 * size - 1 - turn) },
         };
     }
 }
