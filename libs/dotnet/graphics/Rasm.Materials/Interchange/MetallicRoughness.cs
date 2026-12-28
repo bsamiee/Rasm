@@ -84,7 +84,7 @@ internal readonly record struct MetallicRoughness {
         (float metalness, float transmission, float subsurface) = (surface.conductor[3], surface.transmission[3], surface.subsurface[3]);
         float passed = surface_sheet_pass(surface.thin_wall, subsurface, surface.subsurface_radius[3]);
         Vector3 scattered = surface.subsurface.AsVector3();
-        Vector3 pigment = surface.@base.AsVector3() * surface.@base[3];
+        Vector3 pigment = surface.@base.AsVector3() * surface.@base[3] * surface.Returned;
         Vector3 clear = surface is { transmission_depth: > 0f, thin_wall: < 1f } ? Vector3.One : surface.transmission.AsVector3();
         Vector3 matte = new(Reflected(pigment.X, scattered.X), Reflected(pigment.Y, scattered.Y), Reflected(pigment.Z, scattered.Z));
         Vector3 body = Vector3.Lerp(matte, clear, transmission);

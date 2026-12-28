@@ -81,6 +81,7 @@ internal static class MaterialReading {
             [material_property.haze] = (material_property.haze, 3, true),
             [material_property.haze_roughness] = (material_property.haze, 3, true),
             [material_property.haze_anisotropy] = (material_property.haze, 3, false),
+            [material_property.haze_within] = (material_property.haze, 3, false),
             [material_property.transmission] = (material_property.transmission, 3, true),
             [material_property.transmission_depth] = (material_property.transmission, 3, false),
             [material_property.scattering] = (material_property.transmission, 3, false),

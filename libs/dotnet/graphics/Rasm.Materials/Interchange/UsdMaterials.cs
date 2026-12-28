@@ -66,6 +66,10 @@ internal sealed class UsdAsset {
     internal const string PrimaryChart = "st";
     internal const string MaterialXVersion = "1.39";
     internal const string AttributesKey = "material";
+    internal const string UnitKey = "unit";
+    internal const string LuminanceKey = "candela_per_square_meter";
+    internal const string LuminanceInput = "emission_luminance";
+    internal const string LightInput = "emissiveColor";
     private const string CoatSuffix = "preview_clearcoat";
     private const string Placement = "xformOp:translate";
     private const float CentimetersPerMeter = 100f;
@@ -171,7 +175,7 @@ internal sealed class UsdAsset {
             .. Colored(split ? s_body.Suffix : s_color.Suffix, "diffuseColor"),
             .. split ? Colored(s_facing.Suffix, "specularColor") : Lane(s_surface.Suffix, "metallic", 2),
             .. split ? Seq(UsdAttribute.Of("int", "inputs:useSpecularWorkflow", new UsdValue.Number(1d))) : [],
-            .. Colored(s_light.Suffix, "emissiveColor"),
+            .. Colored(s_light.Suffix, LightInput).Map(static light => light with { Metadata = Luminance }),
             .. Lane(s_surface.Suffix, "roughness", 1),
             .. Lane(s_surface.Suffix, "occlusion", 0),
             .. Lane(CoatSuffix, "clearcoat", 0), .. Lane(CoatSuffix, "clearcoatRoughness", 1),
@@ -220,6 +224,8 @@ internal sealed class UsdAsset {
         };
     }
 
+    private static Seq<(string Key, UsdValue Value)> Luminance => [("customData", new UsdValue.Dictionary([("double", LuminanceKey, new UsdValue.Number(1d))]))];
+
     private static UsdAttribute Id(string identifier) => UsdAttribute.Of("token", "info:id", new UsdValue.Text(identifier)) with { Uniform = true };
 
     private static string Wrap(WrapMode mode) => mode.Map(black: "black", clamp: "clamp", periodic: "repeat", mirror: "mirror");
@@ -255,7 +261,8 @@ internal sealed class UsdAsset {
             bool length = surface && (string?)input.Attribute("unit") is "meter";
             Seq<(string, UsdValue)> metadata = [
                 .. Optional((string?)input.Attribute("colorspace")).Map(static space => ("colorSpace", (UsdValue)new UsdValue.Text(space))).ToSeq(),
-                .. length ? Seq<(string, UsdValue)>(("customData", new UsdValue.Dictionary([("string", "unit", new UsdValue.Text("centimeter"))]))) : [],
+                .. length ? Seq<(string, UsdValue)>(("customData", new UsdValue.Dictionary([("string", UnitKey, new UsdValue.Text("centimeter"))]))) : [],
+                .. surface && port is LuminanceInput ? Luminance : [],
             ];
             string scaled = $"{name}_{port}_centimeters";
             return Optional((string?)input.Attribute("nodename")).Match(
@@ -382,11 +389,14 @@ internal sealed class UsdNetwork {
     private Seq<string> Unread => _shaders.Map(Identifier).Filter(static id => id is TransformId).Distinct().Strict();
 
     private Map<string, string> Stated
-        => _material.Stated("customData").Bind(static data => Entry(data, UsdAsset.AttributesKey))
+        => _material.Stated("customData").Bind(static data => Entry(data, UsdAsset.AttributesKey)).Bind(static text => text.Word)
             .Map(static text => toMap((JsonSerializer.Deserialize<ImmutableDictionary<string, string>>(text) ?? []).Select(static row => (row.Key, row.Value)))).IfNone([]);
 
-    private static Option<string> Entry(UsdValue data, string key)
-        => data is UsdValue.Dictionary dictionary ? dictionary.Entries.Find(row => string.Equals(row.Key, key, StringComparison.Ordinal)).Bind(static row => row.Value.Word) : None;
+    private static Option<UsdValue> Entry(UsdValue data, string key)
+        => data is UsdValue.Dictionary dictionary ? dictionary.Entries.Find(row => string.Equals(row.Key, key, StringComparison.Ordinal)).Map(static row => row.Value) : None;
+
+    private static Option<float> Luminance(UsdPrim shader, string input)
+        => shader.Attribute($"{Inputs}{input}").Bind(static light => light.Stated("customData")).Bind(static data => Entry(data, UsdAsset.LuminanceKey)).Bind(static value => value.Amounts.Head).Map(static amount => (float)amount);
 
     private static string Identifier(UsdPrim prim) => prim.Attribute("info:id").Bind(static id => id.Value).Bind(static value => value.Word).IfNone("");
 
@@ -413,8 +423,16 @@ internal sealed class UsdNetwork {
            let missing = description.Values.Properties.Filter(property => !held.Maps.States(property)).Strict()
            from restored in IO.lift(missing.IsEmpty ? held.Maps
                : MaterialMaps.Of(held.Maps.Values.With(missing, description.Values.Texel), toSeq(held.Maps.Planes)))
-           from shaded in Shaded(restored)
+           from lit in IO.lift(Lit(restored, _shaders.Choose(static shader => Luminance(shader, UsdAsset.LuminanceInput)).Head.IfNone(1f)))
+           from shaded in Shaded(lit)
            select held with { Name = _material.Name, Maps = Stated.IsEmpty ? shaded with { Placement = held.Maps.Planes.IsEmpty ? shaded.Placement : held.Maps.Placement } : description.Applied(shaded), Unread = held.Unread + Unread };
+
+    private static Fin<MaterialMaps> Lit(MaterialMaps maps, float luminance) {
+        return luminance is 1f ? maps : MaterialMaps.Of(maps.Values.Mapped(material_property.emission, Scaled),
+            toSeq(maps.Planes).Map(plane => plane.Channel.Property is material_property.emission ? plane.Mapped(Scaled) : plane).Strict());
+
+        Vector4 Scaled(Vector4 light) => light with { W = light.W * luminance };
+    }
 
     private IO<MaterialMaps> Shaded(MaterialMaps maps)
         => Terminal("outputs:surface").Filter(static node => Identifier(node) is UsdAsset.PreviewId).Bind(preview => Linked(preview, "inputs:occlusion"))
@@ -445,7 +463,7 @@ internal sealed class UsdNetwork {
         bool length = string.Equals(category, (string?)MaterialExpression.Surface.Attribute("node"), StringComparison.Ordinal) && name is "transmission_depth" or "subsurface_radius";
         return new XElement("input", new XAttribute("name", name), new XAttribute("type", Sort(attribute.Type)),
             attribute.Stated("colorSpace").Bind(static space => space.Word).Map(static space => new XAttribute("colorspace", space)).ToSeq(),
-            (attribute.Stated("customData").Bind(static data => Entry(data, "unit")) || (length ? Some("centimeter") : None)).Map(static unit => new XAttribute("unit", unit)).ToSeq(),
+            (attribute.Stated("customData").Bind(static data => Entry(data, UsdAsset.UnitKey)).Bind(static unit => unit.Word) || (length ? Some("centimeter") : None)).Map(static unit => new XAttribute("unit", unit)).ToSeq(),
             (attribute.Sources.Head.Bind(Producer).Map(static found => new XAttribute("nodename", Flat(found.Prim.Path)))
                 || Value(attribute).Map(value => new XAttribute("value", Literal(attribute.Type, value)))).ToSeq());
     }
@@ -483,14 +501,14 @@ internal sealed class UsdNetwork {
                let decoded = pictures.ToFrozenDictionary(static row => row.Key, static row => row.Pixels)
                let edges = textures.Head.Map(static texture => texture.Edges).IfNone((WrapMode.Periodic, WrapMode.Periodic))
                from maps in IO.lift(SurfaceSamples.Maps(textures.ToFrozenDictionary(static texture => texture.Key, texture => decoded[(texture.File, texture.Color)], StringComparer.Ordinal), edges, read, (stated, description.Values.Texel),
-                   sampled => Texel(input => bound.TryGetValue(input, out Texture? texture) ? Decoded(texture, sampled(input, Vector4.One)) : _ => constants[input], split: constants["useSpecularWorkflow"].X > 0f, clear, CoatFinish.Stated(description.Values))))
+                   sampled => Texel(input => bound.TryGetValue(input, out Texture? texture) ? Decoded(texture, sampled(input, Vector4.One)) : _ => constants[input], split: constants["useSpecularWorkflow"].X > 0f, clear, Luminance(surface, UsdAsset.LightInput).IfNone(1f), CoatFinish.Stated(description.Values))))
                let applied = description.Applied(maps)
                select new MaterialImport(_material.Name, applied with { Placement = SurfaceSamples.Placed(applied.Placement, textures.Head.Map(static texture => (texture.Edges, texture.Chart))) }, Unread);
 
         static Func<int, Vector4> Decoded(Texture texture, Func<int, Vector4> sample) => at => texture.Decoded(sample(at));
     }
 
-    private Func<int, material_texel> Texel(Func<string, Func<int, Vector4>> input, bool split, bool clear, Option<CoatFinish> coat) {
+    private Func<int, material_texel> Texel(Func<string, Func<int, Vector4>> input, bool split, bool clear, float luminance, Option<CoatFinish> coat) {
         (Func<int, Vector4> body, Func<int, Vector4> facing, Func<int, Vector4> metallic) = (input("diffuseColor"), input("specularColor"), input("metallic"));
         (Func<int, Vector4> index, Func<int, Vector4> presence, Func<int, Vector4> threshold) = (input("ior"), input("opacity"), input("opacityThreshold"));
         (Func<int, Vector4> normal, Func<int, Vector4> height, Func<int, Vector4> shade) = (input("normal"), input("displacement"), input("occlusion"));
@@ -520,7 +538,7 @@ internal sealed class UsdNetwork {
                 Coat = known ? finish.Covering(cover(at).X, refraction) : finish with { Weight = cover(at).X, Index = refraction },
                 CoatRoughness = coatRoughness(at).X,
                 Transmission = clear ? 1f - opacity : 0f,
-                Emission = light(at).AsVector3(),
+                Emission = light(at).AsVector3() * luminance,
                 Height = height(at).X * _meters,
             }).Texel(known).With(material_property.transmission, [1f, 1f, 1f, clear ? 1f - opacity : 0f]);
         };
