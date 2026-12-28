@@ -195,10 +195,12 @@ constexpr constant simulation_air_column still_air{};
 [[kernel]] void simulation_velocity_predict(metal::texture3d<float, metal::access::write> predicted [[texture(0)]],
     const metal::texture3d<float> velocity [[texture(1)]],
     const metal::texture3d<float> faces [[texture(2)]],
+    const metal::texture3d<float> path [[texture(3)]],
     constant simulation_fluid_frame& step [[buffer(0)]]) {
     const uint3 index = grid_index();
-    const Flow flow = Moment::of(step, velocity, velocity, faces).flow;
-    const auto carried = [&](const uint axis) { return flow.component(flow.departed(float3(index) + 0.5F - 0.5F * float3(axis_unit(axis)), step.interval), axis); };
+    const Flow flow = Moment::of(step, velocity, path, faces).flow;
+    const Flow transport{flow.grid, velocity, faces, flow.column};
+    const auto carried = [&](const uint axis) { return transport.component(flow.departed(float3(index) + 0.5F - 0.5F * float3(axis_unit(axis)), step.interval), axis); };
     predicted.write(float4(along_axes(carried), 0.0F), index);
 }
 
@@ -211,10 +213,11 @@ constexpr constant simulation_air_column still_air{};
     const metal::texture3d<float> acceleration [[texture(6)]],
     const metal::texture3d<float, metal::access::read> loads [[texture(7)]],
     const metal::texture3d<float> walls [[texture(8)]],
+    const metal::texture3d<float> path [[texture(9)]],
     constant simulation_fluid_frame& step [[buffer(0)]],
     const device uchar* const rows [[buffer(1)]]) {
     const uint3 index = grid_index();
-    const Moment moment = Moment::of(step, velocity, velocity, faces);
+    const Moment moment = Moment::of(step, velocity, path, faces);
     const float sharpness = step.numbers.fluid.sharpness;
     const Flow flow = moment.flow;
     const Heaviness heaviness = moment.heaviness(loads);
@@ -304,11 +307,12 @@ constexpr constant simulation_air_column still_air{};
 }
 
 [[kernel]] void simulation_project(metal::texture3d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture3d<float, metal::access::read> velocity [[texture(1)]],
-    const metal::texture3d<float, metal::access::read> pressure [[texture(2)]],
-    const metal::texture3d<float, metal::access::read> loads [[texture(3)]],
-    const metal::texture3d<float, metal::access::read> faces [[texture(4)]],
-    const metal::texture3d<float, metal::access::read> walls [[texture(5)]],
+    metal::texture3d<float, metal::access::write> reflected [[texture(1)]],
+    const metal::texture3d<float, metal::access::read> velocity [[texture(2)]],
+    const metal::texture3d<float, metal::access::read> pressure [[texture(3)]],
+    const metal::texture3d<float, metal::access::read> loads [[texture(4)]],
+    const metal::texture3d<float, metal::access::read> faces [[texture(5)]],
+    const metal::texture3d<float, metal::access::read> walls [[texture(6)]],
     constant simulation_fluid_frame& step [[buffer(0)]]) {
     const uint3 index = grid_index();
     const Grid grid = grid_over(step.domain, velocity);
@@ -324,7 +328,20 @@ constexpr constant simulation_air_column still_air{};
         const auto pushed = [&] { return velocity.read(index)[axis] - heaviness.yielding(heaviness.surplus(cell, axis)) * slope; };
         return open ? pushed() : inside ? walls.read(index)[axis] : 0.0F;
     };
-    output.write(dithered(float4(along_axes(released), 0.0F), uint4(index, 1U), step.turn), index);
+    const float3 projected = along_axes(released);
+    output.write(dithered(float4(projected, 0.0F), uint4(index, 1U), step.turn), index);
+    const auto bounced = [&] {
+        const bool3 closed = index == 0U && !grid.joined && !grid.open_below;
+        const bool3 blocked = free ? bool3(false) : faces.read(index).xyz <= 0.0F;
+        const float3 turned = metal::select(2.0F * projected - velocity.read(index).xyz, projected, closed || blocked);
+        reflected.write(float4(turned, 0.0F), index);
+    };
+    metal::is_null_texture(reflected) ? void() : bounced();
+}
+
+[[kernel]] void simulation_pressure_impulse(metal::texture3d<float, metal::access::read_write> pressure [[texture(0)]], const metal::texture3d<float, metal::access::read> correction [[texture(1)]]) {
+    const uint3 index = grid_index();
+    pressure.write(2.0F * pressure.read(index) + correction.read(index), index);
 }
 
 // --- [MEASURES]

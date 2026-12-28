@@ -114,6 +114,11 @@ enum { simulation_quantity_count = simulation_quantity_alternate + 1 };
 
 typedef struct REFERENCE simulation_fluid simulation_fluid;
 
+typedef enum __attribute__((enum_extensibility(closed))) simulation_scheme : uint32_t {
+    simulation_scheme_projection MEANING("Move the velocity and project it once per step"),
+    simulation_scheme_reflection MEANING("Reflect the velocity about its projection halfway through the step, then project again at the end to retain small eddies")
+} simulation_scheme;
+
 typedef struct SUBJECT(motion) simulation_resolution {
     float cell PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Side of a velocity cell. An axis shorter than one cell is flat");
     uint32_t refinement PARAMETER(parameter_unit_one, 1, simulation_most_refinement, "Cells of the matter along one velocity cell");
@@ -122,6 +127,7 @@ typedef struct SUBJECT(motion) simulation_resolution {
     uint32_t cycles PARAMETER(parameter_unit_one, 1, simulation_most_cycles, "Multigrid cycles that solve the pressure of one step") USUAL(1.0F, 4.0F);
     simulation_solver solver MEANING("Automatic takes the transform while no wall stands in the flow and all of it is about as heavy. The transform refuses a scene with walls, and moves hot and cold "
                                      "matter alike");
+    simulation_scheme scheme;
 } simulation_resolution;
 
 ROWS(shading_weather_level);
@@ -227,11 +233,12 @@ typedef struct simulation_fluid_step {
     uint32_t cycles PARAMETER(parameter_unit_one, 1, simulation_most_cycles, "Multigrid cycles that solve the pressure of one step") USUAL(1, 4);
     uint32_t even
         MEANING("1 solves the pressure exactly by a transform, which moves hot and cold matter alike and takes no walls. It suits ink, dye and thin smoke. 0 takes multigrid, for every scene");
+    simulation_scheme scheme;
     double time PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time at which the frame starts");
     double interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time it covers. 0 starts the flow, at rest and empty");
 } simulation_fluid_step;
 
-static_assert(sizeof(simulation_fluid_step) == 104U && __builtin_offsetof(simulation_fluid_step, cells) == 56U && __builtin_offsetof(simulation_fluid_step, time) == 88U);
+static_assert(sizeof(simulation_fluid_step) == 112U && __builtin_offsetof(simulation_fluid_step, cells) == 56U && __builtin_offsetof(simulation_fluid_step, time) == 96U);
 
 #pragma clang assume_nonnull end
 

@@ -144,6 +144,7 @@ auto Fluid::stated(const simulation_fluid_scene& scene, double time, double inte
         .steps = 1U,
         .parts = 1U,
         .cycles = resolution_.cycles,
+        .scheme = resolution_.scheme,
         .time = time,
         .interval = interval
     };

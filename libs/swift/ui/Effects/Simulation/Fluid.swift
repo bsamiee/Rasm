@@ -85,6 +85,7 @@ public import SimulationLayout
     public var parts: Int = 3
     public var cycles: Int = 2
     public var isEven: Bool = false
+    public var scheme: simulation_scheme = .projection
     public var look: Look = .smoke
     public var lamps: [SceneLamp] = []
     public var view: effect_volume_view = .daylit
@@ -117,7 +118,7 @@ public import SimulationLayout
         (left.sources, left.bodies, left.numbers, left.around, left.tracked) == (right.sources, right.bodies, right.numbers, right.around, right.tracked)
             && (left.space, left.refinement, left.steps, left.parts, left.cycles, left.isEven) == (right.space, right.refinement, right.steps, right.parts, right.cycles, right.isEven)
             && (left.clock, left.id, left.look, left.view) == (right.clock, right.id, right.look, right.view) && (left.levels, left.elevation) == (right.levels, right.elevation)
-            && (left.lamps, left.renewal, left.playback) == (right.lamps, right.renewal, right.playback)
+            && (left.lamps, left.renewal, left.playback, left.scheme) == (right.lamps, right.renewal, right.playback, right.scheme)
     }
 
     public func hash(into hasher: inout Hasher) {
@@ -273,7 +274,7 @@ private struct FluidDesign: RecordOverRows {
                 withUnsafePointer(to: scene) { scene in
                     let step = unsafe simulation_fluid_step(
                         scene: scene, domain: domain, cells: (UInt32(cells.x), UInt32(cells.y), UInt32(cells.z)), refinement: UInt32(clamping: fluid.refinement), steps: UInt32(clamping: fluid.steps),
-                        parts: UInt32(clamping: fluid.parts), cycles: UInt32(clamping: fluid.cycles), even: fluid.isEven ? 1 : 0, time: moment.time - moment.seconds, interval: moment.seconds)
+                        parts: UInt32(clamping: fluid.parts), cycles: UInt32(clamping: fluid.cycles), even: fluid.isEven ? 1 : 0, scheme: fluid.scheme, time: moment.time - moment.seconds, interval: moment.seconds)
                     return withUnsafePointer(to: step) { step in unsafe read(step, nodes) }
                 }
             }

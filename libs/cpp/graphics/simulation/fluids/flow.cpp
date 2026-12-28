@@ -149,6 +149,7 @@ struct Stage {
     Resource skins;
     Resource burning;
     std::uint32_t cycles;
+    bool reflects;
     bool curled;
     bool varying_viscosity;
 };
@@ -265,7 +266,7 @@ auto checked(const simulation_fluid_step& step) -> std::expected<void, schedulin
     return bounded(step.domain, step.cells).and_then([&] { return divides(step); }).and_then([&] { return supplied(*step.scene); }).and_then([&] {
         const auto line = longest_line(step.domain, std::to_array(step.cells));
         const bool direct = !walls_off(*step.scene) && line > 0U && line <= pressure_longest_line;
-        return within("even", step.even, 0U, direct ? 1U : 0U);
+        return every(within("even", step.even, 0U, direct ? 1U : 0U), within("scheme", step.scheme, +simulation_scheme_projection, +simulation_scheme_reflection));
     });
 }
 
@@ -516,26 +517,38 @@ auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulat
     run(plan, "simulation_motion", coarse, {Resource::none, Resource::none, curl}, alone({from.velocity}));
     const auto acceleration = made(scheduling_format_rgba16_float, coarse);
     run(plan, "simulation_forces", coarse, {acceleration, balance}, fed(stage, frame, force_rows, {from.velocity, curl, loads, stage.faces}), force_rows.count);
-    const auto predicted = made(scheduling_format_rgba16_float, coarse);
-    run(plan, "simulation_velocity_predict", coarse, {predicted}, alone({from.velocity, stage.faces}));
-    const float viscosity = frame.numbers.fluid.viscosity;
-    const bool viscous = stage.varying_viscosity || viscosity > 0.0F;
-    const auto provisional = made(viscous ? scheduling_format_rgba32_float : scheduling_format_rgba16_float, coarse);
-    const auto source = made(scheduling_format_rgba32_float, coarse, viscous);
-    const auto drains = made(scheduling_format_rgba32_float, coarse, viscous);
-    run(plan, "simulation_velocity", coarse, {provisional, source, drains}, fed(stage, frame, force_rows, {from.velocity, stage.faces, predicted, acceleration, loads, stage.walls}));
-    const auto reach = stage.varying_viscosity ? std::numeric_limits<float>::infinity() : std::sqrt(frame.interval * viscosity);
-    std::ranges::for_each(std::views::repeat(reach, viscous ? 1 : 0), [&](float distance) {
-        const Multigrid::Level level{.cells = coarse, .kind = scheduling_resource_kind_volume, .drains = drains, .format = scheduling_format_rgba32_float};
-        Multigrid{plan, box_of(stage.domain, simulation_side_closed), level, distance}.solve(plan, {.solution = provisional, .source = source}, stage.cycles);
-    });
+    // --- [ADVECTION_AND_PROJECTION]
 
-    // --- [PRESSURE]
-
-    const Multigrid::Equation equation{.solution = into.pressure, .source = made(scheduling_format_r32_float, coarse)};
-    run(plan, "simulation_divergence", coarse, {equation.source}, alone({provisional, stage.faces, stage.walls, acceleration, balance}));
-    frame.even != 0U ? solve_spectrally(plan, stage.domain, coarse, equation) : pressed(plan, stage, frame, loads, equation, from.pressure);
-    run(plan, "simulation_project", coarse, {into.velocity}, alone({provisional, into.pressure, loads, stage.faces, stage.walls}));
+    const auto projected = [&](Resource velocity, Resource path, Resource output, Resource reflected, Resource pressure, Resource guess) {
+        auto step = frame;
+        step.interval *= stage.reflects ? 0.5F : 1.0F;
+        const auto predicted = made(scheduling_format_rgba16_float, coarse);
+        run(plan, "simulation_velocity_predict", coarse, {predicted}, {.resources = {velocity, stage.faces, path}, .records = {Record{step}}});
+        const float viscosity = step.numbers.fluid.viscosity;
+        const bool viscous = stage.varying_viscosity || viscosity > 0.0F;
+        const auto provisional = made(viscous ? scheduling_format_rgba32_float : scheduling_format_rgba16_float, coarse);
+        const auto source = made(scheduling_format_rgba32_float, coarse, viscous);
+        const auto drains = made(scheduling_format_rgba32_float, coarse, viscous);
+        run(plan, "simulation_velocity", coarse, {provisional, source, drains}, fed(stage, step, force_rows, {velocity, stage.faces, predicted, acceleration, loads, stage.walls, path}));
+        const auto reach = stage.varying_viscosity ? std::numeric_limits<float>::infinity() : std::sqrt(step.interval * viscosity);
+        std::ranges::for_each(std::views::repeat(reach, viscous ? 1 : 0), [&](float distance) {
+            const Multigrid::Level level{.cells = coarse, .kind = scheduling_resource_kind_volume, .drains = drains, .format = scheduling_format_rgba32_float};
+            Multigrid{plan, box_of(stage.domain, simulation_side_closed), level, distance}.solve(plan, {.solution = provisional, .source = source}, stage.cycles);
+        });
+        const Multigrid::Equation equation{.solution = pressure, .source = made(scheduling_format_r32_float, coarse)};
+        run(plan, "simulation_divergence", coarse, {equation.source}, alone({provisional, stage.faces, stage.walls, acceleration, balance}));
+        frame.even != 0U ? solve_spectrally(plan, stage.domain, coarse, equation) : pressed(plan, stage, frame, loads, equation, guess);
+        run(plan, "simulation_project", coarse, {output, reflected}, alone({provisional, pressure, loads, stage.faces, stage.walls}));
+        return provisional;
+    };
+    const auto reflected = made(scheduling_format_rgba16_float, coarse, stage.reflects);
+    const auto middle = made(scheduling_format_rgba16_float, coarse, stage.reflects);
+    const auto final_pressure = stage.reflects ? made(scheduling_format_r32_float, coarse) : into.pressure;
+    const auto reflected_step = [&] {
+        projected(from.velocity, from.velocity, middle, reflected, into.pressure, from.pressure);
+        return projected(reflected, middle, into.velocity, Resource::none, final_pressure, into.pressure);
+    };
+    const auto provisional = stage.reflects ? reflected_step() : projected(from.velocity, from.velocity, into.velocity, Resource::none, into.pressure, from.pressure);
 
     // --- [TRANSPORT]
 
@@ -544,7 +557,7 @@ auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulat
     auto transport = frame;
     transport.numbers.fluid.diffusivity = implicit ? 0.0F : frame.numbers.fluid.diffusivity;
     const auto drained = made(scheduling_format_r32_float, fine);
-    run(plan, "simulation_matter_drain", fine, {drained}, {.resources = {into.velocity, stage.faces, provisional, into.pressure, loads}, .records = {Record{transport}}}, 6.0);
+    run(plan, "simulation_matter_drain", fine, {drained}, {.resources = {into.velocity, stage.faces, provisional, final_pressure, loads}, .records = {Record{transport}}}, 6.0);
     std::ranges::for_each(std::views::indices(frame.parts), [&](std::uint32_t part) {
         const auto& held = part % 2U == 0U ? draft : into;
         const auto& next = part % 2U == 0U ? into : draft;
@@ -555,11 +568,13 @@ auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulat
             "simulation_matter_carry",
             fine,
             {next.matter, next.color, next.age, next.origin, next.alternate},
-            {.resources = {held.matter, held.color, held.age, held.origin, held.alternate, into.velocity, stage.faces, drained, provisional, into.pressure, loads, stage.burning},
+            {.resources = {held.matter, held.color, held.age, held.origin, held.alternate, into.velocity, stage.faces, drained, provisional, final_pressure, loads, stage.burning},
                 .records = {Record{carried}}},
             stained ? 12.0 : 6.0);
     });
     std::ranges::for_each(std::views::repeat(into, implicit ? 1 : 0), [&](const State& target) { spread(plan, stage, frame, target); });
+    std::ranges::for_each(std::views::repeat(final_pressure, stage.reflects ? 1 : 0),
+        [&](Resource correction) { run(plan, "simulation_pressure_impulse", coarse, {into.pressure}, {.resources = {correction}}, 1.0, scheduling_access_updated); });
     return {.acceleration = acceleration, .loads = loads};
 }
 
@@ -646,6 +661,7 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
             .skins = next.faces != Resource::none && warms(scene) ? plan.scratch(grid_of(scheduling_format_rgba16_float, coarse)) : Resource::none,
             .burning = next.burning != Resource::none ? next.burning : plan.scratch(grid_of(scheduling_format_rg16_float, fine)),
             .cycles = step.cycles,
+            .reflects = step.scheme == simulation_scheme_reflection,
             .curled = curls(scene),
             .varying_viscosity = drives(scene, 0U, {.first = offsetof(simulation_fluid_scene, fluid.viscosity), .last = offsetof(simulation_fluid_scene, fluid.diffusivity)})
         };

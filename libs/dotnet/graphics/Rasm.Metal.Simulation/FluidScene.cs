@@ -266,5 +266,7 @@ public sealed record FluidResolution([property: Description("Side of a velocity 
 
     public PressureSolver Solver { get; init; }
 
-    internal simulation_resolution Record => new() { cell = (float)Cell.Meters, refinement = Refinement, courant = Courant, steps = Steps, cycles = Cycles, solver = Solver };
+    public FluidScheme Scheme { get; init; }
+
+    internal simulation_resolution Record => new() { cell = (float)Cell.Meters, refinement = Refinement, courant = Courant, steps = Steps, cycles = Cycles, solver = Solver, scheme = Scheme };
 }

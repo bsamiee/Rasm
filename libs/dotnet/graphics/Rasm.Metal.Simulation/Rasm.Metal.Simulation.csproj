@@ -49,6 +49,7 @@
         <RecordType Include="Rasm.Imaging.Patterns.Sprites" Declaration="effect_sprites" />
         <RecordType Include="Rasm.Imaging.Skies.WeatherWind" Declaration="shading_weather_wind" />
         <RecordEnumeration Include="$(RootNamespace).DomainSide" Declaration="simulation_side" />
+        <RecordEnumeration Include="$(RootNamespace).FluidScheme" Declaration="simulation_scheme" />
         <RecordEnumeration Include="$(RootNamespace).FluidQuantity" Declaration="simulation_quantity" />
         <RecordEnumeration Include="$(RootNamespace).ParticleOverflow" Declaration="simulation_particle_overflow" />
         <RecordEnumeration Include="$(RootNamespace).ParticleQuantity" Declaration="simulation_particle_quantity" />
