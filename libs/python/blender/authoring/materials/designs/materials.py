@@ -82,6 +82,12 @@ class MaterialDesign(bpy.types.PropertyGroup):
         return Ok(held) if isinstance(held, MaterialDesign) else Error(Fault.of(Reason.ABSENT, material, "No enabled extension offers material designs", member=ATTRIBUTE))
 
     @classmethod
+    def held(cls, material: bpy.types.Material | None, /) -> "MaterialDesign | None":
+        """The design of a material that has one, none for any other."""
+        found = None if material is None else cls.of(material).to_option().to_optional()
+        return found if found is not None and found.design_tree is not None else None
+
+    @classmethod
     def active(cls, context: bpy.types.Context, /) -> Outcome["MaterialDesign"]:
         """Reads the design of the material an editor shows, or of the active object's material."""
         shown = getattr(context, "material", None)

@@ -89,18 +89,21 @@ def _offered(*, surfaces: bool) -> tuple[tuple[str, str], ...]:
 
 
 def _layable(context: bpy.types.Context, /) -> tuple[tuple[str, str], ...]:
-    own = MaterialDesign.active(context).map(lambda design: design.design_tree).default_value(None)
+    own = _tree(context).default_value(None)
     trees = ((tree.name_full, "This File" if tree.library is None else tree.library.name) for tree in design_trees() if own is None or not tree.lays(own))
     return (*trees, *((name, "Library") for name in offered_listing().map(lambda listing: tuple(listing.chains)).default_value(())))
 
 
 def _fields(context: bpy.types.Context, /) -> tuple[tuple[str, str], ...]:
-    tree = MaterialDesign.active(context).map(lambda design: design.design_tree).default_value(None)
-    held = () if tree is None else (node for node in tree.nodes if isinstance(node, StageNode) and node.role is Role.FIELD)
+    held = (node for tree in _tree(context).to_option().to_list() for node in tree.nodes if isinstance(node, StageNode) and node.role is Role.FIELD)
     return (*((node.name, node.label or label(node.stage)) for node in held), *_offered(surfaces=False))
 
 
 # --- [LOOKUP]
+
+
+def _tree(context: bpy.types.Context, /) -> Outcome[DesignTree]:
+    return MaterialDesign.active(context).bind(lambda design: design.required)
 
 
 def _staged(call: Call[StepChoice], /) -> Outcome[tuple[DesignTree, StageNode | GroupNode]]:
@@ -111,7 +114,7 @@ def _staged(call: Call[StepChoice], /) -> Outcome[tuple[DesignTree, StageNode | 
         node = tree.nodes.get(name)
         return Ok((tree, node)) if isinstance(node, StageNode | GroupNode) else Error(Fault.of(Reason.ABSENT, tree, member=name))
 
-    return MaterialDesign.active(call.context).bind(lambda design: design.required).bind(lambda tree: tree.editable).bind(found)
+    return _tree(call.context).bind(lambda tree: tree.editable).bind(found)
 
 
 def _grown(context: bpy.types.Context, name: str, /) -> Outcome[DesignTree]:
@@ -121,11 +124,7 @@ def _grown(context: bpy.types.Context, name: str, /) -> Outcome[DesignTree]:
         with ExitStack() as scope:
             return commit(DesignTree.new(name, scope).bind(lambda tree: MaterialDesign.place(receiver, tree).map(lambda _: tree)), scope)
 
-    match MaterialDesign.active(context).map(lambda design: design.design_tree):
-        case Ok(DesignTree() as tree):
-            return tree.editable
-        case _:
-            return active_item(context).bind(started)
+    return _tree(context).map(lambda tree: tree.editable).default_with(lambda _: active_item(context).bind(started))
 
 
 def _known(name: str, /) -> Outcome[str]:
@@ -258,8 +257,7 @@ def enter_design_group(call: Call) -> None:
 def edit_material_design(call: Call) -> Outcome[OperatorResult]:
     """Shows the nodes of the active material's design in the largest node editor, or in the largest editor where none is open."""
     editor = AreaQuery(space=bpy.types.SpaceNodeEditor).largest().or_else_with(lambda _: AreaQuery().largest(where=lambda at: at.area != call.context.area))
-    tree = MaterialDesign.active(call.context).bind(lambda design: design.required)
-    return tree.bind(lambda held: editor.bind(lambda at: NodeEditor.open(at, held))).bind(lambda shown: shown.frame()).map(lambda _: Finished())
+    return _tree(call.context).bind(lambda held: editor.bind(lambda at: NodeEditor.open(at, held))).bind(lambda shown: shown.frame()).map(lambda _: Finished())
 
 
 # --- [FILES]
@@ -276,8 +274,7 @@ def open_material_design(call: Call) -> Outcome[OperatorResult]:
 @Operator.of(condition=Offered(), invoke=SaveFile(extensions=(_SUFFIX,)), icon="FILE_TICK")
 def save_material_design(call: Call) -> Outcome[OperatorResult]:
     """Writes the design of the active material to a file that states every value, painted images beside it."""
-    tree = MaterialDesign.active(call.context).bind(lambda design: design.required)
-    design = LIBRARY[call.addon]().bind(lambda library: tree.bind(lambda held: held.design(library)))
+    design = LIBRARY[call.addon]().bind(lambda library: _tree(call.context).bind(lambda held: held.design(library)))
     return design.bind(lambda held: held.write(call.paths[0])).map(lambda path: Finished.wrote((path,)))
 
 

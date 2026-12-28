@@ -59,10 +59,11 @@ class LiveDesigns:
     # --- [LISTENING]
 
     def notice(self, depsgraph: bpy.types.Depsgraph, /, *, frame: bool = False) -> Outcome[None]:
-        """Has objects formed where an edit reached a design of theirs, what it reads, or the paint or mesh of the active one, a new `frame` moving that mesh without an edit."""
+        """Has objects formed where an edit reached a design of theirs, what it reads, or the paint or mesh of the active one, a new `frame` moving that mesh without an edit. A field somebody named counts as an input at once."""
         if self._deaf or depsgraph.mode == "RENDER":
             return Ok(None)
         item, changed = bpy.context.active_object, {block: update.is_updated_geometry for update in depsgraph.updates if update.id is not None and (block := update.id.original) is not None}
+        seq.iter(DesignTree.offer)(block for block in changed if isinstance(block, DesignTree))
         uid = 0 if item is None else item.session_uid
         opened, activated, self._object = self._object >= 0, uid != self._object, uid
         moved = item is not None and any(changed.get(block, False) for block in (item, item.data) if block is not None)
@@ -85,7 +86,7 @@ class LiveDesigns:
         """Forms the designs an undo brought back, on an object somebody edited or baked before and on every one whose images show a later state."""
         layer = bpy.context.view_layer
         for item in () if layer is None else layer.objects:
-            formed = next((design.formed for design in _designs(item) if design.in_place), "")
+            formed = next((design.formed for design in worn_designs(item) if design.in_place), "")
             if formed and self._written.get(item.session_uid, formed) != formed:
                 self._written[item.session_uid] = ""
                 self._asked.add(item.session_uid)
@@ -178,16 +179,12 @@ class LiveDesigns:
             Seconds to the next step.
         """
         materials = {design.material for design in _live_designs(item)}
-        slots = tuple(index for index, slot in enumerate(item.material_slots) if slot.material in materials)
-
-        def identified(bake: ObjectBake, /) -> Outcome[tuple[ObjectBake, str, str]]:
-            return bake.identity().bind(lambda full: bake.draft.identity().map(lambda coarse: (bake, full, coarse)))
-
-        match LIBRARY[self.addon]().bind(lambda library: ObjectBake.of(bpy.context, item, library, slots=slots, earlier=self._bake)).bind(identified):
+        read = LIBRARY[self.addon]().bind(lambda library: ObjectBake.of(bpy.context, item, library, slots=materials.__contains__, earlier=self._bake))
+        match read.bind(lambda bake: bake.identity().map(lambda full: (bake, full))):
             case Error(faults):
                 self.message = faults[0].message
-            case Ok((bake, full, coarse)):
-                self.message, shows = "", self.shows(item)
+            case Ok((bake, full)):
+                self.message, shows, coarse = "", self.shows(item), draft_of(full)
                 self._bake = bake if active else self._bake
                 if (active or item.session_uid in self._asked) and shows not in {full, coarse}:
                     yield from self._baking(bake.draft, coarse, whole=True)
@@ -234,7 +231,7 @@ class LiveDesigns:
 
     def shows(self, item: bpy.types.Object, /) -> str:
         """The bake an object shows, blank where its materials differ or where an undo left a later one in the images they share. What nobody baked since the file was opened stands as it was saved."""
-        held = {(design.formed, design.in_place) for design in _designs(item)}
+        held = {(design.formed, design.in_place) for design in worn_designs(item)}
         formed, in_place = next(iter(held), ("", False))
         return formed if len(held) == 1 and (not in_place or self._written.get(item.session_uid, formed) == formed) else ""
 
@@ -266,7 +263,7 @@ def _live(addon: Addon, /) -> Generator[LiveDesigns]:
 
 
 def live_updates(addon: Addon, /) -> Declarations:
-    """Listens for edits, undo, saves, new names of fields, designs from other files and new scene units while the extension is enabled."""
+    """Listens for edits, undo, saves, designs from other files and new scene units while the extension is enabled."""
     events = bpy.app.handlers
 
     def edited(_scene: bpy.types.Scene, depsgraph: bpy.types.Depsgraph, /) -> Outcome[None]:
@@ -292,7 +289,6 @@ def live_updates(addon: Addon, /) -> Declarations:
         Handler(events.load_post, fit_designs),
         Handler(events.blend_import_post, imported),
         Subscription(bpy.types.UnitSettings, ("scale_length", "system"), fit_designs),
-        Subscription(bpy.types.Node, ("label",), fit_designs),
     )
 
 
@@ -301,10 +297,24 @@ def fit_designs() -> Outcome[None]:
     return _fitted(design_trees())
 
 
+def worn_designs(item: bpy.types.Object, /) -> tuple[MaterialDesign, ...]:
+    """Designs an object wears, each once, those of materials that a modifier puts on it included."""
+    layer = bpy.context.view_layer
+    graph = None if layer is None else layer.depsgraph
+    mesh = None if graph is None else item.evaluated_get(graph).data
+    added = (material.original for material in mesh.materials if material is not None) if isinstance(mesh, bpy.types.Mesh) else ()
+    return tuple(design for material in dict.fromkeys((*(slot.material for slot in item.material_slots), *added)) if (design := MaterialDesign.held(material)) is not None)
+
+
+def draft_of(identity: str, /) -> str:
+    """Tells a bake at a quarter of the size from the whole one, blank for one nothing tells apart."""
+    return identity and f"{identity} draft"
+
+
 def wearers(context: bpy.types.Context, /) -> tuple[bpy.types.Object, ...]:
     """Objects of the view layer that show a bake of their designs."""
     layer = context.view_layer
-    return () if layer is None else tuple(item for item in layer.objects if any(design.formed for design in _designs(item)))
+    return () if layer is None else tuple(item for item in layer.objects if any(design.formed for design in worn_designs(item)))
 
 
 def copied_material(pair: tuple[bpy.types.Material, bpy.types.Material], /) -> str:
@@ -321,15 +331,9 @@ def _fitted(trees: tuple[DesignTree, ...], /) -> Outcome[None]:
     return Ok(None)
 
 
-def _designs(item: bpy.types.Object, /) -> tuple[MaterialDesign, ...]:
-    """Designs an object wears, each once."""
-    materials = dict.fromkeys(slot.material for slot in item.material_slots if slot.material is not None)
-    return tuple(design for material in materials for design in MaterialDesign.of(material).to_option().to_list() if design.design_tree is not None)
-
-
 def _live_designs(item: bpy.types.Object, /) -> tuple[MaterialDesign, ...]:
     """Designs of an object, none where one of them waits for a press of Bake."""
-    designs = _designs(item)
+    designs = worn_designs(item)
     return designs if all(design.use_live for design in designs) else ()
 
 

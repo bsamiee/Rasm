@@ -9,7 +9,7 @@ from types import MappingProxyType
 from typing import Final, Self
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, Ok
 from mathutils import Euler, Vector
 import msgspec
 
@@ -94,7 +94,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return slots is None or (slots(material) if callable(slots) else slot in slots)
 
         filled = own if any(own) else rendered_materials(context, item).default_value(())
-        ranked = sorted(((slot, held) for slot, held in enumerate(filled) if held is not None), key=lambda row: (not wanted(*row), _design(row[1]) is None, row[0] != active, row[0]))
+        ranked = sorted(((slot, held) for slot, held in enumerate(filled) if held is not None), key=lambda row: (not wanted(*row), MaterialDesign.held(row[1]) is None, row[0] != active, row[0]))
         stated = next((design for _, held in ranked for design in MaterialDesign.of(held).to_option().to_list()), None)
         sampled = settings or (BakeSettings() if stated is None else stated.settings(unit))
         excluded = frozenset(() if stated is None or stated.excluded is None else stated.excluded.all_objects)
@@ -104,7 +104,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def dressed(held: UnwrappedObject, /) -> Outcome[Self]:
             worn = {slot: material for slot, material in held.wearing.items() if slot not in surfaces and wanted(slot, material)}
-            designs = {slot: design for slot, material in worn.items() if (design := _design(material)) is not None}
+            designs = {slot: design for slot, material in worn.items() if (design := MaterialDesign.held(material)) is not None}
             charts = dict.fromkeys(design.uv_map for design in designs.values())
             if settings is None and len(charts) > 1:
                 return Error(Fault.of(Reason.INVALID, item, f"One bake covers one UV map, and its materials ask for {', '.join(name or 'the active one' for name in charts)}"))
@@ -324,15 +324,9 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _design(material: bpy.types.Material | None, /) -> MaterialDesign | None:
-    """The design a material holds, none for one without a tree."""
-    held = option.of_optional(material).bind(lambda found: MaterialDesign.of(found).to_option()).to_optional()
-    return held if held is not None and held.design_tree is not None else None
-
-
 def _origin(material: bpy.types.Material, /) -> bpy.types.ID:
     """What gives a material its look: the tree of its design, else the material whose nodes it shows baked, else itself."""
-    design, tag = _design(material), OwnershipTag.read(NAMESPACE, material).to_optional()
+    design, tag = MaterialDesign.held(material), OwnershipTag.read(NAMESPACE, material).to_optional()
     if design is not None and design.design_tree is not None:
         return design.design_tree
     return tag.source if tag is not None and tag.key == _BAKED and isinstance(tag.source, bpy.types.Material) else material

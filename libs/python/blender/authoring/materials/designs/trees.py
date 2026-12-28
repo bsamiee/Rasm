@@ -73,11 +73,15 @@ class DesignTree(StagedTree):
 
     @override
     def update(self) -> None:
-        """Settles a design whose nodes or links changed, and offers its named fields on every node that lays it."""
+        """Has a design whose nodes or links changed count as edited."""
         if not self.is_linked:
-            self.settle()
+            self.offer()
             self.update_tag()
-            seq.iter(GroupNode.arrange)(node for tree in design_trees() if not tree.is_linked for node in tree.nodes if isinstance(node, GroupNode) and node.node_tree == self)
+
+    def offer(self) -> None:
+        """Settles the design, and offers its named fields under their names on every node that lays it."""
+        self.settle()
+        seq.iter(GroupNode.arrange)(node for tree in design_trees() if not tree.is_linked for node in tree.nodes if isinstance(node, GroupNode) and node.node_tree == self)
 
     @classmethod
     def new(cls, name: str, scope: ExitStack | None = None, /) -> Outcome["DesignTree"]:
