@@ -69,16 +69,13 @@ inline auto prevailing(std::span<const shading_weather_spell> lived) -> shading_
 }
 
 inline auto accepted(const shading_weather_storm& storm) -> std::expected<void, scheduling_refusal> {
-    using scheduling::greatest_finite;
-    using scheduling::least_normal;
-    using scheduling::within;
-    return within("storm.count", storm.count, 1U, shading_weather_most_spells).and_then([&] {
+    return scheduling::within("storm.count", storm.count, 1U, shading_weather_most_spells).and_then([&] {
         return scheduling::each_row(std::span{storm.spells}.first(storm.count), [](const shading_weather_spell& spell, std::uint32_t row) static {
-            return scheduling::every(within("storm.spells.seconds", spell.seconds, 0.0, greatest_finite, row),
-                within("storm.spells.wind.roughness", spell.wind.roughness, least_normal, greatest_finite, row),
-                within("storm.spells.wind.gust_length", spell.wind.gust_length, least_normal, greatest_finite, row),
-                within("storm.spells.fall.rate", spell.fall.rate, 0.0, greatest_finite, row),
-                within("storm.spells.fall.frozen", spell.fall.frozen, 0.0, 1.0, row));
+            return scheduling::every(scheduling::within("storm.spells.seconds", spell.seconds, 0.0, scheduling::greatest_finite, row),
+                scheduling::within("storm.spells.wind.roughness", spell.wind.roughness, scheduling::least_normal, scheduling::greatest_finite, row),
+                scheduling::within("storm.spells.wind.gust_length", spell.wind.gust_length, scheduling::least_normal, scheduling::greatest_finite, row),
+                scheduling::within("storm.spells.fall.rate", spell.fall.rate, 0.0, scheduling::greatest_finite, row),
+                scheduling::within("storm.spells.fall.frozen", spell.fall.frozen, 0.0, 1.0, row));
         });
     });
 }

@@ -249,10 +249,9 @@ template <typename Content>
     const float pixel,
     const float4 own,
     const Content content) -> Lit_layer {
-    using namespace shading;
     constexpr float faint = 0x1p-5F;
     const float3 toward(0.0F, 0.0F, 1.0F);
-    const Tangent_plane plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, -1.0F, 0.0F), toward};
+    const shading::Tangent_plane plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, -1.0F, 0.0F), toward};
     const float smoothed = metal::sqrt(plain);
     const auto backing = with<&effect_layer_backing::distance, &effect_layer_backing::roughness>(body.backing, plain * body.backing.distance, smoothed * body.backing.roughness);
     const auto placed =
@@ -270,8 +269,9 @@ template <typename Content>
         }
     };
     const auto material = pictured();
-    const Slope_moments moments = slope_moments(form.front);
-    const auto surface = Lit_surface::facing(material, {.base = moments, .coat = moments}, plane, toward, Glints{point, metal::float2x2(pixel), Flakes::of(body.glints.x, body.glints.y)});
+    const shading::Slope_moments moments = slope_moments(form.front);
+    const auto surface =
+        shading::Lit_surface::facing(material, {.base = moments, .coat = moments}, plane, toward, shading::Glints{point, metal::float2x2(pixel), shading::Flakes::of(body.glints.x, body.glints.y)});
     const auto response = surface.viewed_from(toward, 1.0F);
     const float3 passed = response.lobes.outgoing.passed;
     const float3 diffused = response.lobes.outgoing.downward;
@@ -286,14 +286,16 @@ template <typename Content>
         return content(point + 2.0F * reach * facing.z * facing.xy, metal::float2x2(M_SQRT2_F * rough * rough * reach), 1.0F);
     };
     const float4 border = rim > 0.0F ? rim * bordering() : float4(0.0F);
-    const auto beside = [&](const Mirror_lobe lobe) -> Foreground { return lobe.diffuse ? Foreground{lobe} : Foreground{lobe, float3(1.0F - border.a), border.rgb}; };
+    const auto beside = [&](const shading::Mirror_lobe lobe) -> shading::Foreground {
+        return lobe.diffuse ? shading::Foreground{lobe} : shading::Foreground{lobe, float3(1.0F - border.a), border.rgb};
+    };
     const float2 corner = float2(body.light.origin) + point;
-    const Surroundings lit{
-        Occluded_surroundings{Studio{body.light.room, layer_upright}, beside},
-        Lamps<effect_layer_most_lamps, const device metal_light*>{lamps, body.light.lamps},
+    const shading::Surroundings lit{
+        shading::Occluded_surroundings{shading::Studio{body.light.room, layer_upright}, beside},
+        shading::Lamps<effect_layer_most_lamps, const device metal_light*>{lamps, body.light.lamps},
         float3(corner.x, -corner.y, form.depth() + backing.distance)
     };
-    const float3 light = surface.lit(response, backed(lit, toward, behind), body.light.white).radiance;
+    const float3 light = surface.lit(response, shading::backed(lit, toward, behind), body.light.white).radiance;
     const float3 further = backing.brightness * (behind.passed * (1.0F - behind.through.a) * passed + (1.0F - behind.scattered.a) * diffused);
     const float open = metal::saturate(metal::min3(further.r, further.g, further.b));
     const float3 shown = light + likeliest_backdrop * metal::max(further - open, 0.0F);
