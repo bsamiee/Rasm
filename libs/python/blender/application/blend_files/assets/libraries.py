@@ -2,6 +2,7 @@
 
 from collections.abc import Generator
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from time import monotonic
 from typing import Self, TYPE_CHECKING
@@ -9,12 +10,12 @@ from urllib.parse import SplitResult, urlsplit
 from uuid import UUID
 
 import bpy
-from expression import Error, identity, Ok, option
+from expression import Error, Ok, option
+from expression.extra.result import catch
 import msgspec
 
 from rasm.blend_files.libraries import LibraryFile
 from rasm.blend_files.paths import visible_files
-from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
@@ -73,22 +74,26 @@ class AssetLibrary(msgspec.Struct, frozen=True, kw_only=True):
             case _:
                 return None
 
+    def files(self) -> Outcome[tuple[Path, ...]]:
+        """Lists the .blend files below the folder, without those a write in progress holds, or answers a fault for a library without a folder on disk."""
+        folder = option.of_optional(self.folder).filter(Path.is_dir).to_result_with(lambda: Fault.of(Reason.ABSENT, self.name, member="local folder"))
+        return folder.bind(lambda root: catch(lambda: tuple(sorted(visible_files(root, "*.blend"))), exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, root)))
+
     def load[T: bpy.types.ID](self, kind: type[T], name: str, /) -> Outcome[T]:
         """Imports the first asset of that type and name below the folder, by the library's import method."""
 
-        def first(root: Path) -> Outcome[Path]:
+        def first(paths: tuple[Path, ...]) -> Outcome[Path]:
             """Stops at the asset, so a file nothing can read hides none before it, and answers for each such file where nothing holds the asset."""
             unread: list[Fault] = []
-            for path in sorted(visible_files(root, "*.blend")):
+            for path in paths:
                 match LibraryFile(path).contents(assets_only=True):
                     case Ok(contents) if name in contents.names(kind):
                         return Ok(path)
                     case answer:
                         unread.extend(answer.swap().default_value(()))
-            return Error((*unread, *Fault.of(Reason.ABSENT, root, member=name)))
+            return Error((*unread, *Fault.of(Reason.ABSENT, self.folder, member=name)))
 
-        folder = option.of_optional(self.folder).to_result_with(lambda: Fault.of(Reason.ABSENT, self.name, member="local folder"))
-        return folder.bind(lambda root: bpy_call(root, first, root).bind(identity)).bind(lambda path: import_block(path, kind, name, self))
+        return self.files().bind(first).bind(lambda path: import_block(path, kind, name, self))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
