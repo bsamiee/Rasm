@@ -237,7 +237,7 @@ def grade(
     specimens = comparison.independent if pairs else 0
     hidden = Share(specimens * moments.get(Discrimination.NOT_AT_ALL, 0) / max(pairs, 1), specimens if comparison.real_reference else 0)
     wanted = Share(specimens * chosen / max(pairs, 1), specimens)
-    beside = hidden.majority if comparison.real_reference else wanted.of >= CONTESTS
+    beside = hidden.majority if comparison.real_reference else wanted.of >= CONTESTS and wanted.mean >= SHARE
     caps = limits(comparison, counted, families, moments)
     score = min((overall(grades.values()), *caps.values())) if grades else None
     within = margin(known[judgment.judge] for judgment in counted) if counted and all(judgment.judge in known for judgment in counted) else None
