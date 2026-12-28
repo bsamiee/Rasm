@@ -114,9 +114,9 @@ private func interfaceEffects(_ resolution: Resolution) -> KeyValuePairs<String,
     return [
         "controlMerge": InterfaceEffect.ControlMerge(regions: [.init(region(0.1, 0.3)), .init(region(0.3, 0.3))], radius: 16, fill: .blue, rim: rim),
         "mergedContent": InterfaceEffect.MergedContent(regions: [region(0.1, 0.3), region(0.3, 0.3)], radius: 16, rim: rim),
-        "pointerLight": InterfaceEffect.PointerLight(pointer: .init(position: center)), "contrastVeil": InterfaceEffect.ContrastVeil(text: .white),
+        "pointerLight": InterfaceEffect.PointerLight(pointer: .init(position: center)), "scrim": Scrim(text: .white),
         "spotlight": InterfaceEffect.Spotlight(regions: [region(0.3, 0.4)]), "voiceOrb": InterfaceEffect.VoiceOrb(activity: VoiceOrbActivity(state: .speaking, level: 0.6)),
-        "pixelLoupe": InterfaceEffect.PixelLoupe(center: center, zoom: 8), "liquidLevel": InterfaceEffect.LiquidLevel(level: 0.55), "holdFill": InterfaceEffect.HoldFill(progress: 0.6, press: center)
+        "pixelLoupe": PixelLoupe(center: center, zoom: 8), "liquidLevel": LiquidLevel(level: 0.55), "holdFill": InterfaceEffect.HoldFill(progress: 0.6, press: center)
     ]
 }
 

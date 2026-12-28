@@ -15,20 +15,17 @@ internal enum InterfaceFunction: String, EffectFunction {
     case controlMerge = "control_merge"
     case contentMerge = "content_merge"
     case pointerLight = "pointer_light"
-    case contrastVeil = "contrast_veil"
     case spotlight
     case spotlightColor = "spotlight_color"
     case selectionAnts = "selection_ants"
     case voiceOrb = "voice_orb"
-    case pixelLoupe = "pixel_loupe"
-    case liquidLevel = "liquid_level"
     case holdFill = "hold_fill"
     case scanReveal = "scan_reveal"
 
     var usage: Shader.UsageType {
         switch self {
-        case .contentMerge, .contrastVeil, .spotlight, .pixelLoupe: .layerEffect
-        case .controlMerge, .pointerLight, .spotlightColor, .selectionAnts, .voiceOrb, .liquidLevel, .holdFill, .scanReveal: .colorEffect
+        case .contentMerge, .spotlight: .layerEffect
+        case .controlMerge, .pointerLight, .spotlightColor, .selectionAnts, .voiceOrb, .holdFill, .scanReveal: .colorEffect
         }
     }
 }
@@ -244,33 +241,6 @@ public enum InterfaceEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct ContrastVeil: DrawnEffect {
-        public var text: Color
-        public var ratio: CGFloat = 4.5
-        public var limit: CGFloat = 1
-        public var softness: CGFloat = 0.02
-        public var blurRadius: CGFloat = 4
-        public var luminance: Image? = nil
-        public var historyWeight: CGFloat = 0
-        public var centerShare: CGFloat = 0.4
-
-        public var authoredColors: Set<Color> { [text] }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let reach = !frame.context.reduceTransparency && luminance == nil && centerShare < 1 ? max(0, blurRadius) : 0
-            let ink = frame.context.resolveLinearSRGB(text)
-            let luma = simd_dot(SIMD3(ink.x, ink.y, ink.z), Gamut.sRGB.luminanceWeights)
-            let offset: Float = 0.05
-            let level = max(0, luma) + offset
-            let share = Float(max(1, ratio))
-            let pole: Float = level * level >= offset * (1 + offset) ? 0 : 1
-            let record = EffectsLayout.shader_contrast_veil(
-                dark: level / share - offset, light: level * share - offset, pole: pole, limit: unit(limit), softness: positive(softness), blur: Float(reach), history: unit(historyWeight),
-                center: unit(centerShare), mapped: luminance == nil ? 0 : 1)
-            return EffectDraw(InterfaceFunction.contrastVeil, record, images: [luminance], reach: CGSize(width: reach, height: reach))
-        }
-    }
-
     // --- [INDICATORS]
 
     @MemberwiseInit(.public) public struct SelectionOutline: DrawnEffect {
@@ -328,73 +298,6 @@ public enum InterfaceEffect: Sendable {
             (record.resting, record.haze, record.sheet) = (max(0, appearance.resting), max(0, appearance.haze), max(0, appearance.sheet))
             (record.swirl, record.depth, record.seed) = (appearance.swirl, max(0, appearance.depth), seed)
             return EffectDraw(InterfaceFunction.voiceOrb, record, payload: room.lamps)
-        }
-    }
-
-    @MemberwiseInit(.public) public struct PixelLoupe: DrawnEffect {
-        public var center: CGPoint
-        public var zoom: CGFloat
-        public var region: SurfaceRegion? = nil
-        public var marked: SIMD2<Int32> = .zero
-        public var grid: Color = .black.opacity(0.5)
-        public var mark: Color = .white
-
-        public var gridZoom: ClosedRange<Float> = 5...7
-
-        public var authoredColors: Set<Color> { [grid, mark] }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let region = region ?? .whole(frame.bounds.size, in: frame.context)
-            let zoom = zoom.isFinite ? max(1, zoom) : 1
-            let anchor = CGPoint(x: region.frame.midX, y: region.frame.midY)
-            let read = CGPoint(x: center.x.isFinite ? center.x : anchor.x, y: center.y.isFinite ? center.y : anchor.y)
-            let inset = 1 - 1 / zoom
-            let reach = CGSize(
-                width: abs(read.x - anchor.x) + region.frame.width / 2 * inset + frame.context.pixelLength, height: abs(read.y - anchor.y) + region.frame.height / 2 * inset + frame.context.pixelLength
-            )
-            let record = EffectsLayout.shader_pixel_loupe(
-                region: region.record(isRTL: frame.context.isRTL), grid: frame.context.resolveLinearSRGB(grid), mark: frame.context.resolveLinearSRGB(mark),
-                center: SIMD2(Float(read.x), Float(read.y)), anchor: SIMD2(Float(anchor.x), Float(anchor.y)), marked: SIMD2<Float>(marked), onset: SIMD2(gridZoom.lowerBound, gridZoom.upperBound),
-                zoom: Float(zoom))
-            return EffectDraw(InterfaceFunction.pixelLoupe, record, reach: reach)
-        }
-    }
-
-    @MemberwiseInit(.public) public struct LiquidLevel: DrawnEffect {
-        public var level: CGFloat
-        public var tilt: CGFloat = 0
-        public var amplitude: CGFloat = 4
-        public var phase: Double? = nil
-        public var top: Color = .cyan
-        public var bottom: Color = .blue
-        public var rim: Color = .white.opacity(0.55)
-        public var region: SurfaceRegion? = nil
-        public var meniscus: CGFloat = 2
-        public var waveCount: SIMD2<Float> = SIMD2(1.65, 2.8)
-        public var waveRate: SIMD2<Double> = SIMD2(1, -0.7)
-        public var noise: CGFloat = 0.16
-        public var seed: UInt32 = 0
-        public var backWaveRate: SIMD2<Double>? = nil
-        public var backWave: SIMD2<Float> = SIMD2(0.85, 0.42)
-        public var crest: CGFloat = 0.4
-
-        public var drivers: EffectDriver { phase == nil && level > 0 && level < 1 && amplitude > 0 && (waveRate != .zero || (backWaveRate ?? .zero) != .zero) ? .clock : [] }
-        public var authoredColors: Set<Color> { [top, bottom, rim] }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let time = phase ?? frame.context.time
-            func turns(_ rate: SIMD2<Double>) -> SIMD2<Float> {
-                let angle = rate * time
-                return SIMD2(Float(angle.x.truncatingRemainder(dividingBy: 1)), Float(angle.y.truncatingRemainder(dividingBy: 1)))
-            }
-            var record = shader_liquid_level()
-            record.region = (region ?? .whole(frame.bounds.size, in: frame.context)).record(isRTL: frame.context.isRTL)
-            (record.top, record.bottom, record.rim) = (frame.context.resolveLinearSRGB(top), frame.context.resolveLinearSRGB(bottom), frame.context.resolveLinearSRGB(rim))
-            (record.waves, record.phase, record.back_phase) = (waveCount, turns(waveRate), turns(backWaveRate ?? -0.72 * waveRate))
-            (record.back, record.value, record.tilt) = (backWave, unit(level), Float(tilt))
-            (record.amplitude, record.meniscus, record.noise) = (positive(amplitude), positive(meniscus), positive(noise))
-            (record.crest, record.seed) = (unit(crest), seed)
-            return EffectDraw(InterfaceFunction.liquidLevel, record)
         }
     }
 
