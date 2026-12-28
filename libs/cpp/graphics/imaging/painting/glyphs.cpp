@@ -2,18 +2,17 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <ranges>
 #include <utility>
 #include <vector>
 
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/imaging/filters/resizing.hxx"
+#include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -75,25 +74,24 @@ auto lined(Plan& plan, const imaging_glyph_page& page, Resource picture, float h
     return {.columns = sites.content.extent[0], .rows = sites.content.extent[1], .sites = sites, .owners = owners_of(plan, work, sites), .ground = work.ground()};
 }
 
-auto places_along(Plan& plan, const imaging_glyph_page& page, const Celled& celled, std::uint32_t cells) -> Resource {
+auto places_along(Plan& plan, const imaging_glyph_page& page, const Celled& celled) -> Resource {
     const auto table = [&](scheduling_format format) { return standing_whole(plane(format, celled.columns, celled.rows)); };
     const auto kept = plan.kept(2U, as_role(imaging_glyph_role_places, table(scheduling_format_rg32_uint)));
+    const auto cells = celled.columns * celled.rows;
     const auto links = plan.run({.function = "imaging_glyph_links"},
-        table(scheduling_format_rgba32_uint),
+        std::array{table(scheduling_format_rg32_uint), scheduling::ranks(cells)},
         {.resources = {celled.sites.table, celled.owners, celled.sites.contours, kept.previous, plan.supplied(std::uint32_t{imaging_glyph_role_guides} + imaging_guide_motion, any_table)},
             .records = {Record{page}, Record{celled.ground}}});
-    const auto ranked = std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(std::bit_width(cells))), links, [&](Resource held, std::uint32_t) {
-        return plan.run({.function = "imaging_glyph_jumps"}, table(scheduling_format_rgba32_uint), {.resources = {held}});
-    });
-    const auto numbers = (celled.columns * celled.rows) + 1U;
+    const auto ranked = scheduling::ranked(plan, links[1], cells, scheduling::grouped(plan, cells, scheduling_group_threads, Resource::none));
+    const auto numbers = cells + 1U;
     auto counted = scheduling::counts(numbers);
     counted.zeroed = 1U;
     const auto heads = plan.scratch(counted);
     const auto lengths = plan.scratch(counted);
     const auto over = [&](const char* function) { return scheduling_pass{.function = function, .grid = {celled.columns, celled.rows, 1U}, .cut = scheduling_axis_flags_all}; };
-    plan.update(over("imaging_glyph_heads"), heads, {.resources = {ranked}, .records = {Record{page}}});
-    plan.update(over("imaging_glyph_lengths"), lengths, {.resources = {ranked, kept.previous, heads}});
-    plan.update(over("imaging_glyph_places"), kept.next, {.resources = {ranked, celled.sites.table, scheduling::summed(plan, lengths, numbers), heads}}, scheduling_access_written);
+    plan.update(over("imaging_glyph_heads"), heads, {.resources = {links[0], ranked}, .records = {Record{page}}});
+    plan.update(over("imaging_glyph_lengths"), lengths, {.resources = {links[0], ranked, kept.previous, heads}});
+    plan.update(over("imaging_glyph_places"), kept.next, {.resources = {links[0], ranked, celled.sites.table, scheduling::summed(plan, lengths, numbers), heads}}, scheduling_access_written);
     return kept.next;
 }
 
@@ -144,7 +142,7 @@ auto planned(const imaging_glyph_page& page, const scheduling_request& request) 
             plan.run({.function = "imaging_glyph_ranks", .weight = compared}, standing_whole(plane(scheduling_format_rg32_float, page.count, 1U)), {.resources = {shapes}, .records = {record}});
         const auto celled = lines ? lined(plan, page, picture, height) : Celled{.columns = columns, .rows = rows};
         const bool follows = text != Resource::none && celled.owners != Resource::none && !plan.holds(imaging_glyph_role_choices);
-        const auto places = follows ? places_along(plan, page, celled, columns * rows) : Resource::none;
+        const auto places = follows ? places_along(plan, page, celled) : Resource::none;
         const std::array outputs{
             as_role(imaging_glyph_role_choices, standing_whole(plane(scheduling_format_rgba32_float, celled.columns, celled.rows))),
             as_role(imaging_glyph_role_inks, standing_whole(plane(scheduling_format_rgba16_float, celled.columns, celled.rows)))

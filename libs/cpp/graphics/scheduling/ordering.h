@@ -16,9 +16,22 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { scheduling_group_threads = 256, scheduling_sum_block = 1024, scheduling_sort_block = 4096, scheduling_sort_digits = 256, scheduling_sort_digit_bits = 8 };
+enum { scheduling_group_threads = 256, scheduling_sum_block = 1024, scheduling_sort_block = 4096, scheduling_sort_digits = 256, scheduling_sort_digit_bits = 8, scheduling_rank_bits = 3 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct scheduling_list_rank {
+    uint32_t link MEANING("Next row to visit, all bits set at the end of a list");
+    uint32_t last MEANING("Last element visited");
+    uint32_t lowest MEANING("Lowest element visited, the start of a cycle");
+    uint32_t away MEANING("Distance to the end of a list or to its lowest element before the end is reached");
+
+#ifdef __METAL_VERSION__
+    static auto from(const uint element, const uint next) -> scheduling_list_rank { return {next, element, element, 0U}; }
+
+    auto start() const -> uint { return link == ~0U ? last : lowest; }
+#endif
+} scheduling_list_rank;
 
 typedef struct scheduling_index {
     uint32_t capacity MEANING("Most pairs of a bucket and an item");
@@ -62,6 +75,7 @@ typedef enum __attribute__((enum_extensibility(closed))) scheduling_sum_role : u
     scheduling_sum_role_places MEANING("Places of the entries that count, in order, where every count is 0 or 1")
 } scheduling_sum_role;
 
+static_assert(sizeof(scheduling_list_rank) == 16U);
 static_assert(sizeof(scheduling_index) == 8U && sizeof(scheduling_sort) == 16U && sizeof(scheduling_sum) == 4U && sizeof(scheduling_sort_round) == 12U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

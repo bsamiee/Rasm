@@ -46,62 +46,42 @@ auto each_way(const uint piece, const uint undirected, const Step step) -> void 
     each(Steps<2U>(undirected + 1U), [&](const uint turned) { step(2U * piece + turned); });
 }
 
-auto key_of(const Chain_walk walk) -> uint { return walk.link != vector_none ? walk.lowest : walk.last; }
-
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 // --- [WALKS]
 
-[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_chain_starts(device Chain_walk* const walks [[buffer(0)]],
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_chain_starts(device scheduling_list_rank* const walks [[buffer(0)]],
     const device Chain_link* const links [[buffer(1)]],
     constant uint& count [[buffer(2)]],
     constant uint& undirected [[buffer(3)]],
     const uint piece [[thread_position_in_grid]]) {
     const auto started = [&](const uint way) {
         const Chain_link link = links[piece];
-        walks[row_of(way, undirected)] = {(way & 1U) == 0U ? link.before : reversed(link.after), way, way, 0U};
+        const uint next = (way & 1U) == 0U ? link.before : reversed(link.after);
+        walks[row_of(way, undirected)] = scheduling_list_rank::from(way, next == vector_none ? next : row_of(next, undirected));
     };
     piece < count ? each_way(piece, undirected, started) : void();
-}
-
-[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_chain_rounds(device Chain_walk* const walks [[buffer(0)]],
-    const device Chain_walk* const held [[buffer(1)]],
-    constant uint& count [[buffer(2)]],
-    constant uint& undirected [[buffer(3)]],
-    constant uint& reach [[buffer(4)]],
-    const uint piece [[thread_position_in_grid]]) {
-    const auto extended = [&](const uint index, const Chain_walk walk) {
-        const Chain_walk beyond = held[row_of(walk.link, undirected)];
-        const bool nearer = beyond.link == vector_none || beyond.lowest < walk.lowest;
-        return Chain_walk{beyond.link, beyond.last, metal::min(walk.lowest, beyond.lowest), nearer ? (index + 1U) * reach + beyond.away : walk.away};
-    };
-    const auto walked = [&](const uint way) {
-        const uint row = row_of(way, undirected);
-        const Chain_walk own = held[row];
-        walks[row] = fold(Steps<uint(Chain_limit::steps) - 1U>(), own, extended, [](const Chain_walk walk) { return walk.link != vector_none; });
-    };
-    piece < count ? each_way(piece, undirected, walked) : void();
 }
 
 // --- [CONTOURS]
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_chain_ends(device uint* const ends [[buffer(0)]],
     device uint* const starts [[buffer(1)]],
-    const device Chain_walk* const walks [[buffer(2)]],
+    const device scheduling_list_rank* const walks [[buffer(2)]],
     const device Chain_link* const links [[buffer(3)]],
     constant uint& count [[buffer(4)]],
     constant uint& undirected [[buffer(5)]],
     constant uint& least_loop [[buffer(6)]],
     const uint piece [[thread_position_in_grid]]) {
     const auto ended = [&](const uint way) {
-        const Chain_walk walk = walks[row_of(way, undirected)];
+        const scheduling_list_rank walk = walks[row_of(way, undirected)];
         const Chain_link link = links[piece];
         const uint next = (way & 1U) == 0U ? link.after : reversed(link.before);
         const bool closed = walk.link != vector_none;
         const bool last = next == (closed ? walk.lowest : uint(vector_none));
-        const uint key = key_of(walk);
+        const uint key = walk.start();
         const auto named = [&] {
             ends[key >> 1U] = Chain_end{walk.away + 1U, closed, key & 1U}.stored();
             starts[key >> 1U] = 1U;
@@ -129,7 +109,7 @@ auto key_of(const Chain_walk walk) -> uint { return walk.link != vector_none ? w
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_chain_places(device Chain_place* const places [[buffer(0)]],
     device vector_contour* const contours [[buffer(1)]],
-    const device Chain_walk* const walks [[buffer(2)]],
+    const device scheduling_list_rank* const walks [[buffer(2)]],
     const device uint* const ends [[buffer(3)]],
     const device uint* const starts [[buffer(4)]],
     const device uint* const firsts [[buffer(5)]],
@@ -138,8 +118,8 @@ auto key_of(const Chain_walk walk) -> uint { return walk.link != vector_none ? w
     constant uint& undirected [[buffer(8)]],
     const uint piece [[thread_position_in_grid]]) {
     const auto placed = [&](const uint way) {
-        const Chain_walk walk = walks[row_of(way, undirected)];
-        const uint key = key_of(walk);
+        const scheduling_list_rank walk = walks[row_of(way, undirected)];
+        const uint key = walk.start();
         const uint stored = ends[key >> 1U];
         const Chain_end end = Chain_end::of(stored);
         const auto joined = [&] {

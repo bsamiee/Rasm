@@ -55,6 +55,19 @@ inline auto grouped(Plan& plan, std::uint32_t capacity, std::uint32_t size, Reso
     return {.most = capacity / size + 1U, .counted = count == Resource::none ? Resource::none : counted()};
 }
 
+// --- [LISTS]
+
+constexpr auto ranks(std::uint32_t capacity, std::uint32_t ways = 1U) -> scheduling_resource { return buffer(std::uint64_t{capacity} * ways * sizeof(scheduling_list_rank)); }
+
+inline auto ranked(Plan& plan, Resource starts, std::uint32_t capacity, const Groups& groups, std::uint32_t ways = 1U, Resource count = Resource::none) -> Resource {
+    const auto rounds = (static_cast<std::uint32_t>(std::bit_width(capacity - 1U)) + scheduling_rank_bits - 1U) / scheduling_rank_bits;
+    return std::ranges::fold_left(std::views::indices(rounds), starts, [&](Resource held, std::uint32_t round) {
+        return plan.run(groups.over({.function = "scheduling_list_ranks", .cut = scheduling_axis_flags_x}),
+            ranks(capacity, ways),
+            counting({.resources = {held}, .records = {Record{ways}, Record{1U << (round * scheduling_rank_bits)}}}, capacity, count));
+    });
+}
+
 // --- [SUMS]
 
 inline auto summed(Plan& plan, Resource values, std::uint32_t capacity, Resource count = Resource::none, Resource into = Resource::none) -> Resource {

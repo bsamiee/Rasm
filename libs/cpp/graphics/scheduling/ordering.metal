@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
 #include "ordering.h"
@@ -52,6 +53,26 @@ static inline auto sort_digit(const scheduling_sort_round round, const uint key)
 
 [[kernel]] void scheduling_groups(device metal::packed_uint3& groups [[buffer(0)]], constant uint& count [[buffer(1)]], constant uint& size [[buffer(2)]]) {
     groups = metal::packed_uint3(blocks_of(count, size), 1U, 1U);
+}
+
+// --- [LISTS]
+
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void scheduling_list_ranks(device scheduling_list_rank* const ranks [[buffer(0)]],
+    const device scheduling_list_rank* const held [[buffer(1)]],
+    constant uint& count [[buffer(2)]],
+    constant uint& ways [[buffer(3)]],
+    constant uint& reach [[buffer(4)]]) {
+    const uint element = grid_index().x;
+    const auto extended = [&](const uint index, const scheduling_list_rank walk) {
+        const scheduling_list_rank beyond = held[walk.link];
+        const bool nearer = beyond.link == ~0U || beyond.lowest < walk.lowest;
+        return scheduling_list_rank{beyond.link, beyond.last, metal::min(walk.lowest, beyond.lowest), nearer ? (index + 1U) * reach + beyond.away : walk.away};
+    };
+    each(Steps<2U>(element < count ? ways : 0U), [&](const uint way) {
+        const uint row = element * ways + way;
+        const scheduling_list_rank own = held[row];
+        ranks[row] = fold(Steps<(1U << scheduling_rank_bits) - 1U>(), own, extended, [](const scheduling_list_rank walk) { return walk.link != ~0U; });
+    });
 }
 
 // --- [SUMS]

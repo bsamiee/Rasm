@@ -6,9 +6,7 @@
 #ifndef __METAL_VERSION__
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cstdint>
-#include <ranges>
 #include <utility>
 #include <vector>
 
@@ -22,7 +20,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum class Chain_limit : uint8_t { step_bits = 3U, steps = 1U << step_bits, length_block MEANING("Joints one thread adds up") = 64U };
+enum class Chain_limit : uint8_t { length_block MEANING("Joints one thread adds up") = 64U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,19 +29,12 @@ struct Chain_link {
     uint32_t after MEANING("The piece after this one, numbered the same way. vector_none where a chain ends");
 };
 
-struct Chain_walk {
-    uint32_t link MEANING("First piece the walk back has not reached, vector_none past the start of an open chain");
-    uint32_t last MEANING("Piece the walk has reached last");
-    uint32_t lowest MEANING("Lowest piece of the walk");
-    uint32_t away MEANING("Pieces to the start of an open chain, and before it is reached to the lowest piece");
-};
-
 struct Chain_place {
     uint32_t contour MEANING("vector_none where the contours had no room");
     uint32_t place MEANING("Twice the place among all pieces in the order of their contours, and 1 more for a piece passed from its end to its start");
 };
 
-static_assert(sizeof(Chain_link) == 8U && sizeof(Chain_walk) == 16U && sizeof(Chain_place) == 8U);
+static_assert(sizeof(Chain_link) == 8U && sizeof(Chain_place) == 8U);
 
 #ifndef __METAL_VERSION__
 
@@ -91,12 +82,8 @@ inline auto chained(scheduling::Plan& plan, const Loose_pieces& pieces) -> Chain
     const auto undirected = pieces.undirected ? 1U : 0U;
     const scheduling::Record ways{undirected};
 
-    const auto walks = scheduling::buffer(std::uint64_t{pieces.capacity} * (undirected + 1U) * sizeof(Chain_walk));
-    constexpr auto step_bits = std::uint32_t{std::to_underlying(Chain_limit::step_bits)};
-    const auto rounds = (static_cast<std::uint32_t>(std::bit_width(pieces.capacity - 1U)) + step_bits - 1U) / step_bits;
-    const auto walked = std::ranges::fold_left(std::views::indices(rounds),
-        plan.run(over("vector_chain_starts"), walks, reads({pieces.links}, {ways})),
-        [&](scheduling::Resource held, std::uint32_t round) { return plan.run(over("vector_chain_rounds"), walks, reads({held}, {ways, scheduling::Record{1U << (round * step_bits)}})); });
+    const auto initial = plan.run(over("vector_chain_starts"), scheduling::ranks(pieces.capacity, undirected + 1U), reads({pieces.links}, {ways}));
+    const auto walked = scheduling::ranked(plan, initial, pieces.capacity, groups, undirected + 1U, pieces.count);
 
     const auto ends = marks();
     const auto flags = marks();
