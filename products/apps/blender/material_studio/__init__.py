@@ -5,12 +5,18 @@ from rasm.addons.registration.declarations import Registration
 from rasm.addons.settings.preferences import PreferencesPage
 from rasm.material_pictures.looks import LOOKS
 from rasm.materials.registration import MaterialRegistration
+from rasm.materials.texture_maps.imports import Photographs
+from rasm.rasters.files import photos
 
 from . import usd
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_registration = Registration(__name__, (PreferencesPage(), MaterialRegistration(looks=LOOKS), *usd.declarations), log=Telemetry)
+_registration = Registration(
+    __name__,
+    (PreferencesPage(), MaterialRegistration(looks=LOOKS, photographs=Photographs(suffixes=photos.SUFFIXES, developed=photos.developed, distinct=photos.distinct)), *usd.declarations),
+    log=Telemetry,
+)
 register, unregister = _registration.register, _registration.unregister
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -1,7 +1,6 @@
-"""What a stage holds by path, and its controls as Blender properties in scene units."""
+"""Controls of a stage as Blender properties in scene units."""
 
-from collections.abc import Iterator, Mapping
-from functools import lru_cache
+from collections.abc import Mapping
 from math import floor, log10
 from typing import Final, TYPE_CHECKING
 
@@ -9,9 +8,10 @@ from idprop.types import IDPropertyArray
 import msgspec
 import numpy
 
+from rasm.bindings.listing import Choice
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.records.names import label
-from rasm.textures.materials.listing import Control, Part, Slot, SlotKind, Stage, stated, Value
+from rasm.textures.materials.listing import Control, Value
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -20,87 +20,22 @@ if TYPE_CHECKING:
 
 _SUBTYPES: Final[Mapping[str, "rna_enums.PropertySubtypeItems"]] = {"m": "DISTANCE", "rad": "ANGLE", "K": "TEMPERATURE", "s": "TIME_ABSOLUTE"}
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class Outline(msgspec.Struct, frozen=True, eq=False):
-    """Everything a stage holds at given list lengths, by whole path."""
-
-    controls: Mapping[str, Control]
-    parts: Mapping[str, Part]
-    slots: Mapping[str, Slot]
-
-    def paths(self, kind: SlotKind, /) -> tuple[str, ...]:
-        """Paths of the slots of one kind."""
-        return tuple(path for path, slot in self.slots.items() if slot.kind is kind)
-
-    def control(self, path: str, /) -> Control | None:
-        """The control at a path, or the one that `color[1]` names a lane of."""
-        whole = self.controls.get(path.rpartition("[")[0])
-        return self.controls.get(path, None if whole is None else msgspec.structs.replace(whole, lanes=1, kind="number"))
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [DOCUMENTS]
 
+def control_value(holder: BpyStruct, key: str, control: Control, unit: float, /) -> Value:
+    """Returns a held property in the unit of the listing.
 
-def list_lengths(stage: Stage, document: Mapping[str, object], /) -> tuple[tuple[str, int], ...]:
-    """Counts the entries of every list a record states, lists inside entries after those around them."""
-
-    def walked(part: Part, prefix: str, /) -> Iterator[tuple[str, int]]:
-        for slot in part.slots:
-            if slot.kind is SlotKind.ROWS and slot.record is not None:
-                path, rows = f"{prefix}{slot.path}", stated(document, f"{prefix}{slot.path}")
-                count = len(rows) if isinstance(rows, list) else 0
-                yield path, count
-                for index in range(count):
-                    yield from walked(slot.record, f"{path}[{index}].")
-
-    return tuple(walked(stage, ""))
-
-
-@lru_cache(maxsize=512)
-def outline(stage: Stage, lengths: tuple[tuple[str, int], ...] = (), /) -> Outline:
-    """Reads what a stage holds from its listing, once for each set of list lengths."""
-    counts = dict(lengths)
-
-    def records(part: Part, prefix: str, /) -> Iterator[tuple[str, Part]]:
-        yield prefix, part
-        for slot in part.slots:
-            if slot.kind is SlotKind.ROWS and slot.record is not None:
-                for index in range(counts.get(f"{prefix}{slot.path}", 0)):
-                    yield from records(slot.record, f"{prefix}{slot.path}[{index}].")
-
-    held = tuple(records(stage, ""))
-    inside = ((f"{prefix}{member.path}", member.record) for prefix, part in held for member in part.parts if member.record is not None)
-    return Outline(
-        controls={f"{prefix}{control.path}": control for prefix, part in held for control in part.controls},
-        parts={**{prefix.removesuffix("."): part for prefix, part in held}, **dict(inside)},
-        slots={f"{prefix}{slot.path}": slot for prefix, part in held for slot in part.slots},
-    )
-
-
-# --- [PROPERTIES]
-
-
-def property_value(control: Control, value: Value, unit: float, /) -> Value:
-    """Returns a value as Blender holds it, a length in scene units and a choice as the position of its item."""
-    match value:
-        case str():
-            return next((index for index, case in enumerate(control.cases) if case.name == value), 0) if control.cases else value
-        case tuple():
-            return tuple(_lane(control, lane, unit) for lane in value)
-        case _:
-            return _lane(control, value, unit)
-
-
-def control_value(control: Control, held: object, unit: float, /) -> Value:
-    """Returns a held property in the unit of the listing, a choice by its name."""
+    A choice is the one it was made under, whatever number a newer listing gives that, and an entry the one that
+    stands at its place now, by its name or its number where it has none.
+    """
+    held = holder[key]
     if isinstance(held, str):
         return held
     if control.cases and isinstance(held, int):
-        return control.cases[held].name
+        shown = holder.id_properties_ui(key)
+        chosen = "" if shown is None else next((row[0] for row in shown.as_dict()["items"] if row[4] == held), "")
+        return next((case.name or float(case.value) for case in control.cases if _item(control, case) == chosen), chosen)
     numbers = numpy.asarray(held, numpy.float64)
     lanes = tuple(control.number(lane * unit if control.code == "m" else lane) for lane in numbers.ravel().tolist())
     return lanes if numbers.ndim else lanes[0]
@@ -117,8 +52,13 @@ def plain_value(held: object, /) -> object:
 
 
 def hold(holder: BpyStruct, key: str, control: Control, value: Value, usual: Value, unit: float, /) -> None:
-    """Writes a control on a holder, with its limits, menu and meaning, and its usual value as the one Blender resets to."""
-    held, standard = property_value(control, value, unit), property_value(control, usual, unit)
+    """Writes a control on a holder, with its limits, menu and meaning, and its usual value as the one Blender resets to. A choice the listing no longer has stays, named as lost in the menu."""
+    listed = {case.name for case in control.cases}
+    lost = dict.fromkeys(name for name in (value, usual) if isinstance(name, str) and listed and not control.entries and name not in listed)
+    control = msgspec.structs.replace(control, cases=(*control.cases, *(Choice(name=name, value=-1, title=f"{label(name)}, no longer listed") for name in lost)))
+    held, standard = _property(control, value, unit), _property(control, usual, unit)
+    if isinstance(standard, tuple) and not isinstance(held, tuple):
+        held = (held,) * len(standard)
     if key not in holder or not _equal(holder[key], held):
         holder[key] = held
     shown = holder.id_properties_ui(key)
@@ -126,7 +66,7 @@ def hold(holder: BpyStruct, key: str, control: Control, value: Value, usual: Val
         return
     shown.clear()
     if control.cases:
-        shown.update(items=[(case.name, case.title or label(case.name), case.meaning) for case in control.cases], default=standard, description=control.meaning)
+        shown.update(items=[(_item(control, case), case.title or label(case.name), case.meaning) for case in control.cases], default=standard, description=control.meaning)
     elif isinstance(standard, str):
         shown.update(default=standard, description=control.meaning)
     else:
@@ -142,6 +82,22 @@ def is_usual(holder: BpyStruct, key: str, /) -> bool:
     """Whether a control holds the value its preset gives it, as an absent one does."""
     shown = holder.id_properties_ui(key) if key in holder else None
     return shown is None or _equal(holder[key], shown.as_dict().get("default"))
+
+
+def _item(control: Control, case: Choice, /) -> str:
+    """Identifier of a choice in its menu, which outlasts the number Blender stores: its name, and the place of an entry, which an author can name anew."""
+    return str(case.value) if control.entries else case.name
+
+
+def _property(control: Control, value: Value, unit: float, /) -> Value:
+    """Returns a value as Blender holds it, a length in scene units and a choice as the position of its item."""
+    match value:
+        case str():
+            return next((index for index, case in enumerate(control.cases) if case.name == value), 0) if control.cases else value
+        case tuple():
+            return tuple(_lane(control, lane, unit) for lane in value)
+        case _:
+            return _lane(control, value, unit)
 
 
 def _lane(control: Control, value: float, unit: float, /) -> float:

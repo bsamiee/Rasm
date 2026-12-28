@@ -31,7 +31,7 @@ from rasm.records.fields import Identifier
 from rasm.records.iterables import reachable
 from rasm.records.names import label
 from rasm.records.transactions import commit
-from rasm.render.view_layers.selection import layer_of, rendered_layers
+from rasm.render.view_layers.selection import layer_of, rendered_layers, rendered_objects
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -325,7 +325,6 @@ def add_used_passes(scene: bpy.types.Scene, /, *, layers: Iterable[bpy.types.Vie
 
 def _shader_trees(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Iterable[bpy.types.ShaderNodeTree]:
     paint = layer.material_override
-    branches = reachable((layer.layer_collection,), lambda branch: (child for child in branch.children if not child.exclude and not child.collection.hide_render))
 
     def children(block: bpy.types.Object | bpy.types.Collection) -> Iterable[bpy.types.Object | bpy.types.Collection]:
         match block:
@@ -340,20 +339,14 @@ def _shader_trees(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Iterabl
     materials = (
         (paint,)
         if paint is not None
-        else dict.fromkeys(
-            slot.material
-            for block in reachable(tuple(item for branch in branches for item in branch.collection.objects if not item.hide_render), children)
-            if isinstance(block, bpy.types.Object)
-            for slot in block.material_slots
-            if slot.material is not None
-        )
+        else dict.fromkeys(slot.material for block in reachable(rendered_objects(layer), children) if isinstance(block, bpy.types.Object) for slot in block.material_slots if slot.material is not None)
     )
     return (tree for owner in (*materials, layer.world_override or scene.world) if owner is not None and isinstance(tree := owner.node_tree, bpy.types.ShaderNodeTree))
 
 
 def named_entities(layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> tuple[tuple[str, bpy.types.Object | bpy.types.Material, tuple[float, float, float]], ...]:
     """Returns name, block, and scene-linear color per Cryptomatte name of a layer in name order."""
-    shown = (item for item in layer.objects if not item.hide_render and item.data is not None)
+    shown = (item for item in rendered_objects(layer) if item.data is not None)
 
     blocks: dict[str, bpy.types.Object | bpy.types.Material]
     match entity:

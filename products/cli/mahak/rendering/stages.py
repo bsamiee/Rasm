@@ -1,5 +1,6 @@
 """Scenes that Cycles renders apart from each other, what stands in them and the light their cameras take in."""
 
+from fractions import Fraction
 import math
 from pathlib import Path
 from typing import Final
@@ -26,6 +27,8 @@ from rasm.render.resolution.framing import pixel_region
 NAMESPACE: Final = "window"
 MOST: Final = 1024
 CHECKED: Final = 16
+BOUNCES: Final = 256
+"""Most turns of a path of any kind, as many as Cycles gives one below a skin. By default it stops one after 5 in a cloudy body or off matte walls, which leaves opal glass dark. Paths end by their light long before that elsewhere."""
 BOUND: Final = 0.6 * (float(srgb_eotf(srgb_oetf(GRAY) + 0.5 / 255.0)) - GRAY) / math.sqrt(3.0 * GRAY)
 """Threshold at which the error of a mid gray is half a step of eight bits. Cycles takes the error of all three primaries over the root of their sum, and five times the threshold as its limit."""
 
@@ -48,6 +51,7 @@ def staged(name: str, /) -> bpy.types.Scene:
                 "cycles.adaptive_threshold": BOUND,
                 "cycles.adaptive_min_samples": CHECKED,
                 "cycles.use_denoising": False,
+                **{f"cycles.{kind}_bounces": BOUNCES for kind in ("max", "diffuse", "glossy", "transmission", "volume", "transparent_max")},
             },
         )
     )
@@ -66,15 +70,15 @@ def square(scene: bpy.types.Scene, name: str, side: float, surface: Input, /) ->
 def traced(scene: bpy.types.Scene, part: Box, /) -> tuple[NDArray[numpy.float32], NDArray[numpy.float32]]:
     """Renders columns and rows of the picture a scene's camera takes.
 
-    Cycles states samples as shares of the most any pixel took. They grow by `CHECKED`, so the least step between two shares tells how many those are.
+    Cycles states samples as shares of the most any pixel took. Both are whole rounds of `CHECKED` and two at least, so the shares tell how many rounds those are.
 
     Returns:
-        Light in linear Rec.709, and the samples of each pixel.
+        Light in linear Rec.709, and the samples of each pixel, the fewest its shares allow where every pixel took as many.
     """
     size, ((left, right), (top, bottom)) = (scene.render.resolution_x, scene.render.resolution_y), part
     region = None if part == ((0, size[0]), (0, size[1])) else pixel_region((left, size[1] - bottom, right - left, bottom - top), size)
     (file,) = unwrap(render(scene, RenderCall(write=True, region=region), namespace=NAMESPACE))
     stored, layer = unwrap(Multilayer.read(Path(file.path))), scene.view_layers[0].name
     light, shares = (unwrap(stored.picked((f"{layer}.{name}",), channels)) for name, channels in (("Combined", ("R", "G", "B")), ("Debug Sample Count", ("X",))))
-    levels = numpy.unique(shares)
-    return light, shares * CHECKED / numpy.diff(levels, prepend=0.5 * levels[0]).min()
+    rounds = math.lcm(*(Fraction(share).limit_denominator(MOST // CHECKED).denominator for share in numpy.unique(shares).tolist()))
+    return light, shares * CHECKED * rounds * math.ceil(2 / round(rounds * float(shares.min())))

@@ -28,7 +28,7 @@ from rasm.records.faults import accumulated, Outcome
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import grouped, reachable
 from rasm.render.compositor_effects import render_effects
-from rasm.render.view_layers.selection import layer_of, rendered_layers
+from rasm.render.view_layers.selection import layer_of, rendered_layers, rendered_objects
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -78,23 +78,22 @@ UNSEEN_LEAVES: Final = frozenset({
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def dependencies(*parts: tuple[bpy.types.Scene, str | None]) -> Outcome[tuple[Mapping[str, str | None], ...]]:
-    """Returns what the picture of each scene, or of one of its view layers, is made from.
+def dependencies(*parts: tuple[bpy.types.Scene, str | None, *tuple[bpy.types.Object, ...]]) -> Outcome[tuple[Mapping[str, str | None], ...]]:
+    """Returns what the picture of each scene, or of one of its view layers, is made from, through its own cameras and any others named after it.
 
     A picture that would come out the same has the same answer after a save, on another day and under another output path, so two answers differ in the data-blocks that changed in between.
-    Frames are left out, and a data-block that many pictures share is read once.
+    Frames are left out, and a data-block that many pictures share is read once. A library counts by its file, as a render reads what someone saved there since this file was opened.
 
     Returns:
         A hash of each data-block by its type and name, `None` for one nobody can tell, such as an image painted on and not saved, or the fault of a view layer that is not there.
     """
     read = _reader()
 
-    def pictured(scene: bpy.types.Scene, layers: tuple[bpy.types.ViewLayer, ...]) -> Outcome[Mapping[str, str | None]]:
-        return _reached(scene, read, lambda subject: not isinstance(subject, bpy.types.ViewLayer) or subject.id_data != scene or subject in layers).map(_by_name)
+    def pictured(scene: bpy.types.Scene, name: str | None, *cameras: bpy.types.Object) -> Outcome[Mapping[str, str | None]]:
+        layers = Ok(rendered_layers(scene)) if name is None else layer_of(scene, name).map(lambda layer: (layer,))
+        return layers.bind(lambda held: _reached((scene, *cameras), read, lambda subject: not isinstance(subject, bpy.types.ViewLayer) or subject.id_data != scene or subject in held)).map(_by_name)
 
-    return accumulated(
-        (Ok(rendered_layers(scene)) if name is None else layer_of(scene, name).map(lambda layer: (layer,))).bind(lambda layers, scene=scene: pictured(scene, layers)) for scene, name in parts
-    )
+    return accumulated(starmap(pictured, parts))
 
 
 def settings_fingerprint(scene: bpy.types.Scene, /) -> Outcome[ContentHash]:
@@ -124,7 +123,7 @@ def content_fingerprint(owner: Subject | tuple[Subject, ...], *, before_modifier
     read = _reader(frozenset(owners), before_modifier)
 
     def whole(subject: Subject) -> Outcome[Option[ContentHash]]:
-        return _reached(subject, read).map(lambda found: NOTHING if None in found.values() else Some(content_hash(type(subject), *found.values())))
+        return _reached((subject,), read).map(lambda found: NOTHING if None in found.values() else Some(content_hash(type(subject), *found.values())))
 
     return accumulated(map(whole, owner)) if isinstance(owner, tuple) else whole(owner)
 
@@ -132,9 +131,9 @@ def content_fingerprint(owner: Subject | tuple[Subject, ...], *, before_modifier
 # --- [REACH]
 
 
-def _reached(seed: Reached, read: Callable[[Reached], Outcome[_Content]], shown: Callable[[Reached], bool] = lambda _: True, /) -> Outcome[Mapping[Reached, ContentHash | None]]:
-    """Returns the hash of everything a subject reaches, itself first, `None` for what nobody can tell."""
-    found = reachable((seed,), lambda subject: read(subject).map(lambda held: tuple(filter(shown, held.refers))).default_value(()))
+def _reached(seeds: tuple[Reached, ...], read: Callable[[Reached], Outcome[_Content]], shown: Callable[[Reached], bool] = lambda _: True, /) -> Outcome[Mapping[Reached, ContentHash | None]]:
+    """Returns the hash of everything subjects reach, themselves among it, `None` for what nobody can tell."""
+    found = reachable(seeds, lambda subject: read(subject).map(lambda held: tuple(filter(shown, held.refers))).default_value(()))
     return accumulated(read(subject).map(lambda held, subject=subject: (subject, held.digest if held.complete else None)) for subject in found).map(dict[Reached, ContentHash | None])
 
 
@@ -154,7 +153,7 @@ def _by_name(found: Mapping[Reached, ContentHash | None], /) -> Mapping[str, str
 
 
 def _reader(roots: frozenset[Subject] = frozenset(), before_modifier: str | None = None, /) -> Callable[[Reached], Outcome[_Content]]:
-    """Returns what reads a subject, once however many reach it. From roots, a scene counts for its render, which nobody can tell."""
+    """Returns what reads a subject, once however many reach it. From roots, a scene counts for its render, which nobody can tell, and a library for what the open file read of it."""
 
     @cache
     def links(tree: bpy.types.NodeTree) -> Mapping[bpy.types.Node, tuple[bpy.types.NodeLink, ...]]:
@@ -190,7 +189,7 @@ def _reader(roots: frozenset[Subject] = frozenset(), before_modifier: str | None
                 cameras = (camera for marker in scene.timeline_markers if (camera := marker.camera) is not None)
                 return _sealed(scene, ((scene, _seen(scene)),), refers=(*render_effects(scene), *cameras, *rendered_layers(scene)))
             case bpy.types.ViewLayer(id_data=bpy.types.Scene() as scene) as layer:
-                items = tuple(item for item in layer.objects if not item.hide_render or item.animation_data is not None)
+                items = rendered_objects(layer)
                 world = option.of_optional(layer.world_override or scene.world).to_list()
                 return _sealed(
                     layer, ((layer, _seen(layer)),), tuple(sorted(item.name_full for item in items)), refers=(*(items if layer.material_override is None else ((item,) for item in items)), *world)
@@ -201,6 +200,8 @@ def _reader(roots: frozenset[Subject] = frozenset(), before_modifier: str | None
                 arrays = (weights(item.data),) if item.vertex_groups and isinstance(item.data, bpy.types.Mesh) else ()
                 modifiers = ((modifier, None) for modifier in item.modifiers[: len(earlier) + 1])
                 return _sealed(item, ((item, _seen(item)), *modifiers, *bones), tuple(group.name for group in item.vertex_groups), arrays=arrays)
+            case bpy.types.Library():
+                return Ok(_Content())
             case bpy.types.Image():
                 return _image(subject)
             case bpy.types.Mesh() | bpy.types.Curve() | bpy.types.Curves() | bpy.types.PointCloud() | bpy.types.GreasePencil() | bpy.types.Key() | bpy.types.Action():
@@ -214,7 +215,8 @@ def _reader(roots: frozenset[Subject] = frozenset(), before_modifier: str | None
     def read(subject: Reached) -> Outcome[_Content]:
         block = subject if isinstance(subject, bpy.types.ID) else subject.id_data if isinstance(subject, bpy.types.Node) else None
         files = () if block is None else stamps(block)
-        whole = content(subject)
+        library = None if roots or block is None else block.library
+        whole = content(subject) if library is None else content(subject).map(lambda held: msgspec.structs.replace(held, refers=(*held.refers, library)))
         return whole.map(lambda held: msgspec.structs.replace(held, digest=content_hash(_Content, held.digest, files), complete=held.complete and None not in files)) if files else whole
 
     return read
@@ -243,7 +245,7 @@ def _captured(struct: BpyStruct, selection: tuple[Descriptor, ...] | None, /) ->
     Returns:
         The type of the struct with its values and numbers, and the data-blocks among the values.
     """
-    moving = frozenset(animated_paths(struct).default_value(()))
+    moving = frozenset(animated_paths(struct, muted=False).default_value(()))
 
     def unseen(path: str, value: Value) -> bool:
         leaf = path.rpartition(".")[2]

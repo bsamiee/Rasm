@@ -95,7 +95,7 @@ class PreviewQueue:
             self._stale[feed] = False
             asked = {(feed, place): job for place, job in self.addon.log.to_option(feed(self.addon, context)).default_value({}).items()}
             self._jobs = {at: job for at, job in self._jobs.items() if at[0] != feed or at in asked} | asked
-        playing = animation_playing()
+        playing = self.addon.scheduler.playing
         limits = self.addon.log.to_option(PREVIEW_BUDGET.read(self.addon)).to_optional()
         for made in range(0 if limits is None else limits.count):
             at = min(self._runnable(playing=playing), key=lambda place: self._jobs[place].rank, default=None)
@@ -230,12 +230,6 @@ class PictureFeed[K: Hashable, R: Hashable, V](msgspec.Struct, frozen=True, kw_o
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def animation_playing() -> bool:
-    """Whether an animation plays in any window."""
-    manager = bpy.context.window_manager
-    return manager is not None and any(window.screen.is_animation_playing for window in manager.windows)
 
 
 @contextmanager

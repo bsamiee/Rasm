@@ -14,7 +14,7 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.items import Content, Layout, separator
+from rasm.addons.layout.items import Content, Layout
 from rasm.addons.layout.presets import PresetList
 from rasm.addons.layout.properties import DataPath, icon_view, Property
 from rasm.addons.lists import UIList
@@ -274,9 +274,9 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             side=(
                 Button(adding, text="", icon="ADD"),
                 partial(pressing, (Edit.REMOVE,)),
-                separator("SPACE"),
+                Layout.separator("SPACE"),
                 Button(specials, text="", icon="DOWNARROW_HLT"),
-                separator("SPACE"),
+                Layout.separator("SPACE"),
                 partial(pressing, (Edit.DUPLICATE, Edit.UP, Edit.DOWN, Edit.RESET)),
             ),
             absent=(Button(self.layers.operators["new_stack"]),),

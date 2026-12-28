@@ -238,11 +238,6 @@ class _Subject:
     family: Collection[OpenTypeFont]
     shapers: tuple[str, ...]
 
-    @property
-    def corpus(self) -> Corpus:
-        """Texts of the face."""
-        return self.face.coverage.corpus
-
     @cached_property
     def letters(self) -> _Letters:
         """Letters of the font."""
@@ -250,7 +245,7 @@ class _Subject:
 
     def lines(self, *texts: tuple[str, ...]) -> Iterator[tuple[str, str | None]]:
         """Each text once under each language of the corpus."""
-        return ((text, language) for text in dict.fromkeys(text for kind in texts for text in kind) for language in self.corpus.languages)
+        return ((text, language) for text in dict.fromkeys(*kind for kind in texts) for language in self.face.coverage.corpus.languages)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -310,7 +305,7 @@ def _missing_glyphs(subject: _Subject, /) -> Iterable[_Breach]:
         lost = (text.encode()[glyph.cluster :].decode()[0] for glyph in run.glyphs if glyph.name == font.order[0])
         return ((f"U+{ord(character):04X} under {shaper} {language or 'dflt'}", "no glyph", "a glyph", text) for character in lost)
 
-    return dict.fromkeys(row for shaper in subject.shapers for text, language in subject.lines(subject.corpus.lines) for row in missing(text, language, shaper))
+    return dict.fromkeys(row for shaper in subject.shapers for text, language in subject.lines(subject.face.coverage.corpus.lines) for row in missing(text, language, shaper))
 
 
 def _characters(subject: _Subject, /) -> Iterable[_Breach]:
@@ -326,7 +321,7 @@ def _characters(subject: _Subject, /) -> Iterable[_Breach]:
 
 def _mark_clearance(subject: _Subject, /) -> Iterable[_Breach]:
     """Lowest gap of each mark, and of each dot, to each glyph beside it, over the letter and mark matrix, letter pairs alone and between two dual-joining letters, and whole words."""
-    font, corpus, marks, split = subject.font, subject.corpus, subject.font.marks, subject.letters.split
+    font, corpus, marks, split = subject.font, subject.face.coverage.corpus, subject.font.marks, subject.letters.split
     minimum = subject.face.proportions.clearance * font.upem
     gap = cache(lambda piece, name, dx, dy: piece.shifted(dx, dy).gap(font.outline(name)))
     around = next((chr(code) for code in corpus.letters if JoiningType.of(code) is JoiningType.DUAL), None)
@@ -347,7 +342,7 @@ def _mark_clearance(subject: _Subject, /) -> Iterable[_Breach]:
 
 def _letter_clearance(subject: _Subject, /) -> Iterable[_Breach]:
     """Least gap between the bodies of each two neighboring glyphs that do not join, over the prose, marked, word, and ZWNJ lines."""
-    font, corpus, split, clearance = subject.font, subject.corpus, subject.letters.split, subject.face.proportions.clearance * subject.font.upem
+    font, corpus, split, clearance = subject.font, subject.face.coverage.corpus, subject.letters.split, subject.face.proportions.clearance * subject.font.upem
 
     @cache
     def apart(left: str, right: str, dx: float, dy: float, /) -> float:
@@ -370,7 +365,7 @@ def _mark_side(subject: _Subject, /) -> Iterable[_Breach]:
     below = frozenset(name for name in font.marks if (codes := GlyphName.parse(name).codes) and Side.of(codes[0]) is Side.BELOW)
     return _worst(
         (glyph.name, box.ymax, 0.0, text)
-        for text, language in subject.lines(subject.corpus.matrix, subject.corpus.ligatures)
+        for text, language in subject.lines(subject.face.coverage.corpus.matrix, subject.face.coverage.corpus.ligatures)
         for glyph, box in font.inked(text, language)
         if glyph.name in below and box.ymax > 0
     )
@@ -378,7 +373,7 @@ def _mark_side(subject: _Subject, /) -> Iterable[_Breach]:
 
 def _mark_line(subject: _Subject, /) -> Iterable[_Breach]:
     """Spread of the feet of the single marks over each letter form."""
-    font, corpus, tolerance = subject.font, subject.corpus, subject.face.proportions.mark_line * subject.font.upem
+    font, corpus, tolerance = subject.font, subject.face.coverage.corpus, subject.face.proportions.mark_line * subject.font.upem
     stacks = ("", *(vowel for vowel in corpus.vowels if len(vowel) == 1 and Side.of(ord(vowel)) is Side.ABOVE))
     return dict.fromkeys(
         (_letter(font, form, language), spread, tolerance, form)
@@ -394,7 +389,7 @@ def _mark_line(subject: _Subject, /) -> Iterable[_Breach]:
 
 def _join_kerning(subject: _Subject, /) -> Iterable[_Breach]:
     """Difference `kern` makes to the distance between two joined letters."""
-    font, corpus = subject.font, subject.corpus
+    font, corpus = subject.font, subject.face.coverage.corpus
 
     def steps(text: str, language: str | None, features: frozendict[str, bool], /) -> tuple[tuple[str, float], ...]:
         letters = (glyph for glyph in font.shaped(text, language=language, features=features).glyphs if glyph.name not in font.marks)
@@ -427,11 +422,11 @@ def _joins(subject: _Subject, /) -> Iterable[_Breach]:
 
     return (
         (f"{names} at {size} ppem", density, limit, text)
-        for text in subject.corpus.joins
+        for text in subject.face.coverage.corpus.joins
         for lines in (
             tuple(
                 tuple((glyph.name, font.outline(glyph.name).shifted(glyph.x, glyph.y), extent) for glyph, extent in line)
-                for line in dict.fromkeys(font.inked(text, language) for language in subject.corpus.languages)
+                for line in dict.fromkeys(font.inked(text, language) for language in subject.face.coverage.corpus.languages)
                 if line
             ),
         )
@@ -475,7 +470,7 @@ def _digits(subject: _Subject, /) -> Iterable[_Breach]:
 
 def _dots(subject: _Subject, /) -> Iterable[_Breach]:
     """Pieces apart from the body of each letter form both fonts draw, paired in size order, held where either of a pair is a dot or hamza: one the other font lacks, one paired with a piece outside the dot sizes, or one of another elongation, told as each dot's length over its width."""
-    font, original, corpus, factor = subject.font, subject.original, subject.corpus, subject.face.proportions.dot_elongation
+    font, original, corpus, factor = subject.font, subject.original, subject.face.coverage.corpus, subject.face.proportions.dot_elongation
     low, high = _DOTS[0] / factor, _DOTS[1] * factor
     pairs = dict.fromkeys(
         (name, former)
@@ -512,7 +507,7 @@ def _dots(subject: _Subject, /) -> Iterable[_Breach]:
 
 def _line_metrics(subject: _Subject, /) -> Iterable[_Breach]:
     """Line height outside its band, an ornament face's being its original's, and the farthest drawing past each Windows metric."""
-    font, original, corpus, metrics = subject.font, subject.original, subject.corpus, subject.font.metrics
+    font, original, corpus, metrics = subject.font, subject.original, subject.face.coverage.corpus, subject.font.metrics
     low, high = (share * font.upem for share in (subject.face.proportions.line_height if isinstance(subject.face, Face) else (original.metrics.line_height / original.upem,) * 2))
     extents = (
         *((f" of {name}", None, box) for name in font.order if (box := font.outline(name).bounds)),

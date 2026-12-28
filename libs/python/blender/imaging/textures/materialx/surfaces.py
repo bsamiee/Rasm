@@ -5,7 +5,7 @@ from functools import cache
 from types import MappingProxyType
 from typing import Final
 
-from MaterialX.PyMaterialXCore import createDocument, DISPLACEMENT_SHADER_TYPE_STRING, Document, Node, SURFACE_SHADER_TYPE_STRING
+from MaterialX.PyMaterialXCore import createDocument, DISPLACEMENT_SHADER_TYPE_STRING, Document, MATERIAL_TYPE_STRING, Node, SURFACE_MATERIAL_NODE_STRING, SURFACE_SHADER_TYPE_STRING
 import msgspec
 
 from rasm.textures.errors import MaterialXError
@@ -67,8 +67,8 @@ def surface_document(
     document = createDocument()
     document.setDataLibrary(data_library())
     document.setColorSpace("lin_rec709")
-    material = document.addMaterialNode(document.createValidChildName(name))
     network = Network(document)
+    material = network.placed(SURFACE_MATERIAL_NODE_STRING, name, "material", MATERIAL_TYPE_STRING)
     ports = {port.getName(): port for port in network.definition(OPENPBR, SURFACE_SHADER_TYPE_STRING).getActiveInputs()}
     if unknown := terms.keys() - ports:
         raise MaterialXError(OPENPBR, "holds no input", tuple(sorted(unknown)))

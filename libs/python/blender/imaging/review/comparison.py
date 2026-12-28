@@ -19,7 +19,7 @@ from rasm.addons.drawing.shaders import Geometry, Shader
 from rasm.addons.drawing.text import Shadow
 from rasm.addons.gizmos import Gizmo, GizmoGroup, TargetHandler
 from rasm.addons.icons import Icon
-from rasm.addons.layout.items import Layout, separator
+from rasm.addons.layout.items import Layout
 from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.operators.modal import Modal, Travel
 from rasm.addons.operators.operator import Call, Operator
@@ -28,7 +28,7 @@ from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.image_editor import image_editors, image_rect, image_shown
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.theme import display_color, hdr_active, Metrics
+from rasm.addons.theme import display_color, Metrics
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
@@ -157,7 +157,7 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def header(self) -> tuple[Layout]:
         """Layout and swap buttons for an Image Editor header."""
         swap = Property(DataPath(self.settings, "swapped"), icon_only=True, icon="ARROW_LEFTRIGHT")
-        return (Layout(Property(DataPath(self.settings, "mode"), icon=self.icon), separator("SPACE"), swap, visible=self.shown),)
+        return (Layout(Property(DataPath(self.settings, "mode"), icon=self.icon), Layout.separator("SPACE"), swap, visible=self.shown),)
 
     def compared(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[Option[ComparisonSettings]]:
         """Returns the comparison of the context's screen, Nothing while it is off."""
@@ -288,8 +288,7 @@ def _draw_comparison(state: tuple[ComparisonSettings, Captioned], canvas: Canvas
                 canvas.checkered(plate)
                 canvas.image(texture, plate)
             case "RED" | "GREEN" | "BLUE" | "ALPHA" as channel:
-                raw = hdr_active(bpy.context.window, space.render_scene or bpy.context.scene)
-                canvas.shade(_CHANNEL, plate, image=texture, channel=("RED", "GREEN", "BLUE", "ALPHA").index(channel), rawValues=raw)
+                canvas.shade(_CHANNEL, plate, image=texture, channel=("RED", "GREEN", "BLUE", "ALPHA").index(channel), rawValues=canvas.hdr)
             case _:
                 pass
 

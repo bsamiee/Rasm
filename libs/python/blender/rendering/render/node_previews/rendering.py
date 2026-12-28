@@ -50,7 +50,7 @@ from rasm.render.dependencies import content_fingerprint
 from rasm.render.execution.render import private
 from rasm.render.node_previews.targets import Editor, NODE_PREVIEWS, node_views, NodePreviews, NodeView, PreviewTarget, RenderKind, targets
 from rasm.render.previews.compositor import Staging
-from rasm.render.previews.feeds import animation_playing, PreviewPriority
+from rasm.render.previews.feeds import PreviewPriority
 from rasm.render.previews.revisions import REVISIONS
 from rasm.render.previews.scene import PreviewScene, Readback
 from rasm.render.previews.studio import PreviewLighting
@@ -96,7 +96,7 @@ class Thumbnail:
 
 def wanted_pictures(addon: Addon, preview: PreviewScene, shown: Mapping[Cell, Thumbnail], /) -> Outcome[Mapping[Cell, Thumbnail]]:
     """Returns what the node editors on screen show, those already `shown` while an animation plays that the settings do not follow."""
-    config, playing = PyOpenColorIO.GetCurrentConfig(), animation_playing()
+    config, playing = PyOpenColorIO.GetCurrentConfig(), addon.scheduler.playing
 
     def asked(settings: NodePreviews) -> Outcome[Mapping[Cell, Thumbnail]]:
         if playing and not settings.frames:

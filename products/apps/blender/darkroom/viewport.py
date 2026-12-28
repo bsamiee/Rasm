@@ -86,7 +86,9 @@ def set_view_style(call: Call[Styled]) -> Outcome[OperatorResult]:
         return Error(Fault.of(Reason.UNMET, "Viewport Style", member="3D View"))
     history = _STYLES[call.addon]
 
-    def applied(at: EditorArea, key: AreaRef, style: EditorState) -> Outcome[OperatorResult]:
+    def applied(at: EditorArea, key: AreaRef) -> Outcome[OperatorResult]:
+        style = EditorState(root=bpy.types.SpaceView3D, values=Style[call.properties.style].settings)
+
         def shown(prior: Option[EditorState]) -> OperatorResult:
             history.update((key, held) for held in prior.to_list() if style.values)
             at.area.tag_redraw()
@@ -94,9 +96,7 @@ def set_view_style(call: Call[Styled]) -> Outcome[OperatorResult]:
 
         return history.pop(key, EditorState()).applied(at).bind(lambda _: style.applied(at)).map(shown)
 
-    return EditorArea.current(call.context).bind(
-        lambda at: present(at.area, "viewport", at.ref).bind(lambda key: EditorState.of(bpy.types.SpaceView3D, Style[call.properties.style].settings).bind(partial(applied, at, key)))
-    )
+    return EditorArea.current(call.context).bind(lambda at: present(at.area, "viewport", at.ref).bind(partial(applied, at)))
 
 
 @Operator.of(icon="CAMERA_DATA")

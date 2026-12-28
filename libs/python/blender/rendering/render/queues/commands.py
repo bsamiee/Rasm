@@ -149,7 +149,7 @@ def pack_blend(call: Call) -> Generator[float, None, Outcome[Finished]]:
 
 
 def changed_alone(addon: Addon, plan: Plan, /) -> Outcome[Plan]:
-    """Leaves out of a plan what would come out as the last queue of this folder that finished it rendered it."""
+    """Leaves out of a plan what would come out as the queues of this folder last rendered it."""
     queues = QUEUES[addon]
     runs = tuple(held.run for held in (queues.queues or queues.listed(bpy.data.filepath)).values() if held.run is not None)
     changed = changed_scopes(plan.scopes, runs, framing=partial(FrameSize.framing, addon))

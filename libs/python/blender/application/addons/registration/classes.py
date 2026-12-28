@@ -17,6 +17,7 @@ from rasm.addons.registration.lifetimes import class_name
 from rasm.addons.settings.definitions import annotated_subclass, group_target, hosted, property_definitions
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import operator_type
+from rasm.datablocks.rna.conditions import Condition
 from rasm.records.faults import completed, Fault, Outcome
 from rasm.records.iterables import reachable
 
@@ -51,6 +52,24 @@ class Interface:
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def native_class[B](base: type[B], name: str, /, *, condition: Condition | None = None, **members: object) -> type[B]:
+    """Return the class to register under a name, available while a condition holds, with Blender's default for each member left at `None`.
+
+    An operator lists every unmet requirement as the reason its button is disabled.
+    """
+
+    def poll(cls: type, context: bpy.types.Context) -> bool:
+        match Ok(None) if condition is None else condition.check(context):
+            case Error(faults) if issubclass(cls, bpy.types.Operator):
+                cls.poll_message_set(lambda: " ".join(fault.message for fault in faults))
+                return False
+            case answer:
+                return answer.is_ok()
+
+    stated = {"bl_idname": name, "poll": None if condition is None else classmethod(poll), **members}
+    return type(name, (base,), {member: value for member, value in stated.items() if value is not None})
 
 
 @contextmanager

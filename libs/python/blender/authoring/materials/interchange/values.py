@@ -131,7 +131,7 @@ class Exchange(Struct, frozen=True, kw_only=True):
         """What a record of a Blender node holds good for."""
         return self.meters_per_unit, self.white_luminance
 
-    def told(self, place: str, member: str, cause: str, /, *, reason: TextureReason = TextureReason.APPROXIMATED) -> None:
+    def told(self, place: str, member: str, cause: str | None, reason: TextureReason = TextureReason.APPROXIMATED, /) -> None:
         """Reports what the other side cannot hold of a node."""
         self.losses.extend(Fault.of(reason, place, cause, member=member))
 
@@ -153,6 +153,13 @@ class InexpressibleError(MaterialXError):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def texture_box(mesh: bpy.types.Mesh, /) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """Corner and size of the box that generated coordinates span on a mesh."""
+    size, center = (numpy.asarray(lanes, dtype=numpy.float64) for lanes in (mesh.texspace_size, mesh.texspace_location))
+    return float_values(center - size), float_values(2.0 * size)
+
 
 # --- [WRITING]
 
@@ -209,12 +216,12 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[C
             if (file := frame.baked(tap.source, kind)) is None:
                 stand = None if tap.target.hide_value else typed_value(tap.target)
                 held = None if stand is None else constant_operand(stand, kind)
-                frame.told(place, f"its link to {tap.target.name}", cause, reason=TextureReason.OMITTED)
+                frame.told(place, f"its link to {tap.target.name}", cause, TextureReason.OMITTED)
             else:
                 source = Stated(file, space="lin_rec709" if kind == "color3" else "")
                 held = node("image", kind if kind in {"float", "color3"} else "vector3", place, file=source, texcoord=chart(""), uaddressmode="clamp", vaddressmode="clamp")
                 stand = Link(held.getName())
-                frame.told(place, tap.source.name, cause, reason=TextureReason.BAKED)
+                frame.told(place, tap.source.name, cause, TextureReason.BAKED)
             if term.kind in _HOLDING:
                 written[term.occurrence, str(term.socket)] = stand
             return held
@@ -366,7 +373,7 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[C
             name = f"{title.lower().replace(' ', '_').replace('/', '_')}_{identity}"
             if name not in defined:
                 defined[name] = definition(name, title, record, {held: SOCKET_KINDS[shapes[held]] for held in linked}, body)
-            made = network.graph.addNode(name, network.graph.createValidChildName(label or name), record.shape)
+            made = network.placed(name, label, name, record.shape)
             for port in defined[name].getActiveInputs():
                 if (stated := value(linked[ports[port.getName()]], port.getType())) is not None:
                     network.connect(made, port, stated)
@@ -456,32 +463,27 @@ def _octaves(expr: Expr, /) -> int | None:
 # --- [READING]
 
 
-class HeightField(Struct, frozen=True):
-    """Height waiting for the normal map that turns it into a bump."""
-
-    height: Input
-    strength: Input
-
-
 class PortValue(Struct, frozen=True):
     """A value read from a document.
 
     Attributes:
-        value: Expression, literal or height waiting for its normal map.
+        value: Expression or literal.
         components: Scalar components where the expression alone loses one.
         encoding: Color space of a file name.
         unit: MaterialX unit of distance.
+        strength: Set for a height that waits for the normal map turning it into a bump.
     """
 
-    value: Input | HeightField
+    value: Input
     components: tuple[Input[float], ...] = ()
     encoding: str = ""
     unit: str = ""
+    strength: Input = None
 
     @property
     def term(self) -> Input:
         """Expression or literal, refusing a height outside a normal map."""
-        if isinstance(self.value, HeightField):
+        if self.strength is not None:
             raise MaterialXError("heighttonormal", "Blender turns a height into a normal only at its normalmap")
         return self.value
 
@@ -565,9 +567,9 @@ class ReadNode(Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Reads the terms a model states as they are, by the names it gives them."""
         return {term: self.terms[port] for term, port in ports.items()}
 
-    def told(self, member: str, cause: str, /, *, reason: TextureReason = TextureReason.APPROXIMATED) -> None:
+    def told(self, member: str, cause: str, reason: TextureReason = TextureReason.APPROXIMATED, /) -> None:
         """Reports what Blender cannot hold of it."""
-        self.scene.told(self.place, member, cause, reason=reason)
+        self.scene.told(self.place, member, cause, reason)
 
 
 def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode], Input], /) -> Callable[[PortElement], PortValue]:
@@ -586,6 +588,10 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
                 return PortValue(value, unit=port.getUnit() or port.getActiveUnit())
             case str():
                 return PortValue(resolved_filename(port, search) if kind == "filename" else value, encoding=port.getActiveColorSpace())
+            case PyMaterialXCore.Matrix33() | PyMaterialXCore.Matrix44():
+                if value != value.IDENTITY:
+                    scene.told(port.getParent().getNamePath(), "its matrix", "Blender's shaders hold none, so what passes through it stays as it is", TextureReason.OMITTED)
+                return PortValue(None)
             case _ if component_count(kind) == 0:
                 raise MaterialXError(port.getNamePath(), "Blender's shaders hold no value like it", kind)
             case _:
@@ -595,16 +601,16 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
                     channels = (*unwrap(space, space_processor(config, space, working_space())).applyRGB(list(channels[:3])), *channels[3:])
                 return PortValue((*channels, 0.0) if len(channels) == 2 else (*channels, 1.0) if kind == "color3" else channels, unit=port.getUnit() or port.getActiveUnit())
 
-    def translated(node: Node, declaration: NodeDef, output: Output, operand: Callable[[PyMaterialXCore.Input], PortValue], /) -> PortValue:
+    def translated(node: Node, declaration: NodeDef, output: Output, operand: Callable[[str], PortValue], /) -> PortValue:
         ports, place = {port.getName(): port for port in declaration.getActiveInputs()}, node.getNamePath()
 
         @cache
         def read(name: str, /) -> PortValue:
             """Reads an input, or its default where Blender holds nothing like the value behind it."""
             try:
-                return operand(ports[name])
+                return operand(name)
             except MaterialXError as cause:
-                scene.told(place, f"what feeds {name}", str(cause), reason=TextureReason.OMITTED)
+                scene.told(place, f"what feeds {name}", str(cause), TextureReason.OMITTED)
                 return literal(ports[name])
 
         if isinstance(record := remembered(declaration), Record) and not changes(declaration, record):
@@ -777,15 +783,15 @@ def height_field(node: ReadNode, /) -> PortValue | None:
     """Keeps a height sampled over the drawn chart for the normal map that reads it."""
     if _uv_maps((node.terms["texcoord"],)) != {""}:
         return None
-    return PortValue(HeightField(node.terms["in"], product(node.terms["scale"], 1.0 / (SLOPE_GAIN * node.scene.receiver.density))))
+    return PortValue(node.terms["in"], strength=product(node.terms["scale"], 1.0 / (SLOPE_GAIN * node.scene.receiver.density)))
 
 
 def normal_vector(node: ReadNode, /) -> PortValue:
     """Reads a bump, a tangent-space normal on the chart of its image, or a normal in a frame of its own."""
     sample, scale = node.inputs["in"], node.inputs["scale"]
     tangent, bitangent, normal = authored = tuple(node.inputs[axis].term for axis in ("tangent", "bitangent", "normal"))
-    if isinstance(sample.value, HeightField):
-        return PortValue(bump(sample.value.height, distance=scale.term, strength=sample.value.strength, normal=normal))
+    if sample.strength is not None:
+        return PortValue(bump(sample.value, distance=scale.term, strength=sample.strength, normal=normal))
     charts = _uv_maps(held for held in _behind((sample.term,)) if held.kind is bpy.types.ShaderNodeTexImage)
     chart = next(iter(charts)) if len(charts) == 1 else ""
     along, across = (scale.channel(index if node.width("scale") > 1 else 0) for index in range(2))
@@ -836,12 +842,12 @@ def calculated(node: ReadNode, /) -> PortValue:
     match category, terms:
         case "constant", _:
             return inputs["value"]
-        case "dot", _:
+        case "dot" | "transformmatrix", _:
             return inputs["in"]
         case "extract", {"index": int() as index}:
             return PortValue(inputs["in"].channel(index))
         case (("combine2" | "combine3" | "combine4"), _):
-            return packed(tuple(held.channel(0) for held in inputs.values()), color=node.is_colored)
+            return packed(tuple(held.channel(index) for name, held in inputs.items() for index in range(node.width(name))), color=node.is_colored)
         case "convert", {"in": term} if node.width("in") == size == 1:
             return PortValue(bool(term) if kind == "boolean" and not isinstance(term, Expr) else term)
         case "convert", {"in": term}:

@@ -1,6 +1,6 @@
 """Materials baked over an object in memory or in files, and baked maps shown on one."""
 
-from collections.abc import Callable, Collection, Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import ExitStack
 from fnmatch import fnmatchcase
 from functools import partial
@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Final, Literal, Self
 
 import bpy
-from expression import Error, identity, Ok
+from expression import Error, Ok
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -21,7 +21,7 @@ from rasm.datablocks.ids.blocks import build_id, copy_id
 from rasm.datablocks.rna.values import length_scale
 from rasm.image_data.pixels import write_pixels
 from rasm.image_data.settings import ImageSettings
-from rasm.materials.baking.positions import rendered_materials, SurfaceDomain, unfold, UnwrappedObject, uv_density
+from rasm.materials.baking.positions import rendered_materials, SurfaceDomain, unfold, uv_density
 from rasm.materials.slots import assign_material, replace_material
 from rasm.materials.surfaces.fields import REFERENCE_WHITE, shared_summary, SurfaceFields
 from rasm.materials.surfaces.outputs import install_surface, subdivided
@@ -97,10 +97,6 @@ class BakeSettings(msgspec.Struct, frozen=True, kw_only=True):
         pitch = self.pitch * columns / width if self.pitch is not None else None
         return msgspec.structs.replace(self, texels=(max(1, round(rows * width / columns)), width), pitch=pitch, padding=math.ceil(self.padding / 4))
 
-    def unwrapped(self, context: bpy.types.Context, receiver: bpy.types.Object, /, *, excluded: Iterable[bpy.types.Object] = (), groups: Collection[str] | None = None) -> Outcome[UnwrappedObject]:
-        """Reads an object as it renders, to bake any of its tiles at any size until its mesh changes."""
-        return UnwrappedObject.read(context, receiver, uv_map=self.uv_map, space=self.space, reach=self.surroundings, excluded=excluded, groups=groups)
-
     def raster(self, domain: SurfaceDomain, formed: FormedSlots, /) -> Generator[float, None, Outcome[Raster]]:
         """Lays what each slot holds over the texels of one tile. Slots without a surface stay uncovered.
 
@@ -116,14 +112,14 @@ class BakeSettings(msgspec.Struct, frozen=True, kw_only=True):
             """Lays a design over the texels, going on from the raster of the design before an edit where it lies the same way."""
             atlas = domain.atlas(groups, self.pitch)
             chosen: RasterOptions = options if atlas.slots is None else {**options, "slot": groups.index(slots) + 1}
-            lying = plain(chosen)
+            lying = groups, self.pitch, plain(chosen)
             match domain.formed.get(slots):
-                case held, earlier, Raster(edited=edited) if held is atlas and earlier == lying and edited is not None:
+                case earlier, Raster(edited=edited) if earlier == lying and edited is not None:
                     raster = edited(program, atlas.given)
                 case _:
                     raster = program.raster(atlas, **chosen)
             for made in raster.to_option().to_list():
-                domain.formed[slots] = atlas, lying, made
+                domain.formed[slots] = lying, made
             return raster
 
         def joined(parts: tuple[tuple[frozenset[int], Raster], ...], /) -> Outcome[Raster]:
@@ -357,16 +353,11 @@ def _laid(context: bpy.types.Context, maps: MaterialMaps, receiver: bpy.types.Ob
     """UV map that maps follow, and the times they lie along one unit of it: a chart once, and a tile as stated or at its real size. An object without one gets one."""
     (rows, columns), tiled, pitch = maps.extent, maps.uv_map is None, maps.pitch or 0.0
 
-    def measured(item: bpy.types.Object, /) -> Outcome[tuple[str, float] | None]:
-        with ExitStack() as scope:
-            unfold(scope, context, item, item, uv_map, repeats=tiled)
-            return uv_density(context, item, uv_map)
-
     def placed(found: tuple[str, float] | None, /) -> tuple[str, tuple[float, float]]:
         name, held = found or (uv_map, 0.0)
         return name, repeat or ((1.0 / (held * columns * pitch), 1.0 / (held * rows * pitch)) if tiled and pitch > 0.0 and held > 0.0 else (1.0, 1.0))
 
-    return (Ok(None) if receiver is None else bpy_call(receiver, measured, receiver).bind(identity)).map(placed)
+    return (Ok(None) if receiver is None else uv_density(context, receiver, uv_map, repeats=tiled)).map(placed)
 
 
 def _is_left(material: bpy.types.Material, receiver: bpy.types.Object | None, /, *, shared: bool) -> bool:

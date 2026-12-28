@@ -11,5 +11,6 @@ dependencies = [
     "rasm-blender-datablocks",
     "rasm-blender-materials",
     "rasm-material-pictures",         # Pictures of the library's materials, and what a photograph is compared with
+    "rasm-rasters[photos]",           # Photographs of a phone or camera
     "rasm-records",                   # Fault model
 ]

@@ -20,7 +20,7 @@ from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.pixels import read_pixels
 from rasm.materials.baking.cycles import field_tree, inlet, lend_name, outlet, prepare_cycles, private, put_in_place, stand_in
-from rasm.materials.baking.positions import store_chart, SurfaceDomain
+from rasm.materials.baking.positions import scene_of, store_chart, SurfaceDomain
 from rasm.materials.surfaces.closures import closure_lanes, closure_openpbr, closures
 from rasm.materials.surfaces.fields import primaries, REFERENCE_WHITE
 from rasm.materials.surfaces.inputs import product
@@ -140,9 +140,7 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return wired.bind(lambda _: bpy_call(self.domain.receiver, self._rendered, window, reduction)).bind(identity).bind(lambda _: read_pixels(image))
 
     def _rendered(self, window: Window, reduction: int, /) -> Outcome[object]:
-        context, receiver, (rows, columns), (across, up) = self.context, self.domain.receiver, self.domain.shape, self.domain.corner
-        if (scene := context.scene) is None or (seen := context.view_layer) is None:
-            return Error(Fault.of(Reason.ABSENT, context, member="scene"))
+        receiver, (rows, columns), (across, up), (scene, seen) = self.domain.receiver, self.domain.shape, self.domain.corner, scene_of(self.context)
         traces, draws = (any(worn.holds(kinds) for worn in self.worn.values()) for kinds in (_TRACING, _DRAWING))
         with ExitStack() as state:
             scale = (columns / window.width, rows / window.height, 0.0)
@@ -152,7 +150,7 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 put_in_place(state, scene, receiver, self.copy)
             else:
                 lend_name(state, receiver, self.copy)
-            prepare_cycles(state, context, scene, seen if traces else _layer_of(state, scene, self.copy), self.copy, samples=max(min(reduction**2, 16), _DRAWS if draws else 1))
+            prepare_cycles(state, self.context, scene, seen if traces else _layer_of(state, scene, self.copy), self.copy, samples=max(min(reduction**2, 16), _DRAWS if draws else 1))
             settings = {"type": "EMIT", "target": "IMAGE_TEXTURES", "save_mode": "INTERNAL", "margin": 0, "use_clear": True, "use_selected_to_active": False, "uv_layer": _WINDOW}
             return call_operator(bpy.ops.object.bake, settings, accept=frozenset({"FINISHED"}))
 

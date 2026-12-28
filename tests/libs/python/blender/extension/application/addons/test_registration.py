@@ -11,7 +11,7 @@ import pytest
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.text import visual_order
-from rasm.addons.layout.items import separator
+from rasm.addons.layout.items import Layout
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.menus import Append
@@ -180,7 +180,7 @@ def test_items_reach_the_menu_reload_scripts_registered(registered: Registered) 
     with ExitStack() as cleanup:
         bpy.utils.register_class(reloaded)
         cleanup.callback(bpy.utils.unregister_class, reloaded)
-        registered((Append(target=imported, items=(separator(),)),))
+        registered((Append(target=imported, items=(Layout.separator(),)),))
         assert reloaded.is_extended()
         assert not imported.is_extended()
 

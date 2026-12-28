@@ -319,7 +319,7 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
 
             return effects.draw(operation).map(finished)
 
-        return combined(stream, self.drawing(stage, picture, None if past is None else past.picture, effects.native.queue)).bind(ran)
+        return combined(stream, self.drawing(stage, picture, None if past is None else past.picture, effects.queue)).bind(ran)
 
 
 # --- [FILM]
@@ -508,7 +508,7 @@ class ContourHalftone(DrawnEffect, frozen=True, kw_only=True):
 @cache
 def _open_library() -> Outcome[EffectLibrary]:
     """Opens the native library once for the session, as it compiles its pipelines on first use."""
-    return Queue.open().bind(EffectLibrary.open)
+    return Queue.shared().bind(EffectLibrary.open)
 
 
 def _light(display: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:

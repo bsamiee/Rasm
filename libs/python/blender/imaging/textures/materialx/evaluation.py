@@ -49,12 +49,9 @@ def graph_samples(graph: Document | NodeGraph, charts: Mapping[str, Samples], pr
         image: Reads four lanes of an image at some coordinates. It is asked in the same order at every call of a port.
     """
 
-    def evaluated(node: Node, declaration: NodeDef, output: Output, operand: Callable[[Input], Read], /) -> Read:
+    def evaluated(node: Node, declaration: NodeDef, output: Output, read: Callable[[str], Read], /) -> Read:
         category, kind, place = declaration.getNodeString(), output.getType(), node.getNamePath()
         ports = {port.getName(): port for port in declaration.getActiveInputs()}
-
-        def read(name: str, /) -> Read:
-            return operand(ports[name])
 
         def number(name: str, /) -> Samples:
             return _numbers(ports[name], read(name))

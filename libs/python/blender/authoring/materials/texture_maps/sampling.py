@@ -1,7 +1,6 @@
 """Read image data into shader inputs."""
 
 from collections.abc import Mapping
-from itertools import chain
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final
@@ -55,17 +54,6 @@ def image_texture(source: ImageSource, coordinates: Input = None, /, *, settings
         return images.image_texture(source, coordinates, settings=settings, members=members)
     plane = GeneratedImage(ownership=FIELDS, content=content_hash(GeneratedImage, arrays=source.planes), name=source.name, pixels=lambda: Ok(Some(source.pixels())), settings=settings or DATA_SETTINGS)
     return images.image_texture(plane, coordinates, members=members)
-
-
-def image_fields(
-    source: ImageSource, /, *, coordinates: Input | None = None, settings: ImageSettings = DATA_SETTINGS, members: Mapping[str, Value] = MappingProxyType({})
-) -> tuple[Expr, Expr | float, Expr | float, Expr | float, Expr | float]:
-    """Samples a color and its independent RGBA components, raw by default, each uniform channel of a named plane as its literal value."""
-    image = image_texture(source, coordinates, settings=settings, members=members)
-    planes = source.planes if isinstance(source, ImagePlane) and members.get("extension") != "CLIP" else ()
-    limits = chain.from_iterable(zip(plane.min(axis=(0, 1)).tolist(), plane.max(axis=(0, 1)).tolist(), strict=True) for plane in planes)
-    literal = {index: least for index, (least, most) in enumerate(limits) if least == most}
-    return image, literal.get(0, image["Red"]), literal.get(1, image["Green"]), literal.get(2, image["Blue"]), literal.get(3, image["Alpha"])
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

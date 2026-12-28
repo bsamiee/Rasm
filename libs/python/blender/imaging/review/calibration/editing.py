@@ -22,7 +22,7 @@ from rasm.addons.gizmos import Gizmo, GizmoGroup
 from rasm.addons.icons import Icon
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.forms import properties
-from rasm.addons.layout.items import Content, Layout, separator
+from rasm.addons.layout.items import Content, Layout
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.dialogs import Popup
@@ -413,9 +413,9 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return (
             *properties(self.charts, *property_definitions(ChartImage), owner=holder),
-            Layout(separator("LINE"), Layout.grid(*map(Button, self.sampling_commands), align=True)),
+            Layout(Layout.separator("LINE"), Layout.grid(*map(Button, self.sampling_commands), align=True)),
             Layout(
-                separator("LINE"),
+                Layout.separator("LINE"),
                 Layout.grid(
                     *(Button(OperatorCall(self.flipping, {"mirror": mirror.name}), text="", icon=icon) for mirror, icon, _ in self.mirrors),
                     *(Button(command, text="") for command in self.framing_commands),

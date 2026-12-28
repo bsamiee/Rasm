@@ -1,7 +1,6 @@
 """Open, navigate and edit the tree a node editor shows."""
 
 from collections.abc import Callable
-from functools import partial
 from typing import Self
 
 import bpy
@@ -11,8 +10,7 @@ import msgspec
 
 from rasm.addons.screens.areas import AreaRef, EditorArea
 from rasm.datablocks.errors import bpy_call
-from rasm.datablocks.rna.structs import struct_at
-from rasm.records.faults import accumulated, Fault, Outcome, present, Reason
+from rasm.records.faults import Fault, Outcome, present, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -21,8 +19,6 @@ class NodeEditor(msgspec.Struct, frozen=True, kw_only=True):
     """A node editor with the tree, cursor and selected active node it held when read."""
 
     target: AreaRef
-    space_address: int
-    depth: int
     cursor: tuple[float, float]
     tree: bpy.types.NodeTree
     active: Option[bpy.types.Node]
@@ -53,31 +49,6 @@ class NodeEditor(msgspec.Struct, frozen=True, kw_only=True):
         area = msgspec.structs.replace(at, region=NOTHING)
         return bpy_call(tree, lambda: area.retyped(tree.bl_idname).bind(lambda _: area.within()).bind(shown)).bind(identity)
 
-    def navigate(self, *groups: bpy.types.Node, depth: int | None = None) -> Outcome[Self]:
-        """Keeps the breadcrumbs through `depth`, every one by default, then enters each group instance in turn."""
-
-        def moved(at: EditorArea, space: bpy.types.SpaceNodeEditor) -> Outcome[Self]:
-            path = space.path
-            retained = len(path) if depth is None else depth
-            match retained:
-                case index if 1 <= index <= len(path):
-                    root = path[index - 1].node_tree
-                case _:
-                    return Error(Fault.of(Reason.OUTSIDE, self.tree, retained, member=bpy.types.NodeTreePath))
-            children = tuple(struct_at(group, "node_tree", bpy.types.NodeTree) for group in groups)
-
-            def followed(children: tuple[bpy.types.NodeTree, ...]) -> Outcome[Self]:
-                seq.iter(lambda _: path.pop())(range(len(path) - retained))
-                seq.iter(lambda pair: path.append(pair[1], node=pair[0]))(zip(groups, children, strict=True))
-                return self._read(at)
-
-            return accumulated(
-                parent.filter(lambda tree: group.id_data == tree).bind(lambda _: child).to_result_with(partial(Fault.of, Reason.UNMET, group, member=bpy.types.NodeTreePath))
-                for group, parent, child in zip(groups, (option.of_optional(root), *children), children)
-            ).bind(followed)
-
-        return self._in_editor(moved)
-
     def frame(self, *, selected: bool = False) -> Outcome[None]:
         """Fits every node, or the selected ones, in the editor once it has drawn them."""
         operator = bpy.ops.node.view_selected if selected else bpy.ops.node.view_all
@@ -87,28 +58,12 @@ class NodeEditor(msgspec.Struct, frozen=True, kw_only=True):
         """Applies an edit in the editor's context, given its current cursor and selection."""
         return self._in_editor(lambda at, _: self._read(at).bind(apply))
 
-    def move_cursor(self, x: int, y: int, /) -> Outcome[Self]:
-        """Moves the node cursor to a pixel of the main region."""
-        return self._in_editor(lambda at, space: bpy_call(space, space.cursor_location_from_region, x, y).bind(lambda _: self._read(at)))
-
     @classmethod
     def _read(cls, at: EditorArea) -> Outcome[Self]:
         match at.area.spaces.active, at.region:
-            case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree, cursor_location=cursor) as space, Some():
-                return present(
-                    at.area,
-                    AreaRef,
-                    at.region_ref.map(
-                        lambda target: cls(
-                            target=target,
-                            space_address=space.as_pointer(),
-                            depth=len(space.path),
-                            cursor=(cursor.x, cursor.y),
-                            tree=tree,
-                            active=option.of_optional(tree.nodes.active).filter(lambda node: node.select),
-                        )
-                    ),
-                )
+            case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree, cursor_location=cursor), Some():
+                active = option.of_optional(tree.nodes.active).filter(lambda node: node.select)
+                return present(at.area, AreaRef, at.region_ref).map(lambda target: cls(target=target, cursor=(cursor.x, cursor.y), tree=tree, active=active))
             case bpy.types.SpaceNodeEditor() as space, _:
                 return Error(Fault.of(Reason.ABSENT, space, member=bpy.types.NodeTree))
             case _:
@@ -117,7 +72,7 @@ class NodeEditor(msgspec.Struct, frozen=True, kw_only=True):
     def _in_editor[T](self, apply: Callable[[EditorArea, bpy.types.SpaceNodeEditor], Outcome[T]], /) -> Outcome[T]:
         def invoked(at: EditorArea) -> Outcome[T]:
             match at.area.spaces.active:
-                case bpy.types.SpaceNodeEditor(edit_tree=tree) as space if space.as_pointer() == self.space_address and tree == self.tree:
+                case bpy.types.SpaceNodeEditor(edit_tree=tree) as space if tree == self.tree:
                     with at.override:
                         return apply(at, space)
                 case _:

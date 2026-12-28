@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from functools import partial
 from itertools import pairwise
 from pathlib import Path
-from typing import Annotated, Final
+from typing import Annotated, Final, Self
 
 import bpy
 from expression import Error, Ok, option
@@ -19,6 +19,7 @@ from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.evaluation.geometry import Geometry, GeometryComponent
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import Persistence
+from rasm.datablocks.rna.values import length_scale
 from rasm.image_data.images import read_image
 from rasm.image_data.pixels import write_pixels
 from rasm.nodes.expressions.values import Expr
@@ -59,6 +60,12 @@ class Receiver(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     painted: Callable[[str], Plane | None] = dict[str, Plane]().get
     pixels: Callable[[bpy.types.Image], Outcome[Plane]] = read_plane
     strokes: Callable[[bpy.types.Object, bool], Outcome[tuple[Mapping[str, object], ...]]] | None = None
+
+    @classmethod
+    def plane(cls) -> Self:
+        """The plane that repeats, in the axes and units of the scene."""
+        unit = length_scale(bpy.context.scene)
+        return cls(frame=numpy.diag((unit, unit, unit, 1.0)), unit=unit)
 
 
 class _Place(msgspec.Struct, frozen=True, rename={"before": "from"}):

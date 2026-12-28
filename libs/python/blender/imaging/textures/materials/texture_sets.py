@@ -15,13 +15,12 @@ import numpy
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.bindings.listing import named
 from rasm.rasters.analysis.texture import relief
 from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.buffers import Depth, reduced
 from rasm.rasters.files.formats import Format
 from rasm.rasters.files.images import opened, read_file
-from rasm.records.faults import accumulated, completed, Fault, keyed, Outcome, Reason
+from rasm.records.faults import accumulated, completed, Fault, keyed, named, Outcome, Reason
 from rasm.records.names import words
 from rasm.textures.materials.listing import Channel, listed, Listing, Plane, Transform
 from rasm.textures.materials.maps import ADDRESSES, COVERAGE, MaterialMaps, PITCH, Window
@@ -434,7 +433,7 @@ def texture_files(paths: Iterable[Path], /, *, names: Mapping[str, str | Texture
 
         def layout(meant: str | TextureFile, /) -> Outcome[TextureFile]:
             if isinstance(meant, str):
-                return named(_kinds(held), meant, "texture files").map(lambda kind: kind[0])
+                return named("texture files", meant, _kinds(held)).map(lambda kind: kind[0])
             return accumulated(held.channel(lane.name) for lane in meant.lanes).map(lambda _: meant)
 
         return keyed((_text(words(word)), layout(meant)) for word, meant in names.items())

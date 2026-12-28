@@ -87,6 +87,7 @@ class Compared(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     word: str = ""
     medium: Medium
     study: str
+    seed: int = 0
     digest: str = ""
     origins: Mapping[Side, Provenance] = {}
     sources: Mapping[Side, str] = {}
@@ -104,7 +105,6 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
     """
 
     home: str = ""
-    seed: int = 0
     families: frozenset[str] = frozenset()
     thickness: float | None = None
     matching: Matching = Matching()

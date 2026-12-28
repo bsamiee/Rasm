@@ -135,7 +135,7 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         kept = (*(name for name, value in recipe.items() if value != theirs.effects[name]), *((TITLE,) if stack is not None and theirs.stack is not None and stack != theirs.stack else ()))
         return (
             placed
-            .bind(lambda _: accumulated(map(effects.remove, dropped)))
+            .bind(lambda _: effects.clear(dropped))
             .bind(lambda _: Ok(False) if look == shown else self.editor.pick(addon, scene, *look))
             .bind(lambda _: self.remember(addon, scene, held))
             .map(lambda _: EffectCopy(changed=rewritten or bool(dropped) or restacked or look != shown, kept=kept))

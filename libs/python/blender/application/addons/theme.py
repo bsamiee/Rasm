@@ -7,7 +7,6 @@ import math
 from typing import Final, Literal, Self, SupportsFloat, TYPE_CHECKING
 
 import bpy
-import gpu
 import mathutils
 import msgspec
 import numpy
@@ -75,16 +74,6 @@ class Metrics(msgspec.Struct, frozen=True, kw_only=True):
     def unit(self) -> int:
         """Widget unit in device pixels."""
         return math.floor(float(self.scaled(18.0)) + 0.5) + 2 * self.pixel_size
-
-    @property
-    def header(self) -> int:
-        """Area header height in device pixels."""
-        return self.unit + int(self.scaled(6.0))
-
-    @property
-    def panel_header(self) -> int:
-        """Panel header height in device pixels."""
-        return int(self.unit * 1.25)
 
     @property
     def margin(self) -> float:
@@ -258,15 +247,7 @@ def shaded_color(color: Color, offset: int, /) -> Color:
     return red, green, blue, color[3]
 
 
-# --- [DISPLAY]
-
-
-def hdr_active(window: bpy.types.Window | None, scene: bpy.types.Scene | None, /) -> bool:
-    """Reads whether the backend, window and chosen scene can output HDR."""
-    try:
-        return bool(window is not None and window.support_hdr_color and scene is not None and scene.view_settings.is_hdr and gpu.capabilities.hdr_support_get())
-    except SystemError:
-        return False
+# --- [REGIONS]
 
 
 def overlaps(preferences: bpy.types.Preferences, space: "rna_enums.SpaceTypeItems", region: "rna_enums.RegionTypeItems") -> bool:
@@ -288,4 +269,4 @@ def overlaps(preferences: bpy.types.Preferences, space: "rna_enums.SpaceTypeItem
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CLEAR", "Checker", "Color", "Metrics", "Spacing", "display_color", "hdr_active"]
+__all__ = ["Checker", "Color", "Metrics", "Spacing", "display_color"]

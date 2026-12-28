@@ -3,7 +3,6 @@
 from abc import abstractmethod
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
-from enum import Enum
 from types import MappingProxyType
 from typing import override, Self, TypeIs
 
@@ -24,45 +23,16 @@ from rasm.records.fields import Identifier
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-
-class PopupKind(Enum):
-    """Kind of interface class that opens as a popup: its host base and the operator opening it."""
-
-    MENU = (bpy.types.Menu, bpy.ops.wm.call_menu)
-    PIE = (bpy.types.Menu, bpy.ops.wm.call_menu_pie)
-    PANEL = (bpy.types.Panel, bpy.ops.wm.call_panel)
-    SHELF = (bpy.types.AssetShelf, bpy.ops.wm.call_asset_shelf_popover)
-
-    def __init__(self, base: type[BpyStruct], operator: OperatorFunction) -> None:
-        """Pair the class with its operator."""
-        self.base, self.operator = base, operator
+type Command = OperatorCall | OperatorType | OperatorFunction | PopupClass | PopupTarget
+"""An operator the add-on declares, with settings or without, a `bpy.ops` function, or a menu, panel or shelf to open."""
 
 
 class PopupTarget(msgspec.Struct, frozen=True):
-    """Menu, pie, panel or asset shelf to open, by its native class or the key an add-on declares it under."""
+    """Menu, panel or asset shelf to open, by its native class, or by the key it is declared under elsewhere, a menu's unless `base` is another. `pie` opens a menu around the pointer."""
 
-    target: type[bpy.types.Menu | bpy.types.Panel | bpy.types.AssetShelf] | Identifier
-    kind: PopupKind
-
-    @classmethod
-    def menu(cls, target: type[bpy.types.Menu] | Identifier, /) -> Self:
-        """Open a menu."""
-        return cls(target, PopupKind.MENU)
-
-    @classmethod
-    def pie(cls, target: type[bpy.types.Menu] | Identifier, /) -> Self:
-        """Open a pie menu."""
-        return cls(target, PopupKind.PIE)
-
-    @classmethod
-    def panel(cls, target: type[bpy.types.Panel] | Identifier, /) -> Self:
-        """Open a panel as a popover."""
-        return cls(target, PopupKind.PANEL)
-
-    @classmethod
-    def shelf(cls, target: type[bpy.types.AssetShelf] | Identifier, /) -> Self:
-        """Open an asset shelf as a popover."""
-        return cls(target, PopupKind.SHELF)
+    base: type[bpy.types.Menu | bpy.types.Panel | bpy.types.AssetShelf] = bpy.types.Menu
+    key: Identifier | None = None
+    pie: bool = False
 
     @staticmethod
     def of(target: object, /) -> "PopupTarget | None":
@@ -73,17 +43,20 @@ class PopupTarget(msgspec.Struct, frozen=True):
             case PopupClass(target=opened):
                 return opened
             case type() if issubclass(target, bpy.types.Menu | bpy.types.Panel | bpy.types.AssetShelf):
-                return next(PopupTarget(target, kind) for kind in PopupKind if issubclass(target, kind.base))
+                return PopupTarget(target)
             case _:
                 return None
 
+    @property
+    def operator(self) -> OperatorFunction:
+        """Blender's operator that opens it."""
+        if issubclass(self.base, bpy.types.Menu):
+            return bpy.ops.wm.call_menu_pie if self.pie else bpy.ops.wm.call_menu
+        return bpy.ops.wm.call_panel if issubclass(self.base, bpy.types.Panel) else bpy.ops.wm.call_asset_shelf_popover
+
     def idname(self, addon: Addon, /) -> str:
         """Return the name Blender registers the class under."""
-        match self.target:
-            case str(key):
-                return addon.name(self.kind.base, key)
-            case native:
-                return class_name(native)
+        return class_name(self.base) if self.key is None else addon.name(self.base, self.key)
 
 
 class PopupClass(Keyed, frozen=True, kw_only=True):
@@ -91,14 +64,9 @@ class PopupClass(Keyed, frozen=True, kw_only=True):
 
     @property
     @abstractmethod
-    def kind(self) -> PopupKind:
-        """How Blender opens the class."""
-        ...
-
-    @property
     def target(self) -> PopupTarget:
-        """Class by the key it is declared under."""
-        return PopupTarget(self.key, self.kind)
+        """The class by the key it is declared under."""
+        ...
 
     @property
     def opened(self) -> "PopupClass":
@@ -147,7 +115,7 @@ class OperatorCall(msgspec.Struct, frozen=True):
         return declared_by((self.operator.opened if isinstance(self.operator, PopupClass) else self.operator,))
 
     @staticmethod
-    def of(target: "OperatorCall | OperatorType | OperatorFunction | PopupClass | PopupTarget", /) -> "OperatorCall":
+    def of(target: Command, /) -> "OperatorCall":
         """Return a call as it is, and an operator or popup as a call without settings."""
         return target if isinstance(target, OperatorCall) else OperatorCall(target)
 
@@ -163,8 +131,8 @@ class OperatorCall(msgspec.Struct, frozen=True):
     def resolved(self, addon: Addon, /) -> ResolvedCall:
         """Return the operator name and settings under the add-on."""
         match self.operator.target if isinstance(self.operator, PopupClass) else self.operator:
-            case PopupTarget(kind=kind) as opened:
-                return ResolvedCall(operator_idname(kind.operator), tuple({**self.values, "name": opened.idname(addon)}.items()))
+            case PopupTarget(operator=opening) as opened:
+                return ResolvedCall(operator_idname(opening), tuple({**self.values, "name": opened.idname(addon)}.items()))
             case OperatorType() as operator:
                 return ResolvedCall(operator.idname(addon), tuple(self.values.items()))
             case operation:
@@ -176,7 +144,7 @@ class Macro(OperatorType, frozen=True, kw_only=True):
 
     key: Identifier = msgspec.field()
     description: str = msgspec.field()
-    steps: tuple[OperatorCall | OperatorType | OperatorFunction, *tuple[OperatorCall | OperatorType | OperatorFunction, ...]]
+    steps: tuple[Command, *tuple[Command, ...]]
 
     @property
     @override
@@ -187,7 +155,7 @@ class Macro(OperatorType, frozen=True, kw_only=True):
     @override
     def declarations(self, addon: Addon, /) -> Declarations:
         """Register the macro class and define its steps on it."""
-        kind: type[bpy.types.Macro] = type(self.idname(addon), (bpy.types.Macro,), self.namespace(addon))
+        kind = self.native(bpy.types.Macro, addon)
 
         @contextmanager
         def defined() -> Generator[Outcome[None]]:

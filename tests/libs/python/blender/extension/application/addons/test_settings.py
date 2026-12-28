@@ -65,8 +65,8 @@ def test_setting_applies_after_its_editor_changed(registered: Registered, window
 def test_preset_preserves_locked_nested_value(registered: Registered, scene: bpy.types.Scene) -> None:
     """A lock in a nested group holds that member alone, and one on an element of an array the whole array until it is taken off."""
     attachment = Attachment(key="image_settings", owner=bpy.types.Scene, form=ImageSettings)
-    attached = settled(attachment.bound(registered((attachment,))))
-    settings = attached.struct(scene)
+    addon = registered((attachment,))
+    settings, held = settled(attachment.read(addon, scene)), settled(attachment.values(addon, scene))
 
     def values() -> tuple[float, float, tuple[float, ...]]:
         return settings.exposure.gain, settings.exposure.offset, settings.exposure.weights[:]
@@ -75,17 +75,17 @@ def test_preset_preserves_locked_nested_value(registered: Registered, scene: bpy
         settings.exposure.gain, settings.exposure.offset, settings.exposure.weights = gain, offset, weights
 
     change(2.0, 4.0, (2.0, 4.0))
-    preset = settled(attached.preset(scene))
+    preset = settled(held.preset)
     change(3.0, 5.0, (3.0, 5.0))
 
-    settled(attached.toggled(scene, "exposure.gain"))
-    settled(attached.toggled(scene, "exposure.weights[1]"))
-    assert settled(attached.locks(scene)) == {"exposure.gain", "exposure.weights"}
-    assert settled(attached.applied(scene, preset))
+    settled(held.toggle_lock("exposure.gain"))
+    settled(held.toggle_lock("exposure.weights[1]"))
+    assert settled(held.locks) == {"exposure.gain", "exposure.weights"}
+    assert settled(held.apply(preset))
     assert values() == (3.0, 4.0, (3.0, 5.0))
 
-    settled(attached.toggled(scene, "exposure.weights"))
-    assert settled(attached.applied(scene, preset))
+    settled(held.toggle_lock("exposure.weights"))
+    assert settled(held.apply(preset))
     assert values() == (3.0, 4.0, (2.0, 4.0))
 
 

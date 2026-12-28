@@ -16,9 +16,8 @@ from numpy.typing import NDArray
 from typing_extensions import TypedDict
 
 from rasm.bindings.library import Handle
-from rasm.bindings.listing import named
 from rasm.bindings.metal import Texture
-from rasm.records.faults import accumulated, combined, Fault, keyed, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, keyed, named, Outcome, Reason
 from rasm.records.progress import run_steps
 from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import Channel, Listing, Plane, Transform
@@ -429,9 +428,9 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         strays = ((name, plane.shape[:2]) for name, plane in domain.planes.items() if plane.shape[:2] != domain.shape)
         known = (
-            *(named(RasterOptions.__annotations__, name, "raster") for name in options),
+            *(named("raster", name, RasterOptions.__annotations__) for name in options),
             *(Error(Fault.of(Reason.OUTSIDE, name, size, member=f"planes of {rows} rows and {columns} columns")) for name, size in strays),
-            *(named(dict.fromkeys(self.places), place, "design") for place in pictures),
+            *(named("design", place, dict.fromkeys(self.places)) for place in pictures),
         )
         return accumulated(known).bind(lambda _: uploaded())
 
@@ -517,7 +516,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             record("material_view", {"toward": toward, "distance": distance, "share": share}),
             self.library.create((rows, columns, 4)).bind(lambda texture: record("material_picture", {"radiance": texture}).map(lambda target: (texture, target))),
             record("scheduling_pace", pace, "pace"),
-            named(methods, method, "picture"),
+            named("picture", method, methods),
         )
         match prepared.outcome:
             case Error(faults):

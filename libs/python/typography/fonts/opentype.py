@@ -4,7 +4,7 @@ from copy import copy, replace
 from dataclasses import dataclass, fields
 from datetime import datetime
 from functools import cache, cached_property, partial, reduce
-from typing import Annotated, Literal
+from typing import Annotated, Literal, override
 lazy from collections.abc import Callable, Collection, Mapping, Sequence
 lazy from datetime import UTC
 lazy from io import BytesIO
@@ -145,6 +145,7 @@ class OpenTypeFont:
     data: bytes
     number: int = 0
 
+    @override
     def __getstate__(self) -> dict[str, object]:
         """Returns the fields alone, as what HarfBuzz read stays in its process."""
         return {field.name: getattr(self, field.name) for field in fields(self)}
