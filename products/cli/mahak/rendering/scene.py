@@ -26,7 +26,7 @@ from rasm.materials.surfaces.fields import Medium, SurfaceFields
 from rasm.materials.surfaces.inputs import value_or
 from rasm.materials.surfaces.normals import uv_frame
 from rasm.materials.surfaces.outputs import install_surface
-from rasm.materials.texture_maps.sampling import ImagePlane, image_texture
+from rasm.materials.texture_maps.sampling import image_texture, ImagePlane
 from rasm.nodes.expressions import values
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.geometry.fields import shader_attribute
@@ -74,6 +74,7 @@ def fringed(window: Window, maps: MaterialMaps, medium: Medium, body: Body | Non
     Returns:
         Whether to trace it.
     """
+
     def slant(facing: Plane, /) -> float:
         return float(numpy.quantile(numpy.arctan2(numpy.hypot(facing[..., 0], facing[..., 1]), numpy.abs(facing[..., 2])), 0.9))
 
