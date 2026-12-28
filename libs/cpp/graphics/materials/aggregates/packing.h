@@ -1610,7 +1610,7 @@ template <typename Finish, typename... Around>
         const float left = exposure.settings.residue * metal::saturate(1.0F - worn.value / finest_relief);
         const float body_hardness = poured.volume > 0.0F ? hardness(binder.body_hardness > 0.0F ? binder.body_hardness : binder.hardness.value) : binder.body_hardness;
 
-        const auto finished = [&](const thread Surface_state& host, const thread Particle_mineral& stone, const thread Aggregate_sample& place, const Dual<2> share, const uint constituent)
+        const auto finished = [&](const Surface_state& host, const thread Particle_mineral& stone, const thread Aggregate_sample& place, const Dual<2> share, const uint constituent)
                                   __attribute__((always_inline)) -> Filled_face {
             return by_reference([&]() __attribute__((always_inline)) -> Filled_face {
                 const Particle_mineral work = finish(stone, place);

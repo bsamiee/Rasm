@@ -242,13 +242,13 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(age) material_shrinkage {
 
     auto ripened() const -> float { return safe_div(cycles, cycles + ripening); }
 
-    auto reached(const thread Surface_state& held) const -> Dual<2> { return saturate(shrunk * (1.0F - drying * held.moisture.field())); }
+    auto reached(const Surface_state& held) const -> Dual<2> { return saturate(shrunk * (1.0F - drying * held.moisture.field())); }
 
     auto cracks(const float layer, const uint piece = 0U) const -> material_fractures;
 
     auto split(const thread material_fractures& set, const thread struct Fracture_ground& ground, const Dual<2>& reached, const float beyond = 0.0F) const -> struct Fractured;
 
-    auto broken(const thread Surface_state& held, const Dual<2>& pressed) const -> Surface_state;
+    auto broken(const Surface_state& held, const Dual<2>& pressed) const -> Surface_state;
 #endif
     BREAK
 } material_shrinkage;
@@ -1765,7 +1765,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     return set.standing() > 0.0F && found.presence.value > 0.5F ? plates.with<&Surface_state::edge>(max(plates.edge, -found.edge)) : plates;
 }
 
-[[gnu::always_inline]] inline auto material_shrinkage::broken(const thread Surface_state& held, const Dual<2>& pressed) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_shrinkage::broken(const Surface_state& held, const Dual<2>& pressed) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const Surface_piece plate = held.pieces.finest();
         const float layer = plate.key != 0U && metal::isfinite(plate.depth) ? plate.depth : depth;

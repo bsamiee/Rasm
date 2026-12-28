@@ -174,7 +174,7 @@ struct Dried_layer {
     bool cracked;
 
     MEANING("A coat of that mean thickness once it dried over its ground, and how much thicker it lies here") [[gnu::always_inline]] static auto of(
-        const material_shrinkage cracks, const thread Surface_state& ground, const Surface_location place, const float thickness, const Dual<2> taken, const Dual<2> thicker = 1.0F) -> Dried_layer {
+        const material_shrinkage cracks, const Surface_state& ground, const Surface_location place, const float thickness, const Dual<2> taken, const Dual<2> thicker = 1.0F) -> Dried_layer {
         return by_reference([&]() __attribute__((always_inline)) -> Dried_layer {
             const Dual<2> reached = cracks.active(thickness) ? cracks.reached(ground) : Dual<2>();
             const Dual<2> opening = reached * thicker;

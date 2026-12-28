@@ -197,7 +197,7 @@ inline auto material_contribution::lanes() const -> bool4 {
         const bool relief = named == uint(material_property_height);
         const Departure departed{safe_div(held.site.footprint(), held_level.site.footprint(), 1.0F), relief || named == uint(material_property_coat_height)};
         const auto faced = [&]() __attribute__((always_inline)) {
-            const auto rows_of = [](const thread Surface_state& state) { return *reinterpret_cast<const thread Surface_rows*>(&state.surface); };
+            const auto rows_of = [](const Surface_state& state) { return *reinterpret_cast<const thread Surface_rows*>(&state.surface); };
             const uint row = named / 4U;
             const float4 own = rows_of(held).held[row];
             const float4 level = rows_of(held_level).held[row];
@@ -405,8 +405,8 @@ MEANING("One property stated without a second surface, an identity by its name")
         const auto fired = [&](const float x, const float y) { return heated.mean(x, y); };
         const auto gathered = [&](const float3 x, const float3 y) { return weighed(first.surroundings.loose.value, second.surroundings.loose.value).mean(x, y); };
         const auto deeper = [&](const float2 x, const float2 y) { return (1.0F - share.value) * x.x < share.value * y.x ? y : x * float(share.value < 1.0F); };
-        const thread Surface_state& seen = first.dominated_by(second.surface, share.value) ? second : first;
-        const auto borne = [](const thread Surface_state& held) { return held.body_hardness > 0.0F ? held.body_hardness : held.hardness.value; };
+        const Surface_state& seen = first.dominated_by(second.surface, share.value) ? second : first;
+        const auto borne = [](const Surface_state& held) { return held.body_hardness > 0.0F ? held.body_hardness : held.hardness.value; };
         const auto alloyed = [&] { return mix(first.metal_bands(), second.metal_bands(), weighed(first.surface.conductor.a, second.surface.conductor.a).weights.y); };
         const auto& a = first.surroundings;
         const auto& b = second.surroundings;

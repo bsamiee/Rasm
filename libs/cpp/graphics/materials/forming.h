@@ -103,7 +103,7 @@ struct Stage_controls {
 
 MEANING("Where a surface is read: at its texel, or in the middle of the piece there or of the whole, by steps as wide as either. The whole of an object is read at its origin") struct
     Sampled_location {
-    const thread Surface_state& held;
+    const Surface_state& held;
     constant material_region& region;
     field_reach reach;
 
@@ -140,7 +140,7 @@ private:
 
 template <typename Pages>
 struct Material_host {
-    const thread Surface_state& held;
+    const Surface_state& held;
     const device material_held_surface* surfaces;
     constant material_region& region;
     Field_textures textures;
@@ -222,7 +222,7 @@ private:
 };
 
 template <typename Pages>
-Material_host(const thread Surface_state&, const device material_held_surface*, constant material_region&, Field_textures, Bake_pixel, Pages, constant material_supply_row*, field_reach)
+Material_host(const Surface_state&, const device material_held_surface*, constant material_region&, Field_textures, Bake_pixel, Pages, constant material_supply_row*, field_reach)
     -> Material_host<Pages>;
 
 struct Followed_relief {

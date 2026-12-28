@@ -657,7 +657,7 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
     const uint nodes = Steps<material_shoot_nodes>(length / internode).count;
     const float2 end = leaf.form.stalk_end();
     const float span = leaf.form.stalk + leaf.form.length + 0.5F * leaf.form.width;
-    const Surface_state leaved = fold(Steps<2U * material_shoot_nodes>(2U * nodes), bare, [&](const uint index, const thread Surface_state& under) __attribute__((always_inline)) -> Surface_state {
+    const Surface_state leaved = fold(Steps<2U * material_shoot_nodes>(2U * nodes), bare, [&](const uint index, const Surface_state& under) __attribute__((always_inline)) -> Surface_state {
         const uint node = nodes - 1U - index / 2U;
         const uint side = index & 1U;
         const uint name = branch(branch(seed, node), side);

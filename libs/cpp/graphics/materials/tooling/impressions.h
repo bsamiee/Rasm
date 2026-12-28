@@ -138,7 +138,7 @@ typedef struct SUBJECT(form) material_bearing {
     static constexpr constant float loosest_packing MEANING("Share of air between grains poured as loose as they stay up. Matter with more of it is bonded, and packs down to it under a load") = 0.45F;
 
     MEANING("The same ground as it lies there, its strength taken from what is there where none is stated, and firm under what lies loose") auto lying(
-        const thread Surface_state& held, const Dual<2>& damp) const -> struct material_bearing;
+        const Surface_state& held, const Dual<2>& damp) const -> struct material_bearing;
 
     auto under(const float load, const float breadth, const Dual<2>& damp, const Dual<2>& packed) const -> Section;
 #endif
@@ -250,7 +250,7 @@ struct Snowpack {
     Dual<2> pressed MEANING("Meters feet and wheels brought it down");
     Dual<2> ice MEANING("Share of it that is ice. Feet pack it no closer than loose grains lie, and press what is closer aside");
 
-    [[gnu::always_inline]] static auto of(const thread Surface_state& held, const Dual<2>& top) -> Snowpack {
+    [[gnu::always_inline]] static auto of(const Surface_state& held, const Dual<2>& top) -> Snowpack {
         constexpr float packed = 1.0F - material_bearing::loosest_packing;
         const Dual<2> fallen = abs(held.ice.field());
         const Dual<2> trodden = held.ice.value > 0.0F ? held.recess : Dual<2>();
@@ -513,7 +513,7 @@ template <typename Level>
 
 // --- [BEARING]
 
-[[gnu::always_inline]] inline auto material_bearing::lying(const thread Surface_state& held, const Dual<2>& damp) const -> material_bearing {
+[[gnu::always_inline]] inline auto material_bearing::lying(const Surface_state& held, const Dual<2>& damp) const -> material_bearing {
     return by_reference([&]() __attribute__((always_inline)) -> material_bearing {
         constexpr float softest = 1.0e4F;
         constexpr float firm_earth = 0.15F;

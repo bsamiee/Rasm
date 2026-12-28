@@ -46,7 +46,7 @@ typedef struct ROLE(field, 1.0F) SUBJECT(variation) material_identity {
     float coherence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Correlation of the draw of a piece with those around it");
     uint32_t surface SURFACE("Surface whose pieces are drawn for");
 #ifdef __METAL_VERSION__
-    auto key(const thread Surface_state& held) const -> uint;
+    auto key(const Surface_state& held) const -> uint;
     template <typename Read>
     auto operator()(Field_site at, Read read) const -> Field_sample;
 #endif
@@ -150,7 +150,7 @@ template <typename Read>
 
 // --- [PIECES]
 
-inline auto material_identity::key(const thread Surface_state& held) const -> uint {
+inline auto material_identity::key(const Surface_state& held) const -> uint {
     switch (source) {
     case material_identity_source_element:
         return held.element;
