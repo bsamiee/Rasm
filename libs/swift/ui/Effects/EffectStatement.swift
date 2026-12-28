@@ -68,10 +68,10 @@ extension Effect {
             }
         let controls = try layers.map { layer throws(RenderingError) in try layer.control(by: parts) }.compactMap(\.self)
         let limits = try layers.map { layer throws(RenderingError) in try layer.limit(by: parts) }.compactMap(\.self)
-        let around: [String: JSONValue] = [
-            "name": name.map(JSONValue.string), "following": controls.isEmpty ? nil : .array(controls), "limits": limits.isEmpty ? nil : .array(limits)
-        ].compactMapValues(\.self)
-        return .object(own.merging(around) { _, around in around })
+        let around: [String: JSONValue?] = [
+            "name": name.map { name in .string(name) }, "following": controls.isEmpty ? nil : .array(controls), "limits": limits.isEmpty ? nil : .array(limits)
+        ]
+        return .object(own.merging(around.compactMapValues(\.self)) { _, around in around })
     }
 }
 

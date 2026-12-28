@@ -45,7 +45,7 @@ extension EffectLength: Codable {
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
-        let both: [String: JSONValue] = ["points": points == 0 ? nil : .stated(points), "share": .stated(share)].compactMapValues(\.self)
+        let both: [String: JSONValue] = points == 0 ? ["share": .stated(share)] : ["points": .stated(points), "share": .stated(share)]
         try (share == 0 ? JSONValue.stated(points) : .object(both)).encode(to: encoder)
     }
 }
