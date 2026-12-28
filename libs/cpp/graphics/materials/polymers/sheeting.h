@@ -7,6 +7,7 @@
 #include "graphics/materials/sheets/folding.h"
 #include "graphics/materials/sheets/mounting.h"
 #include "graphics/materials/sheets/tension.h"
+#include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
