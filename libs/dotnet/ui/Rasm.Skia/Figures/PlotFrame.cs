@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
@@ -23,7 +24,7 @@ public sealed record PlotFrame {
     public bool Rectilinear => Plane.Separable && Matrix is { SkewX: 0f, SkewY: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f };
 
     public bool IsIsotropicLinear
-        => Rectilinear && Plane is PlotPlane.Cartesian { X: Axis.Linear x, Y: Axis.Linear y } && x.Exponent == Factor.Unit && y.Exponent == Factor.Unit
+        => Rectilinear && Plane is PlotPlane.Cartesian { X: Axis.Continuous { Scale.Curve: ScaleCurve.Linear } x, Y: Axis.Continuous { Scale.Curve: ScaleCurve.Linear } y }
             && (float.Abs(Matrix.ScaleX / x.Domain.Span), float.Abs(Matrix.ScaleY / y.Domain.Span)) is (var across, var up)
             && float.Max(across, up) is > 0f and < float.PositiveInfinity and var upper && float.Abs(across - up) <= 1e-4f * upper;
 

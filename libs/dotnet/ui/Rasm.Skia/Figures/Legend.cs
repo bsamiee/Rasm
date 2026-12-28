@@ -45,13 +45,13 @@ public closed record Legend : View.Component {
         public override View Drawn(Context context) {
             Selection visible = Visible;
             return new Flex(PhysicalAxis.Vertical, Entries.Map((entry, ordinal) => (View)new Flex(PhysicalAxis.Horizontal,
-                new Plotted(PlotPlane.Cartesian.Unit, new Pinned(PlotPlane.Cartesian.Unit.Center, new Mark(entry.Figure switch {
+                new Plotted(PlotPlane.Cartesian.Unit, new Mark(entry.Figure switch {
                     Figure.Points points => new Figure.Points([new Vector2(0.5f)]) { Marker = points.Marker },
                     Figure.Curve { Fill.IsSome: true } or Figure.Path { Closed: true } or Figure.Region or Figure.Bars or Figure.Box or Figure.Field => s_area,
                     Figure.Path or Figure.Curve or Figure.Graph or Figure.Grid or Figure.Label => s_line,
                 }) {
                     Style = new(entry.Role | Some(StyleRole.Series)) { Series = new DataSeries((uint)ordinal) { Color = entry.Color, Value = entry.Value } },
-                })) {
+                }) {
                     Style = new(StyleRole.Legend) { States = visible.Holds(entry.Key) ? [] : [StyleState.Muted] },
                 },
                 new Text(entry.Label) { Role = TypeRole.Label }) {
@@ -79,9 +79,9 @@ public closed record Legend : View.Component {
 
         public override View Drawn(Context context) {
             PlotPlane.Track plane = new(PhysicalAxis.Horizontal, Axis.Axis);
-            return new Plotted(plane, new Pinned(plane.Center, Axis.Filter.Match(
-                Some: filter => new Interaction.Drag<AxisRange>(filter, s_filter).Drawn(plane, s_strip).Grown(),
-                None: static () => s_strip))) {
+            return new Plotted(plane, Axis.Filter.Match<View>(
+                Some: filter => new Interaction.Drag<AxisRange>(filter, s_filter).Drawn(plane, s_strip),
+                None: static () => s_strip)) {
                 Guides = [new Guide(plane.Along)],
                 Style = new(StyleRole.Legend) {
                     Rules = new(HashMap((StyleRole.Well, ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Data())), Scale = Axis.Ramp }))),

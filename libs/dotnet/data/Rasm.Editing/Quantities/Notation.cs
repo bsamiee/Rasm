@@ -187,6 +187,8 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
     public Func<Notation, double, Option<(string Figure, Option<string> Unit)>> Written { get; init; } = static (_, _) => None;
     public Func<Notation, string, Option<Fin<double>>> Parsed { get; init; } = static (_, _) => None;
 
+    public bool Grouped { get; init; }
+
     private double SpatialFactor { get; init; } = 1d;
 
     private DurationPattern TimePattern => DurationPattern.Create("-H:mm:ss.FFFFFFFFF", Culture);
@@ -279,9 +281,9 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
     }
 
     private string Figure(double value, Option<int> places, bool signed = false) {
-        string format = places.Map(static count => string.Create(CultureInfo.InvariantCulture, $"F{int.Clamp(count, 0, -double.ILogB(double.Epsilon))}")).IfNone("G");
+        string format = places.Map(count => string.Create(CultureInfo.InvariantCulture, $"{(Grouped ? 'N' : 'F')}{int.Clamp(count, 0, -double.ILogB(double.Epsilon))}")).IfNone("G");
         string text = (value is 0d ? 0d : value).ToString(format, Culture);
-        return (signed || double.IsNegative(value)) && double.TryParse(text, NumberStyles.Float, Culture, out double shown) && double.IsFinite(shown)
+        return (signed || double.IsNegative(value)) && double.TryParse(text, NumberStyles.Float | NumberStyles.AllowThousands, Culture, out double shown) && double.IsFinite(shown)
             ? shown switch {
                 0d when text.StartsWith(Culture.NumberFormat.NegativeSign, StringComparison.Ordinal) => text[Culture.NumberFormat.NegativeSign.Length..],
                 > 0d when signed => string.Concat(Culture.NumberFormat.PositiveSign, text),

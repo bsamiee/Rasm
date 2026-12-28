@@ -37,7 +37,7 @@ internal static class ViewComparison {
                     && a.Views.Count == b.Views.Count && ReferenceEquals(a.Rest, b.Rest),
                 (View.Opening a, View.Opening b) => a.Trigger == b.Trigger && a.Tier == b.Tier && a.Side == b.Side && a.Gap == b.Gap && a.Flips == b.Flips,
                 (View.Plotted a, View.Plotted b) => a.Plane == b.Plane && a.Guides == b.Guides && a.Views.Count == b.Views.Count
-                    && a.Views.Zip(b.Views).ForAll(static pair => pair.First.At == pair.Second.At && pair.First.Span == pair.Second.Span && pair.First.Align == pair.Second.Align),
+                    && a.Views.Zip(b.Views).ForAll(static pair => pair.First.At == pair.Second.At && pair.First.Covers == pair.Second.Covers && pair.First.Span == pair.Second.Span && pair.First.Align == pair.Second.Align),
                 _ => false,
             });
 

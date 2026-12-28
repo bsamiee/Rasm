@@ -117,7 +117,7 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
     internal static Option<Axis> Reach(Context context) {
         (float near, float far) = (context.Theme.Control, context.Width - context.Theme.Control);
         return far > near
-            ? (context.RightToLeft ? AxisRange.Validated(far, near) : AxisRange.Validated(near, far)).ToOption().Map<Axis>(static range => new Axis.Linear(range))
+            ? (context.RightToLeft ? AxisRange.Validated(far, near) : AxisRange.Validated(near, far)).ToOption().Map<Axis>(static range => range)
             : None;
     }
 

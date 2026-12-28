@@ -58,7 +58,7 @@ internal static class HistoryEditor {
     private static View Drawn(Bound<AgedHistory> history) {
         AxisRange years = AxisRange.Validated(0f, (float)history.Value.Map(static held => held.Most).IfNone(1d)).IfFail(AxisRange.Unit);
         return new Timeline<AgedEvent>(
-            new PlotPlane.Track(PhysicalAxis.Horizontal, new Axis.Linear(years)),
+            new PlotPlane.Track(PhysicalAxis.Horizontal, years),
             history.Focused(
                 static held => Some(held.Events.Map(static aged => new Lane<AgedEvent>(aged.Control, aged.Name, [aged])).Strict()),
                 static (held, lanes) => held with { Events = lanes.Bind(static lane => lane.Items).Strict() }),

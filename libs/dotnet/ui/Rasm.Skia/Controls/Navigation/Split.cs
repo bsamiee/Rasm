@@ -26,7 +26,7 @@ public sealed record Split(PhysicalAxis Along, Seq<View> Panes, Bound<Seq<Factor
                     Style = StyleRole.Grip,
                     Spoken = Accessible.Derived with { Role = AccessRole.Separator, Label = Weights.Name, Orientation = Along.Cross },
                 }.Stretched(Along.Cross),
-            }.Drawn(new PlotPlane.Track(Along, new Axis.Linear(Along.Map(horizontal: AxisRange.Unit, vertical: new AxisRange(1f, 0f)))), panes),
+            }.Drawn(new PlotPlane.Track(Along, Along.Map(horizontal: AxisRange.Unit, vertical: new AxisRange(1f, 0f))), panes),
         };
 
         View Sized(View pane, float width) {

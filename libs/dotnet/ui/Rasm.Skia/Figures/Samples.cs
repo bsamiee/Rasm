@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Helpers;
 using MathNet.Numerics.Statistics;
+using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Layout;
 using SuperLinq;
@@ -25,7 +26,7 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
     private readonly Lazy<bool[]> _finite;
     private readonly Lazy<double[]> _ordered;
     private readonly Lazy<ImmutableArray<(int Low, int High)[]>> _levels;
-    private readonly Lazy<(Reach Reach, int FiniteCount)> _reach;
+    private readonly Lazy<(DataExtent Extent, int FiniteCount)> _extent;
     private readonly Lazy<int> _hash;
 
     public ImmutableArray<float> Items { get; }
@@ -46,7 +47,7 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
         _ordered = new(() => [.. Items.Where(float.IsFinite).Select(static value => (double)value).Order()]);
         _levels = new(() => [.. SuperEnumerable.Generate(Coarsened(Items.Length, Scan), level =>
             Coarsened(level.Length, (start, end) => Joined(level.AsSpan(start..end)))).TakeWhile(static level => level.Length > 1)]);
-        _reach = new(() => Reach.Measured(Items.AsSpan()));
+        _extent = new(() => DataExtent.Measured(Items.AsSpan()));
         _hash = new(() => {
             HashCode code = default;
             code.Add(Items.Length);
@@ -71,11 +72,9 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
             + (_ordered.IsValueCreated ? (long)_ordered.Value.Length * sizeof(double) : 0L)
             + (_levels.IsValueCreated ? _levels.Value.Sum(static level => (long)level.Length * 2 * sizeof(int)) : 0L);
 
-    public Reach Reach => _reach.Value.Reach;
+    public DataExtent Extent => _extent.Value.Extent;
 
-    public int FiniteCount => _reach.Value.FiniteCount;
-
-    public Option<AxisRange> Extent => Reach.Range;
+    public int FiniteCount => _extent.Value.FiniteCount;
 
     internal AxisRange Indexed => new(0f, int.Max(1, Items.Length - 1));
 
@@ -125,7 +124,7 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
     // --- [POSITIONS]
 
     internal Samples On(Option<Axis> axis)
-        => axis.Filter(held => Extent.Exists(range => !float.IsFinite(held.Fraction(range.From)) || !float.IsFinite(held.Fraction(range.To)))).Map(held => {
+        => axis.Filter(held => Extent.Range.Exists(range => !float.IsFinite(held.Fraction(range.From)) || !float.IsFinite(held.Fraction(range.To)))).Map(held => {
             float[] placed = [.. Items];
             held.Fractions(placed);
             TensorPrimitives.MultiplyAdd(placed, 0f, Items.AsSpan(), placed);
@@ -134,17 +133,17 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
 
     internal Option<float> At(int index) => index switch { >= 0 when index < Items.Length => Items[index], _ => None };
 
-    public double Slot(AxisRange domain) => ((double)domain.To - domain.From) / int.Max(1, Items.Length - 1);
+    public double Spacing(AxisRange domain) => ((double)domain.To - domain.From) / int.Max(1, Items.Length - 1);
 
-    internal float Across(AxisRange domain, int index) => Canonical((float)(domain.From + index * Slot(domain)));
+    internal float Across(AxisRange domain, int index) => Canonical((float)(domain.From + index * Spacing(domain)));
 
-    internal Reach Spanned(AxisRange domain, double slots)
+    internal DataExtent Spanned(AxisRange domain, double slots)
         => Items.Length switch {
-            0 => Reach.Empty,
-            var count => Reach.Of((float)(domain.From - slots * Slot(domain)), (float)(domain.From + (count - 1 + slots) * Slot(domain))),
+            0 => DataExtent.Empty,
+            var count => DataExtent.Of((float)(domain.From - slots * Spacing(domain)), (float)(domain.From + (count - 1 + slots) * Spacing(domain))),
         };
 
-    private double Position(AxisRange domain, float across) => ((double)across - domain.From) / Slot(domain);
+    private double Position(AxisRange domain, float across) => ((double)across - domain.From) / Spacing(domain);
 
     private (double First, double Last) Positions(AxisRange domain, float from, float to) {
         (double start, double end) = (Position(domain, from), Position(domain, to));
@@ -334,17 +333,17 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
     }
 }
 
-public sealed record Reach {
+public sealed record DataExtent {
     private readonly float _least;
 
-    public static Reach Empty { get; } = new(float.PositiveInfinity, float.NegativeInfinity, float.PositiveInfinity);
+    public static DataExtent Empty { get; } = new(float.PositiveInfinity, float.NegativeInfinity, float.PositiveInfinity);
 
     public float Low { get; }
     public float High { get; }
 
-    private Reach(float low, float high, float least) => (Low, High, _least) = (Samples.Canonical(low), Samples.Canonical(high), Samples.Canonical(least));
+    private DataExtent(float low, float high, float least) => (Low, High, _least) = (Samples.Canonical(low), Samples.Canonical(high), Samples.Canonical(least));
 
-    public static Reach Of(params ReadOnlySpan<float> values) => Measured(values).Reach;
+    public static DataExtent Of(params ReadOnlySpan<float> values) => Measured(values).Extent;
 
     public Option<AxisRange> Range
         => (High - Low) switch {
@@ -354,15 +353,9 @@ public sealed record Reach {
 
     public Option<AxisRange> Positive => AxisRange.Around(_least, High);
 
-    public AxisRange Rounded => ((Cuts(0.1f) is [var low, .., var high] ? AxisRange.Validated(low, high).ToOption() : None) || Range).IfNone(AxisRange.Unit);
+    public AxisRange Rounded => ScaleTicks.Domain(Scale.Free, this).IfFail(AxisRange.Unit);
 
-    private (double From, double To) Interval
-        => (High - Low) switch {
-            > 0f => (Low, High),
-            _ => Range.Map(static range => (range.From, range.To)).IfNone((float.NaN, float.NaN)),
-        };
-
-    internal static (Reach Reach, int FiniteCount) Measured(ReadOnlySpan<float> values)
+    internal static (DataExtent Extent, int FiniteCount) Measured(ReadOnlySpan<float> values)
         => values.IsEmpty ? (Empty, 0)
             : (TensorPrimitives.MinNumber(values), TensorPrimitives.MaxNumber(values)) switch {
                 ( > 0f and var low, < float.PositiveInfinity and var high) when TensorPrimitives.IsFiniteAll(values) => (new(low, high, low), values.Length),
@@ -370,35 +363,19 @@ public sealed record Reach {
                 _ => Finite(values),
             };
 
-    public Reach Joined(Reach other) => new(float.Min(Low, other.Low), float.Max(High, other.High), float.Min(_least, other._least));
+    public DataExtent Joined(DataExtent other) => new(float.Min(Low, other.Low), float.Max(High, other.High), float.Min(_least, other._least));
 
-    public float Fraction(float value) {
-        (double from, double to) = Interval;
-        return (float)((value - from) / (to - from));
-    }
-
-    internal float[] Fractions(ReadOnlySpan<float> values) {
-        (double from, double to) = Interval;
-        float[] fractions = new float[values.Length];
-        using SpanOwner<double> wide = SpanOwner<double>.Allocate(values.Length);
-        TensorPrimitives.ConvertTruncating(values, wide.Span);
-        TensorPrimitives.Subtract(wide.Span, from, wide.Span);
-        TensorPrimitives.Divide(wide.Span, to - from, wide.Span);
-        TensorPrimitives.ConvertTruncating(wide.Span, fractions);
-        return fractions;
-    }
-
-    public Seq<float> Cuts(float share)
+    public Seq<float> Breaks(float share)
         => (from range in Range
             let far = float.Abs(float.MaxMagnitude(range.Low, range.High))
-            from nice in Axis.Nice(double.Max((double)share * range.Span, far - float.BitDecrement(far)))
+            from nice in ScaleTicks.Nice(double.Max((double)share * range.Span, far - float.BitDecrement(far)))
             let first = Math.Floor(range.Low / nice.Step)
             let count = Math.Ceiling(range.High / nice.Step) - first
             where count is > 0d and < int.MaxValue
             select toSeq(Enumerable.Range(0, (int)count + 1)
                 .Select(index => Samples.Canonical(float.CreateSaturating(double.Clamp((first + index) * nice.Step, -float.MaxValue, float.MaxValue)))).Distinct()).Strict()).IfNone([]);
 
-    private static (Reach Reach, int FiniteCount) Finite(ReadOnlySpan<float> values) {
+    private static (DataExtent Extent, int FiniteCount) Finite(ReadOnlySpan<float> values) {
         (float low, float high, float positive, int count) = (float.PositiveInfinity, float.NegativeInfinity, float.PositiveInfinity, 0);
         foreach (float value in values) {
             (low, high, positive, count) = value switch {
@@ -414,7 +391,7 @@ public sealed record Reach {
 
 [ComplexValueObject]
 [ValidationError<Fault<SkiaReason>>]
-public sealed partial class Summary : IInterpolated<Summary> {
+public sealed partial class FiveNumberSummary : IInterpolated<FiveNumberSummary> {
     public float Minimum { get; }
     public float Lower { get; }
     public float Median { get; }
@@ -422,10 +399,10 @@ public sealed partial class Summary : IInterpolated<Summary> {
     public float Maximum { get; }
 
     [MethodShape]
-    public static Fin<Summary> Validated(float minimum, float lower, float median, float upper, float maximum)
-        => TryCreate(minimum, lower, median, upper, maximum, out Summary? made, out Fault<SkiaReason>? fault) ? made : fault;
+    public static Fin<FiveNumberSummary> Validated(float minimum, float lower, float median, float upper, float maximum)
+        => TryCreate(minimum, lower, median, upper, maximum, out FiveNumberSummary? made, out Fault<SkiaReason>? fault) ? made : fault;
 
-    public static Fin<Summary> Of(Samples samples)
+    public static Fin<FiveNumberSummary> Of(Samples samples)
         => Fault.Unless(samples.FiniteCount > 0, SkiaReason.Missing, samples.Values.Length)
             .Map(_ => SortedArrayStatistics.FiveNumberSummary(samples.Ordered))
             .Bind(static five => Validated((float)five[0], (float)five[1], (float)five[2], (float)five[3], (float)five[4]));
@@ -437,9 +414,9 @@ public sealed partial class Summary : IInterpolated<Summary> {
             ? null : Fault.Of(SkiaReason.Order, (minimum, lower, median, upper, maximum));
     }
 
-    public Option<Summary> Toward(Summary to, float progress)
+    public Option<FiveNumberSummary> Toward(FiveNumberSummary to, float progress)
         => Validated(float.Lerp(Minimum, to.Minimum, progress), float.Lerp(Lower, to.Lower, progress), float.Lerp(Median, to.Median, progress),
             float.Lerp(Upper, to.Upper, progress), float.Lerp(Maximum, to.Maximum, progress)).ToOption();
 
-    public float Distance(Summary to) => TensorPrimitives.Distance([Minimum, Lower, Median, Upper, Maximum], [to.Minimum, to.Lower, to.Median, to.Upper, to.Maximum]);
+    public float Distance(FiveNumberSummary to) => TensorPrimitives.Distance([Minimum, Lower, Median, Upper, Maximum], [to.Minimum, to.Lower, to.Median, to.Upper, to.Maximum]);
 }

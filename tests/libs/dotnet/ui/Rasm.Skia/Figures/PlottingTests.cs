@@ -1,17 +1,23 @@
+using System.Globalization;
 using System.Numerics;
 using CsCheck;
 using NodaTime;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Mounting;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using Rasm.Testing;
 using SkiaSharp;
+using UnitsNet.Units;
 using Wacton.Unicolour.Datasets;
 using Xunit;
 
@@ -37,12 +43,12 @@ public sealed class PlottingTests(RasterFixture ui) {
     [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(InvalidStops))]
     public void AlignmentRejectsStopsWithoutAFiniteOrderedInverseBeforeDrawing(Seq<(float Value, float Share)> stops, SkiaReason reason)
-        => Expect.FailedReason(Axis.Aligned.Validated(new Axis.Linear(AxisRange.Unit), stops), reason);
+        => Expect.FailedReason(Axis.Aligned.Validated(AxisRange.Unit, stops), reason);
 
     [Fact]
     public void AnAlignedAxisInterpolatesBothSidesOfAnUnevenStop()
         => Gen.Int[1, 15].Select(Gen.Int[1, 15]).Sample(static (progressStep, segmentStep) => {
-            Axis basis = new Axis.Linear(AxisRange.Validated(0f, 12f).ThrowIfFail());
+            Axis basis = AxisRange.Validated(0f, 12f).ThrowIfFail();
             Axis start = Axis.Aligned.Validated(basis, [(0f, 0f), (4f, 0.25f), (12f, 1f)]).ThrowIfFail();
             Axis end = Axis.Aligned.Validated(basis, [(0f, 0f), (4f, 0.75f), (12f, 1f)]).ThrowIfFail();
             float progress = progressStep / 16f;
@@ -60,7 +66,7 @@ public sealed class PlottingTests(RasterFixture ui) {
         => Gen.Int[-8, 0].Select(Gen.Int[2, 12], Gen.Int[1, 15]).Sample(static (lowestPower, octaves, sixteenths) => {
             float share = sixteenths / 16f;
             AxisRange domain = AxisRange.Validated(float.Exp2(lowestPower + octaves), float.Exp2(lowestPower)).ThrowIfFail();
-            Axis axis = Axis.Log.Validated(domain, 2f).ThrowIfFail();
+            Axis axis = Axis.Continuous.Validated(domain, Scale.Free with { Curve = new ScaleCurve.Log(2d) }).ThrowIfFail();
             float expected = float.Exp2(lowestPower + (1f - share) * octaves);
 
             Assert.Equal(share, axis.Fraction(expected), tolerance: 1e-5f);
@@ -71,10 +77,30 @@ public sealed class PlottingTests(RasterFixture ui) {
     public void APlotUsesTheUsualScaleRangeEvenWhenItsDataExceedsThatRange() {
         Scale scale = Scale.Free.Within(-100d, 100d) with { Usual = Some((-4d, 12d)) };
 
-        Axis axis = Axis.Over(scale)(Reach.Of(-70f, 90f)).ThrowIfFail();
+        Axis axis = Axis.Over(scale)(DataExtent.Of(-70f, 90f)).ThrowIfFail();
 
         Assert.Equal(0.25f, axis.Fraction(0f), tolerance: 1e-6f);
         Assert.Equal(8f, axis.Value(0.75f), tolerance: 1e-6f);
+    }
+
+    public static TheoryData<Scale, (float From, float To), float, string[]> LabelledScales
+        => new() {
+            { Scale.Angle, (0f, float.Tau), 0.2f, ["0°", "90°", "180°", "270°", "360°"] },
+            { Scale.Of(new Notation.Time(NodaTime.Duration.FromSeconds(1))), (0f, 600f), 0.2f, ["0:00:00", "0:02:00", "0:04:00", "0:06:00", "0:08:00", "0:10:00"] },
+            { Scale.Count, (0f, 3f), 0.1f, ["0", "1", "2", "3"] },
+            { Scale.Of(LengthUnit.Millimeter) with { Curve = new ScaleCurve.Log() }, (1e-5f, 1e-3f), 0.3f, ["0.01 mm", "0.1 mm", "1 mm"] },
+            { Scale.Free with { Curve = new ScaleCurve.Log(2d), Origin = 0.18d }, (0.045f, 0.72f), 0.2f, ["-2", "-1", "0", "+1", "+2"] },
+            { Scale.Free with { Landmarks = [new Landmark(0.18d, "middle gray")] }, (0f, 1f), 0.25f, ["Middle gray", "0.5", "1.0"] },
+        };
+
+    [Theory(DisableDiscoveryEnumeration = true)]
+    [MemberData(nameof(LabelledScales))]
+    public void MajorTicksFallOnRoundValuesOfTheShownUnitCountedFromTheOrigin(Scale scale, (float From, float To) domain, float least, string[] labels) {
+        Axis axis = Axis.Continuous.Validated(AxisRange.Validated(domain.From, domain.To).ThrowIfFail(), scale).ThrowIfFail();
+
+        Func<float, string> written = axis.Formatter(new QuantityFormat(CultureInfo.InvariantCulture), least);
+
+        Assert.Equal(labels, axis.Ticks(least).Filter(static tick => tick.Major).Map(tick => written(tick.Value)));
     }
 
     [Fact]
@@ -90,18 +116,18 @@ public sealed class PlottingTests(RasterFixture ui) {
 
     [Fact]
     public void TicksFarFromZeroStepByTheFirstNiceIntervalTheFloatGridResolves() {
-        Axis.Linear axis = new(AxisRange.Validated(1e10f, 1e10f + 10_000f).ThrowIfFail());
+        Axis axis = AxisRange.Validated(1e10f, 1e10f + 10_000f).ThrowIfFail();
 
         Assert.Equal(Seq(1e10f, 10_000_002_048f, 10_000_004_096f, 10_000_006_144f, 10_000_008_192f, 10_000_010_240f).Map(static at => new Tick(at, Major: true)),
             axis.Ticks(0.001f));
     }
 
     [Fact]
-    public void ASymmetricLogAxisStaysLinearAcrossMagnitudesFarBelowItsConstant()
+    public void ASymmetricLogAxisStaysLinearAcrossMagnitudesFarBelowItsThreshold()
         => Gen.Int[1, 15].Sample(static sixteenths => {
             const float Depth = 1e-20f;
             float share = sixteenths / 16f;
-            Axis axis = new Axis.SymLog(AxisRange.Validated(0f, Depth).ThrowIfFail());
+            Axis axis = Axis.Continuous.Validated(AxisRange.Validated(0f, Depth).ThrowIfFail(), Scale.Free with { Curve = new ScaleCurve.SymmetricLog(1d) }).ThrowIfFail();
 
             Assert.Equal(share, axis.Fraction(share * Depth), tolerance: 1e-6f);
             Assert.Equal(1f, axis.Value(share) / (share * Depth), tolerance: 1e-6f);
@@ -136,7 +162,8 @@ public sealed class PlottingTests(RasterFixture ui) {
 
     [Fact]
     public void PeriodicTicksSplitAPeriodNearTheSingleLimitIntoFiniteEqualParts() {
-        Axis.Periodic axis = new(AxisRange.Validated(0f, float.MaxValue).ThrowIfFail(), 4, 4);
+        Axis axis = Axis.Continuous.Validated(AxisRange.Validated(0f, float.MaxValue).ThrowIfFail(),
+            Scale.Free with { Curve = new ScaleCurve.Periodic(float.MaxValue), Step = float.MaxValue / 4d }).ThrowIfFail();
 
         float[] shares = [.. axis.Ticks(0.25f).Map(static tick => tick.Value / float.MaxValue)];
 
@@ -147,7 +174,8 @@ public sealed class PlottingTests(RasterFixture ui) {
 
     [Fact]
     public void PolarCoordinatesKeepACircularScaleInsideANonSquareFrame() {
-        PlotPlane.Polar plane = new(new Axis.Periodic(AxisRange.Validated(0f, 360f).ThrowIfFail(), 12, 24), Some<Axis>(new Axis.Linear(AxisRange.Unit)));
+        PlotPlane.Polar plane = new(Axis.Continuous.Validated(AxisRange.Validated(0f, 360f).ThrowIfFail(),
+            Scale.Free with { Curve = new ScaleCurve.Periodic(360d) }).ThrowIfFail(), Some<Axis>(AxisRange.Unit));
         PlotFrame frame = plane.In(SKRect.Create(20f, 10f, 200f, 100f));
 
         Expect.Close(new Vector2(120f, 35f), frame.Point(new Vector2(90f, 0.5f)), 1e-4f);
@@ -156,8 +184,8 @@ public sealed class PlottingTests(RasterFixture ui) {
 
     [Fact]
     public void AProjectedWorldOffsetSurvivesDataToScreenConversion() {
-        Axis x = new Axis.Linear(AxisRange.Validated(-2f, 2f).ThrowIfFail());
-        Axis y = new Axis.Linear(AxisRange.Validated(0f, 2f).ThrowIfFail());
+        Axis x = AxisRange.Validated(-2f, 2f).ThrowIfFail();
+        Axis y = AxisRange.Validated(0f, 2f).ThrowIfFail();
         PlotPlane.Mapped plane = PlotPlane.Mapped.Validated(x, y,
             static point => new Vector2(point.X + point.Y, point.Y),
             static point => new Vector2(point.X - point.Y, point.Y),
@@ -166,6 +194,32 @@ public sealed class PlottingTests(RasterFixture ui) {
 
         Expect.Close(new Vector2(245f, 35f), frame.Point(new Vector2(1f, 1.5f)), 1e-4f);
         Expect.Close(new Vector2(1f, 1.5f), Assert.Single(frame.At(new SKPoint(245f, 35f)).ToSeq()), 1e-4f);
+    }
+
+    // --- [GUIDES]
+
+    [Fact]
+    public void DraggingAReferenceLineOntoAnotherCommitsTheValueOfTheOther() {
+        Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
+        ReferenceLine Line(uint key, float value)
+            => new(new Bound<float>(new Key.Ordinal(key), "Threshold", Some(value), DrawnViews.Observe(edits)) { Settable = true });
+        View plot = new View.Plotted(new PlotPlane.Cartesian(AxisRange.Validated(0f, 10f).ThrowIfFail(), AxisRange.Unit)) {
+            Guides = [new Guide(PhysicalAxis.Horizontal) { References = [Line(1u, 4f), Line(2u, 8f)] }],
+        }.Grown();
+
+        Mount mounted = ui.Open(plot, new SKSize(400f, 280f));
+        SKRect[] lines = [.. mounted.Spoken[RasterFixture.Pane].Flattened.Filter(static node => node.Role == AccessRole.Slider)
+            .Map(static node => node.Frame).OrderBy(static frame => frame.MidX)];
+        Assert.Equal(2, lines.Length);
+        SKPoint from = new(lines[0].MidX, lines[0].MidY);
+        SKPoint to = new(lines[1].MidX, lines[1].MidY);
+
+        _ = RasterFixture.Dispatch(mounted,
+            (RasterFixture.Pointer(EditPhase.Begin, from), 0, None),
+            (RasterFixture.Pointer(EditPhase.Preview, to), 30, None),
+            (RasterFixture.Pointer(EditPhase.Commit, to), 60, None));
+
+        Assert.Equal(8f, Assert.Single(edits.Value, static edit => edit.Phase == EditPhase.Commit).Change(4f).ThrowIfFail(), tolerance: 1e-3f);
     }
 
     // --- [FIGURES]
@@ -178,7 +232,7 @@ public sealed class PlottingTests(RasterFixture ui) {
     [InlineData(1f, 2f, 3f, 4f, float.PositiveInfinity)]
     [InlineData(float.NegativeInfinity, 2f, 3f, 4f, 5f)]
     public void ABoxSummaryRefusesAQuartileOutOfOrderOrAnInfiniteBound(float minimum, float lower, float median, float upper, float maximum)
-        => Expect.FailedReason(Summary.Validated(minimum, lower, median, upper, maximum), SkiaReason.Order);
+        => Expect.FailedReason(FiveNumberSummary.Validated(minimum, lower, median, upper, maximum), SkiaReason.Order);
 
     [Theory]
     [InlineData(5f)]
@@ -186,7 +240,7 @@ public sealed class PlottingTests(RasterFixture ui) {
     public void ASingleSampleCurveReachesOnlyItsOwnAbscissa(float value) {
         Figure curve = new Figure.Curve(AxisRange.Validated(3f, 7f).ThrowIfFail(), new Samples(new[] { value }));
 
-        AxisRange reach = Assert.Single(curve.Reached(PhysicalAxis.Horizontal).Joined(Reach.Of(1f)).Range.ToSeq());
+        AxisRange reach = Assert.Single(curve.Extent(PhysicalAxis.Horizontal).Joined(DataExtent.Of(1f)).Range.ToSeq());
 
         Assert.Equal((1f, 3f), (reach.From, reach.To));
     }
@@ -197,7 +251,7 @@ public sealed class PlottingTests(RasterFixture ui) {
     public void SteppingPastAFiniteRunSettlesBackOnItsEdge(float[] values, int sign, int start, int index, float x) {
         AxisRange domain = AxisRange.Validated(10f, 16f).ThrowIfFail();
         Figure curve = new Figure.Curve(domain, new Samples(values));
-        PlotPlane plane = PlotPlane.Cartesian.Unit with { X = new Axis.Linear(domain) };
+        PlotPlane plane = PlotPlane.Cartesian.Unit with { X = domain };
 
         DataPoint settled = Assert.Single(curve.Walked(plane,
             new Bearing(PhysicalAxis.Horizontal, sign, Granularity.Page), Some(new DataPoint(start, Vector2.Zero))).ToSeq());
@@ -211,8 +265,8 @@ public sealed class PlottingTests(RasterFixture ui) {
     [InlineData(1)]
     [InlineData(2)]
     public async Task ReversedLogGraphsPaintBothSidesOfAGapWithoutBridgingIt(int scale) {
-        Axis horizontal = Axis.Log.Validated(AxisRange.Validated(256f, 1f).ThrowIfFail(), 2f).ThrowIfFail();
-        PlotPlane.Cartesian plane = new(horizontal, new Axis.Linear(AxisRange.Validated(0f, 8f).ThrowIfFail()));
+        Axis horizontal = Axis.Continuous.Validated(AxisRange.Validated(256f, 1f).ThrowIfFail(), Scale.Free with { Curve = new ScaleCurve.Log(2d) }).ThrowIfFail();
+        PlotPlane.Cartesian plane = new(horizontal, AxisRange.Validated(0f, 8f).ThrowIfFail());
         Figure.Graph graph = new(AxisRange.Validated(0.5f, 512f).ThrowIfFail(), static value => {
             Assert.InRange(value, 1f, 256f);
             return value is >= 4f and <= 16f ? float.NaN : float.Log2(value);

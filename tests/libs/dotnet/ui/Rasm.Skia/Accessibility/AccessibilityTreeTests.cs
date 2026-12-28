@@ -159,11 +159,11 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
 
     public static TheoryData<AccessValue, string> SpokenValues
         => new() {
-            { new AccessValue.Ranged(new Axis.Linear(AxisRange.Validated(0f, 100f).ThrowIfFail()) { Notation = new Notation.Number(1) { Suffix = " mm" } }, 25.5d), "25,5 mm" },
+            { new AccessValue.Ranged(new Axis.Continuous(AxisRange.Validated(0f, 100f).ThrowIfFail(), new Notation.Number(1) { Suffix = " mm" }), 25.5d), "25,5 mm" },
             {
                 new AccessValue.Point(new PlotPlane.Cartesian(
-                    new Axis.Linear(AxisRange.Unit) { Notation = new Notation.Number(2) },
-                    new Axis.Linear(AxisRange.Unit) { Notation = new Notation.Number(2) }), new Vector2(0.5f, 0.25f)),
+                    new Axis.Continuous(AxisRange.Unit, new Notation.Number(2)),
+                    new Axis.Continuous(AxisRange.Unit, new Notation.Number(2))), new Vector2(0.5f, 0.25f)),
                 "0,50; 0,25"
             },
         };

@@ -161,7 +161,7 @@ internal static class VariationTool {
         => Row.Of(static (Workspace state) => state.View.Moment).Drawn(bound => {
             int last = count - 1;
             Key key = new Key.Named(nameof(VaryBy.Frames)).Under(setting);
-            PlotPlane.Track plane = new(PhysicalAxis.Horizontal, new Axis.Linear(AxisRange.Validated(0f, last).ThrowIfFail()));
+            PlotPlane.Track plane = new(PhysicalAxis.Horizontal, AxisRange.Validated(0f, last).ThrowIfFail());
             Seq<(int Frame, int Ordinal)> marks = keys.Points.Map((point, index) =>
                 (int.Clamp(int.CreateSaturating(double.Round(point.Time.TotalSeconds * rate, MidpointRounding.AwayFromZero)), 0, last), index));
             return Timeline.ReadOnly(key, bound.Name, plane, marks, static mark => new Key.Ordinal((uint)mark.Ordinal),

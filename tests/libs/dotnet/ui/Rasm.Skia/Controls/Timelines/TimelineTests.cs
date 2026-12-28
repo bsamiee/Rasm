@@ -19,7 +19,7 @@ namespace Rasm.Skia.Tests.Controls.Timelines;
 public sealed class TimelineTests(RasterFixture raster) {
     private sealed record ClipItem(string Id, Cue Cue);
 
-    private static readonly PlotPlane.Track s_plane = new(PhysicalAxis.Horizontal, new Axis.Linear(AxisRange.Validated(0f, 100f).ThrowIfFail()));
+    private static readonly PlotPlane.Track s_plane = new(PhysicalAxis.Horizontal, AxisRange.Validated(0f, 100f).ThrowIfFail());
 
     private static Timeline<ClipItem> Edited(params Seq<Lane<ClipItem>> lanes)
         => new(s_plane, new Bound<Seq<Lane<ClipItem>>>(new Key.Named("lanes"), "Lanes", Some(lanes), static _ => unitIO) { Settable = true },
@@ -33,7 +33,7 @@ public sealed class TimelineTests(RasterFixture raster) {
     [Fact]
     public void MovingBothClipEndsTogetherUsesNeitherOldEndAsALimit() {
         Context context = raster.Context;
-        PlotPlane.Track plane = new(PhysicalAxis.Horizontal, new Axis.Linear(AxisRange.Validated(0f, 100f).ThrowIfFail()));
+        PlotPlane.Track plane = new(PhysicalAxis.Horizontal, AxisRange.Validated(0f, 100f).ThrowIfFail());
         Lens<ClipItem, Cue> timed = Lens<ClipItem, Cue>.New(static item => item.Cue, static value => item => item with { Cue = value });
         ClipItem clip = new("c1", new Cue.Clip(AxisRange.Validated(10f, 20f).ThrowIfFail()));
         ClipItem mark = new("p1", new Cue.Point(50f) { Role = StyleRole.Handle });

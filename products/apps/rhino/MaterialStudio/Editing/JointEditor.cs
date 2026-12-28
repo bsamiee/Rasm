@@ -62,7 +62,7 @@ internal static class JointEditor {
     private static View Drawn(Bound<material_joint> value, float width) {
         float joint = width / 2f;
         float shown = 1.5f * joint;
-        PlotPlane.Cartesian plane = new(new Axis.Linear(AxisRange.Validated(-Behind, Proud).ThrowIfFail()), new Axis.Linear(AxisRange.Validated(-shown, shown).ThrowIfFail()));
+        PlotPlane.Cartesian plane = new(AxisRange.Validated(-Behind, Proud).ThrowIfFail(), AxisRange.Validated(-shown, shown).ThrowIfFail());
         return new Interaction.Drag<material_joint>(value, Points(width)).Drawn(plane, [
             Unit(-shown, -joint), Unit(joint, shown),
             .. value.Value.Map<View>(held => Closed(s_mortar, [

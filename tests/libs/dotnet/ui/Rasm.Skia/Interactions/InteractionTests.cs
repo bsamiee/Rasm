@@ -77,7 +77,7 @@ public sealed class InteractionTests(RasterFixture ui) {
     public void InvertedScrollingKeepsTheDragMovingInTheDeviceDirection() {
         const float Initial = 20f;
         Key track = new Key.Named("track");
-        PlotPlane.Track plane = new(PhysicalAxis.Horizontal, new Axis.Linear(AxisRange.Validated(0f, 100f).ThrowIfFail()));
+        PlotPlane.Track plane = new(PhysicalAxis.Horizontal, AxisRange.Validated(0f, 100f).ThrowIfFail());
         float Stepped(InputEvent.Scroll scroll) {
             Atom<Seq<Edit<float>>> moves = Atom(Seq<Edit<float>>());
             Mount mount = ui.Open(new View.Flex(PhysicalAxis.Vertical,
@@ -105,7 +105,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         const float Original = 30f;
         Key key = new Key.Ordinal(0u);
         Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
-        PlotPlane.Track track = new(PhysicalAxis.Horizontal, new Axis.Linear(AxisRange.Validated(0f, 100f).ThrowIfFail()));
+        PlotPlane.Track track = new(PhysicalAxis.Horizontal, AxisRange.Validated(0f, 100f).ThrowIfFail());
         Bound<float> value = new(key, nameof(value), Some(Original), Observe(edits)) { Settable = true };
         View face = new Interaction.Drag<float>(value, Grips.Along(track, Lens.identity<float>())).Drawn(track, new View.Layers()) with {
             Key = new Key.Named(nameof(track)),
@@ -140,7 +140,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         const float Initial = 30f;
         Key slider = new Key.Named(nameof(slider));
         Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
-        PlotPlane.Track track = new(PhysicalAxis.Vertical, new Axis.Linear(AxisRange.Validated(0f, 100f).ThrowIfFail()));
+        PlotPlane.Track track = new(PhysicalAxis.Vertical, AxisRange.Validated(0f, 100f).ThrowIfFail());
         Bound<float> value = new(slider, nameof(value), Some(Initial), Observe(edits)) { Settable = true };
         View face = new Interaction.Drag<float>(value, Grips.Along(track, Lens.identity<float>())).Drawn(track, new View.Layers()) with {
             Key = slider,
@@ -169,7 +169,7 @@ public sealed class InteractionTests(RasterFixture ui) {
     public void ADragAnnouncesTheKindOfStopOnceUnlessOptionBypassesIt(float offset, KeyModifiers modifiers, float expected, Option<DetentKind> kind) {
         Key slider = new Key.Named(nameof(slider));
         Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
-        PlotPlane.Track track = new(PhysicalAxis.Horizontal, new Axis.Linear(AxisRange.Validated(0f, 100f).ThrowIfFail()));
+        PlotPlane.Track track = new(PhysicalAxis.Horizontal, AxisRange.Validated(0f, 100f).ThrowIfFail());
         Bound<float> value = new(slider, nameof(value), Some(20f), Observe(edits)) { Settable = true };
         View face = new Interaction.Drag<float>(value, Grips.Along(track, Lens.identity<float>())) {
             Fine = Factor.Unit,
@@ -295,7 +295,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         Atom<Seq<Edit<PlotPlane>>> viewEdits = Atom(Seq<Edit<PlotPlane>>());
         Atom<Seq<Edit<PlotPlane>>> brushEdits = Atom(Seq<Edit<PlotPlane>>());
         PlotPlane.Cartesian world = PlotPlane.Cartesian.Unit;
-        PlotPlane.Cartesian brush = new(new Axis.Linear(AxisRange.Validated(0.25f, 0.75f).ThrowIfFail()), world.Y);
+        PlotPlane.Cartesian brush = new(AxisRange.Validated(0.25f, 0.75f).ThrowIfFail(), world.Y);
         Chart chart = new(new Series(new Key.Ordinal(0u), "Trend", new Figure.Path([Vector2.Zero, Vector2.One]))) {
             Plane = Some<PlotPlane>(world),
             Guides = Some(Seq<Guide>()),
@@ -355,9 +355,9 @@ public sealed class InteractionTests(RasterFixture ui) {
     public void AnOverviewHandleStopsAtTheFirstLimitWithoutMovingTheOtherEnd(float maximum, float expected) {
         Atom<Seq<Edit<PlotPlane>>> edits = Atom(Seq<Edit<PlotPlane>>());
         PlotPlane.Cartesian world = PlotPlane.Cartesian.Unit;
-        PlotPlane.Cartesian view = world with { X = new Axis.Linear(AxisRange.Validated(0.25f, 0.75f).ThrowIfFail()) };
+        PlotPlane.Cartesian view = world with { X = AxisRange.Validated(0.25f, 0.75f).ThrowIfFail() };
         Interaction.Navigate navigation = new(new Bound<PlotPlane>(RasterFixture.Pane, nameof(view), Some<PlotPlane>(view), Observe(edits)) { Default = world, Settable = true }) {
-            Bounds = Some<PlotPlane>(world with { X = new Axis.Linear(AxisRange.Validated(0.125f, 0.875f).ThrowIfFail()) }),
+            Bounds = Some<PlotPlane>(world with { X = AxisRange.Validated(0.125f, 0.875f).ThrowIfFail() }),
             Magnification = (0f, maximum),
             Free = HashSet(PhysicalAxis.Horizontal),
         };
@@ -377,9 +377,9 @@ public sealed class InteractionTests(RasterFixture ui) {
     [MemberData(nameof(ReversedEnds), DisableDiscoveryEnumeration = true)]
     public void AReversedAxisPansToItsVisualEnd(InputAction act, float from, float to) {
         Atom<Seq<Edit<PlotPlane>>> edits = Atom(Seq<Edit<PlotPlane>>());
-        PlotPlane.Track view = new(PhysicalAxis.Vertical, new Axis.Linear(AxisRange.Validated(60f, 40f).ThrowIfFail()));
+        PlotPlane.Track view = new(PhysicalAxis.Vertical, AxisRange.Validated(60f, 40f).ThrowIfFail());
         Interaction.Navigate navigation = new(new Bound<PlotPlane>(RasterFixture.Pane, nameof(view), Some<PlotPlane>(view), Observe(edits)) { Settable = true }) {
-            Bounds = Some<PlotPlane>(view with { Axis = new Axis.Linear(AxisRange.Validated(100f, 0f).ThrowIfFail()) }),
+            Bounds = Some<PlotPlane>(view with { Axis = AxisRange.Validated(100f, 0f).ThrowIfFail() }),
         };
         View plot = new View.Plotted(view) {
             BoxSizing = new(Fixed(40f), Fixed(200f)),
@@ -398,8 +398,8 @@ public sealed class InteractionTests(RasterFixture ui) {
     [Fact]
     public void ZoomingOutFromTheButtonKeepsTheViewInsideItsBounds() {
         Atom<Seq<Edit<PlotPlane>>> edits = Atom(Seq<Edit<PlotPlane>>());
-        PlotPlane.Track view = new(PhysicalAxis.Horizontal, new Axis.Linear(AxisRange.Validated(0f, 5f).ThrowIfFail()));
-        PlotPlane.Track bounds = new(PhysicalAxis.Horizontal, new Axis.Linear(AxisRange.Validated(0f, 10f).ThrowIfFail()));
+        PlotPlane.Track view = new(PhysicalAxis.Horizontal, AxisRange.Validated(0f, 5f).ThrowIfFail());
+        PlotPlane.Track bounds = new(PhysicalAxis.Horizontal, AxisRange.Validated(0f, 10f).ThrowIfFail());
         Interaction.Navigate navigate = new(new Bound<PlotPlane>(new Key.Named(nameof(view)), nameof(view), Some<PlotPlane>(view), Observe(edits)) { Settable = true }) {
             Bounds = Some<PlotPlane>(bounds),
             Notch = Factor.Validated(1.4f).ThrowIfFail(),

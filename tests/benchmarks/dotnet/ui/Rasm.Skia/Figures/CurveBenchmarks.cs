@@ -51,12 +51,12 @@ public class CurveBenchmarks {
             }).Items) ?? throw new InvalidDataException("The sampled curve has no storage.");
         Samples samples = new(values);
         Figure.Curve curve = new(samples);
-        AxisRange vertical = samples.Extent.IfNone(static () => throw new InvalidDataException("The sampled curve has no finite extent."));
+        AxisRange vertical = samples.Extent.Range.IfNone(static () => throw new InvalidDataException("The sampled curve has no finite extent."));
         AxisRange horizontal = Window switch {
             PlotWindow.Overview => curve.Domain,
             PlotWindow.Detail => AxisRange.Validated(Values / 2f, Values / 2f + DetailSamples).ThrowIfFail(),
         };
-        PlotFrame frame = new PlotPlane.Cartesian(new Axis.Linear(horizontal), new Axis.Linear(vertical)).In(SKRect.Create(FrameWidth, FrameHeight));
+        PlotFrame frame = new PlotPlane.Cartesian(horizontal, vertical).In(SKRect.Create(FrameWidth, FrameHeight));
         Pen pen = new(1f, 12f);
         _trace = path => curve.Edges(path, frame, pen);
         using Outline.Traced traced = Outline.Of(_trace);

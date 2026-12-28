@@ -19,7 +19,7 @@ internal static class FlexLines {
             (true, false, false) => Lines(available.Layout, stack)
                 .Map(line => Across(available, line.Members, stack.Baseline, available.Along.Of(stack.Align), (line.Start, line.Extent))),
         }).Map(static (line, index) => line.Map(child => (Child: child, Line: index))).Flatten().Strict();
-        return available.Layout.Shown(Gutter.Shared(available, placed.Map(static item => item.Child), stack.Axis.Cross, index => placed[index].Line));
+        return available.Layout.Shown(PlotMargins.Shared(available, placed.Map(static item => item.Child), stack.Axis.Cross, index => placed[index].Line));
     }
 
     internal static float Extent(LayoutNode layout, View.Flex stack, PhysicalAxis along, float offer, bool minimum, Func<LayoutNode, float> reach)

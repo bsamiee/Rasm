@@ -21,7 +21,7 @@ public readonly union ImageOverlay(View, ImageMark, Pinned);
 public sealed record ImageView(ItemPicture Picture) : View.Component {
     private static readonly ImageRules s_defaultRules = ImageRules.Default with { Fit = ImageFit.Contain, Rendering = ImageRendering.Pixelated };
 
-    public static PlotPlane.Cartesian Plane { get; } = PlotPlane.Cartesian.Unit with { Y = new Axis.Linear(new AxisRange(1f, 0f)) };
+    public static PlotPlane.Cartesian Plane { get; } = PlotPlane.Cartesian.Unit with { Y = new AxisRange(1f, 0f) };
 
     public Option<ImageComparison> Compared { get; init; }
     public Option<Interaction.Navigate> Navigation { get; init; }

@@ -71,8 +71,8 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
     // --- [DRAWING]
 
     public override View Drawn(Context context) {
-        PlotPlane plane = new PlotPlane.Cartesian(new Axis.Linear(AxisRange.Validated(0f, Extent.Width).ThrowIfFail()),
-            new Axis.Linear(AxisRange.Validated(Extent.Height, 0f).ThrowIfFail()));
+        PlotPlane plane = new PlotPlane.Cartesian(AxisRange.Validated(0f, Extent.Width).ThrowIfFail(),
+            AxisRange.Validated(Extent.Height, 0f).ThrowIfFail());
         TimingCurve timing = context.Theme.Timing.Tone;
         Seq<(PlanMark Mark, Vector2 At)> marks = Marks.Map(mark => (mark, Projection.Place(mark.At, Extent))).Strict();
         Seq<View> fields = Fields
@@ -157,7 +157,7 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
             + Corner.Map(view => new Pinned(new Vector2(Extent.Width - Inset, baseline), view) { Align = UnitPoint.BottomTrailing }).ToSeq()
             + (from units in Units.Filter(static held => !LengthUnit.IsNone(held.Length))
                from domain in AxisRange.Validated(0f, (float)width).ToOption()
-               from length in new Axis.Linear(domain).Ticks(0.18f).Find(static item => item.Major && item.Value > 0f)
+               from length in new Axis.Continuous(domain).Ticks(0.18f).Find(static item => item.Major && item.Value > 0f)
                let end = Inset + (float)(length.Value / width * Extent.Width)
                select Seq(
                    Line(new(Inset, baseline - Tick), new(Inset, baseline), new(end, baseline), new(end, baseline - Tick)),

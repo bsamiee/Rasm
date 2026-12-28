@@ -214,6 +214,9 @@ public closed record View {
 public sealed record Pinned(Vector2 At, View View) {
     public Option<Vector2> Span { get; init; }
     public UnitPoint Align { get; init; }
+    public bool Covers { get; init; }
+
+    public static implicit operator Pinned(View view) => new(Vector2.Zero, view) { Covers = true };
 }
 
 public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, QuantityFormat Format, float Width) {

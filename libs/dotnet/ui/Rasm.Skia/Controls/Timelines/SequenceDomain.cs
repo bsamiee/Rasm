@@ -22,6 +22,12 @@ public closed record SequenceDomain {
         public Option<Notation> Notation { get; init; }
         public Option<string> Unit { get; init; }
         public Option<string> Name { get; init; }
+
+        internal Scale Scale
+            => Notation.Map<Scale>(Scale.Of).IfNone(Scale.Free) switch {
+                var scale when Step > 0d => scale with { Step = Step, Origin = Origin },
+                var scale => scale,
+            };
     }
 
     public sealed record Sampled : SequenceDomain {
@@ -147,11 +153,13 @@ public closed record SequenceDomain {
 
     public Fin<Axis> ToAxis(Option<AxisRange> display = default)
         => (display || DisplayRange).ToFin(Fault.Of(SkiaReason.Range, this)).Bind(shown => this switch {
-            Continuous continuous => new Axis.Linear(shown) { Notation = continuous.Notation, Unit = continuous.Unit, Name = continuous.Name },
-            Sampled => new Axis.Linear(shown) { Notation = new Notation.Number(0) },
+            Continuous continuous => Axis.Continuous.Validated(shown, continuous.Scale).Map<Axis>(axis => axis with { Unit = continuous.Unit, Name = continuous.Name }),
+            Sampled => new Axis.Continuous(shown, Scale.Count.Notation),
             Timed timed => timed.Clock.Match(
                 Some: clock => Axis.Time.Validated(shown, clock.Origin, clock.Zone).Map<Axis>(static axis => axis),
-                None: () => new Axis.Linear(shown) { Notation = new Notation.Time(timed.Step.IfNone(NodaTime.Duration.Epsilon)) }),
+                None: () => Axis.Continuous.Validated(shown, Scale.Of(new Notation.Time(timed.Step.IfNone(NodaTime.Duration.Epsilon))) with {
+                    Step = timed.Step.Map(static step => step.TotalSeconds).IfNone(0d),
+                }).Map<Axis>(static axis => axis)),
         });
 
     public Fin<PlotPlane.Track> Track(Option<PhysicalAxis> along = default, Option<AxisRange> display = default)

@@ -102,7 +102,7 @@ public closed record ColorScale {
 
     public Fin<Legend> Legend
         => this switch {
-            Continuous graded => Graded(graded).Bind(_ => Axis.Over(graded.Values with { Origin = graded.Ends.Low })(Reach.Empty))
+            Continuous graded => Graded(graded).Bind(_ => Axis.Over(graded.Values)(DataExtent.Empty))
                 .Map<Legend>(axis => new Legend.Ramp(new ColorAxis(axis, graded.Ramp))),
             Categorical { Distinct: var distinct } => distinct.Map<Legend>(static rows => new Legend.Swatches(rows.Map(static row =>
                 new LegendEntry(new Key.Ordinal(unchecked((uint)row.Code)), row.Label) {

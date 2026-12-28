@@ -257,7 +257,7 @@ internal static class Layouts {
                 + FlexLines.Across(available, framed.Members.Tail, None, along.Of(layers.Align), available.Band)).Strict()),
             View.Fitted fitted => Chosen(available, fitted),
             View.Overflowing overflowing => CollapsedItems.Arranged(available, overflowing),
-            View.Plotted plotted => Gutter.Plot(available, plotted),
+            View.Plotted plotted => PlotMargins.Plot(available, plotted),
             View.Component or View.Opening or View.Mark or View.Text or View.Glyph or View.Image or View.Native
                 => framed.Shown(framed.Members.Map(member => Filled(available, member)).Strict()),
         };
@@ -313,6 +313,7 @@ internal static class Layouts {
     private static LayoutNode Anchored(AvailableSpace available, SKRect box, LayoutNode member, Pinned pin, Func<Vector2, SKPoint> at) {
         SKPoint point = at(pin.At);
         Option<SKRect> covered = member switch {
+            _ when pin.Covers => Some(box),
             LayoutNode.Box { View: View.Mark } => Some(box),
             LayoutNode.Box or LayoutNode.Text => pin.Span.Map(span => at(pin.At + span)).Map(end => new SKRect(point.X, point.Y, end.X, end.Y).Standardized),
         };

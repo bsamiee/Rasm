@@ -32,14 +32,14 @@ public sealed record PlotChannel(Key Id, PhysicalAxis Along) {
 
 public closed record PlotPlane : IInterpolated<PlotPlane> {
     public sealed record Cartesian(Axis X, Axis Y) : PlotPlane {
-        public static Cartesian Unit { get; } = new(new Axis.Linear(AxisRange.Unit), new Axis.Linear(AxisRange.Unit));
+        public static Cartesian Unit { get; } = new(AxisRange.Unit, AxisRange.Unit);
 
         public Option<Factor> FrameAspect { get; init; }
         public Option<(ImageFit Fit, SKSize Source)> FrameFit { get; init; }
 
         public static Fin<Cartesian> FromBounds(SKRect bounds, Option<PhysicalAxis> reversed = default) {
             return (DomainOf(PhysicalAxis.Horizontal), DomainOf(PhysicalAxis.Vertical))
-                .Apply(static (across, up) => new Cartesian(new Axis.Linear(across), new Axis.Linear(up))).As();
+                .Apply(static (across, up) => new Cartesian(across, up)).As();
 
             Fin<AxisRange> DomainOf(PhysicalAxis axis) {
                 float start = axis.Of(bounds.Location);
@@ -54,7 +54,7 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
     }
 
     public sealed record Polar(Axis Angle, Option<Axis> Radius) : PlotPlane {
-        public static Polar Unit { get; } = new(new Axis.Periodic(AxisRange.Unit, 0, 0), Some(Cartesian.Unit.Y));
+        public static Polar Unit { get; } = new(new Axis.Continuous(AxisRange.Unit, Scale.Free with { Curve = new ScaleCurve.Periodic(1d) }), Some(Cartesian.Unit.Y));
 
         internal override void Projected(Span<Vector2> fractions)
             => Laned(fractions, Length(PhysicalAxis.Vertical), static (half, turn, radius, sine) => {

@@ -47,7 +47,7 @@ public sealed class NodeGraphTests(ViewFixture ui) : IClassFixture<ViewFixture> 
         Wire originalMany = new(new Socket(n1, outPort), new Socket(n2, inMany));
         Seq<Wire> wires = [originalSingle, originalMany];
         Atom<Seq<Edit<Graph>>> rewired = Atom(Seq<Edit<Graph>>());
-        PlotPlane.Cartesian plane = new(new Axis.Linear(AxisRange.Validated(0f, 400f).ThrowIfFail()), new Axis.Linear(AxisRange.Validated(0f, 300f).ThrowIfFail()));
+        PlotPlane.Cartesian plane = new(AxisRange.Validated(0f, 400f).ThrowIfFail(), AxisRange.Validated(0f, 300f).ThrowIfFail());
         PortType number = new(new Key.Named("number"));
         PortType text = new(new Key.Named("text"));
         Seq<GraphNode> nodes = [

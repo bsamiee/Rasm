@@ -123,7 +123,7 @@ internal static class ViewTimeline {
             int points = int.Clamp(int.CreateSaturating(width / 3f), 1, series.Count);
             Seq<int> samples = toSeq(Range(0, points)).Map(slot => int.CreateChecked((long)slot * series.Count / points))
                 .Add(series.Count - 1).Add(index).Distinct().Strict();
-            return Track(frames, new Axis.Linear(domain) { Notation = new Notation.Number(0) },
+            return Track(frames, new Axis.Continuous(domain, new Notation.Number(0)),
                 samples.Map(value => ((Key)new Key.Ordinal((uint)value),
                     (Cue)new Cue.Point(value) { Role = value <= index ? StyleRole.Accent : StyleRole.Well },
                     (View)new View.Layers { BoxSizing = new BoxSizing(PanelInterface.Fixed(float.Max(1f, width / points - 2f)), PanelInterface.Fixed(2f)) }))) with {
@@ -168,7 +168,7 @@ internal static class ViewTimeline {
         Seq<Option<NodaTime.Duration>> included = timings.Filter(static row => !row.Away).Map(static row => row.Time).Strict();
         string total = timeline.Duration.Map(time => Wording.FormatSpan(time, culture))
             .IfNone(() => Wording.Write(culture, "Queue.NoTime"));
-        return Track(frames, new Axis.Linear(domain), bars) with {
+        return Track(frames, domain, bars) with {
             Chosen = Some(Bound.ReadOnly<Selection>(frames, "", new Selection.One(chosen))),
             Ends = overview ? Some((
                 Wording.Write(culture, "Views.Count", ("total", spans.Count), ("chosen", included.Count)), total)) : None,

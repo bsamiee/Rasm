@@ -305,8 +305,8 @@ public sealed class MountTests(RasterFixture raster) {
     public void ArrowNavigationSpeaksSuccessiveDataFromTheFocusedPlot() {
         Key pane = new Key.Named("pane");
         Key plot = new Key.Named("plot");
-        Axis x = new Axis.Linear(AxisRange.Validated(0f, 10f).ThrowIfFail()) { Notation = new Notation.Number(0) };
-        Axis y = new Axis.Linear(AxisRange.Validated(0f, 10f).ThrowIfFail()) { Notation = new Notation.Number(0) };
+        Axis x = new Axis.Continuous(AxisRange.Validated(0f, 10f).ThrowIfFail(), new Notation.Number(0));
+        Axis y = new Axis.Continuous(AxisRange.Validated(0f, 10f).ThrowIfFail(), new Notation.Number(0));
         View.Mark series = new(new Figure.Path([new Vector2(1f, 7f), new Vector2(4f, 2f), new Vector2(9f, 8f)])) {
             Key = new Key.Named("line"),
             Spoken = Accessible.Derived with { Label = "Signal" },
@@ -353,7 +353,7 @@ public sealed class MountTests(RasterFixture raster) {
     public async Task ASequenceOfMagnificationTicksKeepsItsAnchorAndMultipliesTheZoom() {
         Key pane = new Key.Named("plot");
         Key property = new Key.Named("plane");
-        PlotPlane.Cartesian original = new(new Axis.Linear(AxisRange.Validated(0f, 120f).ThrowIfFail()), new Axis.Linear(AxisRange.Validated(0f, 60f).ThrowIfFail()));
+        PlotPlane.Cartesian original = new(AxisRange.Validated(0f, 120f).ThrowIfFail(), AxisRange.Validated(0f, 60f).ThrowIfFail());
         Atom<Seq<Edit<PlotPlane>>> zoomed = Atom(Seq<Edit<PlotPlane>>());
         Bound<PlotPlane> bound = new(property, nameof(PlotPlane), Some<PlotPlane>(original), Observe(zoomed)) { Settable = true };
         View plot = new View.Plotted(original, new Pinned(Vector2.Zero, new View.Layers())) {

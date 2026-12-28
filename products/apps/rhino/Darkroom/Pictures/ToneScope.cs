@@ -180,11 +180,11 @@ internal static class ToneScope {
             ? s_channels.Choose(signal => levels.PictureHistogram.At(signal.Key).Map(counts => (
                 signal.Key, Wording.Write(culture, signal.Caption), counts, signal.Color))).Strict()
             : [];
-        float peak = rgb ? channels.Map(static channel => Peak(channel.Counts.Reach)).DefaultIfEmpty(1f).Max()
-            : Peak(picture.Reach.Joined(reference.Reach));
+        float peak = rgb ? channels.Map(static channel => Peak(channel.Counts.Extent)).DefaultIfEmpty(1f).Max()
+            : Peak(picture.Extent.Joined(reference.Extent));
         AxisRange heights = AxisRange.Validated(0f, peak).ThrowIfFail();
-        PlotPlane.Cartesian plane = new(new Axis.Linear(stops) { Notation = s_stops },
-            new Axis.Linear(heights) { Exponent = Factor.Clamped(0.5f), Notation = s_count });
+        PlotPlane.Cartesian plane = new(new Axis.Continuous(stops, s_stops),
+            Axis.Continuous.Validated(heights, Scale.Count with { Curve = new ScaleCurve.Power(0.5d) }).ThrowIfFail());
         Scale light = ExposureScale(exposure.Domain);
         Figure density = compact
             ? new Figure.Bars(centers, picture) { MinimumPixels = Factor.Clamped(1.4f) }
@@ -251,9 +251,7 @@ internal static class ToneScope {
         Samples counts = new(values);
         return Figure.Field.Validated(columns, rows, counts)
             .Map(field => field with {
-                Intensity = new Axis.Linear(AxisRange.Validated(0f, Peak(counts.Reach)).ThrowIfFail()) {
-                    Exponent = Factor.Clamped(0.3f), Notation = s_count,
-                }
+                Intensity = Axis.Continuous.Validated(AxisRange.Validated(0f, Peak(counts.Extent)).ThrowIfFail(), Scale.Count with { Curve = new ScaleCurve.Power(0.3d) }).ThrowIfFail(),
             });
     }
 
@@ -285,13 +283,13 @@ internal static class ToneScope {
         Notation chroma = new Notation.Number(2);
         WaveformSignal signal = workspace.View.Waveform;
         (PlotPlane.Cartesian Plane, string X, string Y) read = scope switch {
-            VideoScope.Waveform => (new PlotPlane.Cartesian(new Axis.Linear(AxisRange.Unit) { Notation = Scale.Percent.Notation },
-                new Axis.Linear(AxisRange.Unit) { Notation = Scale.Percent.Notation }), "Levels.Position", signal.Caption),
+            VideoScope.Waveform => (new PlotPlane.Cartesian(new Axis.Continuous(AxisRange.Unit, Scale.Percent.Notation),
+                new Axis.Continuous(AxisRange.Unit, Scale.Percent.Notation)), "Levels.Position", signal.Caption),
             VideoScope.Vectorscope vector => (
-                new PlotPlane.Cartesian(new Axis.Linear(Symmetric(vector.Reach)) { Notation = signed }, new Axis.Linear(Symmetric(vector.Reach)) { Notation = signed }),
+                new PlotPlane.Cartesian(new Axis.Continuous(Symmetric(vector.Reach), signed), new Axis.Continuous(Symmetric(vector.Reach), signed)),
                 "Levels.Cb", "Levels.Cr"),
             VideoScope.Chromaticity xy => (
-                new PlotPlane.Cartesian(new Axis.Linear(AxisRange.Unit) { Notation = chroma }, new Axis.Linear(AxisRange.Unit) { Notation = chroma }),
+                new PlotPlane.Cartesian(new Axis.Continuous(AxisRange.Unit, chroma), new Axis.Continuous(AxisRange.Unit, chroma)),
                 "Levels.CieX", "Levels.CieY"),
         };
         string Words(string key) => Wording.Write(format.Culture, key);
@@ -436,7 +434,7 @@ internal static class ToneScope {
     private static View.Mark Grid(PhysicalAxis axis, float at, StyleRole role)
         => new(Figure.Grid.At(axis, at)) { Style = role, Inspect = false };
 
-    private static float Peak(Reach reach) => reach.Range.Map(static range => range.High).Filter(static high => high > 0f).IfNone(1f);
+    private static float Peak(DataExtent extent) => extent.Range.Map(static range => range.High).Filter(static high => high > 0f).IfNone(1f);
 
     private static AxisRange Symmetric(float span) => AxisRange.Validated(-span, span).ThrowIfFail();
 
