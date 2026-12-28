@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Darkroom.Grading;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -17,6 +18,7 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Lighting;
 using Rasm.RhinoCommon.Render.Materials;
+using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
@@ -35,17 +37,29 @@ namespace Darkroom;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class SceneLighting {
-    private sealed record PointEdit(string Name, string Pick, Property<LightState, Point3d> Point, Func<LightState, PointRequest> Request,
+    private sealed record PointEdit(string Name, Property<LightState, Point3d> Point, Func<LightState, PointRequest> Request,
         Func<RhinoDoc, LightState, LightShape, IO<Guid>> Write) {
+        internal string Pick { get; init; } = "PickLight";
+
         internal bool Fits(LightState light) => Point.Read(light).IsSome;
     }
 
+    private sealed record HistoryStep(string Name, Func<ValueHistory, Seq<HistoryEntry>> Left, Func<HistoryBinding, IO<ValueDiff>> Run);
+
     private static readonly Func<LightState, PointRequest> s_elevated = static _ => new() { Guide = new Guide { Elevator = ElevatorMode.FromPlane } };
 
+    private static readonly PointEdit s_aim =
+        new("Aim", LightProperties.Target, static light => new PointRequest().OnFaces(hit => hit.Object.Id != light.Id), Reshaped) { Pick = "PickAimable" };
+
     private static readonly Seq<PointEdit> s_edits = [
-        new("Move", "PickLight", LightProperties.Position, s_elevated, Reshaped),
-        new("Aim", "PickAimable", LightProperties.Target, static light => new PointRequest().OnFaces(hit => hit.Object.Id != light.Id), Reshaped),
-        new("Copy", "PickLight", LightProperties.Position, s_elevated, static (doc, light, shape) => Lights.Duplicate(doc, light.Id, shape.Written())),
+        new("Move", LightProperties.Position, s_elevated, Reshaped),
+        s_aim,
+        new("Copy", LightProperties.Position, s_elevated, static (doc, light, shape) => Lights.Duplicate(doc, light.Id, shape.Written())),
+    ];
+
+    private static readonly Seq<HistoryStep> s_steps = [
+        new("Undo", static held => held.Done, static history => history.Undo),
+        new("Redo", static held => held.Undone, static history => history.Redo),
     ];
 
     private static readonly Field<LightState, bool> s_enabled = Row.Of(LightProperties.Enabled);
@@ -65,10 +79,7 @@ internal static class SceneLighting {
     internal static Option<LightState> Focused(Workspace workspace)
         => workspace.View.SceneLight.Bind(id => workspace.SceneLights.Find(light => light.Id == id));
 
-    private static WorkspaceView Focusing(WorkspaceView view, Option<Guid> light)
-        => view with { SceneLight = light, ViewportComparison = light.IsSome ? None : view.ViewportComparison };
-
-    internal static IO<Unit> Focus(RhinoDoc doc, Option<Guid> light) => Workspace.Write(doc, view => Focusing(view, light));
+    internal static IO<Unit> Focus(RhinoDoc doc, Option<Guid> light) => Workspace.Write(doc, view => view with { SceneLight = light });
 
     private static Fin<Workspace> Edited(Workspace workspace, Seq<LightState> lights) => Editable(workspace).Map(_ => workspace with { SceneLights = lights });
 
@@ -152,22 +163,54 @@ internal static class SceneLighting {
     private static IO<Unit> Deleted(RhinoDoc doc, LightState light) => Committed(doc, "Delete", Lights.Remove(doc, light.Id));
 
     private static IO<T> Committed<T>(RhinoDoc doc, string key, IO<T> work)
-        => from done in Commits.Commit(doc, Word(key), work, new Redraw.AllViews())
+        => from done in Commits.Commit(doc, Word(key), Kept(doc, work), new Redraw.AllViews())
            from named in when(doc.UndoRecordingIsActive, Calls.Accepted(() => doc.SetCurrentUndoRecordDescription(Word(key)))).As()
            select done;
 
-    private static StateSource<LightState> StateOf(RhinoDoc doc, Guid id) {
+    // --- [HISTORY]
+
+    [Description("The lights of a model, each with the history its document is saved with")]
+    internal static StateSource<Seq<LightState>> State(RhinoDoc doc) {
         StateSource<Seq<LightState>> lights = Lights.State(doc);
-        return StateSource.Of<LightState>(lights.Read.Map(held => held.Flatten().Filter(light => light.Id == id).Strict()), lights.Changed,
+        return lights with { Write = commit => Commits.Commit(doc, commit.Name, Kept(doc, lights.Write(commit)), new Redraw.AllViews()) };
+    }
+
+    private static StateSource<LightState> Alone(StateSource<Seq<LightState>> lights, Guid id)
+        => StateSource.Of<LightState>(lights.Read.Map(held => held.Flatten().Filter(light => light.Id == id).Strict()), lights.Changed,
             commit => lights.Write(new Commit<Seq<LightState>>(commit.Name, held => held.TraverseM(light => light.Id == id ? commit.Change(light) : light).As())));
+
+    private static HistoryBinding HistoryOf(RhinoDoc doc, LightState light, string key)
+        => new(light.Id, Word(key), ValueBinding.Of(nameof(Light), light.Id, light, Alone(Lights.State(doc), light.Id)), IO.lift(static () => DarkroomPlugIn.Now)) {
+            Document = doc, Redraw = new Redraw.AllViews(), Window = NodaTime.Duration.Zero, Capacity = 100,
+        };
+
+    [Description("Adds what the work changes in a light to its history. Rhino turns the other lights off for a light that shows alone, which is no edit of theirs")]
+    private static IO<T> Kept<T>(RhinoDoc doc, IO<T> work)
+        => from before in Lights.Read(doc)
+           from done in work
+           from after in Lights.Read(doc)
+           let edited = after.Choose(light => before.Find(held => held.Id == light.Id && held != light).Map(held => (Before: held, After: light))).Strict()
+           let alone = edited.Filter(static row => row.Before.Solo != row.After.Solo).Strict()
+           from kept in (alone.IsEmpty ? edited : alone).IterM(row => HistoryOf(doc, row.After, "Edit").Commit(Fields(row.Before).Diff(Fields(row.After))).Map(static _ => unit))
+           select done;
+
+    private static ValueSet Fields(LightState light) => ValueSet.Fields(nameof(Light), light, target: light.Id);
+
+    private static IO<Unit> Stepped(RhinoDoc doc, HistoryStep step, LightState light) {
+        HistoryBinding history = HistoryOf(doc, light, step.Name);
+        return from held in history.History
+               from left in IO.lift(step.Left(held).IsEmpty ? Wording.Reason(LocalText.Culture, "SceneLight.NoStep") : Fin.Succ(unit))
+               from stepped in step.Run(history)
+               from focused in Focus(doc, Some(light.Id))
+               select unit;
     }
 
     // --- [PICKS]
 
-    private static IO<LightState> Selected(RhinoDoc doc, string prompt, Func<LightState, bool> fits)
-        => from lights in Lights.Read(doc).Map(held => held.Filter(light => light.Editable && fits(light)).Strict())
+    private static IO<LightState> Selected(RhinoDoc doc, Option<PointEdit> edit = default)
+        => from lights in Lights.Read(doc).Map(held => held.Filter(light => light.Editable && edit.ForAll(asked => asked.Fits(light))).Strict())
            from offered in IO.lift(lights.IsEmpty ? Wording.Reason(LocalText.Culture, "Command.Empty") : Fin.Succ(unit))
-           from light in (Prompt.Of(Word(prompt), new ObjectRequest(ObjectType.Light) {
+           from light in (Prompt.Of(Word(edit.Map(static asked => asked.Pick).IfNone("PickLight")), new ObjectRequest(ObjectType.Light) {
                Scope = SelectionScope.None,
                PreSelect = false,
                DeselectAllBeforePostSelect = false,
@@ -178,7 +221,7 @@ internal static class SceneLighting {
            }).Ask(doc)
            select light;
 
-    private static IO<Unit> Found(RhinoDoc doc) => Selected(doc, "PickLight", static _ => true).Bind(light => Focus(doc, Some(light.Id)));
+    private static IO<Unit> Found(RhinoDoc doc) => Selected(doc).Bind(light => Focus(doc, Some(light.Id)));
 
     private static IO<Unit> Picking(RhinoDoc doc, IO<Unit> work)
         => Workspace.PickingCamera(doc, Workspace.Read(doc).Bind(static workspace => IO.lift(() => Editable(workspace))).OnMainThread >> work);
@@ -192,7 +235,7 @@ internal static class SceneLighting {
 
     internal static Command<Workspace> AimAtSample { get; } = Row.Run<Workspace>(Word("AimSample"), static workspace =>
         Clicked(workspace.Document, from sample in IO.lift(Sample(workspace).ToFin(Fault.Of(RhinoReason.Unavailable, nameof(AimAtSample))))
-                                    from light in Selected(workspace.Document, "PickAimable", static light => light.Spec.Shape.Aim.IsSome)
+                                    from light in Selected(workspace.Document, s_aim)
                                     from changes in sample.Stamp.ChangesIn(workspace.Document)
                                     from current in IO.lift(() => Fault.Unless(Aligned(changes, sample.Ray, workspace.Document.ModelAbsoluteTolerance)
                                         && sample.Unit == workspace.Document.ModelUnits, RhinoReason.Mismatched, sample.Ray.To)).OnMainThread
@@ -225,7 +268,7 @@ internal static class SceneLighting {
             Removable = false,
             Identity = Some<Func<LightState, Key>>(static light => PanelInterface.KeyOf(light.Id)),
             Selected = new Field<Workspace, Option<Key>>(
-                Property.Of(static (Workspace workspace) => workspace.View.SceneLight, static (workspace, light) => workspace with { View = Focusing(workspace.View, light) })
+                Property.Of(static (Workspace workspace) => workspace.View.SceneLight, static (workspace, light) => workspace with { View = workspace.View with { SceneLight = light } })
                     .Mapped(static id => id.Map(PanelInterface.KeyOf), static key => key.Traverse(PanelInterface.IdOf).As())),
             Added = Row.Run<Workspace>(Word("Add"), static workspace => Editable(workspace).Map(_ =>
                 Additions(workspace.Document).Bind(static group => group.Offered.Map(row => (Section: Conversions.Present(group.Verb is not "Add", Word(group.Verb)), row.Title, row.Add))).Strict()).Map(offered =>
@@ -257,6 +300,7 @@ internal static class SceneLighting {
             Body = light.Editable ? [new Rasm.Editing.Fields.Group<LightState>(s_fields) {
                 Actions = [
                     .. s_edits.Map(edit => Row.Run<LightState>(Word(edit.Name), held => Clicked(workspace.Document, Placed(workspace.Document, edit, held))) with { Shown = edit.Fits }),
+                    .. s_steps.Map(step => Row.Run<LightState>(Word(step.Name), held => Stepped(workspace.Document, step, held))),
                     Row.Run<LightState>(Word("Delete"), held => Deleted(workspace.Document, held)),
                 ],
             }] : [],
@@ -274,9 +318,10 @@ internal static class SceneLighting {
         RhinoDoc doc = run.Document;
         Seq<(string Verb, IO<Unit> Work)> verbs = [
             .. Additions(doc).Map(group => (group.Verb, GradeCommands.Chosen(doc, $"SceneLight.{group.Verb}", group.Offered, static row => row.Title).Bind(static row => row.Add))),
-            .. s_edits.Map(edit => (edit.Name, Selected(doc, edit.Pick, edit.Fits).Bind(light => Placed(doc, edit, light)))),
-            ("Edit", Selected(doc, "PickLight", static _ => true).Bind(light => run.Edit(Word("Edit"), StateOf(doc, light.Id), static _ => [], [s_enabled, s_intensity, .. s_fields]))),
-            ("Delete", Selected(doc, "PickLight", static _ => true).Bind(light => Deleted(doc, light))),
+            .. s_edits.Map(edit => (edit.Name, Selected(doc, edit).Bind(light => Placed(doc, edit, light)))),
+            ("Edit", Selected(doc).Bind(light => run.Edit(Word("Edit"), Alone(State(doc), light.Id), static _ => [], [s_enabled, s_intensity, .. s_fields]))),
+            .. s_steps.Map(step => (step.Name, Selected(doc).Bind(light => Stepped(doc, step, light)))),
+            ("Delete", Selected(doc).Bind(light => Deleted(doc, light))),
             ("Select", Found(doc)),
         ];
         return GradeCommands.Worked(run, "Command.Light", verbs.Map(row => (row.Verb, Picking(doc, row.Work))).Strict());
