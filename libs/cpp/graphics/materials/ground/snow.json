@@ -264,7 +264,7 @@
         "icicle_drip": {
             "width": 2.4,
             "synonyms": ["drip line", "eaves drip", "dripping icicles"],
-            "source": "Spacing of icicles, Cold Regions Science and Technology 1993: 2 cm apart along an edge, whatever the weather. How deep the drops melt, how far they spread and that their splash froze again are choices. Hand the chain other drops for another line",
+            "source": "Icicles 2 cm apart along an edge are an estimate after Makkonen and Fujii, Spacing of icicles, Cold Regions Science and Technology 1993, a closed paper read in excerpts alone. How deep the drops melt, how far they spread and that their splash froze again are choices. Hand the chain other drops for another line",
             "fields": {
                 "drops": {
                     "stage": "field_shape",
