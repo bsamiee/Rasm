@@ -54,18 +54,7 @@ struct Dib_storage {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto pixel_size(rhino_pixel_format format) noexcept -> std::size_t {
-    switch (format) {
-    case rhino_pixel_format_rgba32f:
-        return sizeof(Pixel_FFFF);
-    case rhino_pixel_format_rgba16f:
-        return sizeof(Pixel_ARGB_16F);
-    case rhino_pixel_format_rgba8:
-    case rhino_pixel_format_bgra8:
-        return sizeof(Pixel_8888);
-    }
-    return 0UZ;
-}
+auto pixel_size(rhino_pixel_format format) noexcept -> std::uint32_t { return layout_of(format).value_or(Pixel_layout{}).bytes; }
 
 auto storage_of(const BITMAPINFO& info, std::size_t stride, std::optional<BYTE&> bits) -> std::expected<Dib_storage, Rhino_error> {
     const auto& header = info.bmiHeader;
@@ -143,7 +132,7 @@ auto copy_pixels(const rhino_pixels& from, const rhino_pixels& into) -> std::exp
                                                                             : whole(copy_buffer, width);
     };
     return all(require(from.region.width == into.region.width && from.region.height == into.region.height, Rhino_error::mismatched),
-        require(size != 0UZ && from.pixel_size == size && (coverage ? size == sizeof(Pixel_8888) : into.pixel_size == size && pixel_size(into.format) == size), Rhino_error::unsupported))
+        require(size != 0U && from.pixel_size == size && (coverage ? size == sizeof(Pixel_8888) : into.pixel_size == size && pixel_size(into.format) == size), Rhino_error::unsupported))
         .and_then([&] { return build_from(copy, pixel_buffer(from), pixel_buffer(into)); });
 }
 

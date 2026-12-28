@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Metal/MTLPixelFormat.h>
+
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +18,12 @@
 namespace rhino::values {
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Pixel_layout {
+    CRhinoDisplayEngine::PixelFormat engine;
+    MTLPixelFormat metal;
+    std::uint32_t bytes;
+};
 
 struct Strided_bounds {
     std::size_t rows;
@@ -45,6 +53,21 @@ inline auto color_of(rhino_color color) -> ON_Color { return ON_Color{std::rotr(
 inline auto argb_of(const ON_Color& color) -> std::uint32_t { return std::byteswap(std::rotl(static_cast<unsigned int>(color), 8)) ^ 0xFF000000U; }
 
 // --- [PIXELS]
+
+constexpr auto layout_of(rhino_pixel_format format) noexcept -> std::expected<Pixel_layout, Rhino_error> {
+    using enum CRhinoDisplayEngine::PixelFormat;
+    switch (format) {
+    case rhino_pixel_format_rgba32f:
+        return Pixel_layout{.engine = RGBA32F, .metal = MTLPixelFormatRGBA32Float, .bytes = 16U};
+    case rhino_pixel_format_rgba16f:
+        return Pixel_layout{.engine = RGBA16F, .metal = MTLPixelFormatRGBA16Float, .bytes = 8U};
+    case rhino_pixel_format_rgba8:
+        return Pixel_layout{.engine = RGBA8, .metal = MTLPixelFormatRGBA8Unorm, .bytes = 4U};
+    case rhino_pixel_format_bgra8:
+        return Pixel_layout{.engine = BGRA8, .metal = MTLPixelFormatBGRA8Unorm, .bytes = 4U};
+    }
+    return std::unexpected{Rhino_error::invalid};
+}
 
 auto write_dib_pixels(CRhinoDib& dib, const std::function<std::expected<void, Rhino_error>(const rhino_pixels&)>& write) -> std::expected<void, Rhino_error>;
 
