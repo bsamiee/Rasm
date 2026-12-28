@@ -229,7 +229,7 @@ struct surface {
     std::vector<Images> given;
 };
 
-extern "C" auto surface_open(const char* folder, surface** opened, char* reason, std::size_t capacity) -> std::uint32_t {
+extern "C" auto surface_open(const char* folder, surface** opened, char* reason, std::size_t capacity) noexcept -> std::uint32_t {
     return answered({reason, capacity}, [&] {
         return traverse(std::views::indices(std::size(sheets)), [&](std::size_t at) { return tables_of(at, folder); }).transform([&](std::vector<Images> given) {
             *opened = std::make_unique<surface>(std::move(given)).release();
@@ -237,7 +237,8 @@ extern "C" auto surface_open(const char* folder, surface** opened, char* reason,
     });
 }
 
-extern "C" auto surface_form(const surface* held, const surface_window* window, const std::uint32_t* lanes, std::uint32_t count, float* values, char* reason, std::size_t capacity) -> std::uint32_t {
+extern "C" auto surface_form(const surface* held, const surface_window* window, const std::uint32_t* lanes, std::uint32_t count, float* values, char* reason, std::size_t capacity) noexcept
+    -> std::uint32_t {
     constexpr std::array<std::uint32_t, 4> planes{print_role_reflectance, print_role_surface, print_role_specular, print_role_transmission};
     return answered({reason, capacity}, [&] {
         const auto top = std::size(sheets) - 1U;
@@ -264,4 +265,4 @@ extern "C" auto surface_form(const surface* held, const surface_window* window, 
     });
 }
 
-extern "C" auto surface_close(surface* held) -> void { std::unique_ptr<surface>{held}.reset(); }
+extern "C" auto surface_close(surface* held) noexcept -> void { std::unique_ptr<surface>{held}.reset(); }
