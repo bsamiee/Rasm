@@ -479,6 +479,7 @@ Release projects state `Version` in their project file and are packable or publi
 - It packs the lines of `metal.cfg` ahead of `[WARNINGS]`, as a consumer’s shaders need our language and arithmetic flags and none of our checks
 - Projects compiling shaders with C headers of their own need `clang++` and the patched `ClangSharpPInvokeGenerator` on `PATH`, and those binding a native library `cmake` too
 - Packable projects place each `NativeLibrary` file under `runtimes/<rid>/native/` and stop when the file of one system is missing
+- A `None` or `Content` item with `Pack="true"` under `$(NativeOutputRoot)$(NativePreset)/<project>/` makes `pack` build that project with the named preset and hash its output. Declare the file even when it is absent. Put the condition for copying a file on an ordinary build on `CopyToOutputDirectory`
 - `PackNativeAssets` includes `<library>.mtl4archive` beside `lib<library>.dylib` when the Metal archive is present. An assembly embedding the same CMake shaders records the archive name in its metadata
 - For shaders compiled by the assembly itself, `PipelineCache` looks for `<assembly>.mtl4archive`. It reads shipped pipelines before the local cache and writes only to the cache
 - `SupportedPlatforms` decides among `linux-arm64`, `linux-x64`, `osx-arm64`, `win-arm64` and `win-x64`. `NativeRuntimeIdentifiers` names fewer for every library of a package, and `RuntimeIdentifiers` for one row

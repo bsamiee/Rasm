@@ -63,6 +63,7 @@ internal sealed record Node(
     ImmutableArray<string> Platforms,
     ImmutableArray<Implicit> Implicit,
     ImmutableArray<string> NativeAssets,
+    ImmutableArray<string> NativeContent,
     ImmutableArray<string> NativeRuntimes,
     ImmutableArray<string> BoundLibraries,
     ImmutableArray<string> TestPackages,
@@ -383,6 +384,17 @@ internal sealed partial class Workspace(string root, ILookup<string, string> inh
                     .Distinct()
                     .OrderBy(static named => named.Name, StringComparer.Ordinal)],
                 Sorted(natives.Filter(asset => asset.Loaded && Under(asset.Path, root)).Map(asset => Relative(root, asset.Path))),
+                Sorted(from instance in evaluated
+                       where instance.GetPropertyValue("NativeOutputRoot").Length > 0 && instance.GetPropertyValue("NativePreset").Length > 0
+                       let output = Path.Combine(ProjectPath(instance, "NativeOutputRoot"), instance.GetPropertyValue("NativePreset"))
+                       from type in Seq("None", "Content")
+                       from item in toSeq(instance.GetItems(type))
+                       where item.GetMetadataValue("Pack").Equals("true", StringComparison.OrdinalIgnoreCase)
+                       let source = item.GetMetadataValue("FullPath")
+                       where Under(source, output)
+                       let parts = Relative(output, source).Split('/', 2)
+                       where parts.Length == 2
+                       select Relative(root, Path.Combine(output, parts[0]))),
                 Sorted(natives.Map(static asset => asset.Runtime)),
                 Sorted(instances
                     .Bind(static instance => toSeq(instance.GetItems("BindingHeader")))
