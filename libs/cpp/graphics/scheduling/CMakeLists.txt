@@ -11,18 +11,16 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
         ${PROJECT_NAME}
         STATIC
         clock.m
-        draws.mm
         encoding.mm
         operations.mm
         pipelines.mm
         queue.mm
-        schedule.mm
         transients.mm
     )
     target_sources(
         ${PROJECT_NAME}
         PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES operations.hpp queue.hpp transients.hpp
-        PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES encoding.hpp pipelines.hpp schedule.hpp
+        PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES encoding.hpp pipelines.hpp
     )
     target_link_libraries(${PROJECT_NAME} PUBLIC ${PROJECT_NAME}-abi rasm-outcomes rasm-shading)
     target_frameworks(${PROJECT_NAME} PUBLIC Foundation Metal)

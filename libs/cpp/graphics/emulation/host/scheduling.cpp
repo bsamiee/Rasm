@@ -258,24 +258,34 @@ auto Queue::prepare(std::span<const Step> steps, const Submission& submission) c
     return each(passes_of(steps), [&](const Pass& pass) { return prepare(std::span{&pass.kernel, 1UZ}, borrowed(submission.cancelled)); }).and_then([&] { return demand(steps); });
 }
 
-auto Queue::encode(std::span<const Step> steps, id<NSObject>, scheduling_pace) const -> std::expected<id<NSObject> _Nullable, Failure> {
-    return prepare(steps).and_then([](const Demand&) static->std::expected<id<NSObject> _Nullable, Failure> { return failure(Cause::unsupported, "work written into a command buffer needs a GPU"); });
+auto Queue::encode(std::span<const Step>, scheduling_commands&, std::shared_ptr<const void>) const -> Lent {
+    return {.outcome = failure(Cause::unsupported, "work written into a command buffer needs a GPU")};
 }
 
 // --- [SCHEDULE]
 
-class Schedule::Recorder {
+Schedule::~Schedule() = default;
+
+namespace {
+
+class Recorder final : public Schedule {
 public:
     Recorder(Queue::State& state, const Submission& submission)
         : state_{state}, submission_{submission} {}
 
-    auto run(const auto& steps, Portion portion) -> std::expected<void, Failure> {
+    auto run(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> override { return perform(passes, portion); }
+
+    auto run(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> override { return perform(steps, portion); }
+
+    auto wait() -> std::expected<void, Failure> override { return {}; }
+
+private:
+    auto perform(const auto& steps, Portion portion) -> std::expected<void, Failure> {
         return each(steps, [&](const auto& step) { return proceeds(borrowed(submission_.cancelled)).and_then([&] { return perform(step); }); }).transform([&] {
             std::ranges::for_each(borrowed(submission_.share), [&](double& into) { std::atomic_ref{into}.store(portion.last, std::memory_order_relaxed); });
         });
     }
 
-private:
     auto perform(const Pass& pass) -> std::expected<void, Failure> {
         const auto work = work_of(pass);
         auto arguments = pass.arguments;
@@ -314,16 +324,11 @@ private:
     const Submission& submission_;
 };
 
-auto Schedule::run(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> { return recorder_.run(passes, portion); }
-
-auto Schedule::run(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> { return recorder_.run(steps, portion); }
-
-auto Schedule::wait() -> std::expected<void, Failure> { return {}; }
+}
 
 auto Queue::perform(const std::function<std::expected<void, Failure>(Schedule&)>& record, const Submission& submission) const -> std::expected<void, Failure> {
-    Schedule::Recorder recorder{*state_, submission};
-    Schedule schedule{recorder};
-    return contain([&] { return std::invoke(record, schedule); });
+    Recorder recorder{*state_, submission};
+    return contain([&] { return std::invoke(record, recorder); });
 }
 
 // --- [RESOURCES]

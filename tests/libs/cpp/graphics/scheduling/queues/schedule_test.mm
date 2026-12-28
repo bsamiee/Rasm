@@ -14,7 +14,6 @@
 #include <string>
 #include <utility>
 
-#include "graphics/scheduling/pipelines.hpp"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/timing.h"
 #include "graphics/scheduling/timing.hpp"
