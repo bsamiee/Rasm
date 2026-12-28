@@ -8,11 +8,9 @@
 #include <stdint.h>
 #endif
 
-#include "coverage.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/visibility.h"
 #include "graphics/viewport/view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -26,13 +24,6 @@ typedef struct shader_line_segment {
     uint32_t edge;
     uint32_t projected MEANING("Set where its arcs count pixels in place of length");
 } shader_line_segment;
-
-typedef struct shader_mesh_vertex {
-    packed_float3 position;
-    uint32_t object;
-    simd_half4 color;
-    uint32_t normal MEANING("Direction as snorm10a2");
-} shader_mesh_vertex;
 
 typedef struct shader_splat {
     packed_float3 center;
@@ -57,7 +48,7 @@ typedef struct shader_draft_stroke {
 } shader_draft_stroke;
 
 typedef struct shader_draft_lines {
-    metal_depth_view camera;
+    shading_camera_view camera;
     shader_draft_stroke visible;
     shader_draft_stroke hidden;
     uint32_t passes;
@@ -74,27 +65,8 @@ typedef struct shader_draft_lines {
     float fade_depth;
 } shader_draft_lines;
 
-typedef struct shader_xray {
-    metal_depth_view camera;
-    float density;
-    float rim_exponent;
-    float facing MEANING("Density of a surface seen head-on, as a share of its rim");
-    float others MEANING("Density of every other object, as a share of the focused one");
-    uint32_t focus;
-    float bias;
-} shader_xray;
-
-typedef struct shader_glass_layers {
-    metal_depth_view camera;
-    simd_float4 tint;
-    float depth_bias;
-    float tail_depth_falloff;
-    float tail_opacity;
-    float reserved;
-} shader_glass_layers;
-
 typedef struct shader_splat_view {
-    metal_depth_view camera;
+    shading_camera_view camera;
     simd_float3 lower;
     simd_float3 upper;
     float support MEANING("Deviations at which a splat ends");
@@ -104,11 +76,8 @@ typedef struct shader_splat_view {
 } shader_splat_view;
 
 static_assert(sizeof(shader_line_segment) == 44U && alignof(shader_line_segment) == 4U);
-static_assert(sizeof(shader_mesh_vertex) == 32U && alignof(shader_mesh_vertex) == 8U);
 static_assert(sizeof(shader_splat) == 52U && alignof(shader_splat) == 4U);
 static_assert(sizeof(shader_splat_projection) == 48U && alignof(shader_splat_projection) == 16U);
 static_assert(sizeof(shader_draft_stroke) == 64U && alignof(shader_draft_stroke) == 16U);
-static_assert(sizeof(shader_draft_lines) == 352U && alignof(shader_draft_lines) == 16U);
-static_assert(sizeof(shader_xray) == 200U && alignof(shader_xray) == 4U);
-static_assert(sizeof(shader_glass_layers) == 208U && alignof(shader_glass_layers) == 16U);
-static_assert(sizeof(shader_splat_view) == 224U && alignof(shader_splat_view) == 16U);
+static_assert(sizeof(shader_draft_lines) == 336U && alignof(shader_draft_lines) == 16U);
+static_assert(sizeof(shader_splat_view) == 208U && alignof(shader_splat_view) == 16U);

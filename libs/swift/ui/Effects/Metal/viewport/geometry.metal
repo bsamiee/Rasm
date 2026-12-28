@@ -30,25 +30,6 @@ struct Draft_varying {
     uint edge [[flat]];
 };
 
-struct Xray_vertex {
-    float4 position [[position]];
-    float3 normal [[user(normal)]];
-    float4 color [[user(color)]];
-    uint object [[flat, user(object)]];
-    float planes [[clip_distance]][2];
-};
-
-struct Xray_varying {
-    float4 position [[position]];
-    float3 normal [[user(normal)]];
-    float4 color [[user(color)]];
-    uint object [[flat, user(object)]];
-};
-
-struct Xray_density {
-    float4 value [[color(1)]];
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto dash_coverage(const float2 arc, const float phase, const float footprint, const float4 first, const float4 second) -> float {
@@ -153,23 +134,4 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     const float grain = pencil_line ? metal::mix(1.0F, sample_sequence(uint2(pixel), 0U, branch(settings.seed, 1U))(0U).scalar(), settings.grain) : 1.0F;
     const float fade = hidden ? 1.0F - settings.fade * metal::smoothstep(0.0F, settings.fade_depth, depth_delta) : 1.0F;
     return shading::with_coverage(pen.color, coverage * dash * grain * fade);
-}
-
-[[vertex]] Xray_vertex viewport_xray_vertex(const uint vertex_number [[vertex_id]], const constant shader_xray& settings [[buffer(0)]], const device shader_mesh_vertex* geometry [[buffer(1)]]) {
-    const shader_mesh_vertex corner = geometry[vertex_number];
-    const float4 clip = viewport::View::from(settings.camera).projection * float4(float3(corner.position), 1.0F);
-    return {viewport::brought_forward(clip, settings.camera.depth, settings.bias), metal::unpack_snorm10a2_to_float(corner.normal).xyz, float4(corner.color), corner.object, {clip.z, clip.w - clip.z}};
-}
-
-[[fragment]] Xray_density viewport_xray_accumulate(const Xray_varying in [[stage_in]], const constant shader_xray& settings [[buffer(0)]]) {
-    const float3 incoming = -viewport::View::from(settings.camera).ray(in.position.xy).direction;
-    const float cosine = metal::saturate(metal::abs(metal::dot(safe_normalize(in.normal), incoming)));
-    const float rim = metal::mix(settings.facing, 1.0F, metal::fast::powr(1.0F - cosine, settings.rim_exponent));
-    const float density = rim * metal::max(0.0F, in.color.a) * settings.density * metal::select(settings.others, 1.0F, in.object == settings.focus);
-    return {float4(in.color.rgb * density, density)};
-}
-
-[[fragment]] float4 viewport_xray_resolve(const Xray_density accumulated) {
-    const float alpha = -expm1(-accumulated.value.a);
-    return float4(accumulated.value.rgb * alpha / metal::max(accumulated.value.a, FLT_MIN), alpha);
 }
