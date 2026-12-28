@@ -174,6 +174,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
             List list => list with { Element = key => Marked(list.Element(key)) },
             Scroll scroll => scroll with { Content = Marked(scroll.Content) },
             Layers layers => layers with { Views = layers.Views.Map(Marked) },
+            Arranged arranged => arranged with { Views = arranged.Views.Map(Marked) },
             Fitted fitted => fitted with { First = Marked(fitted.First), Others = fitted.Others.Map(Marked) },
             Overflowing overflowing => overflowing with { Views = overflowing.Views.Map(Marked), Rest = hidden => Marked(overflowing.Rest(hidden)) },
             Opening opening => opening with {
@@ -186,7 +187,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
             },
             Text text when force => text with { Spans = Spans(text.Spans) },
             Mark { Figure: Figure.Label label } mark when force => mark with { Figure = label with { Spans = Spans(label.Spans) } },
-            Text or Mark or Glyph or Image or Native => view,
+            Text or Mark or Glyph or Image or Native or Canvas => view,
         };
         return force ? prepared.WithState(state) : prepared;
     }

@@ -48,9 +48,9 @@ internal sealed record Openings {
                 Trigger = new Trigger.Secondary(),
                 Tier = Tier.Menu,
             })),
-            View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted
+            View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Arranged or View.Fitted
                 or View.Overflowing or View.Plotted or View.Mark or View.Text or View.Glyph or View.Image
-                or View.Native or View.Component => None,
+                or View.Native or View.Canvas or View.Component => None,
         }).Filter(held => held.Live(map)).Strict();
 
     internal Seq<OpenedView> Layers(HitMap map) => map.Triggers.Filter(held => Open.ContainsKey(held.Anchor));

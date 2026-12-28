@@ -249,9 +249,9 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
                 var inspectable => (new() { Role = AccessibilityRole.Image },
                     s_directions.Filter(act => act.Toward.Exists(bearing => inspectable.Exists(figure => figure.Walks(bearing.Along))))),
             },
-            View.Glyph or View.Image when !absorbed && view.Accessibility.Label.IsSome => (new() { Role = AccessibilityRole.Image }, []),
-            View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Plotted
-                or View.Mark or View.Text or View.Glyph or View.Image or View.Component => (AccessibilityProperties.Empty, []),
+            View.Glyph or View.Image or View.Canvas when !absorbed && view.Accessibility.Label.IsSome => (new() { Role = AccessibilityRole.Image }, []),
+            View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Arranged or View.Fitted or View.Overflowing or View.Plotted
+                or View.Mark or View.Text or View.Glyph or View.Image or View.Canvas or View.Component => (AccessibilityProperties.Empty, []),
         };
         Option<AccessibilityRole> root = layout.Path == tree.Layout.Path
             ? tree.Tier.Map<Option<AccessibilityRole>>(panel: None, card: None, strip: None, tag: AccessibilityRole.Tooltip,
@@ -319,7 +319,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
         return AccessibilityProperties.Joined(visible.Choose(static node => node.TextNode).Map(static text => Masked(text)
                 ? string.Concat(text.Typeset.Runs.Filter(static run => !run.Face.Exists(static face => face.Masks)).Map(static run => run.Text))
                 : text.Written.Content))
-            || AccessibilityProperties.Joined(visible.Filter(static node => node.View is View.Glyph or View.Image)
+            || AccessibilityProperties.Joined(visible.Filter(static node => node.View is View.Glyph or View.Image or View.Canvas)
                 .Choose(static node => node.View.Accessibility.Label));
     }
 

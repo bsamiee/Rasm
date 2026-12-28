@@ -283,7 +283,8 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
                     shape => OutlineKey.Of(shape, layout, local, 0f), context.Pen(style).Snapped),
                 View.Image image => pass.Assets.Frame(pass.Resources, layout, image, pass.Time(layout))
                     .Iter(source => Pictured(canvas, pass, layout, context, image, source, layout.Pictured(image))),
-                View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening or View.Plotted or View.Text
+                View.Canvas view => Replayed(canvas, pass, layout, view),
+                View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Arranged or View.Fitted or View.Overflowing or View.Opening or View.Plotted or View.Text
                     or View.Component => unit,
             },
         };
@@ -370,6 +371,20 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
 
     // --- [CONTENT]
 
+    private static Unit Replayed(SKCanvas canvas, PaintPass pass, LayoutNode layout, View.Canvas view) {
+        SKRect box = layout.ContentBox;
+        if (!ImageRules.FinitePositive(box.Size))
+            return unit;
+
+        SKPicture picture = pass.Cache.Drawings.GetOrAdd(pass.Resources, (view.Drawing, box.Size),
+            () => PaintCache.Recorded(SKRect.Create(box.Size), recorded => view.Draw(recorded, box.Size)));
+        using CanvasScope placed = new(canvas);
+        canvas.ClipRect(box, antialias: true);
+        canvas.Translate(box.Location);
+        canvas.DrawPicture(picture);
+        return unit;
+    }
+
     private static Unit Pictured(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, View.Image image, SKImage source, SKRect target) {
         if (!ImageRules.FinitePositive(target.Size) || !PaintCache.Finite(target))
             return unit;
@@ -401,7 +416,7 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
         Seq<(Paint Source, SKPaint Paint)> fills = style.Fills.Map((source, index) =>
             Fills.Painted(new FillContext(pass, layout, context, frame, index), source)
                 .Map(paint => (Source: source, Paint: paint))).Somes().Strict();
-        bool geometricShadow = !fills.IsEmpty || (!style.Strokes.IsEmpty && layout.Children.IsEmpty && layout.View is not (View.Text or View.Glyph or View.Image or View.Mark));
+        bool geometricShadow = !fills.IsEmpty || (!style.Strokes.IsEmpty && layout.Children.IsEmpty && layout.View is not (View.Text or View.Glyph or View.Image or View.Mark or View.Canvas));
         Elevated(canvas, pass, layout, frame, geometricShadow ? Shadows(style) : [], () => {
             if (pass.Backdrop.IsNone && pass.Painting.Backed.ContainsKey(layout.Path))
                 shape.Draw(canvas, s_clearPaint);

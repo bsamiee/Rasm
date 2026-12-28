@@ -32,6 +32,8 @@ internal static class ViewComparison {
                     && ReferenceEquals(a.Element, b.Element) && SameReference(a.Estimate, b.Estimate) && SameReference(a.ExactExtent, b.ExactExtent),
                 (View.Scroll a, View.Scroll b) => a.Axis == b.Axis && a.Snap == b.Snap && a.Follows == b.Follows && a.KeepsEnd == b.KeepsEnd,
                 (View.Layers a, View.Layers b) => a.Align == b.Align && a.Views.Count == b.Views.Count,
+                (View.Arranged a, View.Arranged b) => a.Rule == b.Rule && a.Views.Count == b.Views.Count,
+                (View.Canvas a, View.Canvas b) => a.Drawing.Equals(b.Drawing),
                 (View.Fitted a, View.Fitted b) => a.Along == b.Along && a.Others.Count == b.Others.Count,
                 (View.Overflowing a, View.Overflowing b) => a.Axis == b.Axis && a.From == b.From && a.Align == b.Align && a.Kept == b.Kept
                     && a.Views.Count == b.Views.Count && ReferenceEquals(a.Rest, b.Rest),
