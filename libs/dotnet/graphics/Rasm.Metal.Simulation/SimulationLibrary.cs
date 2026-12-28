@@ -18,8 +18,8 @@ public sealed record SimulationSettings {
     [Description("Compiled shader libraries searched beside the solvers' own")]
     public Seq<string> ShaderLibraries { get; init; }
 
-    [Description("Folder that keeps compiled pipelines between runs. Omit to compile them each time")]
-    public Option<string> Archives { get; init; }
+    [Description("Compiled pipelines of the solvers. Without a folder they are compiled each time")]
+    public PipelineFiles Pipelines { get; init; } = new();
 }
 
 internal sealed unsafe class SimulationLibrary : IDisposable {
@@ -67,7 +67,7 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
         ];
         scheduling_shaders* first = pins.Of<scheduling_shaders>(sources);
         scheduling_opening opening = new() {
-            archives = (sbyte*)settings.Archives.Map(path => (nint)pins.Text(path)).IfNone(0),
+            archives = Named(settings.Pipelines.Folder), shipped = Named(settings.Pipelines.Shipped), script = Named(settings.Pipelines.Script),
             memory = new scheduling_memory { room = (delegate* unmanaged[Cdecl]<void*, ulong, ulong>)room.Function, context = (void*)room.Context },
         };
         scheduling_opening* stated = &opening;
@@ -76,6 +76,8 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
         return NativeMethods.simulation_interface_verify(NativeMethods.InterfaceDigest).Answered(null, typeof(NativeMethods))
             .Bind(_ => Called(error => NativeMethods.simulation_library_open(Pointer(queue), first, (nuint)sources.Length, stated, opened, error), device))
             .Map(_ => new SimulationLibrary(*opened, settings.Pace.Parameters));
+
+        sbyte* Named(Option<string> path) => (sbyte*)path.Map(held => (nint)pins.Text(held)).IfNone(0);
     }
 
     // --- [PICTURES]

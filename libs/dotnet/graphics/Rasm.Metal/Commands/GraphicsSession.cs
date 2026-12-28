@@ -7,7 +7,6 @@ using Metal;
 using ObjCRuntime;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
-using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Commands;
@@ -29,14 +28,14 @@ internal sealed unsafe class GraphicsSession : IDisposable {
     // --- [OPENING]
 
     internal static Fin<GraphicsSession> Of(MetalRenderer renderer)
-        => renderer.Opened(typeof(GraphicsSession), queue => Try.lift(() => Opened(queue, renderer.Textures)).Run()
+        => renderer.Opened(renderer.Pipelines, queue => Try.lift(() => Opened(queue, renderer.Textures, renderer.Pipelines)).Run()
             .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: error) : error));
 
-    private static Fin<GraphicsSession> Opened(IMTL4CommandQueue queue, TexturePool textures) {
+    private static Fin<GraphicsSession> Opened(IMTL4CommandQueue queue, TexturePool textures, PipelineFiles pipelines) {
         using PinnedMemory pins = new();
         (nint room, nint context) = textures.NativeRoom;
         scheduling_opening opening = new() {
-            archives = pins.Text(Path.Join(PipelineArchive.Folder().FullName, nameof(GraphicsSession))),
+            archives = Named(pipelines.Folder), shipped = Named(pipelines.Shipped), script = Named(pipelines.Script),
             memory = new scheduling_memory { room = (delegate* unmanaged[Cdecl]<void*, ulong, ulong>)room, context = (void*)context },
         };
         scheduling_opening* stated = &opening;
@@ -47,6 +46,8 @@ internal sealed unsafe class GraphicsSession : IDisposable {
         return NativeMethods.graphics_interface_verify(NativeMethods.InterfaceDigest).Answered(null, typeof(NativeMethods))
             .Bind(_ => NativeMethods.graphics_session_open((void*)(nint)queue.Handle, stated, opened, told).Answered(*told, nameof(IMTL4CommandQueue)))
             .Map(_ => new GraphicsSession(*opened));
+
+        sbyte* Named(Option<string> path) => (sbyte*)path.Map(held => (nint)pins.Text(held)).IfNone(0);
     }
 
     // --- [RECORDING]
