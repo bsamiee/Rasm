@@ -140,7 +140,7 @@ def attended[T](
     argv: tuple[str, ...],
     child: subprocess.Popen[bytes],
     work: Callable[[subprocess.Popen[bytes]], Outcome[T]],
-    relay: Callable[[Iterable[bytes]], Iterable[str]],
+    relay: Callable[[Iterable[bytes]], Iterable[str]] = text_lines,
     *,
     owned: bool,
     stopped: threading.Event | None = None,
@@ -151,7 +151,7 @@ def attended[T](
         argv: Command line of the child.
         child: Program `spawn` started.
         work: Work done beside it.
-        relay: Takes its lines and yields those to keep.
+        relay: Takes its lines and yields those to keep, all of them unless told otherwise.
         owned: Whether the child leads a session of its own, which ends with it.
         stopped: Ends the child once set, whatever `work` waits for.
 
@@ -173,8 +173,7 @@ def attended[T](
     def ended(signal: threading.Event) -> None:
         while not finished.is_set():
             if signal.wait(0.05):
-                if not (owned and signal_group(child.pid, force=True)):
-                    child.kill()
+                _end(child, owned=owned)
                 return
 
     with child, ExitStack() as scope:
@@ -184,13 +183,9 @@ def attended[T](
             threading.Thread(target=ended, args=(stopped,), daemon=True).start()
         answer = work(child)
         code = child.poll() if answer.is_error() else child.wait()
-    match code:
-        case int() if code != 0 and not (stopped is not None and stopped.is_set()):
-            return Error(Fault.of(Reason.FAILED, shlex.join(argv), subprocess.CalledProcessError(code, argv, "\n".join(tail))))
-        case _ if stopped is not None and stopped.is_set() and (code != 0 or answer.is_error()):
-            return Error(Fault.of(JobReason.CANCELLED, shlex.join(argv)))
-        case _:
-            return answer
+    if stopped is not None and stopped.is_set() and (code != 0 or answer.is_error()):
+        return Error(Fault.of(JobReason.CANCELLED, shlex.join(argv)))
+    return Error(Fault.of(Reason.FAILED, shlex.join(argv), subprocess.CalledProcessError(code, argv, "\n".join(tail)))) if code else answer
 
 
 def last_words(faults: Faults, /) -> str:
@@ -221,6 +216,13 @@ def signal_group(pid: int, /, *, force: bool = False) -> bool:
 
 def terminate_child(child: subprocess.Popen[bytes], *, owned: bool, grace: float = 0.25) -> bool:
     """Closes stdin, escalates from terminate to kill, and reports whether the child exited."""
+    if child.stdin is not None:
+        catch(child.stdin.close, exception=OSError)()
+    return _end(child, owned=owned, grace=grace)
+
+
+def _end(child: subprocess.Popen[bytes], *, owned: bool, grace: float = 0.25) -> bool:
+    """Asks a child to end, which lets a shell remove its files, kills one that has not after the grace, and takes what is left of a session it leads."""
 
     def ended(*, force: bool) -> bool:
         group = owned and signal_group(child.pid, force=force)
@@ -228,13 +230,10 @@ def terminate_child(child: subprocess.Popen[bytes], *, owned: bool, grace: float
             catch(child.kill if force else child.terminate, exception=OSError)()
         return catch(child.wait, exception=subprocess.TimeoutExpired)(timeout=grace).is_ok()
 
-    if child.stdin is not None:
-        catch(child.stdin.close, exception=OSError)()
-    if not ended(force=False):
-        return ended(force=True)
+    exited = ended(force=False) or ended(force=True)
     if owned:
         signal_group(child.pid, force=True)
-    return True
+    return exited
 
 
 # --- [FILES]
@@ -278,7 +277,7 @@ def run_with_files(
             return Error(Fault.of(Reason.FAILED, shlex.join(program), error))
 
     with TemporaryDirectory(dir=scratch) as folder:
-        return spawn(argv, owned=True, stderr=subprocess.PIPE).bind(lambda child: attended(argv, child, partial(exchanged, Path(folder)), text_lines, owned=True, stopped=stopped))
+        return spawn(argv, owned=True, stderr=subprocess.PIPE).bind(lambda child: attended(argv, child, partial(exchanged, Path(folder)), owned=True, stopped=stopped))
 
 
 def _send(stream: IO[bytes], files: Mapping[str, bytes | Path], /) -> None:

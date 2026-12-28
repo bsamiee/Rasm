@@ -17,7 +17,7 @@ from rasm.records.structs import Case
 from rasm.render_jobs.queues.files import QueueFile, QueueFiles
 from rasm.render_jobs.queues.jobs import Job, RenderQueue
 from rasm.render_jobs.queues.progress import Progress
-from rasm.render_jobs.workers.processes import attended, last_words, shell_line, spawn, text_lines
+from rasm.render_jobs.workers.processes import attended, last_words, shell_line, spawn
 from rasm.render_jobs.workers.supervision import HostCommands, Run, RunSettings
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -61,7 +61,7 @@ class Machine(msgspec.Struct, frozen=True, kw_only=True):
             program = shell_line(there.argv(there.supervise, beside), host.environment or {})
         found = " || ".join(f"cd {shlex.quote(folder.as_posix())}" for folder in folders)
         argv = (*self.command, f"{found} && {{ nohup {program} >>{log.name} 2>&1 </dev/null & }}")
-        return spawn(argv).map(lambda child: partial(attended, argv, child, lambda _: Ok(None), text_lines, owned=False))
+        return spawn(argv).map(lambda child: partial(attended, argv, child, lambda _: Ok(None), owned=False))
 
 
 class MachinePool(Case, frozen=True, kw_only=True):
