@@ -342,7 +342,7 @@ inline auto material_mail::rows(const Dual<2> down) const -> Dual<2> {
             return own.radius > 0.0F && metal::all(metal::abs(at) < bounds * (1.0F + farthest * irregularity) + own.join.swell * own.wire.width + margin);
         };
 
-        const auto fragment = [&](const uint place) -> Link_fragment {
+        const auto drawn = [&](const uint place) -> Link_fragment {
             const material_link own = link(place >> 1U);
             const Link_pose pose = posed(place >> 1U, own);
             const float side = (place & 1U) != 0U ? -1.0F : 1.0F;
@@ -410,9 +410,9 @@ inline auto material_mail::rows(const Dual<2> down) const -> Dual<2> {
                 };
                 return within(own, pose, at, pixel) ? met(met(before, 0U), 1U) : before;
             });
-            const Stacked woven = stacked(ranked, extent.levels.x, fragment);
+            const Stacked woven = stacked(ranked, extent.levels.x, drawn);
             const auto covered = [&]() -> Surface_state {
-                const Link_fragment own = fragment(woven.front);
+                const Link_fragment own = drawn(woven.front);
                 const float open = 1.5F * own.thickness;
                 const float3 above = own.point + open * own.normal;
                 const Beside near = fold(Steps<visits>(count), Beside{INFINITY, 0.0F}, [&](const uint index, const Beside before) {
