@@ -40,7 +40,7 @@ inline auto material_printed_concrete::operator()(const Surface_state substrate)
     const Dual<2> level = (plane_axis(at, float2(0.0F, 1.0F)) + sag) * (1.0F / height);
     const float bead = metal::floor(level.value);
     const uint key = branch(seed, as_type<uint>(int(bead)));
-    const Dual<2> seen = noise_visibility(length(gradient(level.without_unresolved_variance())));
+    const Dual<2> seen = frequency_clamp(length(gradient(level.without_unresolved_variance())));
     const Dual<2> mean = Dual<2>(fullness / (fullness + 1.0F)) + hidden(level, 4.0F * fullness * fullness / metal::max(2.0F * fullness - 1.0F, 0.5F), seen.value);
     const auto section = [&](const Dual<2> place) { return 1.0F - powr(abs(2.0F * (place - metal::floor(place.value)) - 1.0F), fullness); };
     const Dual<2> bead_profile = mix(mean, seen.value > 0.0F ? swept(section, level) : Dual<2>(), seen);
@@ -53,7 +53,7 @@ inline auto material_printed_concrete::operator()(const Surface_state substrate)
             const float opening = metal::min(0.5F * run, splice);
             return smoothstep(0.0F, opening, after) * smoothstep(0.0F, metal::min(opening, height), approach);
         };
-        const Dual<2> visible = noise_visibility(metal::length(through.slope)) * seen;
+        const Dual<2> visible = frequency_clamp(metal::length(through.slope)) * seen;
         const float average = 1.0F - (metal::min(splice, 0.5F * run) + metal::min3(splice, 0.5F * run, height)) / (2.0F * run);
         return mix(Dual<2>(average), swept(feed, through), visible);
     };

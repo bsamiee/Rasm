@@ -36,7 +36,7 @@ constexpr constant metal::sampler bounded_picture(metal::coord::normalized, meta
     const float2 point = Sheet_window{center, float2(texture_extent(output)) * texel}.place(position.xy, texel);
     const Sheet_window exposed{center, float2(texture_extent(edges)) * texel};
     const Paper_stock stock = process.stock;
-    const float seen = noise_visibility(texel / stock.tooth_size);
+    const float seen = frequency_clamp(texel / stock.tooth_size);
     const auto carried = [&] { return tooth.sample(smooth, Sheet_window{center, float2(texture_extent(tooth)) * texel}(point)).r / metal::max(stock.tooth, FLT_MIN); };
     const float height = metal::is_null_texture(tooth) ? tooth_of(stock, point, texel, seeded(process.paper)).value : seen > 0.0F ? carried() : 0.0F;
 

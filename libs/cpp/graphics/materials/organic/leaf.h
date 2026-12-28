@@ -402,7 +402,7 @@ inline auto material_venation::sampled(const Surface_location at, const Leaf_pla
     const float pixel = at.footprint();
     const auto run = [&](const Dual<2> away, const Dual<2> diameter, const Dual<2> gap, const Dual<2> span) {
         const Dual<2> radius = 0.5F * diameter;
-        const Dual<2> seen = noise_visibility(pixel / span);
+        const Dual<2> seen = frequency_clamp(pixel / span);
         const float steepness = safe_div(metal::sqrt(M_PI_2_F), radius.value * gap.value);
         const Dual<2> mean = min(metal::sqrt(M_PI_F) * radius / gap, 1.0F);
         return diameter.value > 0.0F
@@ -412,7 +412,7 @@ inline auto material_venation::sampled(const Surface_location at, const Leaf_pla
     const Leaf_veins rib = run(blade.beside, sqrt(1.0F - blade.run) * (midrib * blade.size), INFINITY, INFINITY);
     const Vein_run sides = coursed(blade);
     const Dual<2> share = sides.between.share();
-    const Dual<2> domed = noise_visibility(pixel / sides.gap);
+    const Dual<2> domed = frequency_clamp(pixel / sides.gap);
     const bool looped = looping > 0.0F && course == material_vein_course_side;
     const Dual<2> past = (blade.outward - 1.0F + looping * (1.0F - 2.4F * share * (1.0F - share))) * blade.reach;
     const Dual<2> girth = sqrt(sides.thinning) * (side * sides.rooted);
@@ -439,7 +439,7 @@ inline auto material_venation::sampled(const Surface_location at, const Leaf_pla
         const float kept = metal::powr(ratio, float(wall.generation));
         const Leaf_veins found = run(wall.border * mesh, net * kept, mesh * kept / (2.0F * float(meshes)), mesh * kept);
         return with<&Leaf_net::veins, &Leaf_net::fine, &Leaf_net::areole>(
-            coarse, larger + with<&Leaf_veins::nearest>(found, INFINITY), noise_visibility(pixel / (mesh * metal::powr(ratio, float(meshes - 1U)))), wall.identity);
+            coarse, larger + with<&Leaf_veins::nearest>(found, INFINITY), frequency_clamp(pixel / (mesh * metal::powr(ratio, float(meshes - 1U)))), wall.identity);
     };
     return meshes > 0U && mesh * net * ratio > 0.0F ? meshed() : coarse;
 }
@@ -535,7 +535,7 @@ inline auto material_leaf::operator()(const Surface_state held) const -> Surface
     const Leaf_place blade = outline.laid(at);
     const float beyond = outline.tooth + pixel;
     const Leaf_net net = blade.margin.value < beyond ? veins.sampled(at, blade) : Leaf_net{};
-    const float serrating = noise_visibility(pixel * float(outline.teeth) / veins.spacing);
+    const float serrating = frequency_clamp(pixel * float(outline.teeth) / veins.spacing);
     const Dual<2> toothed = outline.tooth > 0.0F ? blade.margin - outline.serrated(net.share, serrating) * outline.tooth : blade.margin;
     const Dual<2> blade_edge = outline.notch > 0.0F ? toothed + blade.reach * outline.indented(net.share, net.resolved) * outline.notch : toothed;
     const Dual<2> stalk_edge = outline.stalk * veins.midrib > 0.0F ? max(abs(blade.aside) - 0.5F * veins.midrib, blade.behind) : Dual<2>(FLT_MAX);

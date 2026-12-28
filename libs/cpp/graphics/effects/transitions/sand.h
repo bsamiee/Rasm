@@ -54,7 +54,7 @@ struct Sand_emission {
         const Transition_location at{home / extent, extent};
         const auto stirred = [&] {
             const float3 place((at.point() * settings.side + flown) / settings.eddy, seconds);
-            const float2 slope = gradient_noise_slope(place, branch(settings.frame.seed, 2U)).xy;
+            const float2 slope = gradient_noise<float4>(place, branch(settings.frame.seed, 2U)).xy;
             return settings.turbulence * seconds * float2(slope.y, -slope.x);
         };
         const float2 moved = flown + (settings.turbulence > 0.0F && seconds > 0.0F ? stirred() : float2(0.0F));

@@ -68,7 +68,7 @@ inline auto material_electrode::line(const Dual<2> place, const float extent) co
     const float gap = safe_div(extent, float(count));
     const auto drawn_in = [&] {
         const Dual<2> away = place - (metal::floor(place.value / gap) + 0.5F) * gap;
-        return mix(Dual<2>(width / gap), band_coverage(away, 0.5F * width), noise_visibility(metal::length(place.slope) / gap));
+        return mix(Dual<2>(width / gap), band_coverage(away, 0.5F * width), frequency_clamp(metal::length(place.slope) / gap));
     };
     return gap > 0.0F && width > 0.0F ? (width < gap ? drawn_in() : Dual<2>(1.0F)) : Dual<2>();
 }

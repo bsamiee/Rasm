@@ -462,7 +462,7 @@ static inline auto draped(const material_inclusion kind, const Strata_point at, 
 static inline auto included(const Rock_texture host, const Inclusion_population population, const uint scale, const Strata_point at, const Dual<2> pixel, const float open) -> Rock_texture {
     const material_inclusion kind = population.kind;
     const float height = kind.spacing * metal::exp2(-float(scale));
-    const Dual<2> seen = noise_visibility(pixel / (kind.size * height));
+    const Dual<2> seen = frequency_clamp(pixel / (kind.size * height));
     const Dual<2> hidden = 1.0F - seen;
     const Dual<2> beyond = hidden.value > 0.0F ? population.share.pulled_back(at.pixel) * hidden : Dual<2>();
     const auto recessed = [&] {
@@ -491,7 +491,7 @@ static inline auto included(const Rock_texture host, const Inclusion_population 
             const Dual<3> ragged = kind.raggedness > 0.0F ? irregular() : Dual<3>();
             const auto ribbed = [&] {
                 const Dual<3> angle = turn(found.local[0], found.local[2]);
-                const Dual<3> contrast = noise_visibility(at.blur(angle) * float(kind.ribs));
+                const Dual<3> contrast = frequency_clamp(at.blur(angle) * float(kind.ribs));
                 const Dual<3> flank = saturate(length(found.local[0], found.local[2]) / (radius * kind.elongation));
                 return squared(flank) * (0.5F + 0.5F * contrast * cospi(angle * (2.0F * float(kind.ribs)))) * (kind.rib_depth * radius);
             };

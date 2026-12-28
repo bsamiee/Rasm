@@ -354,7 +354,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         const auto count = Dual_vector<2, 2>::made([&](const int axis) { return max(span[axis] / pitch[axis], 1.0F); });
         const auto resolved = [&](const uint2 repeat) {
             const float extent = metal::min(0.5F * float(metal::max(repeat.x, repeat.y)), float(window - 1U));
-            return noise_visibility(max(count[0], count[1]) / extent);
+            return frequency_clamp(max(count[0], count[1]) / extent);
         };
         const Dual<2> plain_share = resolved(ground.repeat());
         const Dual<2> visible = in_figure.value > 0.0F ? mix(plain_share, resolved(metal::max(ground.repeat(), pattern.repeat())), in_figure) : plain_share;
@@ -428,7 +428,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const int axis = 1 - side;
             const float squeezed = bare[side] * (1.0F - system.squeeze);
             const Band average{occupied(side, widths[side]), occupied(side, squeezed), pressed[side], 1.0F};
-            const Dual<2> share = noise_visibility(0.5F * count[side]) / count[side];
+            const Dual<2> share = frequency_clamp(0.5F * count[side]) / count[side];
             const Dual<2> at = point[side] / pitch[side];
             const float middle = metal::floor(at.value);
             const auto streak = [&](const uint index, const Band sum) -> Band {
@@ -438,9 +438,9 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
                     const Yarn_feed strand = feed(uint(side), number, point[axis]);
                     const material_yarn& yarn = strand.yarn;
                     const Yarn_irregularity variation = Yarn_irregularity::along(yarn, strand.key, strand.along.value);
-                    const Dual<2> lengthwise = noise_visibility(span[axis] / (yarn.drift * yarn.reach));
+                    const Dual<2> lengthwise = frequency_clamp(span[axis] / (yarn.drift * yarn.reach));
                     const Dual<2> girth = mix(1.0F, variation.girth(yarn, strand.along), lengthwise);
-                    const auto swollen = [&] { return yarn_slub(yarn, strand.key, strand.along).swell * noise_visibility(span[axis] / yarn.slub_length); };
+                    const auto swollen = [&] { return yarn_slub(yarn, strand.key, strand.along).swell * frequency_clamp(span[axis] / yarn.slub_length); };
                     const Dual<2> gauge = yarn.slubs > 0.0F && span[axis].value < yarn.slub_length ? girth * (1.0F + swollen()) : girth;
                     const Dual<2> width_scale = (yarn.diameter / thickness[side]) * gauge;
                     const Dual<2> depth = yarn.diameter * metal::sqrt(squash[side]) * sqrt(gauge);

@@ -408,22 +408,16 @@ static inline auto gradient_noise(const uint seed) {
     }).branched(seed);
 }
 
-template <typename Point>
-[[gnu::always_inline]] static inline auto gradient_noise(const Point point, const uint field) -> float {
+template <typename Value = float, typename Point>
+[[gnu::always_inline]] static inline auto gradient_noise(const Point point, const uint field) -> Value {
     const auto lattice = lattice_at(point);
-    return lattice_gradient<decltype(lattice)::rank, false, float>(lattice, field);
+    return lattice_gradient<decltype(lattice)::rank, false, Value>(lattice, field);
 }
 
-template <typename Point>
-[[gnu::always_inline]] static inline auto gradient_noise_slope(const Point point, const uint field) -> float4 {
-    const auto lattice = lattice_at(point);
-    return lattice_gradient<decltype(lattice)::rank, false, float4>(lattice, field);
-}
-
-static inline auto noise_visibility(const float span) -> float { return 1.0F - metal::smoothstep(0.5F, 1.0F, span); }
+static inline auto frequency_clamp(const float span) -> float { return 1.0F - metal::smoothstep(0.5F, 1.0F, span); }
 
 template <int N>
-static inline auto noise_visibility(const Dual<N> span) -> Dual<N> {
+static inline auto frequency_clamp(const Dual<N> span) -> Dual<N> {
     return 1.0F - smoothstep(0.5F, 1.0F, span);
 }
 
@@ -895,7 +889,7 @@ static inline auto white_noise(const uint seed) {
         const auto steps = at.footprint();
         const auto lattice = Lattice<rank>::at(at.at.value(), at.period);
         const auto reach = 0.5F * (metal::abs(steps[0]) + metal::abs(steps[1]));
-        const float seen = noise_visibility(0.5F * noise_footprint(steps));
+        const float seen = frequency_clamp(0.5F * noise_footprint(steps));
         const auto low = metal::vec<int, L>(metal::floor(lattice.local - reach));
         const auto high = metal::vec<int, L>(metal::ceil(lattice.local + reach)) - 1;
         const auto cells = Cell_window<L>::between(low, metal::max(low, high), 4U);
@@ -1060,7 +1054,7 @@ static inline auto self_affine(const Dual_vector<3, 2> at, const float3 waveleng
             const auto weight = visible * (octave.amplitude * metal::min(drawable - float(octave.index), 1.0F));
             const float energy = weight.value * weight.value;
             const auto level = noise(octave.placed(scaled)) * weight;
-            const float carried = span > 0.0F ? noise_visibility(span * rate * octave.frequency) : 0.0F;
+            const float carried = span > 0.0F ? frequency_clamp(span * rate * octave.frequency) : 0.0F;
             return Drawn{sum.level + level, sum.support + level * carried, sum.power + energy, sum.steepness + energy * octave.frequency * octave.frequency};
         });
     };

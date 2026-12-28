@@ -68,7 +68,7 @@ inline auto material_blows::crowding() const -> float {
     };
     const auto landed = [&](const Boolean_element<2> dent) {
         const float2 middle = (at.point.xy - dent.local.value() * dent.radius) / blow.cluster;
-        return dent.draw.z < metal::exp(blow.clustering * (gradient_noise_slope(middle, branch(field, 64U)).w / noise_deviation - 1.0F));
+        return dent.draw.z < metal::exp(blow.clustering * (gradient_noise<float4>(middle, branch(field, 64U)).w / noise_deviation - 1.0F));
     };
     const auto sunk = [&](const Tooled_relief before, const Boolean_element<2> dent) -> Tooled_relief {
         const auto lying = [&] {

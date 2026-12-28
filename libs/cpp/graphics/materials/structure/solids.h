@@ -228,7 +228,7 @@ inline auto material_figure::operator()(const Surface_location at, const uint fi
             const Dual<2> y = (along - (row + 0.5F + scatter * draw.y)) * ended;
             return joined(held, (spread * draw.z - powr(x * x + y * y, 0.5F * crest) - unmet) * near(x) * near(y) + unmet);
         });
-        const float seen = noise_visibility(metal::max(metal::length(across.slope), metal::length(along.slope)));
+        const float seen = frequency_clamp(metal::max(metal::length(across.slope), metal::length(along.slope)));
         const float lost = (1.0F - seen * seen) * depth * depth * 4.0F * crest * crest / (2.0F * crest - 1.0F);
         const auto pushed = [](const Dual<2> axis) { return float3(axis.slope * axis.slope, axis.slope.x * axis.slope.y); };
         return Figure_relief{(met * metal::exp2(crest) + 1.0F) * (seen * depth), lost * (pushed(across) + pushed(along))};

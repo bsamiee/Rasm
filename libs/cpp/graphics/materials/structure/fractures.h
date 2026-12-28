@@ -895,7 +895,7 @@ template <typename State, typename Step>
     const float breadth = metal::sqrt(set.across * set.along * metal::sqrt(144.0F * variances.x * variances.y));
     const auto rested = [&] {
         const float4 draw = normal_quantile(unit_draws(pcg(uint4(piece.identity, frame.seed, settles, 0U))));
-        const float grown = metal::sqrt(safe_div(metal::sqrt(set.across * set.along), breadth, 1.0F)) * noise_visibility(safe_div(frame.blur, breadth));
+        const float grown = metal::sqrt(safe_div(metal::sqrt(set.across * set.along), breadth, 1.0F)) * frequency_clamp(safe_div(frame.blur, breadth));
         const float3 lean = frame.axes * float3(draw.yz, 0.0F) * (M_SQRT1_2_F * cracks.motion.tilt * grown);
         return Dual<2>(draw.x * cracks.motion.rise * grown + metal::dot(frame.stock.point - center, lean), frame.stock.differential(lean));
     };

@@ -99,7 +99,7 @@ static inline auto nearest_wire(const Dual<2> coordinate, const float pitch, con
     const auto marked = [&] {
         const float order = metal::rint(coordinate.value / pitch);
         const float strayed = unevenness * (unit_draws(int2(int(order), 0), field).x - 0.5F);
-        return mark(coordinate - (order + strayed) * pitch, noise_visibility(metal::length(coordinate.slope) / pitch));
+        return mark(coordinate - (order + strayed) * pitch, frequency_clamp(metal::length(coordinate.slope) / pitch));
     };
     return pitch > 0.0F ? marked() : Dual<2>();
 }

@@ -75,7 +75,7 @@ inline auto material_crumpling::operator()(const Surface_state held) const -> Su
         const float round = bend / span;
         const Dual<2> bent = sqrt(middle * middle + round * round);
         const Dual<2> fallen = max(0.5F - bent, 0.0F);
-        const float seen = noise_visibility(footprint / span);
+        const float seen = frequency_clamp(footprint / span);
         const float slope = steepness * normal_quantile(unit_draws(hashed(int4(int(cell), 0, 0, 0), field)).x);
         const Crease_profile crease{radius, 0.5F * span};
         const Dual<2> pinched = crease(middle * span);

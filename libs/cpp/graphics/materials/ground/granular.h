@@ -240,7 +240,7 @@ inline auto material_ripples::operator()(const Surface_location at, const metal:
     const Ripple_profile ridge{metal::min(safe_div(2.0F, index * metal::tan(repose), 0.5F), 0.5F)};
     const Dual<2> climb = place.averaged(ridge, phase);
     const Dual<2> cycles = waves * length(gradient(downwind));
-    const float seen = noise_visibility(cycles.value);
+    const float seen = frequency_clamp(cycles.value);
     const float steepness = ridge.steepness(1.0F) * waves * waves;
     const Dual<2> eased = min(crowding * cycles / max(length(gradient(phase.without_unresolved_variance())), FLT_MIN), 1.0F);
     return climb * eased + hidden(downwind, steepness, seen);
@@ -313,7 +313,7 @@ inline auto material_ruts::operator()(const Surface_location at, const metal::fl
         const Dual<2> span = 0.5F * (width + strayed + pixel + length(gradient(broken.without_unresolved_variance()))) + Impression_relief::reach(steepness, rim) - broken;
         const float first = metal::ceil((across.value - span.value) / spacing);
         const float count = metal::floor((across.value + span.value) / spacing) - first + 1.0F;
-        const Dual<2> seen = noise_visibility(max(pixel / spacing, (1.0F + 2.0F * span / spacing) / float(boolean_visits)));
+        const Dual<2> seen = frequency_clamp(max(pixel / spacing, (1.0F + 2.0F * span / spacing) / float(boolean_visits)));
         const float tracks = width / spacing;
         const float whole = metal::floor(tracks);
         const float clear = whole > 0.0F ? metal::powr(1.0F - share, whole) : 1.0F;
@@ -327,7 +327,7 @@ inline auto material_ruts::operator()(const Surface_location at, const metal::fl
                 const Dual<2> edge = abs(across - lane * spacing - strayed * (draw.x - 0.5F)) - 0.5F * width + broken;
                 const auto bars = [&] {
                     const Dual<2> phase = along + edge / width;
-                    return cospi(2.0F * phase) * (0.5F * tread * noise_visibility(length(gradient(phase.without_unresolved_variance()))));
+                    return cospi(2.0F * phase) * (0.5F * tread * frequency_clamp(length(gradient(phase.without_unresolved_variance()))));
                 };
                 const auto floor = [&] { return (barred ? bars() : Dual<2>()) - depth * metal::mix(lightest, 1.0F, draw.y); };
                 return so.imprint(edge, floor, steepness, rim);

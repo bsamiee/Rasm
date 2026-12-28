@@ -52,7 +52,7 @@ inline auto material_mail::operator()(const Surface_state held) const -> Surface
         const Dual<2> along = plane_axis(held.stock, heading);
         const Dual<2> across = plane_axis(held.stock, float2(-heading.y, heading.x));
         const float home = metal::floor(across.value / step.y);
-        const float seen = noise_visibility(held.stock.footprint() / gauge);
+        const float seen = frequency_clamp(held.stock.footprint() / gauge);
         const float bottom = -radius * metal::sin(lean) - half_gauge;
         const Ring_hit found = fold(Steps<reached * reached>(seen > 0.0F ? reached * reached : 0U), Ring_hit{.height = bottom}, [&](const uint index, const Ring_hit before) {
             const float line = home + float(index / reached) - float(reached / 2U);

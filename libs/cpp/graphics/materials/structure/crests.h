@@ -117,7 +117,7 @@ inline auto material_crests::operator()(const Surface_location at, const metal::
         const float steepest = 1.0F + metal::abs(sharpness);
         const Crest_profile ridge{metal::min(safe_div(steepest, index * metal::tan(repose), 0.5F), 0.5F), sharpness};
         const Dual<2> cycles = length(gradient(ahead.without_unresolved_variance()));
-        const float seen = noise_visibility(cycles.value);
+        const float seen = frequency_clamp(cycles.value);
         const auto slid = [&] {
             const auto [trough, reach, climb] = ridge.flank(phase.value);
             const Dual<2> up = (phase.without_unresolved_variance() - trough) * (1.0F / reach);

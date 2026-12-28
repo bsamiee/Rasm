@@ -51,10 +51,10 @@ inline auto material_pearl::operator()(const Surface_state held) const -> Surfac
         const float level = safe_div(flowed.shift.y * reach, terrace) + 0.5F * width;
         const float line = metal::floor(level);
         const float stepped = terrace > 0.0F ? step : 0.0F;
-        const float seen = noise_visibility(width);
+        const float seen = frequency_clamp(width);
         const auto terraced = [&](const float index) { return unit_draws(int2(int(index), 0), branch(seed, 2U)).x - 0.5F; };
         const float change = metal::mix(terraced(line - 1.0F), terraced(line), metal::saturate(safe_div(level - line, width, 1.0F)));
-        const float hidden = metal::length(float2((1.0F - noise_visibility(pixel / reach)) * spread, (1.0F - seen) * stepped * metal::rsqrt(12.0F)));
+        const float hidden = metal::length(float2((1.0F - frequency_clamp(pixel / reach)) * spread, (1.0F - seen) * stepped * metal::rsqrt(12.0F)));
         const Repeated_layers stack{{ior, metal::max(tablet + spread * standard.x + seen * stepped * change, 0.0F)}, {organic_ior, organic}, disorder, hidden, tablets};
         const auto returned = [&](const float cosine) { return observed(visible_light, illuminant_d65, [&](const Wavelengths at) { return stack(cosine, at); }).reflectance(); };
         const float3 facing = returned(1.0F);

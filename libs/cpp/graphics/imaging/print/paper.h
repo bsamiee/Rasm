@@ -258,11 +258,11 @@ PRESET Paper_sheet paper_sheet_corrugated = {
 
 static inline auto tooth_of(const thread Paper_stock& stock, const float2 point, const float texel, const uint field) -> Dual<2> {
     constexpr uint directions = 3U;
-    const float seen = noise_visibility(texel / stock.tooth_size);
+    const float seen = frequency_clamp(texel / stock.tooth_size);
     const auto strand = [&](const uint index, const Dual<2> held) {
         const metal::float2x2 frame = rotation(M_PI_F * float(index) / float(directions));
         const float2 size(stock.tooth_size * stock.fiber_aspect, stock.tooth_size);
-        const float4 noise = gradient_noise_slope(float2(frame * point / size), branch(field, index));
+        const float4 noise = gradient_noise<float4>(float2(frame * point / size), branch(field, index));
         return held + Dual<2>(noise.w, metal::transpose(frame) * (noise.xy / size));
     };
     return seen > 0.0F ? fold(Steps<directions>(), Dual<2>(0.0F), strand) * Dual<2>(seen / (noise_deviation * metal::sqrt(float(directions)))) : Dual<2>(0.0F);
@@ -270,7 +270,7 @@ static inline auto tooth_of(const thread Paper_stock& stock, const float2 point,
 
 static inline auto swell(const float2 point, const float2 size, const float angle, const uint field) -> Dual<2> {
     const metal::float2x2 frame = rotation(-angle);
-    const float4 noise = gradient_noise_slope(float2(frame * point / size), field) / noise_deviation;
+    const float4 noise = gradient_noise<float4>(float2(frame * point / size), field) / noise_deviation;
     return {noise.w, metal::transpose(frame) * (noise.xy / size)};
 }
 
@@ -382,7 +382,7 @@ static inline auto stained(const Paper_age age, const float2 point, const float 
 
 [[gnu::always_inline]] static inline auto sheet_form(const Paper_sheet sheet, const float relaxation, const float tooth_size, const float2 point, const float texel) -> Sheet_form {
     const uint field = pcg(uint3(sheet.seed, 1U, 0U)).x;
-    const float fibers = gradient_noise(point / tooth_size, branch(field, 0U)) / noise_deviation * noise_visibility(texel / tooth_size);
+    const float fibers = gradient_noise(point / tooth_size, branch(field, 0U)) / noise_deviation * frequency_clamp(texel / tooth_size);
     const float strands = roughened(point, 12.0F * tooth_size, texel, branch(field, 1U));
     const float torn_strands = fibers + strands;
     const Creased_sheet flat{Dual<2>::variable(point.x, 0), Dual<2>::variable(point.y, 1), 1.0F, 0.0F, float2(0.0F), 0.0F};

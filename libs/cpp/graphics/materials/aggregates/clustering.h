@@ -75,8 +75,8 @@ inline auto material_clustering::accepted(const float3 middle, const float bread
 inline auto material_clustering::content(const Surface_location at, const uint seed) const -> Dual<2> {
     const auto crowded = [&] {
         const float3 rate = safe_div(float3(1.0F), float3(reach));
-        const float4 wave = gradient_noise_slope(at.point * rate, seed) / noise_deviation;
-        const float seen = noise_visibility((at * rate).footprint());
+        const float4 wave = gradient_noise<float4>(at.point * rate, seed) / noise_deviation;
+        const float seen = frequency_clamp((at * rate).footprint());
         return thinned({seen * wave.w, seen * at.differential(wave.xyz * rate), metal::float2x2(0.0F), 1.0F - seen * seen}) / average();
     };
     const Dual<2> share = guided() ? min(max(rich(at), 0.0F), richest()) : Dual<2>(1.0F);

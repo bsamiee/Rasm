@@ -26,7 +26,7 @@ struct Blade_shape {
         const float spacing = safe_div(length, count);
         const Dual<2> side = run * length - abs(beside) * lean;
         const Dual<2> nearest = side - metal::rint(side.value * count / length) * spacing;
-        const float fine = count > 0.0F ? noise_visibility(pixel * count / length) : 0.0F;
+        const float fine = count > 0.0F ? frequency_clamp(pixel * count / length) : 0.0F;
         return max(band_coverage(beside, radius), mix(metal::saturate(radius * count / length), band_coverage(nearest, 0.5F * radius), fine));
     }
 };

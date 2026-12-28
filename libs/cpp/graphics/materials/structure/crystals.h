@@ -275,7 +275,7 @@ static inline auto arm_axes(const float arms, const float2 at) -> metal::float2x
             const float2 fork = bearing(2.0F * arm_half_angle(habit));
             const auto level = (along - side * (fork.x / fork.y)) / habit.branching;
             const auto gap = abs(level - metal::rint(level.value));
-            const auto seen = noise_visibility(width / habit.branching);
+            const auto seen = frequency_clamp(width / habit.branching);
             return along + side * ((1.0F - fork.x) / fork.y) + (habit.lag * fork.y * habit.branching) * mix(0.25F, gap, seen);
         };
         return length(habit.branching > 0.0F ? branched() : along + habit.lag * side, point[2]);
@@ -663,7 +663,7 @@ inline auto Crystallite::lamella(const float3 axis, const float pitch, const flo
         cell.neighbor(int2(offset, 0)).x,
         along(above * (1.0F / metal::max(pair.y - pair.x, FLT_EPSILON)), at),
         along(safe_div(min(above, below), rate), at),
-        noise_visibility(at.footprint() * rate.value) / population
+        frequency_clamp(at.footprint() * rate.value) / population
     };
 }
 
@@ -709,7 +709,7 @@ static inline auto ridged(const material_dendrite dendrite, const material_cryst
         const auto profile = [&](const float3 axis, const bool terraced) {
             const Dual<2> across = along(crystal.along_axis(axis) + bend * dendrite.ridge, at);
             const float width = metal::length(across.slope) / dendrite.ridge;
-            const float seen = noise_visibility(width);
+            const float seen = frequency_clamp(width);
             const float mean = terraced ? 0.5F : ridge_mean;
             const float power = terraced ? terrace_power : 1.0F;
             const auto filtered = [&] {

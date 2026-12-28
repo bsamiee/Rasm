@@ -152,7 +152,7 @@ struct Crease_section {
     const bool raised = reach.value > finest;
     const Crease_section section = !raised ? Crease_section{0.0F, 0.0F, 0.0F} : crease.pitch > 0.0F ? Crease_section::among(apart, reach, half_pitch) : Crease_section::alone(apart, reach);
     const Dual<2> facing = crease.crossing == sheet_crossing_turning ? sheet.facing : Dual<2>(1.0F);
-    const float seen = crease.pitch > 0.0F ? noise_visibility(pixel / crease.pitch) : 1.0F;
+    const float seen = crease.pitch > 0.0F ? frequency_clamp(pixel / crease.pitch) : 1.0F;
     const float ratio = half_pitch / metal::max(reach.value, finest);
     const float power = tilt * tilt * 0.5F * (1.0F - section.steady * section.steady + safe_div(section.steady, ratio));
     const Dual<2> rise = section.crest * reach * facing * (tilt * side * seen);
@@ -254,7 +254,7 @@ static inline auto crushed(const thread Creased_sheet& sheet, const Sheet_crushi
         const Crumpled found = fold(steps, Crumpled{}, [&](const uint turn, const Crumpled held) -> Crumpled {
             const uint generation = steps.count - 1U - turn;
             const float span = crushing.size * metal::powr(crushing.ratio, float(generation));
-            const float seen = noise_visibility(pixel / span);
+            const float seen = frequency_clamp(pixel / span);
             const float grade = crushing.slope * metal::sqrt(metal::powr(growth, float(generation)) / powers);
             const float reached = metal::mix(1.0F, crushing.evenness, float(generation) / float(metal::max(steps.count, 2U) - 1U));
             const uint field = branch(crushing.seed, 3U + generation);

@@ -250,7 +250,7 @@ inline auto material_condensation::operator()(const Surface_state held) const ->
         max(held.moisture.field(), wet.taken * left));
     const auto spotted = [&] {
         const float foot = metal::min(4.0F * tide * cap / largest, 1.0F);
-        const Dual<2> ring = mix(Dual<2>(foot), exp(max(wet.rise, 0.0F) * (-1.0F / tide)), noise_visibility(pixel / largest)) * (dried * wet.taken);
+        const Dual<2> ring = mix(Dual<2>(foot), exp(max(wet.rise, 0.0F) * (-1.0F / tide)), frequency_clamp(pixel / largest)) * (dried * wet.taken);
         return damp.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(lime), 1.0F), 1.0F), ring, held.constituent)
             .raised(ring * crust)
             .with<&Surface_state::deposit>(metal::max(held.deposit, ring.value));

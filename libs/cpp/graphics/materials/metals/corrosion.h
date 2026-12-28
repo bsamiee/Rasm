@@ -149,7 +149,7 @@ static inline auto precipitated(const material_corrosion_system& system, const S
     const auto [radius, inward] = sample_front_extent(site, 0.5F * site.size);
     const float gathering = crust.gathering;
     const float order = 1.0F + 2.0F * gathering;
-    const float resolved = radius.value > 0.0F ? noise_visibility(held.site.footprint() * metal::sqrt(order) / (2.0F * radius.value)) : 0.0F;
+    const float resolved = radius.value > 0.0F ? frequency_clamp(held.site.footprint() * metal::sqrt(order) / (2.0F * radius.value)) : 0.0F;
     const Dual<2> crown = domed(inward);
     const float inside = metal::mix(0.5F * site.covered.value, crown.value, resolved);
     const float skin = crust.renewal > 0.0F ? saturating_growth(years, crust.renewal).value : layer.age;

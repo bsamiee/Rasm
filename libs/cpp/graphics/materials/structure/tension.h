@@ -100,7 +100,7 @@ inline auto material_tension::pulled(const Surface_location at) const -> Taut_sh
             const Dual<2> fading = 1.0F / (1.0F + squared(away * safe_div(1.0F, span)));
             const float share = metal::sqrt(gathering * tie.pull);
             const float width = scale * metal::powr(away.value, 0.75F);
-            const float seen = noise_visibility(at.footprint() / width);
+            const float seen = frequency_clamp(at.footprint() / width);
             const Dual<2> height = powr(away, -0.25F) * (amplitude * share * scale * tie.radius) * fading * smoothstep(tie.radius, 2.0F * tie.radius, away);
             const float slope = 2.0F * share * eased.value * fading.value;
             return mix(wave(octave), wave(octave + 1.0F), finer) * height * seen + at.hidden(slope * slope, seen);
