@@ -184,7 +184,7 @@ internal static class PanelInterface {
             _ when !look => RenderPanel(workspace, form.State, new View.Flex(PhysicalAxis.Vertical,
                 workspace.Picture.Frame.IsSome ? form : EmptyPicture(workspace, form.State, look: false),
                 Row.Run<Workspace>(Wording.Write(culture, "Picture.Materials"), workspace => OpenMaterials(workspace.Document, culture)).Button(form.State),
-                new Form<Workspace>(form.State, SceneLightRows.Lights)) { Gap = Gap.Group }),
+                new Form<Workspace>(form.State, SceneLighting.Rows)) { Gap = Gap.Group }),
             _ when finding && workspace.View.Naming.IsNone => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
             _ when workspace.Picture.Frame.IsNone => RenderPanel(workspace, form.State, EmptyPicture(workspace, form.State, look: true)),
             _ when Layered(workspace) => new EffectLayers(workspace, form).Grown(),
