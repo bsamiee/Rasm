@@ -241,7 +241,7 @@ extension metal_wrap_mode_code {
         switch self {
         case .periodic: 10497
         case .mirror: 33648
-        case .clamp, .black: 33071
+        case .clamp, .transparentBlack: 33071
         }
     }
 }

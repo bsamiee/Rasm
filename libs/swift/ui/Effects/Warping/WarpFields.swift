@@ -35,7 +35,7 @@ extension Warp {
         public var power: Float = 0
         public var spiral: Float = 0
         public var repetition: Float = 0
-        public var unrolling: Warp_unrolling = .none
+        public var unrolling: warp_unrolling = .none
         public var feather: Angle = .degrees(12)
 
         public var edges: Edges { unrolling == .disc ? Edges(across: .periodic, down: .mirror, feather: feather.degrees / 360) : .mirrored }

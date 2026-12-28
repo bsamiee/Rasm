@@ -34,8 +34,8 @@ public struct Warp: DrawnEffect {
         public static let open = Self()
         public static let empty = Self(across: .black, down: .black)
 
-        public var across: Warp_edge = .open
-        public var down: Warp_edge = .open
+        public var across: warp_edge = .open
+        public var down: warp_edge = .open
     }
 
     @MemberwiseInit(.public) public struct Fringe: Hashable, Sendable {
@@ -66,13 +66,13 @@ public struct Warp: DrawnEffect {
     public var edges: Edges?
     public var fringe: Fringe
     public var exposure: Exposure
-    public var sides: Warp_sides
+    public var sides: warp_sides
     public var sampling: metal_sampling_code
     public var taps: UInt32
     public var content: Content
 
     public init(
-        share: Varying = 1, edges: Edges? = nil, fringe: Fringe = .none, exposure: Exposure = .instant, sides: Warp_sides = .both, sampling: metal_sampling_code = .cubic, taps: UInt32 = 64,
+        share: Varying = 1, edges: Edges? = nil, fringe: Fringe = .none, exposure: Exposure = .instant, sides: warp_sides = .both, sampling: metal_sampling_code = .cubic, taps: UInt32 = 64,
         content: Content = .light, @ListBuilder<any WarpStep> _ steps: () -> [any WarpStep]
     ) {
         self.steps = steps()

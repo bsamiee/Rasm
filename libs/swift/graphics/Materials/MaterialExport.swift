@@ -262,7 +262,7 @@ extension metal_wrap_mode_code {
         case .periodic: "periodic"
         case .clamp: "clamp"
         case .mirror: "mirror"
-        case .black: "black"
+        case .transparentBlack: "black"
         }
     }
 }

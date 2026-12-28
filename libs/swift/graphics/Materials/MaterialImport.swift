@@ -82,7 +82,7 @@ extension metal_wrap_mode_code {
         case "periodic": self = .periodic
         case "clamp": self = .clamp
         case "mirror": self = .mirror
-        case "black", "constant": self = .black
+        case "black", "constant": self = .transparentBlack
         default: return nil
         }
     }

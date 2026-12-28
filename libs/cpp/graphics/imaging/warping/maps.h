@@ -24,7 +24,7 @@ enum { warp_most_maps = 32, warp_most_rows = 1024, warp_most_answers = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) Warp_map_code : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) warp_map_code : uint32_t {
     warp_map_code_homography,
     warp_map_code_lens,
     warp_map_code_picture,
@@ -37,35 +37,35 @@ typedef enum __attribute__((enum_extensibility(closed))) Warp_map_code : uint32_
     warp_map_code_poles,
     warp_map_code_strokes,
     warp_map_code_faces
-} Warp_map_code;
+} warp_map_code;
 
-typedef enum __attribute__((enum_extensibility(closed))) Warp_edge : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) warp_edge : uint32_t {
     warp_edge_open MEANING("The map goes on past the edge, so a later one can bring the picture back"),
     warp_edge_black MEANING("Nothing lies past it"),
     warp_edge_clamp,
     warp_edge_periodic,
     warp_edge_mirror
-} Warp_edge;
+} warp_edge;
 
-typedef enum __attribute__((enum_extensibility(closed))) Warp_reading : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) warp_reading : uint32_t {
     warp_reading_places MEANING("Places in the source as shares of its width and height, with frames back in the third lane and coverage in the fourth"),
     warp_reading_offsets MEANING("Ways to move, in short sides of the source, with the same two lanes"),
     warp_reading_slopes MEANING("Rise of the height in the third lane, over a short side of the source"),
     warp_reading_lattice MEANING("Control points from corner to corner, each the place in the source it shows, as shares"),
     warp_reading_landings MEANING("Nodes that say where the picture lands, in the plane imaging_warp_mesh_plane writes. The higher part lies in front where two land on one place")
-} Warp_reading;
+} warp_reading;
 
-typedef enum __attribute__((enum_extensibility(closed))) Warp_unrolling : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) warp_unrolling : uint32_t {
     warp_unrolling_none,
     warp_unrolling_disc MEANING("Winds a strip into a disc"),
     warp_unrolling_strip MEANING("Unrolls a disc into a strip")
-} Warp_unrolling;
+} warp_unrolling;
 
 typedef struct Warp_map {
-    Warp_map_code kind;
+    warp_map_code kind;
     float share MEANING("Strength, 1 for the whole move and below 0 the other way");
-    Warp_edge across MEANING("What lies past the left and right edges of the picture this map shows. The edges of the last picture are those of the sampling");
-    Warp_edge down;
+    warp_edge across MEANING("What lies past the left and right edges of the picture this map shows. The edges of the last picture are those of the sampling");
+    warp_edge down;
     uint32_t fields MEANING("Bytes from this record to the chain of the fields its numbers follow, as field_graph_lower writes it for the record, with the handles of its pictures after it. 0 where "
                             "each stands as stated");
 } Warp_map;
@@ -84,7 +84,7 @@ typedef struct Warp_lens {
 
 typedef struct SUBJECT(form) Warp_picture {
     Warp_map map;
-    Warp_reading reading;
+    warp_reading reading;
     metal_table_texture plane;
     metal_packed_float4x4 gain MEANING("Takes the lanes read to the way right, the way down, the frames back and the coverage, for row vectors. Places meet it with 1 in the fourth lane");
     packed_float2 farthest MEANING("Farthest the plane moves a point, in short sides right and down, for the bound of the chain. 0 where that is not known");
@@ -122,7 +122,7 @@ typedef struct SUBJECT(form) Warp_polar {
     float power PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Added to the power of the distance from the middle, and to how often the picture goes around it") USUAL(-1.0F, 3.0F);
     float spiral PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Radians wound for each factor e of distance. The halvings below times 0.1103 join each copy to the next");
     float repeat PARAMETER(parameter_unit_one, 0.0F, 24.0F, "Halvings from the picture to the copy of itself within it, 0 for none") USUAL(0.0F, 6.0F);
-    Warp_unrolling unrolling;
+    warp_unrolling unrolling;
 } Warp_polar;
 
 typedef struct SUBJECT(form) Warp_waves {
@@ -270,7 +270,7 @@ static inline auto shared_move(const float2 still, const Warp_point moved, const
 }
 
 static inline auto warp_edged(const Warp_map map, const Warp_point reached, const float2 middle, const float2 extent) -> Warp_point {
-    const auto along = [&](const Warp_edge edge, const int axis) -> float2 {
+    const auto along = [&](const warp_edge edge, const int axis) -> float2 {
         const float size = extent[axis];
         const float at = reached.at[axis];
         const float turn = at - 2.0F * size * metal::floor(at / (2.0F * size));
