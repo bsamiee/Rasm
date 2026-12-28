@@ -158,7 +158,6 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
     const uint count = process.count;
     const uint groups = print_groups(process);
     const uint side = output.get_height() / groups;
-    const uint group = position.y / side;
     const device Print_plate* const plates = print_plates(process);
     const Plate_steps job{plates, count};
     const Band_spectrum paper = sheet_bands(process.stock);
@@ -181,7 +180,7 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
     };
     const float darkest = metal::max(luminance(press.stacked(within([](const uint) { return 1.0F; }))), 0.0F);
 
-    const float3 coded = float3(uint3(position.x % side, position.x / side, position.y % side)) / float(side - 1U);
+    const float3 coded = float3(uint3(position.x % side, position.x / side, position.y)) / float(side - 1U);
     const float3 wanted = coded * coded;
     const float3 target = metal::mix(metal::mix(float3(darkest), float3(1.0F), wanted), safe_div(wanted, press.white), settings.absolute);
     const float3 goal = rgb_to_oklab(target);
@@ -267,7 +266,9 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
 
     const auto limited = within(tones);
     const float cover = press.covered(limited);
-    output.write(plate_lanes(process, group, 0.0F, [&](const uint index, const uint) { return press.tone(index, limited, cover); }), position);
+    each(Steps<(plate_limit_count + 3U) / 4U>(groups), [&](const uint group) {
+        output.write(plate_lanes(process, group, 0.0F, [&](const uint index, const uint) { return press.tone(index, limited, cover); }), uint2(position.x, side * group + position.y));
+    });
 }
 
 [[kernel]] void imaging_plate_separations(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],

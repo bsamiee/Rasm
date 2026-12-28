@@ -182,7 +182,7 @@ auto film_table(Plan& plan, const Shop& shop) -> Resource {
         const auto inks = ink_table(made, shop);
         const auto solved = [&](this const auto& self, std::uint32_t side, Resource coarser) -> Resource {
             const auto finished = side >= separation_table_side;
-            const auto table = made.run({.function = "imaging_separation_table", .cut = scheduling_axis_flags_all, .weight = work},
+            const auto table = made.run({.function = "imaging_separation_table", .grid = {side * side, side, 1U}, .cut = scheduling_axis_flags_all, .weight = work},
                 finished ? as_role(print_role_films, content(side)) : content(side),
                 {.resources = {inks, coarser}, .records = {solved_job(shop)}});
             return finished ? table : self((2U * side) - 1U, table);
