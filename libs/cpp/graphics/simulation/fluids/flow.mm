@@ -101,7 +101,7 @@ auto driven(const Fluid::Scene& scene, const Moment& moment, float Fluid::Drive:
     return std::ranges::fold_left(scene.drives | std::views::transform(met), 0.0F, [](float held, float next) static { return std::fmax(held, next); });
 }
 
-auto found(const Fluid::State& state, simulation_measure measure) -> float { return std::span{static_cast<const float*>(state.measures.contents), simulation_measures}[measure]; }
+auto found(const Fluid::State& state, simulation_measure measure) -> float { return viewed(static_cast<const float*>(state.measures.contents), simulation_measures)[measure]; }
 
 }
 

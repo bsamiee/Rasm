@@ -20,8 +20,8 @@ public:
     };
 
     struct State {
-        id<MTLTexture> _Nullable waves{};
-        id<MTLTexture> _Nullable motion{};
+        id<MTLTexture> waves{};
+        id<MTLTexture> motion{};
         effect_water_bands bands{};
         std::vector<std::shared_ptr<const Lease>> leases{};
     };
