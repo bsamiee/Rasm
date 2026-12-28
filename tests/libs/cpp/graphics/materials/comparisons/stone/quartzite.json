@@ -40,15 +40,21 @@
                 "stage": "material_rock",
                 "base": "quartzite_banded",
                 "layering": { "beds": { "thickness": 0.014 }, "laminae": { "thickness": 0.0021, "gradation": 0.21 } },
-                "minerals": { "mica": { "body": { "color": [0.132, 0.106, 0.084] }, "laminae": { "contrast": 1.57 }, "beds": { "contrast": 1.81 } }, "quartz": { "body": { "color": [0.715, 0.639, 0.54] } } },
-                "veils": { "size": 0.002, "stretch": 2.7, "contrast": 0.94, "hurst": 0.35 },
-                "strata": { "sugar": { "grain": { "size": 0.0007, "shade": 0.25 }, "porosity": 0.105 } },
+                "minerals": { "mica": { "body": { "color": [0.213, 0.174, 0.128] }, "laminae": { "contrast": 1.57 }, "beds": { "contrast": 1.81 } }, "quartz": { "body": { "color": [0.715, 0.639, 0.54] } } },
+                "veils": { "size": 0.002, "stretch": 3.6, "contrast": 0.41, "hurst": 0.35 },
+                "strata": { "sugar": { "grain": { "size": 0.0007, "shade": 0.12 }, "porosity": 0.016 } },
                 "inclusions": {
                     "lens": {
                         "mineral": "mica",
-                        "bodies": { "grading": { "sieves": [{ "opening": 0.005, "passing": 1 }, { "opening": 0.0025 }] }, "volume": 0.049, "film": 0.0004, "shape": { "flatness": 0.24, "elongation": 0.65, "raggedness": 0.12 }, "clustering": { "reach": [0.096, 0.003, 0.036], "contrast": 1.57 } },
-                        "concentration": 0.89,
-                        "openness": 0.48,
+                        "bodies": {
+                            "grading": { "sieves": [{ "opening": 0.012, "passing": 1 }, { "opening": 0.005, "passing": 0.54 }, { "opening": 0.0015 }] },
+                            "volume": 0.024,
+                            "film": 0.00086,
+                            "shape": { "flatness": 0.18, "elongation": 0.65, "raggedness": 0.12 },
+                            "clustering": { "reach": [0.096, 0.003, 0.036], "contrast": 1.57 }
+                        },
+                        "concentration": 0.58,
+                        "openness": 0,
                         "roughness": 0.92
                     }
                 }
