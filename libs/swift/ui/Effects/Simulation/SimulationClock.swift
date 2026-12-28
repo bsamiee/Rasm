@@ -130,11 +130,18 @@ internal struct SolverCourse: Sendable {
 
     var behind: Double { held.map { held in max(0, clock.tick(reaching: time) - held) } ?? 0 }
 
-    func share(at time: Double) -> Double { reached.map { state in state.step.index == 0 ? 1 : min(max(0, (1e6 * (clock.place(of: time) - clock.tick(of: state.step) + 1)).rounded() / 1e6), 1) } ?? 1 }
+    func share(at time: Double) -> Double {
+        let passed: Double = held.map { held in clock.place(of: time) - held + 1 } ?? 1
+        let share: Double = (1e6 * passed).rounded() / 1e6
+        return reached?.step.index == 0 ? 1 : min(max(0, share), 1)
+    }
 
     func isExact(at time: Double, seeks: Bool) -> Bool {
-        reached.map { state in
-            (seeks && search?.isSettled == true || state.serves(from: seeks ? clock.time(of: search?.first ?? 0) : 0)) && clock.tick(of: state.step) >= clock.tick(reaching: time) && clock.spans(time, endingAt: state.step)
+        let first: Double = seeks ? clock.time(of: search?.first ?? 0) : 0
+        let isSettled: Bool = seeks && search?.isSettled == true
+        return reached.map { state in
+            let isReached: Bool = clock.tick(of: state.step) >= clock.tick(reaching: time) && clock.spans(time, endingAt: state.step)
+            return isReached && (isSettled || state.serves(from: first))
         } ?? false
     }
 
@@ -174,7 +181,8 @@ internal struct SolverCourse: Sendable {
         let from = slot?.tick ?? held
         let least = max(from.map { from in from + 1 } ?? 0, target - clock.reach, 0)
         let first = past.flatMap { past in isFar(from) ? clock.first(for: target, after: max(least, 1) - 1, remembering: past) : nil }
-        let lag = owed == 0 || target - (from ?? 0) - clock.most < owed ? clock.reach : clock.most
+        let left: Double = target - (from ?? 0) - clock.most
+        let lag = owed == 0 || left < owed ? clock.reach : clock.most
         return switch (first, from) {
         case (let first?, _) where first >= least: Way(begins: true, whole: clock.time(of: target), next: first)
         case (_, let from?): Way(slot: slot?.index, next: max(from, target - lag) + 1)
@@ -196,8 +204,10 @@ internal struct SolverCourse: Sendable {
 
     func steps(along way: Way, until time: Double, reading isRead: Bool = false) -> [SimulationStep] {
         let index = way.begins ? 0 : (way.slot.flatMap { slot in kept[slot] } ?? reached).map { state in state.step.index + 1 } ?? 0
-        let limit = (isRead ? clock.reach : max(0, clock.most - Double(taken))) + (way.begins ? 1 : 0)
-        return (0..<Int(max(0, min(clock.tick(reaching: time) - way.next + 1, limit)))).map { offset in clock.step(index + offset, at: way.next + Double(offset)) }
+        let limit: Double = isRead ? clock.reach : max(0, clock.most - Double(taken))
+        let owed: Double = clock.tick(reaching: time) - way.next + 1
+        let count = Int(max(0, min(owed, way.begins ? limit + 1 : limit)))
+        return (0..<count).map { offset in clock.step(index + offset, at: way.next + Double(offset)) }
     }
 
     // --- [SEEKING]
@@ -218,7 +228,8 @@ internal struct SolverCourse: Sendable {
         seen.begin(at: time, aiming: time, by: clock, on: stage)
         let way = seen.resumed(to: search.goal, from: search.first ?? 0, in: search)
         let isKnown = search.first != nil || !forgets || way?.begins != true
-        let isShown = stage.turn.map { turn in Double(turn) >= seconds.map { seconds in (stage.shown(at: screen) / seconds).rounded(.down) } ?? 0 } ?? true
+        let round: Double = seconds.map { seconds in (stage.shown(at: screen) / seconds).rounded(.down) } ?? 0
+        let isShown = stage.turn.map { turn in Double(turn) >= round } ?? true
         let next = way.map { way in stage.screen(reaching: clock.time(of: way.next), until: screen) }
         let isStuck = next != nil && next == shown && search.asked == way?.next
         search.asked = isKnown ? way?.next ?? search.goal + 1 : nil
@@ -243,7 +254,7 @@ internal struct SolverCourse: Sendable {
 
     func moved(from memory: [any MTLAllocation], over extent: [Int], keeping room: Int) -> Self {
         var course = self
-        course.origin = reached.flatMap { _ in origin ?? (memory, extent) }
+        course.origin = reached.flatMap { _ in origin ?? (memory: memory, extent: extent) }
         (course.reached, course.kept) = (reached.map { state in restarted(at: state.step) }, Array(repeating: nil, count: room))
         return course
     }

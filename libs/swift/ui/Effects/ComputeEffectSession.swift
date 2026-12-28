@@ -70,9 +70,11 @@ public final class ComputeEffectSession: Sendable {
     }
 
     internal struct Identity: Hashable, Sendable {
-        private var parts: [ConcurrencyExtras.AnyHashableSendable] = []
+        static let root = Self(parts: [])
 
-        init() {}
+        private var parts: [ConcurrencyExtras.AnyHashableSendable]
+
+        private init(parts: [ConcurrencyExtras.AnyHashableSendable]) { self.parts = parts }
 
         init<each Key: Hashable & Sendable>(_ key: repeat each Key) {
             parts = [ConcurrencyExtras.AnyHashableSendable(ObjectIdentifier((repeat each Key).self))]
@@ -157,7 +159,7 @@ public final class ComputeEffectSession: Sendable {
 
     public convenience init(ring: FrameRing) { self.init(device: ring.device, storage: Storage(ring: ring)) }
 
-    private init(device: any MTLDevice, storage: Storage, path: Identity = Identity(), stage: StageTime = StageTime()) { (self.device, self.storage, self.path, self.stage) = (device, storage, path, stage) }
+    private init(device: any MTLDevice, storage: Storage, path: Identity = .root, stage: StageTime = StageTime()) { (self.device, self.storage, self.path, self.stage) = (device, storage, path, stage) }
 
     public func instance(_ id: some Hashable & Sendable) -> ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, path: path.appending(id), stage: stage) }
 

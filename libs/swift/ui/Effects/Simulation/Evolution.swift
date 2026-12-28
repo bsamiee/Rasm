@@ -90,7 +90,7 @@ extension ComputeEffectSession {
         let way = course.way(to: time, seeks: seeks, remembering: past)
         let steps = way.map { way in course.steps(along: way, until: time, reading: seeks && reader != nil) } ?? []
         switch (way?.begins, way?.slot) {
-        case (true, _): course.leave()
+        case (true?, _): course.leave()
         case (_, let slot?):
             try Self.copy(run.kept[slot], to: run.memory, into: &graph)
             course.restore(slot)
@@ -210,11 +210,13 @@ extension EffectFrame {
             let overlap = min(max(clock.loopOverlap, 0), seconds)
             let turn = (context.time / seconds).rounded(.down)
             let left = seconds * (turn + 1) - context.time
-            return (left <= overlap + 1e-9 ? [turn, turn + 1] : [turn]).map { part in
+            let isOver = left <= overlap + 1e-9
+            let rising: Float = Float(max(0, 1 - left / max(overlap, .leastNormalMagnitude))).eased
+            return (isOver ? [turn, turn + 1] : [turn]).map { part in
                 let shift = seconds * part - overlap
                 return (
                     textures.with { held in held.session = textures.session.staged { stage in (stage.shift, stage.turn) = (shift, Int(part)) } },
-                    with { frame in (frame.context.time, frame.context.overlap) = (context.time - shift, overlap) }, part == turn ? 1 : Float(max(0, 1 - left / overlap)).eased
+                    with { frame in (frame.context.time, frame.context.overlap) = (context.time - shift, overlap) }, part == turn ? 1 : rising
                 )
             }
         case (.some, _): return [(textures, self, 1)]
