@@ -16,7 +16,7 @@ const SUITES = {
     test: { verb: 'test-host', mode: 'headless', runs: 'tests', configurations: {}, ui: { ui: { mode: 'ui', sessions: 1, channels: ['gpu', 'display'] } } },
     bench: { mode: 'bench', runs: 'benchmarks', configurations: { gpu: { ...RENDERED, debugCycles: true, channels: ['gpu'] } }, ui: { viewport: { ...RENDERED, mode: 'viewport', channels: ['gpu', 'display'] } } },
 } as const;
-const PATTERNS = `{${Struct.keys(SUITES).join(',')}}_*.py`;
+const PATTERNS = posix.join('**', `{${Struct.keys(SUITES).join(',')}}_*.py`);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
