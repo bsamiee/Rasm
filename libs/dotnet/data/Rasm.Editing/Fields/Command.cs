@@ -5,7 +5,7 @@ namespace Rasm.Editing.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record Command<TState> : Row<TState> where TState : notnull {
-    public new sealed record Change(Func<TState, Fin<TState>> Apply) : Command<TState> {
+    public sealed record Change(Func<TState, Fin<TState>> Apply) : Command<TState> {
         public override Func<TState, Fin<Unit>> Ready => state => Apply(state).Map(static _ => unit);
 
         public override TResult Read<TResult>(CommandReader<TState, TResult> reader) => reader.Read(this);
@@ -14,7 +14,7 @@ public abstract record Command<TState> : Row<TState> where TState : notnull {
             => Lifted(new Command<TOuter>.Change(outer => scope.Changed(outer, Apply)) { Emphasis = Emphasis }, scope);
     }
 
-    public new sealed record Run(Func<TState, Fin<IO<Unit>>> Effect) : Command<TState> {
+    public sealed record Run(Func<TState, Fin<IO<Unit>>> Effect) : Command<TState> {
         public override Func<TState, Fin<Unit>> Ready => state => Effect(state).Map(static _ => unit);
 
         public override TResult Read<TResult>(CommandReader<TState, TResult> reader) => reader.Read(this);
@@ -23,7 +23,7 @@ public abstract record Command<TState> : Row<TState> where TState : notnull {
             => Lifted(new Command<TOuter>.Run(outer => scope.Require(outer).Bind(Effect)) { Emphasis = Emphasis }, scope);
     }
 
-    public new sealed record Choose<T>(Func<TState, Seq<T>> Offered, Func<TState, T, Fin<TState>> Apply) : Command<TState> where T : notnull {
+    public sealed record Choose<T>(Func<TState, Seq<T>> Offered, Func<TState, T, Fin<TState>> Apply) : Command<TState> where T : notnull {
         public Func<TState, T, Item<T>> Face { get; init; } = Item.Named;
         public Option<Func<T, Key>> Identity { get; init; } = Item<T>.Identifier;
 
