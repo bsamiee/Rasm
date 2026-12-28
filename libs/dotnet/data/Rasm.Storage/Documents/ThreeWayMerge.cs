@@ -15,32 +15,61 @@ public closed record MergeOutcome<T> {
     public sealed record Conflicted(T Draft, Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)> Conflicts) : MergeOutcome<T>;
 }
 
-public sealed record KeyRule<T> {
-    internal KeyRule(Func<JsonTypeInfo, Fin<(string Pointer, string Key)>> resolve) => Resolve = resolve;
+public sealed record ThreeWayMerge<T>(JsonTypeInfo<T> Info) {
+    private Fin<Map<string, string>> Keys { get; init; } = Map<string, string>();
 
-    internal Func<JsonTypeInfo, Fin<(string Pointer, string Key)>> Resolve { get; }
+    public ThreeWayMerge<T> Keyed<TItem, TKey>(Expression<Func<T, IEnumerable<TItem>>> array, Expression<Func<TItem, TKey>> key)
+        => this with {
+            Keys = from held in (Keys, ElementKey.Of(Info, array, key)).Apply(static (keys, added) => (Known: keys, Added: added)).As()
+                   from single in Fault.Unless(
+                       held.Known.Find(held.Added.Pointer).ForAll(name => string.Equals(name, held.Added.Name, StringComparison.Ordinal)),
+                       StorageReason.Invalid,
+                       held)
+                   select held.Known.AddOrUpdate(held.Added.Pointer, held.Added.Name),
+        };
+
+    public Fin<MergeOutcome<T>> Merge(T ancestor, T local, T remote)
+        => from keys in Keys
+           from trees in Try.lift(() => (Ancestor: JsonSerializer.SerializeToNode(ancestor, Info), Local: JsonSerializer.SerializeToNode(local, Info),
+                   Remote: JsonSerializer.SerializeToNode(remote, Info)))
+               .Run()
+               .MapFail(error => Fault.Of(StorageReason.Invalid, typeof(T), inner: error))
+           from merged in TreeMerge.Of(keys, trees.Ancestor, trees.Local, trees.Remote)
+           from draft in Try.lift(() => Optional(merged.Value.Node.Deserialize(Info)))
+               .Run()
+               .MapFail(error => Fault.Of(StorageReason.Unreadable, typeof(T), inner: error))
+               .Bind(found => found.Match<Fin<(T Value, Unit Tag)>>(
+                   Some: static value => (value, unit),
+                   None: () => merged.Value.Node is null && trees.Local is null ? (local, unit)
+                       : merged.Value.Node is null && trees.Remote is null ? (remote, unit)
+                       : Fault.Of(StorageReason.Unreadable, typeof(T))))
+           select merged.Conflicts switch {
+               { IsEmpty: true } => (MergeOutcome<T>)new MergeOutcome<T>.Merged(draft.Value),
+               var conflicts => new MergeOutcome<T>.Conflicted(draft.Value, conflicts),
+           };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class KeyRule {
-    public static KeyRule<T> Of<T, TItem, TKey>(Expression<Func<T, IEnumerable<TItem>>> array, Expression<Func<TItem, TKey>> key)
-        => new(info => from path in Members(array.Body).ToFin(Fault.Of(StorageReason.Invalid, (Rule: typeof(T), Array: array.ToString())))
-                       from found in path.FoldM(
-                               (Info: info, Pointer: ""),
-                               (held, member) => Named(Element(held.Info), member)
-                                   .Map(property => (Info: info.Options.GetTypeInfo(property.PropertyType), Pointer: $"{held.Pointer}/{Escaped(property.Name)}")))
-                           .As()
-                       from items in Fault.Unless(
-                           found.Info is { Kind: JsonTypeInfoKind.Enumerable, ElementType: { } element } && typeof(TItem).IsAssignableFrom(element),
-                           StorageReason.Invalid,
-                           (Rule: typeof(T), Array: array.ToString(), Item: typeof(TItem)))
-                       from member in Members(key.Body).Filter(static path => path.Count is 1).Bind(static path => path.Head)
-                           .ToFin(Fault.Of(StorageReason.Invalid, (Rule: typeof(TItem), Key: key.ToString())))
-                       from named in Named(Element(found.Info), member)
-                       select (found.Pointer, named.Name));
+file static class ElementKey {
+    internal static Fin<(string Pointer, string Name)> Of<T, TItem, TKey>(JsonTypeInfo info, Expression<Func<T, IEnumerable<TItem>>> array, Expression<Func<TItem, TKey>> key)
+        => from path in Members(array.Body).ToFin(Fault.Of(StorageReason.Invalid, (Merge: typeof(T), Array: array.ToString())))
+           from found in path.FoldM((Info: info, Pointer: ""), static (held, member) => Entered(held.Info, held.Pointer, member)).As()
+           from items in Fault.Unless(
+               found.Info is { Kind: JsonTypeInfoKind.Enumerable, ElementType: { } element } && typeof(TItem).IsAssignableFrom(element),
+               StorageReason.Invalid,
+               (Merge: typeof(T), Array: array.ToString(), Item: typeof(TItem)))
+           from member in Members(key.Body).Filter(static path => path.Count is 1).Bind(static path => path.Head)
+               .ToFin(Fault.Of(StorageReason.Invalid, (Item: typeof(TItem), Key: key.ToString())))
+           from item in Element(found.Info)
+           from named in Named(item, member)
+           select (found.Pointer, named.Name);
 
-    internal static string Escaped(string name) => name.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);
+    private static Fin<(JsonTypeInfo Info, string Pointer)> Entered(JsonTypeInfo info, string pointer, MemberInfo member)
+        => from owner in Element(info)
+           from property in Named(owner, member)
+           from described in Described(owner.Options, property.PropertyType)
+           select (Info: described, Pointer: $"{pointer}/{TreeMerge.Escaped(property.Name)}");
 
     private static Option<Seq<MemberInfo>> Members(Expression? node)
         => node switch {
@@ -62,11 +91,14 @@ public static class KeyRule {
            from inner in Members(items)
            select outer + inner;
 
-    private static JsonTypeInfo Element(JsonTypeInfo info)
+    private static Fin<JsonTypeInfo> Element(JsonTypeInfo info)
         => info switch {
-            { Kind: JsonTypeInfoKind.Enumerable, ElementType: { } element } => info.Options.GetTypeInfo(element),
+            { Kind: JsonTypeInfoKind.Enumerable, ElementType: { } element } => Described(info.Options, element),
             _ => info,
         };
+
+    private static Fin<JsonTypeInfo> Described(JsonSerializerOptions options, Type type)
+        => options.TryGetTypeInfo(type, out JsonTypeInfo? found) ? found : Fault.Of(StorageReason.Invalid, type);
 
     private static Fin<JsonPropertyInfo> Named(JsonTypeInfo owner, MemberInfo member)
         => toSeq(owner.Properties)
@@ -74,8 +106,8 @@ public static class KeyRule {
             .ToFin(Fault.Of(StorageReason.Invalid, (owner.Type, Member: member.Name)));
 }
 
-public static partial class Document {
-    private closed record Side {
+file static class TreeMerge {
+    internal closed record Side {
         internal sealed record Held(JsonNode? Value) : Side;
 
         internal sealed record Absent : Side;
@@ -106,37 +138,19 @@ public static partial class Document {
             };
     }
 
-    private sealed record Draft(Side Value, Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)> Conflicts);
+    internal sealed record Draft(Side Value, Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)> Conflicts);
 
     private sealed record Split(Seq<(string Name, Side Ancestor, Side Local, Side Remote)> Children, Func<string, Option<string>> Schema,
         Func<Seq<(string Name, JsonNode? Node)>, JsonNode> Rebuild, Option<(Option<string> Base, Option<string> Local, Option<string> Remote)> OrderConflict);
 
-    public static Fin<MergeOutcome<T>> Merge<T>(T ancestor, T local, T remote, JsonTypeInfo<T> info, Seq<KeyRule<T>> keyRules = default)
-        => from resolved in keyRules.Traverse(rule => rule.Resolve(info)).As()
-           let distinct = resolved.Distinct().ToArray()
-           let rules = toMap(distinct)
-           from unique in Fault.Unless(rules.Count == distinct.Length, StorageReason.Invalid, resolved)
-           from trees in Try.lift(() => (Ancestor: JsonSerializer.SerializeToNode(ancestor, info), Local: JsonSerializer.SerializeToNode(local, info),
-                   Remote: JsonSerializer.SerializeToNode(remote, info)))
-               .Run()
-               .MapFail(error => Fault.Of(StorageReason.Invalid, typeof(T), inner: error))
-           from merged in Merged(rules, "", Some(""), new Side.Held(trees.Ancestor), new Side.Held(trees.Local), new Side.Held(trees.Remote)).Run()
-           from draft in Try.lift(() => Optional(merged.Value.Node.Deserialize(info)))
-               .Run()
-               .MapFail(error => Fault.Of(StorageReason.Unreadable, typeof(T), inner: error))
-               .Bind(found => found.Match<Fin<(T Value, Unit Tag)>>(
-                   Some: static value => (value, unit),
-                   None: () => merged.Value.Node is null && trees.Local is null ? (local, unit)
-                       : merged.Value.Node is null && trees.Remote is null ? (remote, unit)
-                       : Fault.Of(StorageReason.Unreadable, typeof(T))))
-           select merged.Conflicts switch {
-               { IsEmpty: true } => (MergeOutcome<T>)new MergeOutcome<T>.Merged(draft.Value),
-               var conflicts => new MergeOutcome<T>.Conflicted(draft.Value, conflicts),
-           };
+    internal static Fin<Draft> Of(Map<string, string> keys, JsonNode? ancestor, JsonNode? local, JsonNode? remote)
+        => Merged(keys, "", Some(""), new Side.Held(ancestor), new Side.Held(local), new Side.Held(remote)).Run();
+
+    internal static string Escaped(string name) => name.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);
 
     private static Trampoline<Fin<Draft>> Merged(
-        Map<string, string> rules, string pointer, Option<string> schema, Side ancestor, Side local, Side remote)
-        => (Keyed(schema.Bind(rules.Find), schema, ancestor, local, remote) ||
+        Map<string, string> keys, string pointer, Option<string> schema, Side ancestor, Side local, Side remote)
+        => (Keyed(schema.Bind(keys.Find), schema, ancestor, local, remote) ||
                 (from mine in Properties(local)
                  from theirs in Properties(remote)
                  from held in Based(ancestor, Properties)
@@ -146,10 +160,10 @@ public static partial class Document {
                      .ForAll(child => child.Local.Same(child.Remote) && (ancestor is Side.Absent || child.Ancestor.Same(child.Local)))
                  select (Fin<Split>)new Split(
                      children,
-                     name => schema.Map(path => $"{path}/{KeyRule.Escaped(name)}"),
+                     name => schema.Map(path => $"{path}/{Escaped(name)}"),
                      static drafts => new JsonObject(drafts.Map(static draft => KeyValuePair.Create(draft.Name, draft.Node))), None)))
             .Map(candidate => candidate.Match(
-                Succ: split => MergedChildren(rules, pointer, split, 0, [], split.OrderConflict.Match(
+                Succ: split => MergedChildren(keys, pointer, split, 0, [], split.OrderConflict.Match(
                     Some: conflict => Seq((pointer, conflict.Base, conflict.Local, conflict.Remote)),
                     None: static () => Seq<(string, Option<string>, Option<string>, Option<string>)>())),
                 Fail: error => Trampoline.Pure<Fin<Draft>>(error)))
@@ -161,7 +175,7 @@ public static partial class Document {
                 }));
 
     private static Trampoline<Fin<Draft>> MergedChildren(
-        Map<string, string> rules,
+        Map<string, string> keys,
         string pointer,
         Split split,
         int index,
@@ -172,9 +186,9 @@ public static partial class Document {
                 new Draft(new Side.Held(split.Rebuild(kept)), conflicts))
             : Trampoline.More(() => {
                 (string name, Side childAncestor, Side childLocal, Side childRemote) = split.Children[index];
-                return Merged(rules, $"{pointer}/{KeyRule.Escaped(name)}", split.Schema(name), childAncestor, childLocal, childRemote)
+                return Merged(keys, $"{pointer}/{Escaped(name)}", split.Schema(name), childAncestor, childLocal, childRemote)
                     .Bind(result => result.Match(Succ: child => MergedChildren(
-                        rules,
+                        keys,
                         pointer,
                         split,
                         index + 1,
