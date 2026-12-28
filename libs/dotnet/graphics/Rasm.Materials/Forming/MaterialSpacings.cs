@@ -120,8 +120,8 @@ public sealed unsafe class MaterialSpacings {
     internal material_tile Sides(MaterialDomain.Tile tile) {
         float width = tile.Width.Map(static stated => (float)stated.Meters).IfNone(_usual.placement.texel);
         return new() {
-            width = tile.Edges.Across == WrapMode.Periodic ? width : 0f,
-            height = tile.Edges.Down == WrapMode.Periodic ? width * tile.Extent.Height / tile.Extent.Width : 0f,
+            width = tile.Edges.Across is WrapMode.Periodic ? width : 0f,
+            height = tile.Edges.Down is WrapMode.Periodic ? width * tile.Extent.Height / tile.Extent.Width : 0f,
             stretch = tile.Stretch.IfNone(_usual.stretch),
         };
     }
