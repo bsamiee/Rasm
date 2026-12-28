@@ -4,7 +4,6 @@
 #include <metal_stdlib>
 #else
 #include <math.h>
-#include <simd/vector_types.h>
 #include <stdbool.h>
 #include <stdint.h>
 #endif

@@ -1,7 +1,5 @@
 #include "drawing.h"
 
-#include <simd/vector_types.h>
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -27,6 +25,7 @@
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/textures.h"
+#include "graphics/shading/vectors.h"
 #include "groups.h"
 #include "lines.h"
 #include "regions.h"
