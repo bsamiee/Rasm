@@ -322,7 +322,7 @@
           };
           variables = {
             MAHAK_SOURCE = "$PRJ_ROOT/libs/cpp";
-            MAHAK_WORKER = "navgan run -- flakenv exec --dev-shell blender --";
+            MAHAK_WORKER = "navgan run -- flakenv exec --dev-shell blender -- sh -c";
             MAHAK_WORKERS = "48";
           };
         };
