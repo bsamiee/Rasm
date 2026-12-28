@@ -368,7 +368,7 @@ public struct Pass: Sendable {
 
     // --- [ARGUMENTS]
 
-    package static func bindings(_ textures: [(any MTLTexture)?] = [], buffers: [Argument?] = []) -> [Binding: Argument] {
+    public static func bindings(_ textures: [(any MTLTexture)?] = [], buffers: [Argument?] = []) -> [Binding: Argument] {
         let inputs = textures.enumerated().lazy.map { index, texture in (Binding.texture(index), Argument.texture(texture)) }
         let arguments = buffers.enumerated().lazy.compactMap { index, argument in
             argument.map { value in

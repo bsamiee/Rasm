@@ -160,6 +160,17 @@ extension PassGraph {
     }
 }
 
+extension Pass.Plan {
+    public var window: (margin: (across: Int?, down: Int?), step: Int) {
+        get throws(RenderingError) {
+            try unsafe asked(following: [:]).read { stated in
+                let (across, down) = unsafe (Int(stated.reach.0), Int(stated.reach.1))
+                return ((across == 0 ? nil : across - 1, down == 0 ? nil : down - 1), max(unsafe Int(stated.step), 1))
+            }
+        }
+    }
+}
+
 extension TransientPool {
     mutating func passes(of plan: Pass.Plan, changing changes: inout PlanChanges, history: FrameHistory) throws(RenderingError) -> (passes: [Pass], results: Pass.Plan.Results) {
         let pairs = changes.pairs(of: plan, in: history)

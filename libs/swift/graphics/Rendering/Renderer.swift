@@ -25,11 +25,9 @@ public final class Renderer: Sendable {
     private let libraries = Mutex<[ShaderBundle: (library: PipelineLibrary, archives: PipelineArchives?)]>([:])
     private let pipelineArchive: URL?
 
-    public convenience init(device: any MTLDevice, depth: RingDepth = .triple, pipelineArchive: URL? = nil) throws(RenderingError) {
-        try self.init(device: device, configuration: FrameRing.Configuration(depth: depth, label: "Rendering.Offscreen"), pipelineArchive: pipelineArchive)
-    }
-
-    public init(device: any MTLDevice, configuration: FrameRing.Configuration, pipelineArchive: URL? = nil) throws(RenderingError) {
+    public init(
+        device: any MTLDevice, configuration: FrameRing.Configuration = FrameRing.Configuration(label: "Rendering.Offscreen"), pipelineArchive: URL? = nil
+    ) throws(RenderingError) {
         device.shouldMaximizeConcurrentCompilation = true
         self.device = device
         self.pipelineArchive = pipelineArchive
