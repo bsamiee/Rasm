@@ -68,7 +68,7 @@ internal sealed record Workbench {
     public TextureMappingType Shape { get; init; }
     public bool SizesAtPick { get; init; } = true;
     public Option<(MaterialTarget Target, MaterialPlacement Placement)> Pointed { get; init; }
-    public int Texels { get; init; } = MaterialDetail.Resting.Texels;
+    public int Texels { get; init; } = 2_048;
     public TextureProfile Profile { get; init; } = TextureProfile.Separate;
     public BakeSide Side { get; init; } = BakeSide.Front;
     internal int Revision { get; init; }

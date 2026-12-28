@@ -57,7 +57,7 @@ internal static class Placement {
             },
             Row.Run<StudioState>("Ground Plane", static state => state.Assign(new MaterialTarget.Ground())),
             Row.Run<StudioState>("Displace Object Mesh", static state => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish)))
-                .Map(finish => MaterialBake.Of(finish, MaterialDetail.Resting, Some(state.Document))
+                .Map(finish => MaterialBake.Of(finish, Some(state.Document))
                     .Bind(bake => bake.Displace(state.Document, finish, state.Selected.Map(static row => row.Target.Object).Distinct().Strict())))) with {
                 Shown = static state => state.Finish.Exists(static finish => !finish.Displacement) && !state.Selected.IsEmpty
                     && state.Selected.ForAll(static row => !row.Target.Face.IsSet),
