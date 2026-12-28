@@ -1,6 +1,6 @@
 """Edits that bring a live tree to a declaration in one scope, keeping what a person added or changed."""
 
-from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping
 from contextlib import ExitStack
 from functools import cache, cached_property, partial
 from itertools import chain, starmap
@@ -58,8 +58,8 @@ class Wires(msgspec.Struct, frozen=True, kw_only=True):
     severed: frozenset[Wire]
 
     @classmethod
-    def of(cls, tree: bpy.types.NodeTree, recorded: tuple[Wire, ...] | None, original: Mapping[Identifier, bpy.types.Node], /) -> "Wires":
-        """Reads the recorded links, and the live ones into every input nothing was recorded for."""
+    def of(cls, tree: bpy.types.NodeTree, recorded: tuple[Wire, ...] | None, original: Mapping[Identifier, bpy.types.Node], adopted: Collection[Identifier], /) -> "Wires":
+        """Reads the recorded links, and the live ones into every input nothing was recorded for. Nodes handed over keep no word of a link a person took away."""
         keys, traced = {node: key for key, node in original.items()}, rerouted(tree)
         said = tuple(row for row in recorded or () if row[0] in original and row[2] in original)
         incoming = grouped((link.to_node, link) for link in top_first(tree))
@@ -81,7 +81,8 @@ class Wires(msgspec.Struct, frozen=True, kw_only=True):
             if link.is_valid and (keys[node], inlet.identifier) not in told
             for source, outlet, _, _ in map(endpoints, upstream(link))
         )
-        return cls(keys=keys, recorded=recorded, rows=(*said, *live), severed=frozenset(row for row in said if row not in joined and row[2:] not in single))
+        gone = (row for row in said if row not in joined and row[2:] not in single)
+        return cls(keys=keys, recorded=recorded, rows=(*said, *live), severed=frozenset(row for row in gone if row[0] not in adopted and row[2] not in adopted))
 
 
 class Successors(msgspec.Struct, frozen=True, kw_only=True):
@@ -307,7 +308,7 @@ class TreeEdit(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     @cached_property
     def wires(self) -> Wires:
         """Links between the owned nodes before any write."""
-        return Wires.of(self.tree, self.said.links, self.original)
+        return Wires.of(self.tree, self.said.links, self.original, self.adopt.keys())
 
     @cached_property
     def before(self) -> Mapping[Identifier, DeclaredNode]:
