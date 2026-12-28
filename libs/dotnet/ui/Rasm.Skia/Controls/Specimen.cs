@@ -146,7 +146,7 @@ public sealed record Specimen(
                 }, title: nameof(ProgressIndicator)),
             ]),
             .. Section(nameof(Commands), [strip, new Menu<Specimen>(rows, state)], [
-                Show(strip with { Labels = LabelPresentation.Synchronized }, Item.Of(LabelPresentation.Synchronized).Name),
+                Show(strip.Styled(new ToolbarStyle { Labels = LabelPresentation.Synchronized }), Item.Of(LabelPresentation.Synchronized).Name),
             ]),
             .. Section(nameof(Collections), [
                 new Disclosure(nameof(Disclosure), Held(nameof(Disclosure), value: true), static () => Caption(nameof(Disclosure))),

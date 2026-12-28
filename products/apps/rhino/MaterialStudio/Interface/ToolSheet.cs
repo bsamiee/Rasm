@@ -32,8 +32,8 @@ internal static class ToolSheet {
             ]) { Align = UnitPoint.Center, Gap = Gap.Cell }.Stretched(PhysicalAxis.Horizontal),
             new View.Scroll(PhysicalAxis.Vertical, form) { Key = tool.Key }.Grown(),
             .. actions.IsEmpty ? [] : Seq(View.Divider(PhysicalAxis.Vertical), new Toolbar<StudioState>(actions, form.State) {
-                Axis = PhysicalAxis.Horizontal, Gap = Gap.Cell, Labels = LabelPresentation.Labeled, Align = UnitPoint.Center,
-            }.Stretched(PhysicalAxis.Horizontal)),
+                Axis = PhysicalAxis.Horizontal,
+            }.Styled(new ToolbarStyle { Labels = LabelPresentation.Labeled, Gap = Some<StyleLength>(Gap.Cell), Align = UnitPoint.Center }).Stretched(PhysicalAxis.Horizontal)),
         ]) {
             Gap = Gap.Inset,
             Style = StyleRole.Panel,

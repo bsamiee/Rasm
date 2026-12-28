@@ -66,7 +66,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
                     var find => new Result(form with { Filter = find, Results = gallery }, context.Format.Culture).First().IfNone(unitIO),
                 }),
         });
-        Seq<View> footerItems = FooterActions.IsEmpty ? Footer : Footer.Add(new Toolbar<TState>(FooterActions, State) { Axis = PhysicalAxis.Horizontal, Labels = LabelPresentation.Synchronized });
+        Seq<View> footerItems = FooterActions.IsEmpty ? Footer : Footer.Add(new Toolbar<TState>(FooterActions, State) { Axis = PhysicalAxis.Horizontal }.Styled(new ToolbarStyle { Labels = LabelPresentation.Synchronized }));
         Option<View> custom = from arrange in Declared.Panel
                               from session in Session
                               select arrange(session, tool, tabs, field, form);
