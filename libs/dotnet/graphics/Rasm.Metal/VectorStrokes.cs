@@ -281,8 +281,8 @@ public static class VectorStrokes {
         })];
         int[] moves = [.. Enumerable.Range(0, verbs.Length).Where(step => verbs.Span[step] is VectorVerb.Move), verbs.Length];
         return toSeq(firsts.Zip(firsts.Skip(1))).Map(row => {
-            int start = Array.BinarySearch(moves, row.First);
-            int end = Array.BinarySearch(moves, row.Second);
+            int start = System.Array.BinarySearch(moves, row.First);
+            int end = System.Array.BinarySearch(moves, row.Second);
             return new VectorPath(toSeq(Enumerable.Range(start, end - start)).Map(index => new VectorSubpath(At(places[moves[index]].Point),
                 toSeq(Enumerable.Range(moves[index] + 1, moves[index + 1] - moves[index] - 1)).Choose(Segment).Strict(), Closed: verbs.Span[moves[index + 1] - 1] is VectorVerb.Close)).Strict());
         }).Strict();
