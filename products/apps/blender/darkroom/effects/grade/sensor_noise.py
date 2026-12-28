@@ -2,9 +2,8 @@
 
 from typing import Annotated, Final, override
 
+import bpy
 import msgspec
-from rasm.nodes.expressions.conditions import compare, where
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, positive, vector_math
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
@@ -13,7 +12,9 @@ from rasm.compositing.operations.coordinates import PixelGrid
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import Clock, origin
 from rasm.nodes.expressions import array_api
+from rasm.nodes.expressions.conditions import compare, where
 from rasm.nodes.expressions.textures import WhiteNoise
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, positive, vector_math
 from rasm.rasters.arithmetic import gaussian
 from rasm.rasters.color.processors import GRAY
 from rasm.rasters.sampling.noise import Seed, stream

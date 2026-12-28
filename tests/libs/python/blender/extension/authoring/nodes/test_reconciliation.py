@@ -9,16 +9,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import pytest
-from rasm.nodes.expressions.values import Expr, vector_math
-from rasm.nodes.expressions.zones import Closure
-from rasm.nodes.geometry.attributes import POSITION
-from rasm.nodes.groups.definitions import group_input, NodeGroup
-from rasm.nodes.groups.graphs import End, Graph, INPUTS, Link, Node
-from rasm.nodes.interfaces.panels import Interface, InterfacePanel
-from rasm.nodes.settings.curves import CurvePoints
-from rasm.nodes.settings.images import GeneratedImageSettings
-from rasm.nodes.settings.ramps import ColorRamp, ColorStop
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.evaluation.meshes import evaluated_mesh
@@ -26,10 +16,20 @@ from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.writes import assigned
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.pixels import read_pixels
+from rasm.nodes.expressions.values import Expr, vector_math
+from rasm.nodes.expressions.zones import Closure
+from rasm.nodes.geometry.attributes import POSITION
 from rasm.nodes.geometry.modifiers import attach_modifier
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.groups.graphs import End, Graph, INPUTS, Link, Node
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.nodes.interfaces.sockets import Fixed, Socket
+from rasm.nodes.settings.curves import CurvePoints
+from rasm.nodes.settings.images import GeneratedImageSettings
+from rasm.nodes.settings.ramps import ColorRamp, ColorStop
 from rasm.nodes.trees.editing import new_group, new_node
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import endpoints
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.hashes import content_hash
@@ -175,7 +175,7 @@ def test_artist_nodes_read_the_new_result_after_every_kind_of_edit(addon: Addon,
     placed = settled(new_node(tree, bpy.types.GeometryNodeTransform))
     assert placed.inputs is not None
     translation = placed.inputs["Translation"]
-    assert isinstance(translation, bpy.types.NodeSocketVector)
+    assert isinstance(translation, bpy.types.NodeSocketVectorTranslation)
     translation.default_value = (10.0, 0.0, 0.0)
     _joined(tree, moved, "Geometry", placed, "Geometry")
     _joined(tree, placed, "Geometry", output, 0)
