@@ -8,17 +8,17 @@
             {
                 "stage": "material_shrinkage",
                 "base": "mud",
-                "depth": 0.032,
-                "loss": 0.086,
-                "cycles": 19,
-                "curl": 0.59,
+                "depth": 0.023,
+                "loss": 0.075,
+                "cycles": 8,
+                "curl": 0.29,
                 "pattern": {
                     "network": {
                         "seed": 89,
-                        "walls": { "amplitude": 0.036, "wavelength": 0.85, "hurst": 0.52, "finest": 0.027 },
+                        "walls": { "amplitude": 0.009, "wavelength": 0.85, "hurst": 0.7, "finest": 0.027 },
                         "maturity": 1,
                         "attitude": { "strike": 0.64 },
-                        "bend": 0.34,
+                        "bend": 0.19,
                         "turn": 1.2,
                         "spread": 0.95,
                         "division": 0,
@@ -26,15 +26,16 @@
                         "aperture_spread": 0.38,
                         "spacing": 1.17,
                         "length": 1.24,
-                        "rounding": 0.083
+                        "rounding": 0.14
                     },
-                    "motion": { "rise": 0.0027, "tilt": 0.017 },
-                    "filling": { "body": { "color": [0.344, 0.219, 0.111] }, "open": 0.82, "batter": 0.12, "margin": { "color": [0.548, 0.343, 0.196] }, "margin_width": 0.0017, "opacity": 0.86 },
-                    "chips": { "size": 0.008, "share": 0.44, "gathering": 0.007 }
+                    "motion": { "rise": 0.0014, "tilt": 0.017 },
+                    "filling": { "body": { "color": [0.344, 0.219, 0.111] }, "open": 0.59, "batter": 0.21, "margin": { "color": [0.548, 0.343, 0.196] }, "margin_width": 0.0017, "opacity": 0.86, "margin_spread": 0.24 },
+                    "chips": { "size": 0.008, "share": 0.05, "gathering": 0.007 }
                 },
-                "loosened": 2.25
-            },
-            { "stage": "material_shrinkage", "base": "skin", "loss": 0.006, "drying": 0.71, "pattern": { "filling": { "margin": { "color": [0.548, 0.343, 0.196] }, "margin_width": 0.0004, "opacity": 0.39 } } }
+                "loosened": 2.4,
+                "curl_spread": 0.39,
+                "curl_patch": 0.066
+            }
         ]
     },
     {
@@ -84,28 +85,18 @@
         "reference": "Cracked Clay Ground_12358_Poliigon",
         "width": 2.5,
         "formed": [
-            {
-                "stage": "material_bed",
-                "base": "pasture_soil",
-                "fines": {
-                    "body": { "color": [0.053, 0.029, 0.018] },
-                    "relief": 0.00042,
-                    "speckle": 0.24,
-                    "pitch": 0.009,
-                    "spots": { "color": [0.456, 0.317, 0.164], "dark": [0.235, 0.161, 0.094], "opacity": 0.96, "marks": { "base": "specks", "size": 0.0086, "share": 0.074, "halvings": 2, "raggedness": 0.31, "depth": 0.0008, "easing": 0.55, "seed": 52 } }
-                }
-            },
+            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.068, 0.041, 0.029] }, "relief": 0.00014, "speckle": 0.14, "pitch": 0.009, "moisture": 0.21 }, "swell": { "amplitude": 0.00083 } },
             {
                 "stage": "material_shrinkage",
                 "base": "mud",
                 "depth": 0.016,
-                "loss": 0.021,
-                "cycles": 9,
+                "loss": 0.046,
+                "cycles": 5,
                 "curl": 0.19,
                 "pattern": {
                     "network": {
                         "seed": 10,
-                        "walls": { "amplitude": 0.046, "wavelength": 0.85, "hurst": 0.52, "finest": 0.027 },
+                        "walls": { "amplitude": 0.018, "wavelength": 0.85, "hurst": 0.72, "finest": 0.027 },
                         "maturity": 1,
                         "attitude": { "strike": 0.64 },
                         "bend": 0.34,
@@ -113,18 +104,17 @@
                         "spread": 0.95,
                         "division": 0.11,
                         "coarsening": 0,
-                        "aperture_spread": 0.61,
+                        "aperture_spread": 0.95,
                         "spacing": 1.17,
                         "length": 1.24,
                         "rounding": 0.083
                     },
                     "motion": { "rise": 0.00052, "tilt": 0.0046 },
-                    "filling": { "body": { "color": [0.081, 0.044, 0.022] }, "open": 0.13, "margin": { "color": [0.047, 0.025, 0.016] }, "margin_width": 0.00076, "opacity": 0.59 },
-                    "chips": { "size": 0.002, "share": 0.26, "gathering": 0.002 }
+                    "filling": { "body": { "color": [0.021, 0.012, 0.01] }, "open": 0.27, "margin": { "color": [0.184, 0.121, 0.079] }, "margin_width": 0.0018, "opacity": 0.92, "margin_spread": 1.25 },
+                    "chips": { "size": 0.007, "share": 0.18, "gathering": 0.008 }
                 },
                 "drying": 0.36
-            },
-            { "stage": "material_litter", "base": "straw", "debris": { "straw": { "heap": { "share": 0.018, "depth": 0.0013 } } } }
+            }
         ]
     },
     {
@@ -132,12 +122,12 @@
         "reference": "Cracked Clay Playa Dry Lakebed Ground_12355_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "playa_silt", "fines": { "body": { "color": [0.259, 0.188, 0.152] }, "speckle": 0.135, "relief": 0.00035, "pitch": 0.008, "mottle": 0.078 } },
+            { "stage": "material_bed", "base": "playa_silt", "fines": { "body": { "color": [0.259, 0.188, 0.152] }, "speckle": 0.135, "relief": 0.00035, "pitch": 0.008, "mottle": 0.15 } },
             {
                 "stage": "material_shrinkage",
                 "base": "lake_bed",
                 "depth": 0.024,
-                "loss": 0.017,
+                "loss": 0.021,
                 "cycles": 24,
                 "curl": 0.19,
                 "pattern": {
@@ -157,11 +147,11 @@
                         "rounding": 0.083
                     },
                     "motion": { "rise": 0.00052, "tilt": 0.0046 },
-                    "filling": { "body": { "color": [0.078, 0.044, 0.027] }, "open": 0.46, "margin": { "color": [0.17, 0.119, 0.083] }, "margin_width": 0.00076, "opacity": 0.59 },
+                    "filling": { "body": { "color": [0.078, 0.044, 0.027] }, "open": 0.34, "margin": { "color": [0.17, 0.119, 0.083] }, "margin_width": 0.0022, "opacity": 0.59 },
                     "chips": { "size": 0.002, "share": 0.26, "gathering": 0.002 }
                 }
             },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.251, 0.26, 0.269] } } }
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.069, 0.07, 0.074] } } }
         ]
     },
     {
@@ -172,11 +162,11 @@
             {
                 "stage": "material_bed",
                 "base": "laterite",
-                "fines": { "body": { "color": [0.172, 0.068, 0.034] }, "pitch": 0.006, "relief": 0.00054, "speckle": 0.27, "mottle": 0.12 },
+                "fines": { "body": { "color": [0.172, 0.068, 0.034] }, "pitch": 0.006, "relief": 0.00036, "speckle": 0.27, "mottle": 0.21 },
                 "stones": {
-                    "exposure": { "recess": 0.0096, "cut": 0.00057, "fillet": 0.00083, "residue": 0.61 },
+                    "exposure": { "recess": 0.0073, "cut": 0.0022, "fillet": 0.00083, "residue": 0.38 },
                     "aggregate": {
-                        "parts": { "quartz": { "share": 0.058 } },
+                        "parts": { "quartz": { "share": 0.108 } },
                         "packing": { "volume": 0.55, "grading": { "sieves": [{ "opening": 0.043, "passing": 1 }, { "opening": 0.022, "passing": 0.62 }, { "opening": 0.009, "passing": 0.29 }, { "opening": 0.0017 }] }, "clustering": { "reach": [0.37, 0.37, 0.21], "contrast": 0.93 } }
                     }
                 },
@@ -192,9 +182,9 @@
             {
                 "stage": "material_bed",
                 "base": "loose_earth",
-                "fines": { "body": { "color": [0.103, 0.061, 0.033] }, "speckle": 0.41, "pitch": 0.006, "relief": 0.00049 },
+                "fines": { "body": { "color": [0.103, 0.061, 0.033] }, "speckle": 0.41, "pitch": 0.006, "relief": 0.00049, "mottle": 0.21 },
                 "stones": {
-                    "exposure": { "recess": 0.0056, "residue": 0.43 },
+                    "exposure": { "recess": 0.0078, "residue": 0.23, "cut": 0.0031 },
                     "aggregate": {
                         "packing": { "volume": 0.59, "grading": { "sieves": [{ "opening": 0.029, "passing": 1 }, { "opening": 0.013, "passing": 0.67 }, { "opening": 0.004, "passing": 0.31 }, { "opening": 0.00091 }] }, "clustering": { "contrast": 0.41 } },
                         "parts": { "basalt": { "share": 0.17 }, "sandstone": { "share": 0.096 } }
