@@ -512,27 +512,28 @@ static inline auto between_lumens(const float3 mean, const float mouth, const fl
     const Dual<3> swell = likely * (buds.swelling + (1.0F - seen) * mean.x);
     const float dark = (1.0F - seen.value) * mean.y;
     const Stem_point grown = with<&Stem_point::growth, &Stem_point::resin>(stem, stem.growth + swell, metal::max(stem.resin, dark));
-    return fold(Steps<cells * cells>(seen.value > 0.0F ? cells * cells : 0U), grown, [&](const uint index, const thread Stem_point& held) __attribute__((always_inline)) {
-        const float2 cell = first + float2(index % cells, index / cells) - 1.0F;
-        const float4 draw = unit_draws(int4(int(cell.x), int(cell.y - count * metal::floor(cell.y / count)), 0, 0), field);
-        const auto dimpled = [&]() __attribute__((always_inline)) -> Stem_point {
-            const float size = metal::exp2(buds.spread * triangular_quantile(draw.z));
-            const Dual<3> present = draw.w > likely.value - 0.5F * blur.value ? smootherstep(saturate(0.5F + (likely - draw.w) / blur)) : Dual<3>(1.0F);
-            const Dual<3> u = along.without_unresolved_variance() - cell.x;
-            const Dual<3> v = around.without_unresolved_variance() - cell.y;
-            const float scale = 2.0F / (diameter * size);
-            const Dual<3> apart = (squared(u - draw.x) + squared(v - draw.y)) * (scale * scale);
-            const auto window = [](const Dual<3> x) { return smootherstep(saturate(3.0F - 2.0F * abs(x - 0.5F))); };
-            const Dual<3> patch = seen * present * window(u) * window(v);
-            const float rim = (core - metal::sqrt(apart.value)) * 0.5F * buds.size * size;
-            const float paling = metal::mix(1.0F, 0.4F, metal::saturate(safe_div(apart.value, core * core)));
-            const float pin = core > 0.0F ? patch.value * paling * metal::saturate(0.5F + safe_div(rim, width.value, metal::sign(rim))) : 0.0F;
-            const Dual<3> parting = patch * exp(-apart) * smootherstep(saturate(1.0F - apart / cutoff));
-            const Dual<3> aside = (v - draw.y) * buds.spacing * parting;
-            return with<&Stem_point::resin>(held.drawn(parting * (buds.depth * size), 0.0F, aside * transverse, -aside * radial), metal::max(held.resin, dark + pin));
-        };
-        return draw.w < likely.value + 0.5F * blur.value ? dimpled() : held;
-    });
+    return fold(
+        Steps<cells * cells>(seen.value > 0.0F ? cells * cells : 0U), grown, [&](const uint index, const thread Stem_point& held) __attribute__((always_inline)) __attribute__((always_inline)) {
+            const float2 cell = first + float2(index % cells, index / cells) - 1.0F;
+            const float4 draw = unit_draws(int4(int(cell.x), int(cell.y - count * metal::floor(cell.y / count)), 0, 0), field);
+            const auto dimpled = [&]() __attribute__((always_inline)) -> Stem_point {
+                const float size = metal::exp2(buds.spread * triangular_quantile(draw.z));
+                const Dual<3> present = draw.w > likely.value - 0.5F * blur.value ? smootherstep(saturate(0.5F + (likely - draw.w) / blur)) : Dual<3>(1.0F);
+                const Dual<3> u = along.without_unresolved_variance() - cell.x;
+                const Dual<3> v = around.without_unresolved_variance() - cell.y;
+                const float scale = 2.0F / (diameter * size);
+                const Dual<3> apart = (squared(u - draw.x) + squared(v - draw.y)) * (scale * scale);
+                const auto window = [](const Dual<3> x) { return smootherstep(saturate(3.0F - 2.0F * abs(x - 0.5F))); };
+                const Dual<3> patch = seen * present * window(u) * window(v);
+                const float rim = (core - metal::sqrt(apart.value)) * 0.5F * buds.size * size;
+                const float paling = metal::mix(1.0F, 0.4F, metal::saturate(safe_div(apart.value, core * core)));
+                const float pin = core > 0.0F ? patch.value * paling * metal::saturate(0.5F + safe_div(rim, width.value, metal::sign(rim))) : 0.0F;
+                const Dual<3> parting = patch * exp(-apart) * smootherstep(saturate(1.0F - apart / cutoff));
+                const Dual<3> aside = (v - draw.y) * buds.spacing * parting;
+                return with<&Stem_point::resin>(held.drawn(parting * (buds.depth * size), 0.0F, aside * transverse, -aside * radial), metal::max(held.resin, dark + pin));
+            };
+            return draw.w < likely.value + 0.5F * blur.value ? dimpled() : held;
+        });
 }
 
 struct Grown_branch {
@@ -609,7 +610,7 @@ struct Grown_branch {
 
 [[gnu::always_inline]] static inline auto branched(const material_branches set, const Stem_point stem, const float eccentricity, const Wood_cut cut, const uint field) -> Stem_point {
     const float reached = metal::length(float2(stem.across.value, stem.through.value));
-    return fold(Steps<field_rows_limit>(set.limbs.count), stem, [&](const uint row, const thread Stem_point& below) {
+    return fold(Steps<field_rows_limit>(set.limbs.count), stem, [&](const uint row, const thread Stem_point& below) __attribute__((always_inline)) {
         const material_branch limb = set.limbs.first[row];
         const bool scattered = limb.spacing > 0.0F;
         const float2 climb = bearing(limb.rise);
@@ -618,8 +619,8 @@ struct Grown_branch {
         const float margin = metal::max(outmost * (1.0F + set.trail) / climb.x, 0.0F) + 0.5F * limb.stagger * limb.spacing * (1.0F + limb.stagger);
         const int first = scattered ? int(metal::ceil((metal::min(stem.along.value, middle) - margin) / limb.spacing - 0.5F)) : 0;
         const int last = scattered ? int(metal::floor((metal::max(stem.along.value, middle) + margin) / limb.spacing - 0.5F)) : 0;
-        return fold(Steps<64U>(limb.size * limb.life > 0.0F ? uint(metal::max(last - first + 1, 0)) : 0U), below, [&](const uint next, const thread Stem_point& grown) {
-            return fold(Steps<material_whorl_branches>(scattered ? limb.count : 1U), grown, [&](const uint index, const thread Stem_point& held) {
+        return fold(Steps<64U>(limb.size * limb.life > 0.0F ? uint(metal::max(last - first + 1, 0)) : 0U), below, [&](const uint next, const thread Stem_point& grown) __attribute__((always_inline)) {
+            return fold(Steps<material_whorl_branches>(scattered ? limb.count : 1U), grown, [&](const uint index, const thread Stem_point& held) __attribute__((always_inline)) {
                 return Grown_branch::of(limb, first + int(next), index, branch(field, row)).joined(set, stem, held, eccentricity, cut);
             });
         });
@@ -1015,7 +1016,7 @@ inline auto material_log_stain::reached(const Grain_point& at, const float radiu
                 inside.y < inside.x ? board.edge + narrowed : board.edge, board.gap + (board.edge.value < 0.0F ? narrowed : 2.0F * narrowed), unit)
             .raised(rise);
     };
-    return drying != 0.0F && metal::isfinite(half_extent.y) && metal::determinant(steps) != 0.0F ? shrunk() : board;
+    return drying != 0.0F && metal::isfinite(half_extent.y) && metal::determinant(steps) != 0.0F ? by_reference(shrunk) : board;
 }
 
 [[gnu::always_inline]] inline auto material_log::grown(const Surface_state held, const Wood_cut flat) const -> Surface_state {
