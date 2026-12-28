@@ -109,23 +109,19 @@ public sealed record ArchShape {
             new Mark.Angle(-ArchProfile.Foot, double.Pi, double.Pi + slope) { Whole = true })).IfNone(() => Type.Marking(Profile));
     }
 
-    public (Seq<CompassStroke> Strokes, Option<(Complex From, Complex To)> Crown, bool Traced) Compass() {
+    [Description("Arcs and lines the left half is struck by, none where the curve is traced from a string, a chain or a flat arc")]
+    public Seq<CompassStroke> Compass() {
         ArchProfile profile = Profile;
-        return Type.HasSkewback ? ([], None, false) : (profile switch {
-            { Arcs: [] } => [],
-            { Foiled: true } => profile.Line.Arcs.Map(static (arc, index) => new CompassStroke(arc) { FrontEnds = index is 0 ? Seq(arc.Start) : [] }).Strict()
-                + profile.Arcs.Map(static arc => new CompassStroke(arc) { Enclosing = true }).Strict(),
-            _ => profile.Arcs.Map((arc, index) => new CompassStroke(arc) {
+        return (profile.Foiled ? profile.Line.Arcs.Map(static (arc, index) => new CompassStroke(arc) { FrontEnds = index is 0 ? Seq(arc.Start) : [] })
+                + profile.Arcs.Map(static arc => new CompassStroke(arc) { Enclosing = true })
+            : profile.Arcs.Map((arc, index) => new CompassStroke(arc) {
                 FrontEnds = Seq(arc.End, arc.Start),
                 BackEnds = (OnAxis(arc.Center) && index == profile.Arcs.Count - 1, profile.Arcs.Count) switch {
                     (true, 1) => [],
                     (true, _) => Seq(arc.Start),
                     _ => Seq(arc.End, arc.Start),
                 },
-            }).Strict(),
-        },
-        profile.Line is ProfileLine.Struck { TangentEnd.IsSome: true, Half.End: var shoulder } ? Some((shoulder, -Complex.Conjugate(shoulder))) : None,
-        profile.Arcs.IsEmpty);
+            })).Strict();
     }
 
     public Seq<(double Rise, Complex Center)> Centers(RiseRange range) {

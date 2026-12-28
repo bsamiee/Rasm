@@ -189,8 +189,7 @@ public sealed class RingSection {
                     double blend = chain.Arcs.Count is 3 ? chain.Arcs[1].Length / (2d * chain.Length) : 0d;
                     double low = station * (1d - blend);
                     double high = station + (1d - station) * blend;
-                    Complex Shift(CircularArc arc, double t, double along) => arc.Center + (arc.At(t) - arc.Center)
-                        * (1d - double.Sign(arc.Sweep) * (Thickness(along, raised) - atTurn) / arc.Radius);
+                    Complex Shift(CircularArc arc, double t, double along) => arc.At(t) + arc.Normal(t) * (Thickness(along, raised) - atTurn);
                     Complex At(double at) => at <= low ? Shift(chain.Arcs[0], at / low, station * (at / low))
                         : at < high ? chain.Arcs[1].At((at - low) / (high - low))
                         : Shift(chain.Arcs[^1], (at - high) / (1d - high), double.Lerp(station, 1d, (at - high) / (1d - high)));
@@ -226,14 +225,13 @@ public sealed class RingSection {
         OuterEdge Capped() {
             Complex eave = Edge(1d);
             Complex crown = Profile.Bedding.At(1d);
-            Option<ArcChain> crownPair = Profile.Bedding is ProfileLine.Struck { Half.Arcs: [.., var last], TangentEnd.IsNone: true }
-                ? ArcChain.Validated([last, new CircularArc(-Complex.Conjugate(last.Center), last.End, last.Sweep)], ArchProfile.Tolerance)
+            Option<ArcChain> crownPair = Profile.Bedding is ProfileLine.Struck { Half.Arcs: [.., var last] }
+                ? ArcChain.Validated([last], ArchProfile.Tolerance).Bind(static side => side.Symmetric(Complex.Zero, Complex.ImaginaryOne))
                     .Bind(chain => chain.Offset(height, corner)).ToOption()
                 : None;
-            Complex center = crownPair.Filter(static chain => int.IsEvenInteger(chain.Arcs.Count))
-                .Map(static chain => chain.Arcs[chain.Arcs.Count / 2 - 1].Center).IfNone(crown);
             Complex apex = crownPair.Map(static chain => chain.Locate(0.5).Point).IfNone(crown + Complex.ImaginaryOne * height);
-            CircularArc cap = new(center, eave, ((apex - center) / (eave - center)).Phase);
+            Complex center = crownPair.Filter(static chain => int.IsEvenInteger(chain.Arcs.Count)).Map(static chain => chain.Arcs[chain.Arcs.Count / 2 - 1].Center).IfNone(crown);
+            CircularArc cap = Complex.IsInfinity(center) ? CircularArc.Between(eave, apex) : new(center, eave, ((apex - center) / (eave - center)).Phase);
             return Reflected(2d, along => along <= 1d ? Edge(along) : cap.At(along - 1d), joins.Add(1d));
         }
 

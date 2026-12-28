@@ -62,22 +62,13 @@ internal static class StruckArcs {
             (_, > 1d) => Some((root - slope * intercept) / steep),
             _ => None,
         };
-        return new ArchProfile(depth.Map(static below => double.Max(0d, below)).Match(Some: Turned, None: Level));
-
-        ProfileLine.Struck Turned(double below) {
-            Complex crown = new(plumb, -below);
-            Complex joint = Beyond(foot, crown, haunch);
-            return new(ArcChain.Validated(Seq(Spring(joint),
-                    new CircularArc(crown, joint, -2d * double.Asin(Complex.Abs(apex - joint) / (2d * Complex.Abs(joint - crown)))))
-                .Filter(static arc => arc.Length > Tolerance).Strict(), Tolerance).ThrowIfFail());
-        }
-
-        ProfileLine.Struck Level() {
-            Complex joint = new(foot.Real, haunch);
-            return new(ArcChain.Validated([Spring(joint)], Tolerance).ThrowIfFail(), Some(apex).Filter(at => Complex.Abs(at - joint) > Tolerance));
-        }
-
-        CircularArc Spring(Complex joint) => new(foot, Foot, (joint - foot).Phase - double.Pi);
+        Option<Complex> crown = depth.Map(below => new Complex(plumb, -double.Max(0d, below)));
+        Complex joint = crown.Map(center => Beyond(foot, center, haunch)).IfNone(foot + haunch * Complex.ImaginaryOne);
+        double half = crown.Map(center => Complex.Abs(apex - joint) / (2d * Complex.Abs(joint - center))).IfNone(0d);
+        return new ArchProfile(new ProfileLine.Struck(ArcChain.Validated(Seq(
+                new CircularArc(foot, Foot, (joint - foot).Phase - double.Pi),
+                CircularArc.Between(joint, apex, -half / (1d + double.Sqrt((1d - half) * (1d + half)))))
+            .Filter(static arc => arc.Length > Tolerance).Strict(), Tolerance).ThrowIfFail()));
     }
 
     public static Seq<ArcTurn> OnCircle(double rise) {
@@ -143,7 +134,7 @@ internal static class StruckArcs {
 
     public static ArchProfile Kalil(double rise) {
         Complex ledge = new(-0.25, 0.25);
-        return Of(Coved() + Seq<ArcTurn>(Straight(Coving.Seat, ledge), new ArcTurn.To(new(0d, (rise * rise - 0.125) / (2d * rise - 0.5)), new(0d, rise)))) with {
+        return Of(Coved() + Seq<ArcTurn>(ArcTurn.Line(ledge), new ArcTurn.To(new(0d, (rise * rise - 0.125) / (2d * rise - 0.5)), new(0d, rise)))) with {
             Enclosing = FourCentered(rise, 0.5 + Coving.Shoulder.Imaginary, plumb: 0d).Line,
         };
     }
@@ -152,7 +143,7 @@ internal static class StruckArcs {
         Complex ledge = Foot + Kluk;
         Complex shoulder = Complex.FromPolarCoordinates(-ledge.Real, double.Pi * 2d / 3d);
         Complex seat = shoulder + Kluk * Complex.ImaginaryOne;
-        return Of([Straight(Foot, ledge), new ArcTurn.To(Complex.Zero, shoulder), Straight(shoulder, seat), new ArcTurn.To(Complex.Zero, new(0d, Complex.Abs(seat)))],
+        return Of([ArcTurn.Line(ledge), new ArcTurn.To(Complex.Zero, shoulder), ArcTurn.Line(seat), new ArcTurn.To(Complex.Zero, new(0d, Complex.Abs(seat)))],
             Centered(0d, 0.5));
     }
 
@@ -163,23 +154,17 @@ internal static class StruckArcs {
         Complex shoulder = Beyond(foot, far, Haunch);
         Complex seat = Beyond(foot, far, Haunch + Kluk);
         Complex apex = Apex(far, Complex.Abs(seat - far));
-        return Of([new ArcTurn.To(foot, shoulder), Straight(shoulder, seat), new ArcTurn.To(far, apex)]) with {
+        return Of([new ArcTurn.To(foot, shoulder), ArcTurn.Line(seat), new ArcTurn.To(far, apex)]) with {
             Enclosing = FourCentered(apex.Imaginary, Haunch, plumb: far.Real).Line,
         };
     }
 
     // --- [STRAIGHT]
 
-    public static Seq<ArcTurn> Triangular(double rise) => [Straight(Foot, new(0d, rise))];
+    public static Seq<ArcTurn> Triangular(double rise) => [ArcTurn.Line(new(0d, rise))];
 
-    public static ArchProfile Shouldered(double rise) {
-        (Complex corbel, Complex lintel) = (new(-0.25, 0.25), new(-0.25, rise));
-        return Of(Seq<ArcTurn>(new ArcTurn.To(Foot / 2d, corbel))
-            + (rise > corbel.Imaginary ? Seq(Straight(corbel, lintel)) : []) + Straight(lintel, new(0d, rise)), Centered(0d, 0.5));
-    }
-
-    private static ArcTurn Straight(Complex from, Complex to)
-        => new ArcTurn.To((from + to) / 2d - Complex.ImaginaryOne * ((to - from) / Complex.Abs(to - from)) * CompassStroke.Snapped, to);
+    public static ArchProfile Shouldered(double rise)
+        => Of([new ArcTurn.To(Foot / 2d, new(-0.25, 0.25)), ArcTurn.Line(new(-0.25, rise)), ArcTurn.Line(new(0d, rise))], Centered(0d, 0.5));
 
     // --- [FOILS]
 
