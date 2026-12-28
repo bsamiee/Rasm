@@ -31,7 +31,9 @@ typedef struct SUBJECT(form) material_strip {
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction it runs in");
     float width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of the strip, 0 for a sheet over the whole face") USUAL(0.012F, 0.05F);
     float length PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of the strip, 0 for one that runs on");
-    float tear PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Deviation of a torn end from a straight cut") USUAL(0.0F, 0.003F);
+    float tear PARAMETER(
+        parameter_unit_meter, 0.0F, 0.05F, "Deviation of a torn end from a straight cut. Over a scrim of two ways it keeps to one crosswise thread and jumps to another at a lengthwise one")
+        USUAL(0.0F, 0.003F);
     float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of that end, 1 for smooth bays, 0.4 for ragged ones and 4 for one size alone") USUAL(0.4F, 1.0F);
     float fray PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Longest thread of the scrim left standing past a torn end") USUAL(0.0F, 0.006F);
 #ifdef __METAL_VERSION__
@@ -97,7 +99,13 @@ struct Lapped_sheet {
 inline auto material_strip::edge(const Surface_location own, const material_interlacing scrim, const uint seed) const -> Dual<2> {
     const Dual<2> along = plane_axis(own, float2(1.0F, 0.0F));
     const Dual<2> across = plane_axis(own, float2(0.0F, 1.0F));
-    const Dual<2> torn = tear > 0.0F ? rough(own, metal::max(width, tear), hurst, seed) * tear : Dual<2>(0.0F);
+    const auto strayed = [&](const Surface_location at) { return rough(at, metal::max(width, tear), hurst, seed) * tear; };
+    const auto stepped = [&] {
+        const float2 pitch(scrim.ways.first[1].pitch, scrim.ways.first[0].pitch);
+        const float middle = (metal::floor(across.value / pitch.y) + 0.5F) * pitch.y;
+        return Dual<2>(pitch.x * metal::rint(strayed(own.shifted(float3(0.0F, middle - across.value, 0.0F))).value / pitch.x));
+    };
+    const Dual<2> torn = tear <= 0.0F ? Dual<2>() : scrim.ways.count > 1U ? stepped() : strayed(own);
     const Dual<2> beside = width > 0.0F ? abs(across) - 0.5F * width : Dual<2>(-FLT_MAX);
     const Dual<2> end = abs(along) - 0.5F * length + torn;
     const auto frayed = [&](const uint way, const Dual<2> nearest) {
