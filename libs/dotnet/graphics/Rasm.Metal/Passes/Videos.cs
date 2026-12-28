@@ -25,6 +25,7 @@ internal static class Videos {
 
     private static IO<Unit> Drawn(CommandScope scope, PlayedFrame played, MPSImage destination)
         => from given in scope.Extent(played.Picture)
+           from tile in played.Tile.Traverse(picture => scope.Leveled(picture)).As()
            let video = played.Settings
            let sent = video.Path.Exists(static path => path.Standard.Raster.Lines > 0)
            from drawn in scope.Record(nameof(Planners.imaging_video_plan), _ => new imaging_video {
@@ -35,7 +36,7 @@ internal static class Videos {
                width = sent ? 0u : (uint)given.Width, height = sent ? 0u : (uint)given.Height,
            }, (imaging_video_role.seen, destination), [
                (sent ? imaging_video_role.picture : imaging_video_role.shown, played.Picture), (imaging_video_role.later, played.Later),
-               (imaging_video_role.wall, played.Wall), (imaging_video_role.tile, played.Tile),
+               (imaging_video_role.wall, played.Wall), (imaging_video_role.tile, tile),
                .. played.Drives.Map(static (drive, index) => (imaging_video_role.first_drive + (uint)index, new PlannedSource(drive))),
            ], keeps: played.Interval.IsSome)
            select drawn;
