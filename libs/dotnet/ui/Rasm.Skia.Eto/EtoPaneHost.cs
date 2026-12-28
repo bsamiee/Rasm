@@ -216,10 +216,14 @@ public sealed class EtoPaneHost : OverlayHost {
 
     protected override Fin<Unit> Covered(Seq<CoveredView> views) {
         if (!views.IsEmpty && !EtoAppearance.Wpf(Docked)) return Fault.Of(SkiaReason.Refused, Docked.Platform.ID);
-        if (OperatingSystem.IsWindows()) _covered?.Dispose();
+        Uncover();
         _covered = views.IsEmpty || !OperatingSystem.IsWindows() ? null : new CoveredWindows(views, () => ignore(Restaged()));
         Views.Iter(Frame);
         return Restaged();
+    }
+
+    private void Uncover() {
+        if (OperatingSystem.IsWindows()) _covered?.Dispose();
     }
 
     private Seq<(CoveredView Covered, nint Root, SKRect Frame)> Regions => OperatingSystem.IsWindows() && _covered is { } held ? held.Regions : [];
