@@ -104,7 +104,8 @@ public sealed class MaterialPreview {
 
     private static IO<Seq<GeometryBase>> Drawable(ReachedSurface row, Option<TexturePlacement> mapping)
         => row.Placed.Object.Geometry.DuplicateFaces(row.Faces).Bind(shape => mapping.Match(
-            Some: projection => projection.Projected(row.Placed.Object, shape).Map(static meshes => meshes.Map<GeometryBase>(static mesh => mesh).Strict()),
+            Some: projection => use(Calls.Of(() => row.Placed.Object.GetRenderMeshParameters())).Bind(meshing => projection.Projected(meshing, shape))
+                .Map(static meshes => meshes.Map<GeometryBase>(static mesh => mesh).Strict()),
             None: () => shape is Surface surface
                 ? Scopes.Acquired(Calls.Of(() => Brep.TryConvertBrep(surface))).Map(static brep => Seq<GeometryBase>(brep))
                 : IO.pure(Seq(shape))));

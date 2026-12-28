@@ -82,10 +82,8 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
 
     // --- [COORDINATES]
 
-    public IO<Seq<Mesh>> Projected(RhinoObject owner, GeometryBase shape)
-        => Scopes.Acquired((from parameters in use(Calls.Of(() => owner.GetRenderMeshParameters()))
-                            from meshes in IO.lift(() => MeshRequest.Tessellate(shape, MeshType.Render, Some(parameters)))
-                            select toSeq(meshes)).Bracket())
+    public IO<Seq<Mesh>> Projected(MeshingParameters meshing, GeometryBase shape)
+        => Scopes.Acquired(IO.lift(() => MeshRequest.Tessellate(shape, MeshType.Render, Some(meshing)).Map(static parts => toSeq(parts))))
             .Map(meshes => {
                 _ = meshes.Iter(mesh => mesh.SetTextureCoordinates(Mapping, Moved, lazy: false, seamCheck: true));
                 return meshes;

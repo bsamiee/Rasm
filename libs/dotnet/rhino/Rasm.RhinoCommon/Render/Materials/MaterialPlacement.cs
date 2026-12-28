@@ -75,6 +75,14 @@ public abstract record MaterialPlacement(TextureMappingType Shape) {
 
     public abstract IO<Seq<TexturePlacement>> Laid(RhinoDoc doc, Option<UnitsNet.Length> repeat, int channel, Seq<(GeometryBase Shape, Transform Motion)> shapes);
 
+    public IO<Seq<Seq<Mesh>>> Meshed(RhinoDoc doc, Option<UnitsNet.Length> repeat, int channel, Seq<(GeometryBase Shape, Transform Motion)> shapes)
+        => (from meshing in use(Calls.Of(() => MeshingParameters.DocumentCurrentSetting(doc)))
+            from laid in OnMesh.Laid(doc, repeat, channel, shapes)
+            from meshes in laid.IsEmpty
+                ? shapes.MapM(row => Tessellated(doc, row.Shape))
+                : shapes.Zip(laid).Strict().MapM(row => row.Second.Projected(meshing, row.First.Shape))
+            select meshes).OnMainThread;
+
     protected static Fin<Seq<Option<Transform>>> Locals(Seq<(GeometryBase Shape, Transform Motion)> shapes)
         => Calls.Each(shapes, Fin<Option<Transform>> (row, index) => (row.Motion.IsIdentity, row.Motion.TryGetInverse(out Transform inverse)) switch {
             (true, _) => Option<Transform>.None,
@@ -85,7 +93,19 @@ public abstract record MaterialPlacement(TextureMappingType Shape) {
     protected static IO<GeometryBase> Standing((GeometryBase Shape, Transform Motion) row)
         => row.Motion.IsIdentity ? IO.pure(row.Shape) : Scopes.Acquired(Calls.Copied(row.Shape, copy => copy.Transform(row.Motion)));
 
-    protected static IO<TextureMapping> Meshed(Plane datum, Transform repeated, double width, Seq<Seq<(Point3d At, Point2d Lengths)>> faces)
+    protected static IO<Seq<Mesh>> Tessellated(RhinoDoc doc, GeometryBase shape)
+        => use(Calls.Of(() => MeshingParameters.DocumentCurrentSetting(doc)))
+            .Bind(meshing => Scopes.Acquired(IO.lift(() => MeshRequest.Tessellate(shape, MeshType.Render, Some(meshing)).Map(static parts => toSeq(parts)))));
+
+    protected static IO<Seq<T>> Surfaces<T>(GeometryBase shape, Func<Surface, T> read)
+        => shape switch {
+            Brep brep => IO.lift(() => toSeq(brep.Faces).Map(face => read(face)).Strict()),
+            Extrusion extrusion => use(Calls.Of(() => extrusion.ToBrep(splitKinkyFaces: true))).Bind(brep => Surfaces(brep, read)).Bracket(),
+            Surface surface => IO.lift(() => Seq(read(surface))),
+            _ => IO.pure(Seq<T>()),
+        };
+
+    protected static IO<TextureMapping> MeshMapping(Plane datum, Transform repeated, double width, Seq<Seq<(Point3d At, Point2d Lengths)>> faces)
         => from present in IO.lift(Fault.Unless(!faces.IsEmpty, RhinoReason.Missing, nameof(Mesh.Faces)))
            from sheet in use(static () => new Mesh())
            let local = Transform.PlaneToPlane(datum, Plane.WorldXY)
@@ -113,11 +133,9 @@ public abstract record MaterialPlacement(TextureMappingType Shape) {
 public sealed record PlacedFace(Plane Frame, Interval Across, Interval Up) {
     public Option<Vector2d> Repeat { get; init; }
 
-    internal Seq<(Point3d At, Point2d Lengths)> Corners(Vector2d repeat) {
-        Vector2d own = Repeat.IfNone(repeat);
-        return Seq((X: Across.T0, Y: Up.T0), (X: Across.T1, Y: Up.T0), (X: Across.T1, Y: Up.T1), (X: Across.T0, Y: Up.T1))
-            .Map(at => (Frame.PointAt(at.X, at.Y), new Point2d(at.X * repeat.X / own.X, at.Y * repeat.Y / own.Y))).Strict();
-    }
+    internal Seq<(Point3d At, Point2d Lengths)> Corners(Vector2d own, Vector2d shared)
+        => Seq((X: Across.T0, Y: Up.T0), (X: Across.T1, Y: Up.T0), (X: Across.T1, Y: Up.T1), (X: Across.T0, Y: Up.T1))
+            .Map(at => (Frame.PointAt(at.X, at.Y), new Point2d(at.X * shared.X / own.X, at.Y * shared.Y / own.Y))).Strict();
 }
 
 public sealed record MappedPlacement(TextureMappingType Shape) : MaterialPlacement(Shape) {
@@ -140,6 +158,7 @@ public sealed record MappedPlacement(TextureMappingType Shape) : MaterialPlaceme
         Transform repeated = Repeated(size, Turn(Level, Frame.XAxis));
         Transform flat = Lengths(2d, -1d, 2d, -1d);
         Interval span = new(-1d, 1d);
+        Vector2d stated = Faces.Head.Bind(static face => face.Repeat).IfNone(size);
         return Shape switch {
             TextureMappingType.None => IO.pure(Seq<TextureMapping>()),
             TextureMappingType.SurfaceParameters => Shared(Scopes.Acquired(Calls.Of(TextureMapping.CreateSurfaceParameterMapping))),
@@ -148,7 +167,7 @@ public sealed record MappedPlacement(TextureMappingType Shape) : MaterialPlaceme
             TextureMappingType.BoxMapping => Shared(Repeating(() => TextureMapping.CreateBoxMapping(Boxed(Level), span, span, span, capped: true), flat)),
             TextureMappingType.CylinderMapping => shapes.MapM(row => Standing(row).Bind(Wound)),
             TextureMappingType.SphereMapping => shapes.MapM(row => Standing(row).Bind(Domed)),
-            TextureMappingType.MeshMappingPrimitive => Shared(Meshed(Frame, Repeated(size, 0d), size.X, Faces.Map(face => face.Corners(size)).Strict())),
+            TextureMappingType.MeshMappingPrimitive => Shared(MeshMapping(Frame, Repeated(stated, 0d), stated.X, Faces.Map(face => face.Corners(face.Repeat.IfNone(size), stated)).Strict())),
             _ => IO.fail<Seq<TextureMapping>>(Fault.Of(RhinoReason.Unsupported, Shape)),
         };
 
@@ -165,10 +184,10 @@ public sealed record MappedPlacement(TextureMappingType Shape) : MaterialPlaceme
             }));
 
         IO<TextureMapping> Wound(GeometryBase shape)
-            => Found(shape, surface => Conversions.Present(surface.TryGetFiniteCylinder(out Cylinder cylinder, units.Tolerances.Absolute), cylinder)).Bind(found => {
+            => Surfaces(shape, surface => Conversions.Present(surface.TryGetFiniteCylinder(out Cylinder cylinder, units.Tolerances.Absolute), cylinder)).Bind(found => {
                 Plane level = new(Point3d.Origin, Up);
                 BoundingBox bounds = shape.GetBoundingBox(level);
-                Cylinder drum = found.IfNone(() => new Cylinder(new Circle(
+                Cylinder drum = found.Somes().Head.IfNone(() => new Cylinder(new Circle(
                     new Plane(level.PointAt(bounds.Center.X, bounds.Center.Y, bounds.Center.Z), Up), (bounds.Diagonal.X + bounds.Diagonal.Y) / 4d)));
                 Vector3d axis = drum.Axis * Up < 0d ? -drum.Axis : drum.Axis;
                 Point3d foot = drum.Center + (Frame.Origin - drum.Center) * axis * axis;
@@ -177,8 +196,8 @@ public sealed record MappedPlacement(TextureMappingType Shape) : MaterialPlaceme
             });
 
         IO<TextureMapping> Domed(GeometryBase shape)
-            => from found in Found(shape, surface => Conversions.Present(surface.TryGetSphere(out Sphere sphere, units.Tolerances.Absolute), sphere))
-               from sphere in found.Match(Some: IO.pure, None: () => Fitted(shape))
+            => from found in Surfaces(shape, surface => Conversions.Present(surface.TryGetSphere(out Sphere sphere, units.Tolerances.Absolute), sphere))
+               from sphere in found.Somes().Head.Match(Some: IO.pure, None: () => Fitted(shape))
                let axis = Up / Up.Length
                let datum = (Frame.Origin - sphere.Center) * axis
                let level = double.Clamp(double.Max(datum, shape.GetBoundingBox(new Plane(sphere.Center, axis)).Min.Z), -sphere.Radius, sphere.Radius)
@@ -190,14 +209,6 @@ public sealed record MappedPlacement(TextureMappingType Shape) : MaterialPlaceme
     }
 
     // --- [ROUND_SHAPES]
-
-    private static IO<Option<T>> Found<T>(GeometryBase shape, Func<Surface, Option<T>> read)
-        => shape switch {
-            Brep brep => IO.lift(() => toSeq(brep.Faces).Choose(face => read(face)).Head),
-            Extrusion extrusion => use(Calls.Of(() => extrusion.ToBrep(splitKinkyFaces: true))).Bind(brep => Found(brep, read)).Bracket(),
-            Surface surface => IO.lift(() => read(surface)),
-            _ => IO.pure(Option<T>.None),
-        };
 
     private static IO<Sphere> Fitted(GeometryBase shape)
         => Scopes.Acquired(IO.lift(() => MeshRequest.Tessellate(shape, MeshType.Render).Map(static parts => toSeq(parts))))
