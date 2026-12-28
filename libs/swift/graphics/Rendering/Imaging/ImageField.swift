@@ -97,14 +97,15 @@ public struct ImageDistanceProgram: Sendable {
     public init(_ instructions: [metal_field_instruction_parameters]) throws(RenderingError) {
         let limit = Int(metal_field_limit.stackDepth.rawValue)
         let depths = instructions.reduce((depth: 0, peak: 0, valid: true)) { state, instruction in
-            let required: Int =
+            let (required, left): (Int, Int) =
                 switch instruction.operation {
-                case .empty, .ellipse, .box, .polygon, .ring, .cross, .heart, .triangle, .capsule: 0
-                case .placed, .inverted: 1
-                default: 2
+                case .empty, .ellipse, .box, .polygon, .ring, .cross, .heart, .triangle, .capsule, .picture: (0, 1)
+                case .repeated: (0, 0)
+                case .placed, .inverted, .banded: (1, 1)
+                default: (2, 1)
                 }
-            let depth = state.depth + 1 - required
-            return (depth, max(state.peak, depth), state.valid && state.depth >= required && depth <= limit && instruction.operation.rawValue <= metal_distance_field_code.morph.rawValue)
+            let depth = state.depth + left - required
+            return (depth, max(state.peak, depth), state.valid && state.depth >= required && depth <= limit && instruction.operation != .picture && instruction.operation.rawValue <= metal_distance_field_code.morph.rawValue)
         }
         try RenderingError.require(depths.peak <= limit, .capacity(depths.peak, limit: limit))
         try RenderingError.require(depths.valid && depths.depth == 1 && UInt32(exactly: instructions.count) != nil, .parameters)

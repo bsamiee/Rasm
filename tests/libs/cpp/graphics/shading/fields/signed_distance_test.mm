@@ -220,6 +220,24 @@ TEST_CASE_METHOD(shading::Probes, "A pulse seen through a pixel is the average o
     });
 }
 
+TEST_CASE_METHOD(shading::Probes, "A program repeats a figure over a pattern and draws its outline as a line", "[gpu][shading][fields]") {
+    constexpr std::array<float, 2> middle{2.0F, 3.0F};
+    const std::array records{
+        record(primitive(metal_distance_field_code_repeated, {}, {1, 0, 1, 0}, {{{10, 0}, {0, 10}, middle}})),
+        record(primitive(metal_distance_field_code_ellipse, {1, 1, 2, 0}, {}, {{{1, 0}, {0, 1}, {-middle[0], -middle[1]}}})),
+        record(primitive(metal_distance_field_code_banded, {0.5F, 0, 0, 0}))
+    };
+    const std::array program{metal_field_program_parameters{.count = records.size(), .depth = 1}};
+    constexpr std::array<std::array<float, 2>, 4> points{{{2, 3}, {23, 33}, {-6.5F, 3}, {12, -5}}};
+    constexpr std::array<std::array<float, 2>, 4> expected{{{0.75F, 0.5F}, {-0.25F, 0.5F}, {0.25F, 0.5F}, {0.75F, 0.5F}}};
+    const auto actual = probe<std::array<float, 2>>("field_vm_probe", points.size(), records, program, points);
+    std::ranges::for_each(std::views::zip(points, expected, actual), [](const auto& entry) static {
+        const auto& [point, wanted, got] = entry;
+        CAPTURE(point);
+        CHECK_THAT(got, Catch::Matchers::RangeEquals(wanted, test::Tolerance{1e-5}));
+    });
+}
+
 TEST_CASE_METHOD(shading::Probes, "Halftone screens distribute thresholds uniformly over their unit cells", "[gpu][shading][fields]") {
     constexpr std::uint32_t side = 256;
     constexpr std::size_t area = std::size_t{side} * std::size_t{side};
