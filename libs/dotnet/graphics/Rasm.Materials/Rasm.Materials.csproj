@@ -6,6 +6,7 @@
         <Version>0.1.0</Version>
         <Description>Find, design, compare and form procedural materials made of stages, and read and write their maps as EXR, MaterialX, glTF, USD and packed texture sets</Description>
         <PortableLibrary>rasm-materials-processor</PortableLibrary>
+        <RecordForm>Records</RecordForm>
         <MaterialX>https://raw.githubusercontent.com/AcademySoftwareFoundation/MaterialX/v1.39.6/libraries</MaterialX>
     </PropertyGroup>
 
@@ -50,6 +51,12 @@
         <BindingHeader Include="@(MaterialInterface)" Exclude="$(NativeSources)materials/scene.h" Access="Public" LibraryPath="$(PortableLibrary)" Presets="false" Using="Rasm.Geometry.Meshes;Rasm.Imaging;Rasm.Imaging.Analysis;Rasm.Imaging.Relief;Rasm.Imaging.Shading" />
         <BindingHeader Include="$(NativeSources)materials/scene.h" Access="Public" LibraryPath="$(PortableLibrary)" Using="Rasm.Geometry.Meshes;Rasm.Imaging;Rasm.Imaging.Analysis;Rasm.Imaging.Relief;Rasm.Imaging.Shading" />
         <BindingHeader Include="$(NativeSources)materials/**/*.h;$(NativeSources)imaging/pixel_format.h" Exclude="@(MaterialInterface)" MethodClassName="MaterialTypes" Access="Public" Bodies="true" Namespace="$(RootNamespace)" Using="Rasm.Imaging;Rasm.Imaging.Media;Rasm.Imaging.Relief;Rasm.Imaging.Shading;static Rasm.Imaging.Shading.ShadingTypes" Presets="false" />
+    </ItemGroup>
+
+    <ItemGroup Label="Enumerations">
+        <RecordHeader Remove="@(RecordHeader)" />
+        <RecordHeader Include="$(NativeSources)materials/bake.h;$(NativeSources)materials/layouts/unit_list.h;$(NativeSources)materials/search.h;$(NativeSources)materials/stage.h;$(NativeSources)materials/texel.h" Namespace="$(RootNamespace)" />
+        <RecordEnumeration Include="$(RootNamespace).MaterialProperty" Declaration="material_property" />
     </ItemGroup>
 
     <ItemGroup Label="Listing">

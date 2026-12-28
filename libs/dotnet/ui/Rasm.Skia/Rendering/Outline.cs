@@ -105,8 +105,7 @@ internal sealed class Outline(SKPath path) : IDisposable {
             .Bind(stroked => by > 0f ? stroked : stroked.Using(edge => Joined(owned, edge, SKPathOp.Difference)));
     }
 
-    private static Fin<SKPath> Joined(SKPath first, SKPath second, SKPathOp op)
-        => Optional(first.Op(second, op)).ToFin(Fault.Of(SkiaReason.Refused, (op, first.Bounds, second.Bounds)));
+    private static Fin<SKPath> Joined(SKPath first, SKPath second, SKPathOp op) => Optional(first.Op(second, op)).ToFin(Fault.Of(SkiaReason.Refused, (op, first.Bounds, second.Bounds)));
 
     internal static SKPath Built(Action<SKPathBuilder> trace) {
         using SKPathBuilder builder = new();

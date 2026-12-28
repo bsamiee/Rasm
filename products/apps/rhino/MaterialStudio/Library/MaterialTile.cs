@@ -56,12 +56,10 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
             Terms = [SavedDesigns.Source(preset)], Kept = Some(preset), Id = preset.Id, Read = Some(new Lazy<Fin<MaterialDesign>>(() => SavedDesigns.Read(preset))),
         };
 
-    private static MaterialTile Of(ListedMaterial material) {
-        (string shelf, Seq<string> kind) = material.Kind.Length > 0 ? (material.Kind, Seq(material.Kind)) : ("Several Layers", Seq<string>());
-        return new(KeyOf(material), material.Title, $"Library: {shelf}", KeyOf(material)) {
-            Terms = kind + material.Terms + material.Source.ToSeq(), Given = material.Appearance, IsListed = true, Read = Some(new Lazy<Fin<MaterialDesign>>(() => material.Open())),
+    private static MaterialTile Of(ListedMaterial material)
+        => new(KeyOf(material), material.Title, $"Library: {material.Kind.IfNone("Several Layers")}", KeyOf(material)) {
+            Terms = material.Kind.ToSeq() + material.Terms + material.Source.ToSeq(), Given = material.Appearance, IsListed = true, Read = Some(new Lazy<Fin<MaterialDesign>>(() => material.Open())),
         };
-    }
 
     internal static Key KeyOf(ListedMaterial material) => new Key.Named(material.Name);
 

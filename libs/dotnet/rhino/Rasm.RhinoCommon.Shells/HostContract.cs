@@ -240,7 +240,7 @@ internal sealed record HostSurface(
             _ => false,
         };
 
-    internal static bool Visible(Compilation compilation, ISymbol member)
+    private static bool Visible(Compilation compilation, ISymbol member)
         => member.DeclaredAccessibility switch {
             Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal => true,
             Accessibility.Internal or Accessibility.ProtectedAndInternal => Internal(compilation, member),

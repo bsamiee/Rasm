@@ -231,17 +231,12 @@ internal sealed class ShellReader(Compilation compilation, ShellOptions options,
 
     private ShellPlan Hosted(INamedTypeSymbol entry) {
         ImmutableHashSet<string> exposed = options.Shells.Where(static row => row.Exposed).Select(static row => row.Name).ToImmutableHashSet(StringComparer.Ordinal);
-        ImmutableArray<(Binding Binding, Diagnostic? Error)> methods = [
-            .. from overloads in entry.GetMembers().OfType<IMethodSymbol>()
-                   .Where(static method => method is { IsStatic: true, MethodKind: MethodKind.Ordinary, DeclaredAccessibility: Accessibility.Public })
-                   .GroupBy(static method => method.Name, StringComparer.Ordinal).OrderBy(static family => family.Key, StringComparer.Ordinal)
-               let binding = new Binding(overloads.Key, overloads.First(), exposed.Contains(overloads.Key), Location.None)
-               select (binding, overloads.Skip(1).Any()
-                   ? ShellDiagnostics.s_duplicate.At(Location.None, Entry, binding.Name)
-                   : Detail(compilation, binding.Method, binding.Exposed) is { } detail ? Contract(Location.None, Spelling.Described(binding.Method), detail) : null),
-        ];
-        (ImmutableArray<Binding> kept, ImmutableArray<Diagnostic> violations) = Constrained(
-            [.. methods.Where(static row => row.Error is null).Select(static row => row.Binding)], Entry);
+        (ImmutableArray<Binding> kept, ImmutableArray<Diagnostic> violations) = Constrained([
+            .. entry.GetMembers().OfType<IMethodSymbol>()
+                .Where(static method => method is { IsStatic: true, MethodKind: MethodKind.Ordinary, DeclaredAccessibility: Accessibility.Public, Parameters.IsEmpty: false })
+                .OrderBy(static method => method.Name, StringComparer.Ordinal)
+                .Select(method => new Binding(method.Name, method, exposed.Contains(method.Name), Location.None)),
+        ], Entry);
         ImmutableArray<HostSurface> surfaces = [.. kept.Select(binding => HostSurface.Of(compilation, binding))];
         string context = Spelling.Unique(name => surfaces.Any(surface => string.Equals(surface.Binding.Name, name, StringComparison.Ordinal) || surface.Taken(name)), "Context");
         ImmutableArray<(string? Code, ImmutableArray<Diagnostic> Errors)> exports = [.. surfaces.Select(surface => Export(surface, context))];
@@ -250,14 +245,13 @@ internal sealed class ShellReader(Compilation compilation, ShellOptions options,
                 .Where(getter => getter is { IsStatic: true, DeclaredAccessibility: Accessibility.Public }
                     && getter.ReturnType.GetDocumentationCommentId() is { } id && options.Fields.Contains(id, StringComparer.Ordinal)),
         ];
-        AssemblyIdentity identity = entry.ContainingAssembly.Identity;
+        string body = entry.ContainingAssembly.Identity.Name;
         IEnumerable<string> shared = kept.SelectMany(binding => Boundary.HostAssemblies(compilation, binding.Host)
                 .Concat(binding.Method.Parameters.SelectMany(static parameter => Assemblies(parameter.Type))).Concat(Assemblies(binding.Method.ReturnType)))
             .Concat(fields.SelectMany(static field => Assemblies(field.ReturnType)))
-            .Where(name => !string.Equals(name, identity.Name, StringComparison.OrdinalIgnoreCase) && !string.Equals(name, compilation.AssemblyName, StringComparison.OrdinalIgnoreCase))
+            .Where(name => !string.Equals(name, body, StringComparison.OrdinalIgnoreCase) && !string.Equals(name, compilation.AssemblyName, StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(static name => name, StringComparer.OrdinalIgnoreCase);
-        return new(ShellWriter.Hosted(options.Body, identity, shared, ObjectiveCAssemblies(), context, [.. exports.Select(static export => export.Code).OfType<string>()], fields), [
-            .. methods.Select(static row => row.Error).OfType<Diagnostic>(),
+        return new(ShellWriter.Hosted(options.Body, body, shared, ObjectiveCAssemblies(), context, [.. exports.Select(static export => export.Code).OfType<string>()], fields), [
             .. violations,
             .. exports.SelectMany(static row => row.Errors),
         ]);
@@ -276,28 +270,6 @@ internal sealed class ShellReader(Compilation compilation, ShellOptions options,
                 ? assembly.Modules.SelectMany(static module => module.ReferencedAssemblySymbols).SelectMany(Dependencies).Prepend(assembly.Identity.Name)
                 : [];
     }
-
-    private static string? Detail(Compilation compilation, IMethodSymbol method, bool exposed)
-        => method switch {
-            { Arity: > 0 } => "Body entry methods must be closed",
-            { Parameters.IsEmpty: true } => "Body entry methods must accept a host as the first parameter",
-            { Parameters.Length: > 16 } => "Body entry methods can accept at most sixteen parameters",
-            _ when method.ReturnsByRef || method.ReturnsByRefReadonly => "Body entry methods must return by value",
-            _ when method.Parameters.Any(static parameter => parameter.RefKind is not RefKind.None) => "Body entry methods must accept arguments by value",
-            _ when method.Parameters.Select(static parameter => parameter.Type).Prepend(method.ReturnType).Any(static type => type is IPointerTypeSymbol or IFunctionPointerTypeSymbol)
-                => "Body entry methods must use types representable by System.Func or System.Action",
-            _ when exposed => null,
-            _ when method.ReturnsVoid || method.ReturnType.IsRefLikeType => "Hosted body entry methods must return storable callbacks",
-            _ => method.Parameters[0].Type switch {
-                not INamedTypeSymbol { TypeKind: TypeKind.Class, IsSealed: false, IsStatic: false, IsRecord: false } => $"Host {Spelling.Name(method.Parameters[0].Type)} must be an inheritable class",
-                INamedTypeSymbol host when !Public(host) => $"Host {Spelling.Name(host)} must be publicly accessible",
-                INamedTypeSymbol host when !host.InstanceConstructors.Any(constructor => HostSurface.Visible(compilation, constructor) && CallableWithoutArguments(constructor))
-                    => $"Host {Spelling.Name(host)} must have an accessible constructor callable without arguments",
-                _ => null,
-            },
-        };
-
-    private static bool Public(INamedTypeSymbol type) => type.DeclaredAccessibility is Accessibility.Public && (type.ContainingType is null || Public(type.ContainingType));
 
     private static IEnumerable<string> Assemblies(ITypeSymbol? type)
         => type switch {

@@ -184,6 +184,5 @@ public sealed record ViewRenderer {
             paint(owned.Canvas).Bind(_ => Optional(owned.Snapshot()).ToFin(Fault.Of(SkiaReason.Refused, info))));
     }
 
-    private Fin<Unit> Drawn(SKCanvas canvas, PaintCache cache, ResourceLease resources, float requestScale = 1f)
-        => PaneRenderer.Painted(canvas, cache, resources, Panes, Bounds, Behind, requestScale);
+    private Fin<Unit> Drawn(SKCanvas canvas, PaintCache cache, ResourceLease resources, float requestScale = 1f) => PaneRenderer.Painted(canvas, cache, resources, Panes, Bounds, Behind, requestScale);
 }

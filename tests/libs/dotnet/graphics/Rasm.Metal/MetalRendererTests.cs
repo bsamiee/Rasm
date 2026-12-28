@@ -278,7 +278,7 @@ public sealed class MetalRendererTests(TestHost host) {
         PixelContent.Colors light = new(AlphaConvention.Opaque, ColorEncoding.Linear(Gamut.StandardRgb));
         PixelFrame scene = PixelFrame.Row([new(0.25f, 0.25f, 0.25f, 1f)], light).ThrowIfFail();
 
-        PixelFrame formed = await scene.With(TestHost.Renderer, new ImageFormation(new ToneMapping.PbrNeutral())).RunAsync(token);
+        PixelFrame formed = await scene.With(TestHost.Renderer, new ImageFormation(ToneMapping.PbrNeutral)).RunAsync(token);
         PixelFrame exposed = await scene.With(TestHost.Renderer, new SceneExposure(1f)).RunAsync(token);
 
         Assert.Equal(Some(ColorEncoding.Srgb), formed.Content.Encoding);

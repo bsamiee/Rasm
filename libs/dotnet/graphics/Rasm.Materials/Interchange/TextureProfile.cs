@@ -39,16 +39,16 @@ public sealed partial record TextureLane(MaterialChannel Channel, int Index = 0,
     public string ToValue() => string.Create(CultureInfo.InvariantCulture, $"{(Inverted ? "-" : "")}{Channel.Exchange}.{Index}");
 
     [Description("Lane of the surface it stands for, where a derived one shows a stored one as it is")]
-    internal (material_property Property, int Index) Stored => (Channel, Index) switch {
-        ( { Property: material_property.color }, 3) => (material_property.geometry_opacity, 0),
-        ( { Property: material_property.color }, var index) => (material_property.@base, index),
+    internal (MaterialProperty Property, int Index) Stored => (Channel, Index) switch {
+        ( { Property: MaterialProperty.Color }, 3) => (MaterialProperty.GeometryOpacity, 0),
+        ( { Property: MaterialProperty.Color }, var index) => (MaterialProperty.Base, index),
         ( { Derived: true, Lanes: 1 }, var index) => (Channel.Sources[0], index),
         var (channel, index) => (channel.Property, index),
     };
 
-    internal bool Shows(material_property property) => (Channel.Property, Index) switch {
-        (material_property.color, 3) => property is material_property.geometry_opacity,
-        (material_property.color, _) => property is not (material_property.geometry_opacity or material_property.haze) && Channel.Sources.Exists(source => source == property),
+    internal bool Shows(MaterialProperty property) => (Channel.Property, Index) switch {
+        (MaterialProperty.Color, 3) => property is MaterialProperty.GeometryOpacity,
+        (MaterialProperty.Color, _) => property is not (MaterialProperty.GeometryOpacity or MaterialProperty.Haze) && Channel.Sources.Exists(source => source == property),
         var (held, _) => held.Sources.Exists(source => source == property),
     };
 
@@ -74,7 +74,7 @@ public sealed record TextureFile(string Suffix, Seq<TextureLane> Channels) {
         return toSeq(parts).Map((_, index) => string.Concat(parts.Skip(index).TakeWhile(static part => !char.IsAsciiDigit(part[0])))).Filter(static name => name.Length > 0);
     }
 
-    public static Seq<TextureFile> Of(material_property property) {
+    public static Seq<TextureFile> Of(MaterialProperty property) {
         MaterialChannel channel = property.Channel;
         Seq<TextureLane> lanes = toSeq(Enumerable.Range(0, channel.Lanes)).Map(index => new TextureLane(channel, index)).Strict();
         return channel is { Color: true, Lanes: 4 }
@@ -92,8 +92,8 @@ public sealed record TextureFile(string Suffix, Seq<TextureLane> Channels) {
 }
 
 public sealed record TextureProfile(string Name, Seq<TextureFile> Files) {
-    internal static FrozenSet<material_property> Haze { get; } = FrozenSet.ToFrozenSet([
-        material_property.haze, material_property.haze_roughness, material_property.haze_anisotropy, material_property.haze_within, material_property.haze_lean,
+    internal static FrozenSet<MaterialProperty> Haze { get; } = FrozenSet.ToFrozenSet([
+        MaterialProperty.Haze, MaterialProperty.HazeRoughness, MaterialProperty.HazeAnisotropy, MaterialProperty.HazeWithin, MaterialProperty.HazeLean,
     ]);
 
     public bool OmitUniform { get; init; }
@@ -110,42 +110,42 @@ public sealed record TextureProfile(string Name, Seq<TextureFile> Files) {
 
     [Description("One file for each property a reader keeps. Where it keeps no haze, its one highlight takes the haze into its roughness and its direction")]
     public static TextureProfile Of(string name, FidelityTable reader) {
-        bool apart = reader.Rules.Find(material_property.haze).IfNone([reader.Otherwise]).Exists(static rule => rule.Fidelity is Fidelity.Kept);
+        bool apart = reader.Rules.Find(MaterialProperty.Haze).IfNone([reader.Otherwise]).Exists(static rule => rule.Fidelity is Fidelity.Kept);
         return new(name, reader.Own.Filter(property => apart || !Haze.Contains(property))
             .Bind(property => Seen(property) switch {
                 var seen when seen != property && seen.Channel.Inputs.IsEmpty => TextureFile.Of(seen).Map(file => file with { Suffix = property.Channel.Exchange }),
                 var seen => TextureFile.Of(seen),
             }).Strict());
 
-        material_property Seen(material_property property) => property switch {
-            material_property.specular_roughness => apart ? material_property.resolved_roughness : material_property.joined_roughness,
-            material_property.anisotropy when !apart => material_property.joined_direction,
-            material_property.coat_roughness => material_property.coat_resolved_roughness,
-            material_property.haze_roughness => material_property.haze_resolved_roughness,
-            material_property.slope => material_property.geometry_normal,
-            material_property.coat_slope => material_property.geometry_coat_normal,
+        MaterialProperty Seen(MaterialProperty property) => property switch {
+            MaterialProperty.SpecularRoughness => apart ? MaterialProperty.ResolvedRoughness : MaterialProperty.JoinedRoughness,
+            MaterialProperty.Anisotropy when !apart => MaterialProperty.JoinedDirection,
+            MaterialProperty.CoatRoughness => MaterialProperty.CoatResolvedRoughness,
+            MaterialProperty.HazeRoughness => MaterialProperty.HazeResolvedRoughness,
+            MaterialProperty.Slope => MaterialProperty.GeometryNormal,
+            MaterialProperty.CoatSlope => MaterialProperty.GeometryCoatNormal,
             _ => property,
         };
     }
 
-    public Seq<material_property> Properties => Files.Bind(static file => file.Channels.Map(static lane => lane.Channel.Property)).Distinct().Strict();
+    public Seq<MaterialProperty> Properties => Files.Bind(static file => file.Channels.Map(static lane => lane.Channel.Property)).Distinct().Strict();
 
-    internal bool States(material_property property, int index) => Files.Exists(file => file.Channels.Exists(lane => lane.Address == (int)property + index));
+    internal bool States(MaterialProperty property, int index) => Files.Exists(file => file.Channels.Exists(lane => lane.Address == (int)property + index));
 
-    internal bool Joins => Files.Exists(static file => file.Channels.Exists(static lane => lane.Channel.Property is material_property.joined_roughness or material_property.joined_direction));
+    internal bool Joins => Files.Exists(static file => file.Channels.Exists(static lane => lane.Channel.Property is MaterialProperty.JoinedRoughness or MaterialProperty.JoinedDirection));
 
     [Description("The surface is moved once, to the top of the coat")]
-    internal bool Raises => States(material_property.height, 0) && !States(material_property.coat_height, 0);
+    internal bool Raises => States(MaterialProperty.Height, 0) && !States(MaterialProperty.CoatHeight, 0);
 
     [Description("A property another one takes in, as one color stands for body and metal, or one highlight for the haze too")]
-    internal bool Shares(material_property property) => Haze.Contains(property) ? !States(property, 0)
-        : property is material_property.@base or material_property.conductor && Properties.Exists(static held => held is material_property.color);
+    internal bool Shares(MaterialProperty property) => Haze.Contains(property) ? !States(property, 0)
+        : property is MaterialProperty.Base or MaterialProperty.Conductor && Properties.Exists(static held => held is MaterialProperty.Color);
 
     [Description("What these files keep of a material, and why they lose the rest")]
     public FidelityTable Losses => new($"{Name} textures", FidelityTable.Textures.Otherwise, toHashMap(material_texel.Stored.Map(channel => (channel.Property, Rules(channel)))));
 
     private Seq<FidelityRule> Rules(MaterialChannel channel) {
-        material_property property = channel.Property is material_property.coat_height && Raises ? material_property.height : channel.Property;
+        MaterialProperty property = channel.Property is MaterialProperty.CoatHeight && Raises ? MaterialProperty.Height : channel.Property;
         Seq<TextureLane> shown = Files.Bind(static file => file.Channels).Filter(lane => lane.Shows(property)).Strict();
         FidelityRule part = new(Fidelity.Approximated) {
             As = string.Join(", ", Files.Filter(file => file.Channels.Exists(lane => lane.Shows(property))).Map(static file => file.Suffix)), Reason = "The files hold a part of it",
@@ -154,8 +154,8 @@ public sealed record TextureProfile(string Name, Seq<TextureFile> Files) {
         Seq<FidelityRule> shared = FidelityTable.Textures.Rules.Find(channel.Property).IfNone([]).Map(rule => rule with { As = part.As });
         return (shown.IsEmpty, channel.Property) switch {
             (true, _) => [],
-            (_, material_property.height) when Raises => shared,
-            (_, material_property.emission) when !States(property, 3) => shared,
+            (_, MaterialProperty.Height) when Raises => shared,
+            (_, MaterialProperty.Emission) when !States(property, 3) => shared,
             _ when Shares(channel.Property) => shared,
             _ when channel.Least is float.MinValue || channel.Most is float.MaxValue => (part with { When = FidelityCondition.Endless, Reason = "Where there is none, the picture holds the farthest it knows" })
                 .Cons(FidelityRule.Of(channel, kept, 0u, part)),

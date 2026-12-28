@@ -110,7 +110,7 @@ internal sealed record RepairPlan(MaterialDesign Design, string Name, double Dat
         => Material.Map(part => MaterialEdit.Lay(Renamed(part), StageList.With(Name))).IfNone(usual) + Aged(Named("age"), StageList.With(Name), Named(Since));
 
     internal MaterialEdit Aged(string stage, StageList list, string years)
-        => MaterialEdit.Add(stage, new material_adjustment { property = material_property.age, operation = field_operation.least, share = 1f }, list)
+        => MaterialEdit.Add(stage, new material_adjustment { property = MaterialProperty.Age, operation = field_operation.least, share = 1f }, list)
             + Design.Control(stage, static (ref material_adjustment age) => ref age.value).Follow(years);
 
     internal MaterialEdit Redrawn()

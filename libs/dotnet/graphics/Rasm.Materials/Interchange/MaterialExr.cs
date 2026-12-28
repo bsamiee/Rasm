@@ -56,7 +56,7 @@ public sealed record MaterialExr : MaterialFormat {
     public Fin<PictureFile.Exr> Image(MaterialMaps maps)
         => Planes(maps).Map(planes => Image(planes, Fields(maps, maps.Values.Omitted(planes.Map(static plane => plane.Property)))) with { DisplayOrigin = maps.DisplayOrigin });
 
-    private static Fin<Seq<(material_property Property, PixelStream Pixels, Option<LaneRange> Range)>> Planes(MaterialMaps maps)
+    private static Fin<Seq<(MaterialProperty Property, PixelStream Pixels, Option<LaneRange> Range)>> Planes(MaterialMaps maps)
         => maps.Planes.IsEmpty
             ? from property in maps.Values.Properties.Head.ToFin(Fault.Of(ImagingReason.NoSamples, nameof(maps)))
               from texel in PixelFrame.Row([maps.Values.Texel.Values(property)], new PixelContent.Values())
@@ -64,13 +64,13 @@ public sealed record MaterialExr : MaterialFormat {
             : toSeq(maps.Planes).Map(static plane => (Property: plane.Channel.Property, Pixels: plane.Stream, Range: Some(plane.Range))).Strict();
 
     [Description("Writes planes as a caller forms them, holding one band of rows at a time. A range that is known is stated, so whoever opens the file need not find it")]
-    public IO<Unit> Write(Stream stream, MapPlacement placement, MaterialValues constants, Seq<(material_property Property, PixelStream Pixels, Option<LaneRange> Range)> planes)
+    public IO<Unit> Write(Stream stream, MapPlacement placement, MaterialValues constants, Seq<(MaterialProperty Property, PixelStream Pixels, Option<LaneRange> Range)> planes)
         => from extent in IO.lift(planes.Head.Map(static plane => plane.Pixels.Extent).ToFin(Fault.Of(ImagingReason.NoSamples, nameof(planes))))
            let fields = Stated(Map<string, string>(), placement, Pitch(placement, extent), constants.Omitted(planes.Map(static plane => plane.Property)))
            from written in Image(planes, fields).Write(FileMetadata.Empty, stream)
            select written;
 
-    private PictureFile.Exr Image(Seq<(material_property Property, PixelStream Pixels, Option<LaneRange> Range)> planes, Map<string, string> fields)
+    private PictureFile.Exr Image(Seq<(MaterialProperty Property, PixelStream Pixels, Option<LaneRange> Range)> planes, Map<string, string> fields)
         => new(planes.Map(static plane => new ExrLayer<PixelStream>(plane.Property.Channel.Exchange, plane.Pixels, Layout(plane.Property.Channel))).Strict(),
             OutputDepth.Float32, Compression, Multipart) {
             Fields = fields.AddOrUpdate(PropertiesAttribute, s_properties.Value).AddOrUpdate(RangesAttribute, Ranges(planes.Choose(static plane => plane.Range.Map(range => (plane.Property.Channel, range))))),
@@ -99,7 +99,7 @@ public sealed record MaterialExr : MaterialFormat {
 
     private static Map<string, string> Stated(
         Map<string, string> fields, MapPlacement placement, Option<UnitsNet.Length> pitch, Seq<(MaterialChannel Channel, int Lane, float Value)> stated) {
-        FrozenSet<material_property> whole = stated.GroupBy(static row => row.Channel.Property).Where(static rows => rows.Count() == rows.Key.Channel.Lanes)
+        FrozenSet<MaterialProperty> whole = stated.GroupBy(static row => row.Channel.Property).Where(static rows => rows.Count() == rows.Key.Channel.Lanes)
             .Select(static rows => rows.Key).ToFrozenSet();
         string texel = JsonSerializer.Serialize(stated.Filter(row => whole.Contains(row.Channel.Property)).GroupBy(static row => row.Channel.Exchange, StringComparer.Ordinal)
             .ToDictionary(static rows => rows.Key, static rows => rows.Select(static row => row.Value).ToArray(), StringComparer.Ordinal), JsonSerializerOptions.Strict);
@@ -121,7 +121,7 @@ public sealed record MaterialExr : MaterialFormat {
     }
 
     internal sealed record Description(MaterialValues Values, Option<UnitsNet.Length> Pitch, Option<WrapMode> Across, Option<WrapMode> Down, Option<string> UvMap, Map<string, string> Fields) {
-        internal Fin<MaterialMaps> Completed(MaterialMaps maps, Seq<material_property> written)
+        internal Fin<MaterialMaps> Completed(MaterialMaps maps, Seq<MaterialProperty> written)
             => MaterialMaps.Of(Values.Omitted(written).Fold(maps.Values, static (held, row) => held.With(row.Channel.Property, row.Lane, row.Value)), toSeq(maps.Planes)).Map(Applied);
 
         internal MaterialMaps Applied(MaterialMaps maps) {
@@ -201,7 +201,7 @@ public sealed record MaterialExr : MaterialFormat {
         static Vector4 Ends(ImmutableArray<float> ends, int end) => Enumerable.Range(0, ends.Length / 2).Aggregate(Vector4.Zero, (held, lane) => held.WithElement(lane, ends[(2 * lane) + end]));
     }
 
-    private static Option<Seq<(material_property Property, int Lane, ImmutableArray<long> Starts)>> Plain(ExrSource file, MaterialChannel channel, ExrPlane plane)
+    private static Option<Seq<(MaterialProperty Property, int Lane, ImmutableArray<long> Starts)>> Plain(ExrSource file, MaterialChannel channel, ExrPlane plane)
         => file.Rows(plane).Bind(rows => Layout(channel).Names.Map(static (name, lane) => (Name: name, Lane: lane)).Traverse(row =>
             plane.Components.Zip(rows).Find(held => string.Equals(held.First, row.Name, StringComparison.Ordinal)).Map(held => (channel.Property, row.Lane, held.Second))).As());
 

@@ -19,7 +19,7 @@ public sealed class ObjectFormingTests(Fixtures fixtures) {
     [Fact]
     public async Task AWallThatShowsTheSharedMapsAgainLeavesNoMaterialBehindUntilUndoReturnsIt() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        ObjectForming forming = new(new SurfaceMeasurement(UnitsNet.Length.FromCentimeters(5), new SurfaceMeasures(material_property.visibility)));
+        ObjectForming forming = new(new SurfaceMeasurement(UnitsNet.Length.FromCentimeters(5), new SurfaceMeasures(MaterialProperty.Visibility)));
 
         (Guid shared, Guid own, int released, int left, Seq<Seq<Guid>> worn) = await RhinoHost.RunAsync(RhinoHost.Native(
             from plugIn in IO.lift(static () => Session.PlugIn)

@@ -81,7 +81,7 @@ internal sealed class RuntimeEffect<T>(SKRuntimeEffect program, Func<SKRuntimeEf
         }
 
         bool Attached(string name, SKShader shader)
-            => Paint.Placed(() => shader, inverse)
+            => Paint.Placed(shader, inverse)
                 .Exists(placed => {
                     owned?.Pin(placed);
                     children[name] = placed;

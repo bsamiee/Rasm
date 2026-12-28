@@ -15,18 +15,18 @@ namespace Rasm.Materials;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("One property measured on an object, a texel for each of its atlas")]
-public sealed record MeasuredPlane(material_property Property, PixelFrame Values) {
+public sealed record MeasuredPlane(MaterialProperty Property, PixelFrame Values) {
     [Description("Radius in meters a convexity was measured within, 0 for anything else")]
     public float Radius { get; init; }
 }
 
 [Description("What was measured on an object laid flat, with the share of each texel it covers")]
 public sealed record MeasuredSurface(PixelFrame Coverage, UnitsNet.Length Texel, Seq<MeasuredPlane> Planes) {
-    public Option<PixelFrame> Plane(material_property property, float radius = 0f)
+    public Option<PixelFrame> Plane(MaterialProperty property, float radius = 0f)
         => Planes.Find(plane => plane.Property == property && plane.Radius == radius).Map(static plane => plane.Values);
 
     [Description("This surface after a change around it: what was measured again, over what was not. A value that moved by no more than both may be off stays as it was, so a change that barely reaches a surface leaves it the same bit for bit")]
-    public MeasuredSurface After(MeasuredSurface earlier, Func<material_property, float> error)
+    public MeasuredSurface After(MeasuredSurface earlier, Func<MaterialProperty, float> error)
         => this with {
             Planes = (earlier.Planes.Filter(plane => !Planes.Exists(again => again.Property == plane.Property)) + Planes.Map(plane => plane with {
                 Values = earlier.Plane(plane.Property, plane.Radius).Filter(held => held.Size == plane.Values.Size).Map(held => {
@@ -54,7 +54,7 @@ public sealed record MeasuredSurface(PixelFrame Coverage, UnitsNet.Length Texel,
     // --- [READING]
 
     [Description("How one lane of a property spreads over surfaces, by the square meters each texel covers. A place past the reach of the measuring holds no number and counts for nothing")]
-    public static Fin<EmpiricalDistribution> Spread(Seq<MeasuredSurface> surfaces, material_property property, int lane = 0) {
+    public static Fin<EmpiricalDistribution> Spread(Seq<MeasuredSurface> surfaces, MaterialProperty property, int lane = 0) {
         return surfaces.Traverse(surface => surface.Plane(property).Map(plane => Areas(surface, plane))).As().ToFin(Fault.Of(ImagingReason.Missing, property))
             .Bind(static rows => EmpiricalDistribution.Of(rows.AsEnumerable().SelectMany(static row => row)));
 
@@ -94,7 +94,7 @@ public sealed record MeasuredSurface(PixelFrame Coverage, UnitsNet.Length Texel,
     public IO<Seq<MaterialSupply>> Supplies(MaterialLibrary library, double scale = 1d, float reach = float.MaxValue)
         => Given(scale, reach).MapM(plane => use(library.Texture(plane.Values)).Map(texture => new MaterialSupply(texture, plane)));
 
-    public Option<ReadOnlyMemory2D<float>> Lane(material_property property, int lane = 0, float radius = 0f, int margin = 4)
+    public Option<ReadOnlyMemory2D<float>> Lane(MaterialProperty property, int lane = 0, float radius = 0f, int margin = 4)
         => Plane(property, radius).Filter(_ => lane is >= 0 and < 4).Map(plane => {
             (int width, int height) = (plane.Size.Width, plane.Size.Height);
             bool[] filled = [.. Enumerable.Range(0, width * height).Select(index => Coverage[index].X > 0f)];

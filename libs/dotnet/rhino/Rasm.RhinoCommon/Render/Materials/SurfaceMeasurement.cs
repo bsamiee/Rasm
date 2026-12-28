@@ -29,7 +29,7 @@ public sealed record MeasuredObject(
     [Description("What it stood among before, with the values it has now. An edit that moves none of them adds one, and any other leaves none")]
     public Seq<UInt128> Earlier { get; private init; }
 
-    internal MeasuredObject After(MeasuredObject earlier, Func<material_property, float> error) {
+    internal MeasuredObject After(MeasuredObject earlier, Func<MaterialProperty, float> error) {
         MeasuredSurface surface = Surface.After(earlier.Surface, error);
         bool stands = surface.Planes.ForAll(plane => earlier.Surface.Plane(plane.Property, plane.Radius).Exists(values => values.Digest == plane.Values.Digest));
         return this with { Surface = surface, Earlier = stands ? earlier.Among.Cons(earlier.Earlier).Distinct().Strict() : [] };
@@ -45,7 +45,7 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
 
     private readonly record struct Standing(PlacedMesh Placed, Transform Stretch, Transform Turn);
 
-    private sealed record Unwrapped(Wall Wall, Seq<material_property> Properties, int Index, Standing Own, AtlasMesh Atlas, MeshShape Shape);
+    private sealed record Unwrapped(Wall Wall, Seq<MaterialProperty> Properties, int Index, Standing Own, AtlasMesh Atlas, MeshShape Shape);
 
     [Description("Texels along the longest side of an object at most. A larger one is measured in texels twice as wide, or four times, whatever is measured with it")]
     public int Most { get; init; } = 1 << 10;
@@ -58,8 +58,8 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
 
     // --- [CHANGES]
 
-    public IO<Seq<(MeasuredObject Measured, Seq<material_property> Properties)>> Stale(RhinoDoc doc, Seq<MeasuredObject> measured)
-        => measured.IsEmpty ? IO.pure(Seq<(MeasuredObject, Seq<material_property>)>())
+    public IO<Seq<(MeasuredObject Measured, Seq<MaterialProperty> Properties)>> Stale(RhinoDoc doc, Seq<MeasuredObject> measured)
+        => measured.IsEmpty ? IO.pure(Seq<(MeasuredObject, Seq<MaterialProperty>)>())
             : from found in Found(doc, measured.Map(static held => held.Owner), measured.Map(static held => (held.Path, held.Faces)))
               select found.Walls.Zip(measured, (wall, held) => (held, wall.Map(stands => Asked(stands, Some(held))).IfNone(Measures.Properties)))
                   .Filter(static row => !row.Item2.IsEmpty).Strict();
@@ -68,7 +68,7 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
     public static IO<Unit> Dropped(Seq<MeasuredObject> measured, Seq<MeasuredObject> kept)
         => IO.lift(() => Calls.Disposed(measured.Filter(wall => !kept.Exists(held => ReferenceEquals(held.Mesh, wall.Mesh)))));
 
-    private Seq<material_property> Asked(Wall wall, Option<MeasuredObject> earlier)
+    private Seq<MaterialProperty> Asked(Wall wall, Option<MeasuredObject> earlier)
         => Measures.Properties.Filter(property => earlier.ForAll(held => !held.Surface.Planes.Exists(plane => plane.Property == property)
             || (SurfaceMeasures.ReadsNeighbors(property) ? held.Among != wall.Among : held.Alone != wall.Alone))).Strict();
 
@@ -125,7 +125,7 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
                 .ToFin(Fault.Of(RhinoReason.Missing, plan.Path, index))).Traverse(identity).As())
             select complete).Bracket();
 
-    private IO<Seq<MeasuredObject>> Measured(Scene found, Seq<PlacedMesh> meshes, Seq<(Wall Wall, Seq<material_property> Properties)> walls)
+    private IO<Seq<MeasuredObject>> Measured(Scene found, Seq<PlacedMesh> meshes, Seq<(Wall Wall, Seq<MaterialProperty> Properties)> walls)
         => (from standing in IO.lift(meshes.Map(static placed => Split(placed.Body.Object.Placement).Map(split => new Standing(placed, split.Stretch, split.Turn))).Traverse(identity).As())
             let kinds = toSeq(standing.Map(static row => (row.Placed.Mesh, row.Stretch)).Distinct()).Strict()
             from shapes in Prepared(kinds.Map(kind => Body(kind.Mesh, kind.Stretch, found.Meters)) + found.Ground.Map(altitude => Floor(found, altitude)).ToSeq())
@@ -146,7 +146,7 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
         => toSeq(laid.GroupBy(static wall => wall.Index).SelectMany(static alike => alike.Index()).GroupBy(static row => row.Index, static row => row.Item))
             .Map(static together => toSeq(together).Strict()).Strict();
 
-    private IO<Unwrapped> Laid(Scene found, Seq<Standing> standing, Wall wall, Seq<material_property> properties)
+    private IO<Unwrapped> Laid(Scene found, Seq<Standing> standing, Wall wall, Seq<MaterialProperty> properties)
         => from own in IO.lift(standing.Map(static (row, index) => (Row: row, Index: index)).Find(row => ReferenceEquals(row.Row.Placed.Body, wall.Body))
                 .ToFin(Fault.Of(RhinoReason.Missing, wall.Body.Object.Path)))
            from faces in IO.lift(wall.Faces.IsEmpty ? Fin.Succ(Option<Seq<int>>.None) : Chosen(own.Row.Placed, wall.Faces).Map(static rows => Some(rows)))
@@ -234,12 +234,12 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
 
 public static class MeasuredColors {
     extension(Seq<MeasuredObject> walls) {
-        public IO<ColorScale> Show(RhinoDoc document, material_property property, ColorScale colors, int lane = 0, float radius = 0f)
+        public IO<ColorScale> Show(RhinoDoc document, MaterialProperty property, ColorScale colors, int lane = 0, float radius = 0f)
             => from drawn in walls.Colored(property, colors, lane, radius)
                from shown in new ViewConduit(document) { Graphics = Atom(Seq(drawn.Graphic)) }.Enable()
                select drawn.Colors;
 
-        public IO<(ColorScale Colors, Graphic Graphic)> Colored(material_property property, ColorScale colors, int lane = 0, float radius = 0f)
+        public IO<(ColorScale Colors, Graphic Graphic)> Colored(MaterialProperty property, ColorScale colors, int lane = 0, float radius = 0f)
             => MaterialBake.InBackground(
                 from plain in IO.lift(() => walls.Map((wall, index) => wall.Surface.Lane(property, lane, radius)
                     .ToFin(Fault.Of(RhinoReason.Missing, (property, lane, radius), index)).Map(values => new MeasuredTexture(values, colors))).Traverse(identity).As())

@@ -99,12 +99,12 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
                 from alone in IO.lift(Alone(finish.Design, Some(index)))
                 from source in (finish with { Design = alone }).Maps(Some(doc))
                 from extent in IO.lift(PixelExtent.Validated(Texels, Texels))
-                from color in MaterialBake.InBackground(source.Read(extent, [material_property.@base, material_property.edge_distance]).Bind(static maps => IO.lift(() => Mean(maps))))
+                from color in MaterialBake.InBackground(source.Read(extent, [MaterialProperty.Base, MaterialProperty.EdgeDistance]).Bind(static maps => IO.lift(() => Mean(maps))))
                 select color.Map(held => (KeyOf(index), held)))
             .Map(static rows => rows.Somes().Strict());
 
     private static Option<Unicolour> Mean(MaterialMaps maps)
-        => (maps.Plane(material_property.@base), maps.Plane(material_property.edge_distance)).Apply(static (colors, edges) => Enumerable.Range(0, Texels * Texels)
+        => (maps.Plane(MaterialProperty.Base), maps.Plane(MaterialProperty.EdgeDistance)).Apply(static (colors, edges) => Enumerable.Range(0, Texels * Texels)
                 .Where(index => edges[index].X < 0f).Aggregate(Vector4.Zero, (sum, index) => sum + new Vector4(colors[index].AsVector3() * colors[index].W, 1f))).As()
             .Filter(static sum => sum.W > 0f).Map(static sum => new Unicolour(ColourSpace.RgbLinear, sum.X / sum.W, sum.Y / sum.W, sum.Z / sum.W));
 

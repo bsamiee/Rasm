@@ -191,7 +191,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
     // --- [FILES]
 
     [Description("Properties of a finish on one object, in the lengths of the object, in a picture no wider or higher than side. The mesh of the answer has their texture coordinates, and is the caller's to dispose. Any property can be asked for, also those Rhino has no slot for")]
-    public IO<(MaterialMaps Maps, MeasuredObject Surface)> Maps(RhinoDoc doc, ReachedSurface surface, MaterialFinish finish, int side, Seq<material_property> properties)
+    public IO<(MaterialMaps Maps, MeasuredObject Surface)> Maps(RhinoDoc doc, ReachedSurface surface, MaterialFinish finish, int side, Seq<MaterialProperty> properties)
         => (from measured in Scopes.Acquired(Measuring(finish).Measure(doc, [surface]))
             from laid in LaidObject.Of(doc, finish, measured[0], Measurement.Measures.Reach)
             from forming in IO.lift(static () => DesignMaterial.Forming)

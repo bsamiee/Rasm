@@ -192,7 +192,7 @@ internal static class Marks {
                 recording.Translate(held.Placed.At);
                 recording.RotateDegrees(held.Placed.Degrees);
                 recording.Translate(-size / 2f, -size / 2f);
-                pass.Cache.Group(pass.Resources, recording, SKRect.Create(size, size), tinted ? 1f : held.Color.Alpha);
+                pass.Cache.Group(recording, SKRect.Create(size, size), tinted ? 1f : held.Color.Alpha);
                 _ = Stamp(recording, size, held.Color);
             }));
 
