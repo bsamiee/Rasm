@@ -97,7 +97,7 @@ inline auto material_clay_crack::opened(const Surface_state& held, const float c
         const float skin = clay.matrix.skin.thickness;
         const Opened_body body = Opened_body::of(held);
         const Dual<2> face = 1.0F - body.deeper(0.0F, metal::max(skin, finest_relief));
-        const Dual<2> struck = fold(Steps<field_rows_limit>(face.value > 0.0F ? marks.count : 0U), Dual<2>(), [&](const uint index, const Dual<2> before) {
+        const auto strike = [&](const uint index, const Dual<2> before) __attribute__((noinline)) -> Dual<2> {
             const material_clay_mark mark = marks.first[index];
             const float run = mark.strands.length;
             const auto drawn = [&] {
@@ -110,7 +110,8 @@ inline auto material_clay_crack::opened(const Surface_state& held, const float c
                 return before + mark.strands.relief(straight_guide(held.stock, 0.0F, held.period).steered(path)) * (mark.pressure > 0.0F ? weighed() : face);
             };
             return on_side(held.unit, mark.sides) ? drawn() : before;
-        });
+        };
+        const Dual<2> struck = fold(Steps<field_rows_limit>(face.value > 0.0F ? marks.count : 0U), Dual<2>(), strike);
         const Dual<2> cut = struck + crack.opened(held, cracked);
         const Dual<2> torn = skin > 0.0F ? unit_coverage(cut + skin) * face : Dual<2>();
         const auto stepped = [&]() __attribute__((always_inline)) {

@@ -293,7 +293,7 @@ template <typename Entry, typename Rows>
 // --- [FIRE]
 
 [[gnu::always_inline]] inline auto material_kiln::reached(const Surface_state& held, const Kiln_exposure& piece) const -> Kiln_heat {
-    return by_reference([&]() __attribute__((always_inline)) -> Kiln_heat {
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Kiln_heat {
         constexpr float most = 0.99F;
         const auto bordered = [](const Dual<2> share) { return metal::max(4.0F * share.value * (1.0F - share.value) - math_tau * share.variance, 0.0F); };
 
@@ -343,7 +343,7 @@ template <typename Entry, typename Rows>
 }
 
 [[gnu::always_inline]] inline auto material_clay::fired(const float3 own, const Dual<2> porosity, const Dual<2> hardness, const Kiln_heat& heat) const -> Fired_body {
-    return by_reference([&]() __attribute__((always_inline)) -> Fired_body {
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Fired_body {
         const Dual<2> kelvin = heat.temperature;
         const float lost = kelvin.variance + metal::length_squared(kelvin.slope) / 12.0F;
         const auto shaded = [&](const field_response& answer, const float3 over)
@@ -412,11 +412,12 @@ template <typename Entry, typename Rows>
     const Kiln_exposure fire = kiln.exposure(bored.unit.own);
     const material_clay clay = entry_named<material_clay>(clays, fire.lot.clay);
     const float kelvin = fire.temperature;
-    const Surface_state shaped = entry_named<material_forming>(formings, fire.lot.forming).shaped(bored, clay.body, clay.cracking * clay.melted(clay.open(kelvin)).value);
-    const auto drawn = [&] {
+    const float openness = clay.open(kelvin);
+    const Surface_state shaped = entry_named<material_forming>(formings, fire.lot.forming).shaped(bored, clay.body, clay.cracking * clay.melted(openness).value);
+    const auto drawn = [&]() __attribute__((noinline)) -> Clay_drawing {
         const Tile_frame frame = Tile_frame::of(shaped.unit);
         const Opened_body body = Opened_body::of(shaped);
-        const float own = clay.length(clay.open(kelvin));
+        const float own = clay.length(openness);
         return fold(Steps<field_rows_limit>(figures.count), Clay_drawing{}, [&](const uint index, const Clay_drawing before) {
             const material_clay_figure figure = figures.first[index];
             const auto pressed = [&] {
