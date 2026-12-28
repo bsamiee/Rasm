@@ -56,9 +56,9 @@ def link_light(
         mine = ownership.tag(namespace, collection).filter(lambda tag: tag.source == owner).is_some()
         stale = tuple(item for item in collection_entries(collection) if item not in states) if replace and mine else ()
 
-        def set_states() -> Outcome[tuple[None, ...]]:
+        def set_states() -> Outcome[None]:
             entries = collection_entries(collection)
-            return completed(write(entries[item].light_linking, {LINK_STATE.prop.identifier: state}, scope=rollback) for item, state in states.items())
+            return completed(write(entries[item].light_linking, {LINK_STATE.prop.identifier: state}, scope=rollback) for item, state in states.items()).map(lambda _: None)
 
         return (
             change_members(collection, link=states, unlink=stale, scope=rollback)
@@ -81,7 +81,7 @@ def unlink_light(light: bpy.types.Object, link: Descriptor, owner: bpy.types.Obj
     slot = light.light_linking
     mine = struct_at(slot, link.path, bpy.types.Collection).bind(lambda held: LINK_SETS[link].tag(namespace, held)).filter(lambda tag: tag.source == owner)
     with ExitStack() as rollback:
-        return commit(write(slot, {link.prop.identifier: None}, scope=rollback) if mine.is_some() else Ok(None), rollback, scope)
+        return commit(write(slot, {link.prop.identifier: None} if mine.is_some() else {}, scope=rollback).map(lambda _: None), rollback, scope)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

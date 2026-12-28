@@ -120,13 +120,13 @@ def _authored_environment(tree: bpy.types.NodeTree | None, addon: Addon, /) -> O
 
 def _configured_world(world: bpy.types.World, tree: bpy.types.ShaderNodeTree, addon: Addon, environment: Environment, *, scope: ExitStack | None = None) -> Outcome[bool]:
     primary = environment.lighting
-    diameter = Some(primary.sky.sun_size).filter(lambda _: angular_sky(primary.source) and primary.sky.sun_disc)
+    angle: dict[str, Value] = {"sun_angle": primary.sky.sun_size} if angular_sky(primary.source) and primary.sky.sun_disc else {}
 
     with ExitStack() as rollback:
         return commit(
             world_graph(environment)
             .bind(lambda graph: reconcile_tree(graph, tree, addon.manifest.id, scope=rollback))
-            .bind(lambda changed: diameter.map(lambda angle: write(world, {"sun_angle": angle}, scope=rollback).map(bool)).default_value(Ok(value=False)).map(lambda moved: moved or changed)),
+            .bind(lambda changed: write(world, angle, scope=rollback).map(lambda moved: bool(moved) or changed)),
             rollback,
             scope,
         )

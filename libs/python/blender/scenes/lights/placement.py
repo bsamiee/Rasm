@@ -159,10 +159,7 @@ def place_rig(
         lights = accumulated(place_light(middle, home, slot, light, namespace, receivers=reached, scope=rollback) for slot, light in enumerate(placed.lights))
         cards = accumulated(place_card(middle, home, slot, card, namespace, scope=rollback) for slot, card in enumerate(placed.cards))
         stale = tuple(
-            item
-            for row, count in ((RIG_LIGHTS, len(placed.lights)), (RIG_CARDS, len(placed.cards)))
-            for item, tag in row.blocks(namespace, source=middle)
-            if (count if tag.slot is None else tag.slot) >= count
+            item for row, count in ((RIG_LIGHTS, len(placed.lights)), (RIG_CARDS, len(placed.cards))) for item, tag in row.blocks(namespace, source=middle) if (count if tag.slot is None else tag.slot) >= count
         )
         return combined(lights, cards, place_sky(scene, placed.background, middle, namespace, scope=rollback)).bind(
             lambda lamps, flags, _: remove_ids(stale).map(lambda _: StandingRig(center=middle, lights=lamps, cards=flags))
@@ -229,6 +226,8 @@ def rig_frame(
         The `pose` and `reach` that `place_rig` takes.
     """
     scene, evaluated = depsgraph.scene, None if target is None else target.evaluated_get(depsgraph)
+    if scene is None:
+        return Error(Fault.of(Reason.ABSENT, depsgraph, member="scene"))
     world = Matrix.Identity(4) if evaluated is None else evaluated.matrix_world.copy()
 
     def middle(bounds: NDArray[numpy.float64]) -> Outcome[Vector]:

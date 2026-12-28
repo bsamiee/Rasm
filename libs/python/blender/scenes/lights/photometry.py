@@ -43,17 +43,17 @@ def write_light(light: bpy.types.Light, placement: PlacedLight, namespace: str, 
         Nothing, or what Blender refused.
     """
 
-    def write(power: float) -> Outcome[None]:
+    def set_power(power: float) -> Outcome[None]:
         kind, values = light_values(placement, power)
         return (
             LIGHT_TYPE
             .write(light, kind)
             .bind(lambda _: write(light.type_recast(), values))
-            .bind(lambda _: Ok(None) if placement.light.normalize else write(light.type_recast(), {"energy": power / light.area(matrix_world=Matrix.Identity(4))}))
+            .bind(lambda _: write(light.type_recast(), {} if placement.light.normalize else {"energy": power / light.area(matrix_world=Matrix.Identity(4))}))
             .bind(lambda _: apply_ies(light, placement.light.ies_profile, namespace, scope=scope))
         )
 
-    return placement.power.bind(write)
+    return placement.power.bind(set_power)
 
 
 def light_values(placement: PlacedLight, power: float, /) -> tuple["rna_enums.LightTypeItems", dict[str, Value]]:
@@ -74,14 +74,14 @@ def light_values(placement: PlacedLight, power: float, /) -> tuple["rna_enums.Li
 
 def apply_ies(light: bpy.types.Light, profile: str | None, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[None]:
     """Shapes a light's beam by the IES file of a fixture, or gives it back an even beam. Nodes someone else made stay as they are."""
-    strength: Input = Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": profile}, socket="Fac") if profile else 1.0
+    strength: Input = Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": profile}, socket="Fac") if profile is not None else 1.0
     emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", (1.0, 1.0, 1.0, 1.0)), ("Strength", strength)), socket="Emission")
     output = Expr(kind=bpy.types.ShaderNodeOutputLight, inputs=(("Surface", emission),), members={"is_active_output": True})
 
     def shape_beam(tree: bpy.types.ShaderNodeTree) -> Outcome[None]:
         return (
             Graph.of(bpy.types.ShaderNodeTree, output).bind(lambda graph: reconcile_tree(graph, tree, namespace, scope=scope)).map(lambda _: None)
-            if profile or KeyedTree.of(tree, namespace).nodes
+            if profile is not None or KeyedTree.of(tree, namespace).nodes
             else Ok(None)
         )
 
