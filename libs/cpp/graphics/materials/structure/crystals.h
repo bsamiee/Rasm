@@ -18,7 +18,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_crystal_phases = 8, material_crystal_siblings = 4 };
+enum { material_crystal_phases = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -56,8 +56,7 @@ typedef struct SUBJECT(pattern) material_crystal_phase {
     material_crystal_habit habit;
     material_crystal_population population;
     uint32_t overgrowth PARAMETER(parameter_unit_one, 0, material_crystal_phases - 1, "Phase forming the mantle");
-    uint32_t generation PARAMETER(
-        parameter_unit_one, 0, material_crystal_phases - 1, "Order of growth, up to 4 phases of one generation competing for the same nuclei and earlier ones keeping their shape");
+    uint32_t generation PARAMETER(parameter_unit_one, 0, material_crystal_phases - 1, "Order of growth, phases of one generation competing for the same nuclei and earlier ones keeping their shape");
 } material_crystal_phase;
 
 typedef struct SUBJECT(pattern) material_crystals {
@@ -177,7 +176,6 @@ struct Grain_sample {
 struct Dendrite_ridge {
     Dual<2> relief;
     float2 grain;
-    float upright;
 };
 
 template <int Rank, uint Phases, typename Source>
@@ -302,7 +300,7 @@ struct Crystal_growth {
                 };
                 return laid(held, crowd, generation.confluent && index + 1U == generation.fine ? held.open : apart.open * along(crowd.sampled(mean, crowd.draw.y), at));
             };
-            const Progress shared = fold(Steps<(Phases < uint(material_crystal_siblings) ? Phases : uint(material_crystal_siblings))>(generation.fine - generation.first), apart, crowded);
+            const Progress shared = fold(Steps<Phases>(generation.fine - generation.first), apart, crowded);
             return with<&Progress::open, &Progress::left>(shared, generation.confluent ? Dual<2>(0.0F) : shared.open, before.left * (1.0F - generation.covering));
         };
 
@@ -389,7 +387,7 @@ private:
         constexpr float densest = 0.9F;
         const uint order = phases(first).generation;
         const Generation kin = fold(
-            Steps<material_crystal_siblings>(count - first),
+            Steps<Phases>(count - first),
             Generation{.first = first, .last = first, .fine = first},
             [&](const uint, const Generation held) {
                 const material_crystal_phase phase = phases(held.last);
@@ -712,7 +710,7 @@ static inline auto ridged(const material_dendrite dendrite, const material_cryst
     const Dual<2> ridges = dendrite.ridge > 0.0F ? (distinct ? combed() : crowded()) : Dual<2>();
     const float2 across = safe_normalize((metal::mix(crystal.frame * branch_axis, pole - facing * outward, 1.0F - lying) * surface_axes(at)).xy);
     const float2 grain = distinct ? float2(across.y * across.y - across.x * across.x, -2.0F * across.x * across.y) : float2(0.0F);
-    return {ridges, grain, 1.0F - lying};
+    return {ridges, grain};
 }
 
 #endif
