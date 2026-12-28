@@ -28,6 +28,7 @@ using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -43,11 +44,9 @@ auto checked(const simulation_potential_problem& problem, const scheduling_reque
     const auto side = [&](scheduling::Control_name name, std::uint32_t length) {
         return within(name, length, 1U, +grid_longest_side).and_then([&] { return within(name, length, repeats ? padded(length) : 1U, +grid_longest_side); });
     };
-    return every(within("pitch", problem.pitch, least_normal, greatest_finite),
-        within("screening", problem.screening, 0.0, greatest_finite),
+    return every(within_limits(problem),
+        within("pitch", problem.pitch, least_normal, greatest_finite),
         within("edge", problem.edge, +simulation_side_closed, +simulation_side_periodic),
-        within("channels", problem.channels, 1U, 4U),
-        within("cycles", problem.cycles, 1U, +simulation_most_cycles),
         side("width", request.width),
         side("height", request.height));
 }
