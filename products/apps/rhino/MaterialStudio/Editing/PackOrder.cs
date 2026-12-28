@@ -21,7 +21,7 @@ internal sealed record PackOrder(int Units, double PerSquareMeter) {
     }
 
     internal Fin<(Seq<int> Packs, Shares Mix, int Spare)> Bought(Shares mix)
-        => from packs in mix.Apportioned(int.Max(mix.Rows.Count(static row => row.Part > 0d), (int)double.Ceiling((double)Needed / Size)))
+        => from packs in mix.Apportioned(int.Max(mix.Rows.Filter(static row => row.Part > 0d).Count, (int)double.Ceiling((double)Needed / Size)))
            from bought in Shares.Of(packs.Map(static count => (double)count).Strict())
            select (packs, bought, packs.Sum(identity) * Size - Needed);
 }
