@@ -202,7 +202,7 @@ auto laid(const std::shared_ptr<const Shape>& shape, const mesh_raster& raster, 
         const bool seen = atlas->shows(triangle) && corners.allFinite() && (box.min().array() < whole.max().array()).all() && (box.max().array() > 0.0F).all();
         const float texels = 0.5F * std::abs((Eigen::Matrix2f{} << corners.col(1) - corners.col(0), corners.col(2) - corners.col(0)).finished().determinant());
         const float area = 0.5F * shape->face(triangle).norm();
-        spacings[index] = seen && texels > 0.0F && std::isfinite(area) ? Spacing{.pitch = std::sqrt(area / texels), .texels = texels} : Spacing{};
+        spacings[index] = seen && texels > 0.0F && std::isfinite(texels) && std::isfinite(area) ? Spacing{.pitch = std::sqrt(area / texels), .texels = texels} : Spacing{};
     };
     const auto border_corners = [&](std::uint32_t border) -> Eigen::Matrix<float, 2, 3> {
         const auto corners = atlas->texels(border / 3U);
@@ -609,7 +609,7 @@ extern "C" mesh_status mesh_shape_tiles_read(const mesh_shape* shape, uint32_t s
 extern "C" mesh_status mesh_atlas_create(
     const mesh_shape* shape, const mesh_raster* raster, const uint32_t* _Nullable cancelled, double* _Nullable share, float* _Nullable pitch, mesh_atlas* _Nullable* _Nonnull atlas) noexcept {
     return boundary({.cancelled = cancelled, .share = share}, [&](const Progress& progress) {
-        return require(raster->width > 0U && raster->height > 0U, mesh_status_invalid)
+        return require(raster->width > 0U && raster->height > 0U && std::isfinite(raster->corner.x) && std::isfinite(raster->corner.y), mesh_status_invalid)
             .and_then([&] { return require(!shape->held->coordinates.empty(), mesh_status_missing); })
             .and_then([&] { return laid(shape->held, *raster, progress); })
             .transform([&](std::unique_ptr<mesh_atlas> made) {

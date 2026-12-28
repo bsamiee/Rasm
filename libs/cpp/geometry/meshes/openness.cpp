@@ -120,7 +120,7 @@ auto shelters(const Cell_reach& cell, const Placed& body, const Eigen::AlignedBo
 }
 
 auto valid(const mesh_openness& asked) -> bool {
-    return asked.error > 0.0F && asked.spread >= 0.0F && asked.spread <= std::numbers::pi_v<float> && asked.reach >= 0.0F && asked.space <= mesh_space_raster;
+    return vector_of(asked.toward).allFinite() && asked.error > 0.0F && asked.spread >= 0.0F && asked.spread <= std::numbers::pi_v<float> && asked.reach >= 0.0F && asked.space <= mesh_space_raster;
 }
 
 }

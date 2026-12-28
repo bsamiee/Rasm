@@ -103,9 +103,9 @@ struct Atlas {
     Deferred<std::vector<std::uint8_t>> overlaid;
     Deferred<std::vector<std::optional<Cell_reach>>> reaches;
 
-    auto columns() const -> std::uint32_t { return (raster.width + cell_side - 1U) / cell_side; }
+    auto columns() const -> std::uint32_t { return (raster.width - 1U) / cell_side + 1U; }
 
-    auto rows() const -> std::uint32_t { return (raster.height + cell_side - 1U) / cell_side; }
+    auto rows() const -> std::uint32_t { return (raster.height - 1U) / cell_side + 1U; }
 
     auto whole() const -> mesh_window { return {.x = 0U, .y = 0U, .width = raster.width, .height = raster.height}; }
 

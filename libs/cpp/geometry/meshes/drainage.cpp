@@ -928,7 +928,7 @@ struct Drainage {
             const auto spread_flow = single ? smooth(0U) * weights.x() + smooth(1U) * weights.y() + smooth(2U) * weights.z() : grid(body, triangle, own, weights);
             return spread_flow + beside_channel(0U) + beside_channel(1U) + beside_channel(2U);
         };
-        return own.area > 0.0F && !own.back && !scene->bodies[body].shelters ? read() : Flow{};
+        return own.area > 0.0F && !own.back ? read() : Flow{};
     }
 
     auto differs(const Drainage& other, std::uint32_t body, std::uint32_t triangle) const -> bool {
@@ -1021,7 +1021,7 @@ auto drained(const std::shared_ptr<const Scene>& scene, const mesh_rain& rain, s
 auto changed(const Atlas& atlas, const Drainage& before, const Drainage& after, std::uint32_t body, const Progress& progress) -> std::expected<std::vector<mesh_window>, mesh_status> {
     const auto& now = after.scene->bodies[body];
     const auto& then = before.scene->bodies[body];
-    const bool alike = std::abs(before.rain.spacing - after.rain.spacing) <= 0.0F && now.stands_as(then) && now.shelters == then.shelters;
+    const bool alike = settings(before.rain) == settings(after.rain) && now.stands_as(then) && now.shelters == then.shelters;
     const float size = after.rain.rebound / 6.0F;
     std::vector<Source> thrown;
     std::ranges::set_symmetric_difference(before.sources, after.sources, std::back_inserter(thrown));
@@ -1031,12 +1031,14 @@ auto changed(const Atlas& atlas, const Drainage& before, const Drainage& after, 
         return std::ranges::any_of(thrown, [&](const Source& source) { return (voxel_center(source.key, size) - center).norm() < radius; });
     };
     const auto wetter = [&](std::uint32_t triangle) { return after.differs(before, body, triangle); };
-    return atlas.windows([&](std::size_t index, const Cell_reach& cell) { return !now.shelters && (!alike || std::ranges::any_of(atlas.drawn.of(index), wetter) || beside(cell)); }, progress);
+    return atlas.windows([&](std::size_t index, const Cell_reach& cell) { return !alike || (!now.shelters && std::ranges::any_of(atlas.drawn.of(index), wetter)) || beside(cell); }, progress);
 }
 
 auto valid(const mesh_rain& rain) -> bool {
-    return !vector_of(rain.up).isZero(0.0F) && rain.gusts >= 0.0F && rain.gusts <= 0.5F * std::numbers::pi_v<float> && rain.spacing >= 0.0F && rain.cling >= 0.0F && rain.absorption >= 0.0F
-           && rain.splash >= 0.0F && rain.splash <= 1.0F && rain.rebound >= 0.0F;
+    const auto angle = [](float value) static { return value >= 0.0F && value <= 0.5F * std::numbers::pi_v<float>; };
+    const auto up = vector_of(rain.up);
+    return up.allFinite() && !up.isZero(0.0F) && vector_of(rain.fall).allFinite() && angle(rain.gusts) && angle(rain.cling) && std::isfinite(rain.spacing) && rain.spacing >= 0.0F
+           && rain.absorption >= 0.0F && rain.absorption <= 1.0e6F && rain.splash >= 0.0F && rain.splash <= 1.0F && rain.rebound >= 0.0F && rain.rebound <= 10.0F;
 }
 
 }
@@ -1072,7 +1074,7 @@ extern "C" mesh_status mesh_drainage_measure(const mesh_drainage* drainage,
             const bool flowing = !flows.empty() || !depths.empty();
             const auto read = [&](std::size_t index, const Place& at) {
                 const auto running = [&](const Surface_point& point) {
-                    const auto flow = drainage->at(at.site.body, point.triangle, point.weights);
+                    const auto flow = point.body.get().shelters ? Flow{} : drainage->at(at.site.body, point.triangle, point.weights);
                     return Flow{.run = point.axes(mesh_space_raster) * (point.body.get().turn * flow.run), .arriving = flow.arriving};
                 };
                 const auto flow = flowing ? at.point.transform(running).value_or(Flow{.arriving = 1.0F}) : Flow{};

@@ -55,13 +55,12 @@ struct Meetings {
 // --- [DRAWN_LINES]
 
 auto drawn(std::span<const mesh_line_point> points, bool closed, std::uint32_t line) -> std::vector<Piece> {
-    const auto steps = points.size() < 2UZ ? points.size() : points.size() - (closed ? 0UZ : 1UZ);
+    const auto steps = std::views::indices(points.size() - (!closed && points.size() > 1UZ ? 1UZ : 0UZ));
     const auto after = [&](std::size_t index) { return points[(index + 1UZ) % points.size()]; };
-    const auto lengths =
-        std::views::indices(steps) | std::views::transform([&](std::size_t index) { return (vector_of(after(index).place) - vector_of(points[index].place)).norm(); }) | std::ranges::to<std::vector>();
+    const auto lengths = steps | std::views::transform([&](std::size_t index) { return (vector_of(after(index).place) - vector_of(points[index].place)).norm(); });
     std::vector<float> starts(lengths.size() + 1UZ, 0.0F);
     std::partial_sum(lengths.begin(), lengths.end(), std::ranges::next(starts.begin()));
-    return std::views::indices(steps) | std::views::transform([&](std::size_t index) {
+    return steps | std::views::transform([&](std::size_t index) {
         return Piece{
             .segment = {.start = points[index], .end = after(index), .along = {starts[index], starts[index + 1UZ]}, .line = line}, .facings = {Eigen::Vector3f::Zero(), Eigen::Vector3f::Zero()}
         };

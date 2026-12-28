@@ -5,7 +5,7 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "geometry/meshes/scene.h"
+#include "scene.h"
 
 #ifdef __cplusplus
 extern "C" {
