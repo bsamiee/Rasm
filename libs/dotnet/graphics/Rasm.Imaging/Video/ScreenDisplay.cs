@@ -32,7 +32,7 @@ public sealed record ScreenDisplay(
     public EffectNeeds Needs => View.shutter > 0f ? Clock.Needs : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        ColorEncoding light = ColorMetadata.LinearSrgb.Encoding;
+        ColorEncoding light = ColorEncoding.LinearSrgb;
         return Some<EffectResult>(context.Field(new PlayedVideo(
             input.Converted(context.Encoding, light), Display: Fitted ? imaging_display_fitted(Display, context.Extent.Width, context.Extent.Height) : Display, View: View) {
             Time = Clock.At(context).Time,

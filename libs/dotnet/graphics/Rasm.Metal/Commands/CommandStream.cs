@@ -85,9 +85,9 @@ internal sealed class CommandStream : MPSCommandBuffer {
             });
 
     internal Fin<IO<Unit>> Transfer(IMTLTexture source, IMTLTexture target, Option<Rectangle> region,
-        Option<(ColorMetadata Source, ColorMetadata Destination)> color)
+        Option<(PixelContent Source, PixelContent Destination)> color)
         => from conversion in FramePresenter.Converted(
-               color.Filter(pair => source.PixelFormat != target.PixelFormat || pair.Source.Content != pair.Destination.Content || pair.Source.EdrHeadroom > pair.Destination.EdrHeadroom),
+               color.Filter(pair => source.PixelFormat != target.PixelFormat || pair.Source != pair.Destination),
                source.PixelFormat, target.PixelFormat)
            let blit = conversion.IsNone && source.PixelFormat == target.PixelFormat && !target.FramebufferOnly
            let type = source.TextureType

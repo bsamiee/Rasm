@@ -15,6 +15,9 @@ namespace Rasm.Imaging.Color;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PaletteColor(Vector3 Oklab, [property: Description("Share of the whole")] float Share) {
+    [Description("Middle of what shows the color, as a share of the picture")]
+    public Option<Vector2> Place { get; init; }
+
     public Unicolour Color => new(ColourSpace.Oklab, Oklab.X, Oklab.Y, Oklab.Z);
 }
 

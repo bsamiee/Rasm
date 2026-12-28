@@ -212,7 +212,7 @@ internal sealed record PackedTexture(TextureFile File, MaterialMaps Maps, Seq<ma
     private PixelStream Pixels {
         get {
             PixelContent content = File.Color ? new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb) : new PixelContent.Values();
-            Func<Vector4, Vector4> encode = content.Encoding.Map(ColorMetadata.LinearSrgb.Encoding.Transform).IfNone(identity);
+            Func<Vector4, Vector4> encode = content.Encoding.Map(ColorEncoding.LinearSrgb.Transform).IfNone(identity);
             return Maps.Stream(content, Sources[0], Sources.Tail, (texel, _) => encode(Packed(Folded(texel))));
         }
     }

@@ -49,7 +49,7 @@ public sealed record ColorMatch(
         => Inactive || Pictures.IsEmpty ? Option<EffectResult>.None
             : from frames in Pictures.Traverse(context.Image).As()
               from kept in Kept.Traverse(coverage => coverage.Plane(input, context)).As()
-              let linear = ColorMetadata.LinearSrgb.Encoding
+              let linear = ColorEncoding.LinearSrgb
               let source = input.Converted(context.Encoding, linear)
               let lattice = new Picture.Generated(Matching.Lattice.Extent, new Matching.Lattice(source, frames.Map(frame => Picture.Of(frame, linear))))
               let matched = context.Field(new Matching.Apply(source, lattice, kept.Flatten()) {

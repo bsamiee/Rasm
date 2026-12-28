@@ -114,11 +114,18 @@ public sealed partial class AlphaConvention {
 public closed record PixelContent {
     public sealed record Values : PixelContent;
 
-    public sealed record Colors(AlphaConvention Alpha, Option<ColorEncoding> Stated = default) : PixelContent;
+    public sealed record Colors(AlphaConvention Alpha, Option<ColorEncoding> Stated = default) : PixelContent {
+        [Description("Brightest light the colors reach, where 1 is paper white")]
+        public float Headroom { get; init; } = 1f;
+    }
 
     public Option<ColorEncoding> Encoding => this switch { Values => None, Colors colors => colors.Stated };
 
     public PixelContent Encoded(Option<ColorEncoding> encoding) => this switch { Values values => values, Colors colors => colors with { Stated = encoding } };
+
+    public XxHash128 AppendDigest(XxHash128 hash)
+        => hash.Optional(this is Colors colors ? Some(colors) : None, static (digest, color) =>
+            digest.Text(color.Alpha.Key).Single(color.Headroom).Optional(color.Stated, static (current, encoding) => encoding.AppendDigest(current)));
 
     internal PixelContent WithAlpha(AlphaConvention alpha)
         => this is Colors colors && colors.Alpha != alpha ? colors with { Alpha = alpha } : this;
@@ -193,7 +200,7 @@ public sealed class PixelFrame {
 
     private UInt128 Digested() {
         XxHash128 digest = new XxHash128().Integer(Origin.X).Integer(Origin.Y).Integer(Size.Width).Integer(Size.Height).Integer(Extent.Width).Integer(Extent.Height);
-        ColorMetadata.FromContent(Content).AppendDigest(digest);
+        Content.AppendDigest(digest);
         for (int y = 0; y < Size.Height; y++)
             digest.Append(MemoryMarshal.AsBytes(View.Span.GetRowSpan(y)));
         return digest.GetCurrentHashAsUInt128();

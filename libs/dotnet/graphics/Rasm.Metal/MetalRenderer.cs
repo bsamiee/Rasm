@@ -226,7 +226,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     [Description("Copies a texture into another on this GPU, converted to that one's format and color")]
     public IO<Submission> Copy(FrameTexture source, FrameTexture destination, Option<Rectangle> region = default,
-        Option<(ColorMetadata Source, ColorMetadata Destination)> color = default)
+        Option<(PixelContent Source, PixelContent Destination)> color = default)
         => Submitted(GpuPace.Frame, stream => IO.lift(() =>
             from read in source.Kept(stream.Resources)
             from written in destination.Kept(stream.Resources)

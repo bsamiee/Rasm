@@ -92,7 +92,7 @@ public closed record ImageFilter {
         public float Enlargement { get; init; } = 1f;
         public Point Origin { get; init; }
         public FilmExposureSource Exposure { get; init; } = new FilmExposureSource.Scene();
-        public ColorEncoding Output { get; init; } = ColorMetadata.LinearSrgb.Encoding;
+        public ColorEncoding Output { get; init; } = ColorEncoding.LinearSrgb;
     }
     public sealed record FilmGate(Imaging.Film.FilmGate Gate, FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : ImageFilter {
         public Point Origin { get; init; }

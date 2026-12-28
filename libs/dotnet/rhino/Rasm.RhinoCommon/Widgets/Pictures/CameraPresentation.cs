@@ -108,7 +108,7 @@ internal sealed class CameraPresentation(
 
     private sealed record Pass(IMTLRenderCommandEncoder Encoder, FramePresenter Presenter, NativeHandle Device, PassAttachments Attachments, MetalFrameInfo Facts);
 
-    private static readonly ColorMetadata s_viewport = ColorMetadata.FromContent(new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Srgb));
+    private static readonly PixelContent s_viewport = new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Srgb);
 
     private readonly Ref<HashMap<SlotKey, Page>> _pages = Ref(HashMap<SlotKey, Page>());
     private readonly Ref<HashMap<CameraPicture.ReadinessKey, uint>> _outside = Ref(HashMap<CameraPicture.ReadinessKey, uint>());
@@ -398,15 +398,15 @@ internal sealed class CameraPresentation(
                select drawn;
     }
 
-    private static Option<ColorMetadata> Encoded(SKColorSpace space, float headroom)
+    private static Option<PixelContent> Encoded(SKColorSpace space, float headroom)
         => from gamut in space.ToColorSpaceXyz() switch {
             var matrix when matrix == SKColorSpaceXyz.Srgb => Some(Gamut.StandardRgb),
             var matrix when matrix == SKColorSpaceXyz.DisplayP3 => Some(Gamut.DisplayP3),
             _ => Option<Gamut>.None,
         }
            from transfer in space.GammaIsLinear ? Some<Transfer>(new Transfer.Linear()) : Conversions.Present<Transfer>(space.GammaIsCloseToSrgb, Transfer.Gamma.Srgb)
-           from color in ColorMetadata.Validated(new PixelContent.Colors(AlphaConvention.Associated, new ColorEncoding(gamut, transfer)), headroom).ToOption()
-           select color;
+           where headroom is >= 1f and < float.PositiveInfinity
+           select (PixelContent)new PixelContent.Colors(AlphaConvention.Associated, new ColorEncoding(gamut, transfer)) { Headroom = headroom };
 
     private static Option<CameraSample> Sample(Guid viewport, Seq<CameraPicture> drawn, CameraPicture.Placement placement, Option<VisibleFrame> shown)
         => from visible in shown

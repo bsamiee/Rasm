@@ -200,7 +200,7 @@ public sealed class MaterialPainter : ISurfacePainter {
            from evaluator in texture.Traverse(static held => use(Calls.Of(() => held.CreateEvaluator(RenderTexture.TextureEvaluatorFlags.Normal)))).As().OnMainThread
            from extent in IO.lift(PixelExtent.Validated(1_024, 512))
            select (from held in texture from sampled in evaluator select (Mode: held.GetInternalEnvironmentMappingMode(), Power: held.IsHdrCapable() ? 1f : gamma, Sampled: sampled)).Match<SceneSurroundings>(
-               Some: read => new SceneSurroundings.Panorama(new PixelFrame(System.Drawing.Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, ColorMetadata.LinearSrgb.Encoding),
+               Some: read => new SceneSurroundings.Panorama(new PixelFrame(System.Drawing.Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb),
                    pixels => Seen(pixels, extent, direction => RenderTexture.GetEnvironmentMappingProjection(read.Mode, direction, out float u, out float v)
                        ? Light(read.Sampled.GetColor(new Point3d(u, v, 0d), new Vector3d(1d / extent.Width, 0d, 0d), new Vector3d(0d, 1d / extent.Height, 0d)), read.Power)
                        : Vector4.Zero))) { Turn = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -float.Pi / 2f) },

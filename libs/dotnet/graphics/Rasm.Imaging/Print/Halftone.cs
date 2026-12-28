@@ -54,7 +54,7 @@ public sealed record Halftone(
     public Option<EffectReach> Reach(EffectContext context) => Printed(new Picture.Frame(), context).ToOption().Bind(static sheet => sheet.Reach);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Printed(input, context).Map(sheet => Some<EffectResult>(sheet.Proof.Converted(ColorMetadata.LinearSrgb.Encoding, context.Encoding)));
+        => Printed(input, context).Map(sheet => Some<EffectResult>(sheet.Proof.Converted(ColorEncoding.LinearSrgb, context.Encoding)));
 
     private Fin<PrintedSheet> Printed(Picture input, EffectContext context) {
         float ruling = Process.Plates.Head.Map(static plate => plate.Settings.screen.ruling).IfNone(0f);

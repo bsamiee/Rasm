@@ -92,7 +92,7 @@ public sealed record FilmProcess([property: Description("Film in the camera, its
     public override string ToString() => Presets.Find(preset => preset.Process.Equals(this)).Map(static preset => StateShape.Worded(preset.Name)).IfNone(() => $"{Camera}");
 
     public Fin<ViewTransform> Developed()
-        => Table(Gamut.StandardRgb).Map(static table => new ViewTransform(ColorMetadata.LinearSrgb.Encoding, [new ColorTransform.Film(table)], ColorMetadata.LinearSrgb.Encoding));
+        => Table(Gamut.StandardRgb).Map(static table => new ViewTransform(ColorEncoding.LinearSrgb, [new ColorTransform.Film(table)], ColorEncoding.LinearSrgb));
 
     public Fin<Picture> Developed(Picture photograph, PixelExtent extent, Option<FilmFrame> frame = default, Option<Gamut> working = default, Point origin = default,
         Option<FilmExposureSource> exposure = default, uint stream = 0u)

@@ -37,7 +37,7 @@ public closed record DisplayMapping {
         }
     }
 
-    private static readonly ColorEncoding s_linear = ColorMetadata.LinearSrgb.Encoding;
+    private static readonly ColorEncoding s_linear = ColorEncoding.LinearSrgb;
     private static readonly PixelContent s_signal = new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Srgb));
     private static readonly PixelExtent s_sampleGrid = PixelExtent.Validated(96, 96).ThrowIfFail();
     private static readonly FrozenDictionary<PlaneRole, DisplayMapping> s_planes = new (DisplayMapping Mapping, PlaneRole[] Roles)[] {

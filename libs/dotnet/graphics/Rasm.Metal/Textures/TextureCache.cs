@@ -116,7 +116,7 @@ internal sealed class TextureCache(TexturePool pool, Lock gate) {
 
     private static XxHash128 FileKey(ImageSource.File file)
         => file.Layer.Fold(new XxHash128().Text(file.Path).Flag(file.Layer.IsSome), static (digest, layer) => digest.Text(layer))
-            .Optional(file.Content, static (digest, content) => ColorMetadata.FromContent(content).AppendDigest(digest));
+            .Optional(file.Content, static (digest, content) => content.AppendDigest(digest));
 
     internal static UInt128 Digest(PixelTable table) => Memoized(table, static held => new XxHash128().Integer(held.Width).Bytes(MemoryMarshal.AsBytes(held.Texels.AsSpan())));
 

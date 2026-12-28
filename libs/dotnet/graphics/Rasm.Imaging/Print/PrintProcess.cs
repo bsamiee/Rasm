@@ -133,7 +133,7 @@ public sealed record PrintProcess(
         }) with { Stock = Stock with { tooth = default, formation = 0f, flecks = default } };
 
     private static Vector3 Density(Unicolour color)
-        => -Vector3.Log(Vector3.Max(ColorMetadata.LinearSrgb.Encoding.Gamut.Linear(color).AsVector3(), new Vector3(1e-3f))) / float.Log(10f);
+        => -Vector3.Log(Vector3.Max(Gamut.StandardRgb.Linear(color).AsVector3(), new Vector3(1e-3f))) / float.Log(10f);
 
     // --- [FORM]
 

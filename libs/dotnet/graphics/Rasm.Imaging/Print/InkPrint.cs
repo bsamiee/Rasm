@@ -131,7 +131,7 @@ public sealed record InkPrint(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Printed(input, context).Map(sheet => Some<EffectResult>(
-            Capture.Match(Some: sheet.Captured, None: () => sheet.Proof).Converted(ColorMetadata.LinearSrgb.Encoding, context.Encoding)));
+            Capture.Match(Some: sheet.Captured, None: () => sheet.Proof).Converted(ColorEncoding.LinearSrgb, context.Encoding)));
 
     public Fin<PrintedSheet> Printed(Picture input, EffectContext context) {
         double width = (Width || context.PrintWidth).Map(static across => across.Meters.ToDouble()).IfNone(Sheet.Settings.size.X);

@@ -36,7 +36,7 @@ internal sealed class MaterialPictures(Seq<PictureKey> order, HashMap<PictureKey
 
     private static Fin<TextureLease> Filled(TexturePool textures, PixelFrame frame, bool color) {
         PixelFrame read = color || frame.Content is PixelContent.Values ? frame : frame.As(new PixelContent.Values());
-        return textures.Leased(read, read.Content.Encoding.Map(static _ => ColorMetadata.LinearSrgb.Encoding));
+        return textures.Leased(read, read.Content.Encoding.Map(static _ => ColorEncoding.LinearSrgb));
     }
 
     internal bool Shows(MaterialDesign design) => design.Images.Map(PictureKey.Of) == order;

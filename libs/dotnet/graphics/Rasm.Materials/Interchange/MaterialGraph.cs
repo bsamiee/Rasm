@@ -116,7 +116,7 @@ internal sealed class MaterialGraph {
                | @catch(static error => !error.Is(Errors.Cancelled), _ => IO.pure((File: file, Frame: Option<PixelFrame>.None)))))
            let opened = pictures.ToFrozenDictionary(static row => row.File, static row => row.Frame, StringComparer.Ordinal)
            let decoded = located.Map(static row => (row.File, row.Space)).Distinct().ToFrozenDictionary(static row => row, row => opened[row.File].Map(frame => row.Space.Match(
-               Some: space => frame.Map(new PixelContent.Values(), space.Transform(ColorMetadata.LinearSrgb.Encoding)), None: () => frame)))
+               Some: space => frame.Map(new PixelContent.Values(), space.Transform(ColorEncoding.LinearSrgb)), None: () => frame)))
            select new MaterialGraph(document, located.Choose(row => decoded[(row.File, row.Space)].Map(frame => (row.Node, Frame: frame))).ToFrozenDictionary(static row => row.Node, static row => row.Frame));
 
     // --- [PICTURES]
@@ -165,7 +165,7 @@ internal sealed class MaterialGraph {
         => toSeq(graph.Elements("output")).Find(outlet => string.Equals(Name(outlet), output, StringComparison.Ordinal)) || toSeq(graph.Elements("output")).Head;
 
     private static Option<Signal> Literal(XElement input)
-        => Optional((string?)input.Attribute("value")).Bind(Parsed).Map(value => Signal.Of(IsColor(input) ? Space(input).Match(Some: space => space.Transform(ColorMetadata.LinearSrgb.Encoding)(value), None: () => value) : value))
+        => Optional((string?)input.Attribute("value")).Bind(Parsed).Map(value => Signal.Of(IsColor(input) ? Space(input).Match(Some: space => space.Transform(ColorEncoding.LinearSrgb)(value), None: () => value) : value))
             || (string?)input.Attribute("defaultgeomprop") switch {
                 "Nworld" => Some(Signal.Of(Vector4.UnitZ)),
                 "Tworld" => Some(Signal.Of(Vector4.UnitX)),

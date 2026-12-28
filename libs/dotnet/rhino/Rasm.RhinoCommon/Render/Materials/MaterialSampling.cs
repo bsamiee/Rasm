@@ -180,7 +180,7 @@ public static class MaterialSampling {
 
         Fin<PixelFrame> Sample(Channel channel) {
             PixelContent content = MaterialTexture.Colored(role) switch {
-                true => new PixelContent.Colors(AlphaConvention.Straight, ColorMetadata.LinearSrgb.Encoding),
+                true => new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb),
                 false => new PixelContent.Values(),
             };
             return maps.Evaluate(content, channel.Input, channel.Sources, Read, compact);

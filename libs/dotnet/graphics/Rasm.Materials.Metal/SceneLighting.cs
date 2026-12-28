@@ -340,7 +340,7 @@ internal sealed unsafe class NativeLighting : IDisposable {
 
     private static Fin<TextureLease> Leased(TexturePool textures, LightPicture picture)
         => picture switch {
-            PixelFrame { Content.Encoding.IsSome: true } colors => textures.Leased(colors, ColorMetadata.LinearSrgb.Encoding),
+            PixelFrame { Content.Encoding.IsSome: true } colors => textures.Leased(colors, ColorEncoding.LinearSrgb),
             PixelFrame values => textures.Leased(values),
             TextureLease lease => lease.Retain().ToFin(Fault.Of(MetalReason.Missing, lease.Shape)),
         };

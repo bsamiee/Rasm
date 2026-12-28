@@ -338,7 +338,7 @@ public sealed record MaterialMaps {
 
     internal static PixelFrame Measured(PixelFrame pixels, bool color, Option<ColorEncoding> fallback = default) {
         PixelFrame straight = color ? pixels.Straight : pixels;
-        ColorEncoding linear = ColorMetadata.LinearSrgb.Encoding;
+        ColorEncoding linear = ColorEncoding.LinearSrgb;
         return (straight.Content.Encoding || fallback).Filter(stated => color && stated != linear).Match(
             Some: stated => straight.Map(new PixelContent.Values(), stated.Transform(linear)),
             None: () => straight switch {
