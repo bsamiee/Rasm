@@ -60,13 +60,13 @@ public sealed class CameraTests {
         Assert.Equal(2d, Focused(None, 2.8d).ThrowIfFail());
     }
 
-    private static Fin<double> Focused(Option<UnitsNet.Length> distance, double aperture) {
-        PixelExtent extent = PixelExtent.Validated(320, 180).ThrowIfFail();
-        Camera camera = new(Matrix4x4.Identity, new LensProjection.Rectilinear(extent, ViewWindow.Centered(1f, extent).ThrowIfFail()), None);
-        return new LensFocus { FocalLength = UnitsNet.Length.FromMillimeters(50d), Distance = UnitsNet.Length.FromMeters(2d), FNumber = (float)aperture }.Focusing
-            .Bind(focus => Rasm.Imaging.Cameras.Bokeh.Depth(new Picture.Frame(), new DefocusFilter(LensPupil.Round, 0d), camera, new VaryingNumber(8f), distance, Some(new Rasm.Imaging.Cameras.Lens { Focus = focus })))
-            .Map(static blur => (double)Assert.Single(Assert.Single(blur.ToSeq()).Lens.ToSeq()).Focus.Distance.Meters);
-    }
+    private static Fin<double> Focused(Option<UnitsNet.Length> distance, double aperture)
+        => from extent in PixelExtent.Validated(320, 180)
+           from window in ViewWindow.Centered(1f, extent)
+           let camera = new Camera(Matrix4x4.Identity, new LensProjection.Rectilinear(extent, window), None)
+           from focus in new LensFocus { FocalLength = UnitsNet.Length.FromMillimeters(50d), Distance = UnitsNet.Length.FromMeters(2d), FNumber = (float)aperture }.Focusing
+           from blur in Rasm.Imaging.Cameras.Bokeh.Depth(new Picture.Frame(), new DefocusFilter(LensPupil.Round, 0d), camera, new VaryingNumber(8f), distance, Some(new Rasm.Imaging.Cameras.Lens { Focus = focus }))
+           select (double)Assert.Single(Assert.Single(blur.ToSeq()).Lens.ToSeq()).Focus.Distance.Meters;
 
     [Fact]
     public void AFullTurnHasNoFiniteStereographicFrame() => Expect.FailedReason(LensProjection.Stereographic.Validated(PixelExtent.Reference, Angle.FromRadians(double.Tau)), ImagingReason.Range);
