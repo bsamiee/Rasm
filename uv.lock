@@ -7855,7 +7855,6 @@ version = "0.1.0"
 source = { editable = "products/cli/foundry" }
 dependencies = [
     { name = "anyio" },
-    { name = "cyclopts" },
     { name = "expression" },
     { name = "fonttools" },
     { name = "msgspec" },

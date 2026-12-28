@@ -13,7 +13,7 @@ dependencies = [
     "colour-science>=0.4.7",
     "expression",
     "imagecodecs",
-    "matplotlib",
+    "matplotlib",            # `import colour` warns where it is missing
     "msgspec",
     "numpy",
     "opencolorio",

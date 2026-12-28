@@ -10,36 +10,19 @@ import-namespaces = ["rasm"]
 requires-python   = ">=3.15"
 
 dependencies = [
-    # --- [CORE]
-
-    "expression>=6.0.1",       # Results, options, and collections of every module
-    "msgspec>=0.22.0",         # Records, tagged unions, field bounds, and JSON codecs, `frozendict` fields from 0.22.0
-    "rasm-records",            # Fault results and atomic writes every typography module answers in
-
-    # --- [FONTS]
-
+    "expression",
     "fonttools[woff]>=4.68.0", # Font tables, feature AST, pens, WOFF2, and Unicode scripts and blocks
-    "ufo2ft>=3.11.0",          # UFO to TrueType compile with its mark, cursive, kern and GDEF writers and filters
-    "ufoLib2>=0.19.1",         # UFO source object model the compile reads
-
-    # --- [UNICODE]
-
     "httpx2>=2.16.0",          # Download of the pinned `ArabicShaping.txt`
-
-    # --- [GEOMETRY]
-
+    "msgspec",
     "numpy>=2.5.5",            # `float64` degree angles scipy's `cosdg` and `sindg` take
+    "rasm-records",            # Fault results and atomic writes every typography module answers in
     "scipy>=1.18.1",           # Scalar optimization over glyph outlines, Python 3.15 from 1.18.1
     "shapely>=2.2.0",          # Planar topology and outline geometry, Python 3.15 from 2.2.0
     "skia-pathops>=0.9.2",     # Path booleans, simplify and stroke over glyph outlines
-
-    # --- [SHAPING]
-
-    "uharfbuzz>=0.57.0",       # HarfBuzz shaping with the `ot` and `coretext` shapers and glyph drawing
-
-    # --- [HINTING]
-
     "ttfautohint-py>=0.6.1",   # TrueType hinting where a face's genre asks for it, `epoch` from 0.6.1
+    "ufo2ft>=3.11.0",          # UFO to TrueType compile with its mark, cursive, kern and GDEF writers and filters
+    "ufoLib2>=0.19.1",         # UFO source object model the compile reads
+    "uharfbuzz>=0.57.0",       # HarfBuzz shaping with the `ot` and `coretext` shapers and glyph drawing
 ]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------

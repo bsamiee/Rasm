@@ -1672,6 +1672,7 @@ version = "0.1.0"
 source = { editable = "authoring/materials" }
 dependencies = [
     { name = "expression" },
+    { name = "materialx" },
     { name = "msgspec" },
     { name = "numpy" },
     { name = "opencolorio" },
@@ -1686,11 +1687,6 @@ dependencies = [
     { name = "scipy" },
 ]
 
-[package.optional-dependencies]
-materialx = [
-    { name = "materialx" },
-]
-
 [[package]]
 name = "rasm-blender-nodes"
 version = "0.1.0"
@@ -1699,7 +1695,6 @@ dependencies = [
     { name = "expression" },
     { name = "msgspec" },
     { name = "numpy" },
-    { name = "opencolorio" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-image-data" },
     { name = "rasm-records" },
@@ -1816,7 +1811,7 @@ dependencies = [
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-image-data", extra = ["addon"] },
     { name = "rasm-blender-lights" },
-    { name = "rasm-blender-materials", extra = ["materialx"] },
+    { name = "rasm-blender-materials" },
     { name = "rasm-blender-nodes" },
     { name = "rasm-blender-render" },
     { name = "rasm-blender-review" },
@@ -1835,7 +1830,6 @@ dependencies = [
     { name = "colour-science" },
     { name = "expression" },
     { name = "hypothesis" },
-    { name = "matplotlib" },
     { name = "msgspec" },
     { name = "numpy" },
     { name = "opencolorio" },
@@ -2149,7 +2143,7 @@ materialx = [
     { name = "materialx" },
 ]
 metal = [
-    { name = "materialx", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "materialx" },
     { name = "pyobjc-core", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "pyobjc-framework-cocoa", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "pyobjc-framework-metal", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
@@ -2158,6 +2152,7 @@ metal = [
 [package.dev-dependencies]
 build = [
     { name = "hatchling" },
+    { name = "packaging" },
 ]
 
 [[package]]

@@ -11,6 +11,7 @@ requires-python   = ">=3.13"
 
 dependencies = [
     "expression",
+    "materialx",
     "msgspec",
     "numpy",
     "opencolorio",
@@ -24,9 +25,6 @@ dependencies = [
     "rasm-textures[bake,materialx]",
     "scipy",
 ]
-
-[project.optional-dependencies]
-materialx = ["materialx>=1.39.6"]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
