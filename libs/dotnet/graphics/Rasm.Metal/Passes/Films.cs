@@ -52,7 +52,7 @@ internal static class Films {
 
     internal static Fin<Work> Table(ProceduralField.FilmTable table, PixelExtent extent) {
         Film_process process = table.Process.Parameters(table.Working);
-        return Work.Draw(table, extent, (scope, _, destination) => scope.Record(nameof(Planners.imaging_film_table_plan), _ => process, (film_role.table, destination)));
+        return Work.Draw(table, extent, (scope, _, destination) => scope.Record(nameof(Planners.imaging_film_table_plan), _ => process, (imaging_film_role.table, destination)));
     }
 
     internal static KernelRecord Grained(PositionalOperation.PictureGrain grain)
@@ -100,7 +100,7 @@ internal static class Films {
 
     internal static PlannedOperation Planned(ImageFilter.Photographed film)
         => PlannedOperation.Asked(nameof(Planners.imaging_film_plan), pins => Stated(pins, film), film.Run.Extent, Stated(film.Wanted), [
-            film_role.scene, .. Given(film).Filter(static row => row.Picture.IsSome).Map(static row => row.Role),
+            imaging_film_role.scene, .. Given(film).Filter(static row => row.Picture.IsSome).Map(static row => row.Role),
         ]);
 
     internal static PlannedOperation Planned(ImageFilter.Burned film)
@@ -145,30 +145,30 @@ internal static class Films {
     internal static IO<Unit> Photographed(Target target, ImageFilter.Photographed film)
         => (from drawings in Drawings(target.Scope, film.Run.Drawings)
             from drawn in target.Scope.Record(nameof(Planners.imaging_film_plan), pins => Stated(pins, film), (Stated(film.Wanted), target.Destination), [
-                (film_role.scene, target.Source), (film_role.drawings, drawings), .. Given(film).Map(static row => (row.Role, new PlannedSource(row.Picture))),
+                (imaging_film_role.scene, target.Source), (imaging_film_role.drawings, drawings), .. Given(film).Map(static row => (row.Role, new PlannedSource(row.Picture))),
             ], Some(target.Extent))
             select drawn).Bracket();
 
     [Description("Pictures that stand beside the scene, each in its role")]
-    private static Seq<(film_role Role, Option<Picture> Picture)> Given(ImageFilter.Photographed film)
+    private static Seq<(imaging_film_role Role, Option<Picture> Picture)> Given(ImageFilter.Photographed film)
         => [
-            (film_role.spectrum, film.Light is FilmLight.Spectrum { Slices: var slices } ? Some(slices) : None), (film_role.guide, film.Run.Guide), (film_role.dodging, film.Dodging),
+            (imaging_film_role.spectrum, film.Light is FilmLight.Spectrum { Slices: var slices } ? Some(slices) : None), (imaging_film_role.guide, film.Run.Guide), (imaging_film_role.dodging, film.Dodging),
             .. film.Held.AsIterable().Map(static row => (Stated(row.Key), Some(row.Value))),
         ];
 
-    private static film_role Stated(FilmRole role)
+    private static imaging_film_role Stated(FilmRole role)
         => role switch {
-            FilmRole.Exposed => film_role.exposed,
-            FilmRole.Table => film_role.table,
-            FilmRole.Light => film_role.light,
-            FilmRole.Negative => film_role.negative,
-            FilmRole.Print => film_role.print,
-            FilmRole.Transmitted => film_role.transmitted,
-            FilmRole.Projected => film_role.projected,
-            FilmRole.Picture => film_role.picture,
-            FilmRole.Heat => film_role.heat,
-            FilmRole.Returned => film_role.returned,
-            FilmRole.PrintReturned => film_role.print_returned,
+            FilmRole.Exposed => imaging_film_role.exposed,
+            FilmRole.Table => imaging_film_role.table,
+            FilmRole.Light => imaging_film_role.light,
+            FilmRole.Negative => imaging_film_role.negative,
+            FilmRole.Print => imaging_film_role.print,
+            FilmRole.Transmitted => imaging_film_role.transmitted,
+            FilmRole.Projected => imaging_film_role.projected,
+            FilmRole.Picture => imaging_film_role.picture,
+            FilmRole.Heat => imaging_film_role.heat,
+            FilmRole.Returned => imaging_film_role.returned,
+            FilmRole.PrintReturned => imaging_film_role.print_returned,
         };
 
     private static unsafe Film_photograph Stated(PinnedMemory pins, ImageFilter.Photographed pass) {
