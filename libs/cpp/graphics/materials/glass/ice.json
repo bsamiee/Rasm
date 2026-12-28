@@ -158,7 +158,7 @@
                     "beds": { "thickness": 0.018, "variation": 1.0, "correlation": 0.3, "extent": 40.0, "pinching": 1.0, "gradation": 0.35, "doublings": 4 },
                     "attitude": { "strike": -0.4708, "lean": 0.2208 }
                 },
-                "content": { "grading": { "contrast": 1.6, "coherence": 0.35 }, "clouds": { "size": 0.075, "stretch": 2.0, "contrast": 0.8, "hurst": 0.6 } },
+                "content": { "grading": { "contrast": 2.1, "coherence": 0.35 }, "clouds": { "size": 0.075, "stretch": 2.0, "contrast": 0.8, "hurst": 0.6 } },
                 "second": "white_ice",
                 "share": 0.065
             },
