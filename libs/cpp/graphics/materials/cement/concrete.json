@@ -411,9 +411,9 @@
                     "stage": "material_concrete",
                     "base": "poured",
                     "matrix": {
-                        "body": { "color": [0.105, 0.096, 0.044], "roughness": 0.95 },
-                        "relief": 0.00095,
-                        "pitch": 0.0064,
+                        "body": { "color": [0.085, 0.077, 0.036], "roughness": 0.95 },
+                        "relief": 0.00088,
+                        "pitch": 0.0084,
                         "mottle": 0.12,
                         "patch": 0.69,
                         "speckle": 0.216,
@@ -421,29 +421,14 @@
                         "spots": { "color": [0.199, 0.191, 0.129], "dark": [0.412, 0.394, 0.304], "opacity": 0.81, "roughness": 0.84, "marks": { "base": "specks", "share": 0.022, "size": 0.009, "raggedness": 0.27, "depth": 0.071, "halvings": 2, "clustering": { "reach": [0.21, 0.46, 0], "contrast": 1.14 } } }
                     },
                     "cement": "uneven_cure",
-                    "form": { "base": "steel", "depth": 0.0012, "tears": { "base": "stripped_paste", "share": 0.045 } }
-                },
-                {
-                    "stage": "material_leaks",
-                    "base": "wash_down",
-                    "matter": { "fresh": { "color": [0.061, 0.061, 0.025] }, "aged": { "color": [0.034, 0.035, 0.018] } },
-                    "age": 4,
-                    "run": { "length": 1.95, "width": 0.025, "spreading": 0.011, "drip": 0.005, "gathering": 0.7 },
-                    "thickness": 0.000018,
-                    "film": 0.00024,
-                    "sources": { "sites": { "sizes": { "bare": 0.44, "contrast": 0.92, "most": 0.26 } } }
+                    "form": { "base": "steel", "depth": 0.0026, "tears": { "base": "stripped_paste", "share": 0.045 } }
                 },
                 {
                     "stage": "material_growth",
                     "base": "algae",
                     "cover": {
                         "matter": { "fresh": { "color": [0.076, 0.085, 0.03] }, "aged": { "color": [0.036, 0.039, 0.016] } },
-                        "fronts": {
-                            "preference": { "least": 0.38, "runoff": 2.3, "seam": 4.3, "moisture": 2.1, "pit": 0.16, "reach": 0.002 },
-                            "sites": { "delay": 3, "sizes": { "least": 0.00009375, "most": 0.063, "exponent": 1.36, "reach": 0.36, "contrast": 0.72, "bare": 0.49 } },
-                            "drift": [0, 0.105],
-                            "wander": 0.003
-                        },
+                        "fronts": { "preference": { "least": 0.38, "seam": 4.3, "pit": 0.16, "reach": 0.002 }, "sites": { "delay": 3, "sizes": { "least": 0.00009375, "most": 0.063, "exponent": 1.36, "reach": 0.36, "contrast": 0.72, "bare": 0.24 } }, "drift": [0, 0.105], "wander": 0.003 },
                         "building": 0.44,
                         "thickness": 0.000034
                     }
@@ -453,9 +438,17 @@
                     "base": "moss",
                     "cover": {
                         "matter": { "fresh": { "color": [0.071, 0.08, 0.023] }, "aged": { "color": [0.043, 0.045, 0.012] } },
-                        "thickness": 0.00072,
-                        "fronts": { "preference": { "least": 0.65, "runoff": 1.7, "seam": 5.2, "moisture": 1.9, "pit": 0.41, "reach": 0.003 }, "sites": { "delay": 16, "sizes": { "reach": 0.38, "contrast": 0.33, "bare": 0.42 } }, "drift": [0, 0.009], "wander": 0.003 }
+                        "thickness": 0.00064,
+                        "fronts": { "preference": { "least": 0.65, "seam": 5.2, "pit": 0.41, "reach": 0.003 }, "sites": { "delay": 16, "sizes": { "reach": 0.38, "contrast": 0.33, "bare": 0.11 } }, "drift": [0, 0.009], "wander": 0.003 }
                     }
+                },
+                {
+                    "stage": "material_leaks",
+                    "base": "wash_down",
+                    "matter": { "fresh": { "color": [0.122, 0.114, 0.063] }, "aged": { "color": [0.089, 0.081, 0.045] } },
+                    "age": 4,
+                    "run": { "length": 1.95, "width": 0.017, "spreading": 0.006, "drip": 0.005, "gathering": 0.7 },
+                    "sources": { "sites": { "sizes": { "bare": 0.78, "contrast": 0.92, "most": 0.26 } } }
                 }
             ]
         },
