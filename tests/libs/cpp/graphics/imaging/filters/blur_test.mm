@@ -221,17 +221,17 @@ TEST_CASE("White stays white to its border where the edge is held or left out, a
 
 TEST_CASE("A tile stays a tile: shifting it around its seam shifts its blur and nothing else", "[gpu][blur]") {
     constexpr std::uint32_t side = 64;
-    const auto narrow = GENERATE(0.0F, 24.0F, 40.0F);
-    CAPTURE(narrow);
+    const auto [narrow, softness] = GENERATE(table<float, float>({{0.0F, gaussian_softness}, {24.0F, gaussian_softness}, {40.0F, gaussian_softness}, {40.0F, flat_softness}}));
+    CAPTURE(narrow, softness);
     @autoreleasepool {
         const Operation_stage stage{side, side};
         const auto tile = [](std::uint32_t x, std::uint32_t y) static { return white(static_cast<double>((x * 37U + y * 53U + x * y) % 101U) / 101.0 + (x < 8U ? 3.0 : 0.0)); };
-        const auto blur = even({40.0F, narrow}, 0.4F, imaging_blur_edge_periodic);
+        const auto blur = even({40.0F, narrow}, 0.4F, imaging_blur_edge_periodic, softness);
         const auto still = blurred(stage, blur, stage.plane(tile));
-        const auto shifted = blurred(stage, blur, stage.plane([&](std::uint32_t x, std::uint32_t y) { return tile((x + 23U) % side, (y + 41U) % side); }));
+        const auto shifted = blurred(stage, blur, stage.plane([&](std::uint32_t x, std::uint32_t y) { return tile((x + 24U) % side, (y + 40U) % side); }));
         std::ranges::for_each(std::views::indices(side * side), [&](std::uint32_t at) {
             CAPTURE(at % side, at / side);
-            CHECK_THAT(shifted[at][0], WithinAbs(still[(at / side + 41U) % side * side + (at % side + 23U) % side][0], 2e-3F));
+            CHECK_THAT(shifted[at][0], WithinAbs(still[(at / side + 40U) % side * side + (at % side + 24U) % side][0], 2e-3F));
         });
     }
 }
