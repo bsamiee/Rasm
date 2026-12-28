@@ -111,7 +111,7 @@ public sealed class KeptFrameTests(Studio studio, Fixtures fixtures) {
 
         float[] levels = await RhinoHost.RunAsync((
             from queued in ViewList.Of(doc).Write(new Commit<ViewList>("Queue the shot", current => current.Added(entry)))
-            from camera in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
+            from camera in new CameraSource.Port(ViewportTarget.Active).Read(doc)
             from first in Seq((0, 0.125f), (1, 0.25f), (2, 0.375f)).MapM(row => Rendered(camera, row.Item1, row.Item2))
             from viewed in Viewed(first[2])
             from filed in Filed(first[2])

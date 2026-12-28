@@ -23,7 +23,7 @@ namespace Rasm.RhinoCommon.Tests.Capture;
 public sealed class ViewportCaptureTests(Fixtures fixtures) {
     private static IO<(RhinoView View, ViewportTarget Target, CameraView Camera)> Staged(RhinoDoc doc, Size size)
         => from view in SteppedScene.Shown(doc, size)
-           let target = (ViewportTarget)new ViewportTarget.Serial(view.RuntimeSerialNumber)
+           let target = ViewportTarget.Of(view)
            from camera in new CameraSource.Port(target).Read(doc)
            from sized in IO.lift(camera.Sized(size))
            select (view, target, sized);

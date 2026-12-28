@@ -174,7 +174,7 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
     public static GumballRequest For(GumballPlacedFrame placement)
         => new(placement.Frame, []) {
             Subjects = placement.Subjects,
-            Viewport = placement.Viewport.Map<ViewportTarget>(static id => new ViewportTarget.Id(id)),
+            Viewport = placement.Viewport.Map<ViewportTarget>(static id => id),
             DerivedScaleAxes = placement.DerivedScaleAxes,
             FrameExtension = placement.Extend,
             MeasureScale = false,
@@ -337,7 +337,7 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
             Handlers = [PointHandler.MouseDown(Begin), PointHandler.MouseMove(Update)],
         };
         PointRequest shown = Preview.Map(show => request.Previewed(pointer => pressed.Value
-            .Filter(sample => pointer.View.ParentView == Some(sample.Site.View) && pointer.View.Viewport is ViewportTarget.Id view && sample.Site.Id == view.ViewportId)
+            .Filter(sample => pointer.View.ParentView == Some(sample.Site.View) && sample.Site.Id == pointer.View.Viewport)
             .Map(sample => show(sample.Move)).IfNone(Widget.Empty))).IfNone(request);
         return objects.IsEmpty ? shown.Ask(doc, prompt, Finished)
             : from list in use(static () => new TransformObjectList { DisplayFeedbackEnabled = true })

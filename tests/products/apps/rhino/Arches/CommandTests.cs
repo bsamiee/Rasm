@@ -55,7 +55,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
     // --- [SETUPS]
 
     private static IO<double> Metre(RhinoDoc doc)
-        => from level in Viewports.With(doc, new ViewportTarget.Active(), static view => IO.lift(() => view.Viewport.SetConstructionPlane(Plane.WorldXY)))
+        => from level in Viewports.With(doc, ViewportTarget.Active, static view => IO.lift(() => view.Viewport.SetConstructionPlane(Plane.WorldXY)))
            select LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits);
 
     private static IO<(Guid Wall, Guid Arch)> Opened(RhinoDoc doc, Arch arch, double right = 10d)

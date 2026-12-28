@@ -164,7 +164,7 @@ internal static class CameraNavigation {
 
     private static IO<Unit> Presented(RhinoDoc doc, QueuedRender entry, int frame, bool showViewport, bool record = true)
         => from shown in when(showViewport, entry.Camera(doc, frame).Bind(camera =>
-               camera.Write(doc, new ViewportTarget.Active(), record: record).Map(unit))).As()
+               camera.Write(doc, ViewportTarget.Active, record: record).Map(unit))).As()
            from selected in Workspace.Write(doc, view => view with {
                Entry = Some(entry.Id),
                Moment = frame,
@@ -219,7 +219,7 @@ internal static class CameraNavigation {
                     Fault.Unless(state.Entry == Some(lease.Entry), RhinoReason.Mismatched, lease.Entry)
                         .Map(_ => state with { CameraPlayback = Some(lease), ShowViewport = true }))).Map(_ => lease),
                     held => Workspace.Write(doc, state => state.CameraPlayback == Some(held) ? state with { CameraPlayback = None } : state))
-                from playing in new CameraMove(new ViewportTarget.Active(), _ => lease.Motion.Track) {
+                from playing in new CameraMove(ViewportTarget.Active, _ => lease.Motion.Track) {
                     Clock = DarkroomPlugIn.Clock,
                     FrameRate = series.Rate,
                     Speed = workspace.View.CameraSpeed,

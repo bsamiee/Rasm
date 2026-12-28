@@ -106,7 +106,7 @@ public sealed class RenderTilesTests(Fixtures fixtures) {
 
     private async Task<FolderPath> FolderAsync() => FolderPath.From((await fixtures.TakeAsync(Fixtures.Folder)).FullName).ThrowIfFail();
 
-    private static Task<CameraView> CameraAsync(RhinoDoc doc) => RhinoHost.RunAsync(new CameraSource.Port(new ViewportTarget.Active()).Read(doc).OnMainThread);
+    private static Task<CameraView> CameraAsync(RhinoDoc doc) => RhinoHost.RunAsync(new CameraSource.Port(ViewportTarget.Active).Read(doc).OnMainThread);
 
     private static Renderer Sights(Atom<int> drawn, int limit = int.MaxValue)
         => new Renderer.Own(new RenderEngine(new LocalizeStringPair(nameof(Sights), nameof(Sights)), TimeProvider.System, start => IO.pure(new RenderWork(pass =>

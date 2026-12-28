@@ -291,7 +291,7 @@ file sealed record ShownScene(ViewportInfo Projection, Size Pixels, double Meter
             let surfaces = (shown.Flatten() + ground.ToSeq()).Map(static (surface, index) => (Number: (uint)index + 1u, Surface: surface)).Strict()
             from worn in surfaces.Bind(static row => Seq(row.Surface.Front, row.Surface.Back)).Distinct().Choose(id => Contents.Live<RenderMaterial>(doc, id)).Strict()
                 .MapM(material => WornMaterial.Read(doc, material))
-            from cuts in IO.lift(() => view.Viewport.Bind(id => Viewports.With(Some(doc), id, row =>
+            from cuts in IO.lift(() => view.Viewport.Bind(id => Viewports.Read(Some(doc), id, row =>
                     Some(Conversions.Rows(doc.Objects.FindClippingPlanesForViewport(row.Viewport, includeHidden: true))))).IfNone([])
                 .Filter(static cut => !cut.ClippingPlaneGeometry.ParticipationListsEnabled).Bind(static cut => DrawingSubject.ClipsOf(cut.ClippingPlaneGeometry))
                 .Map(static side => new Plane(side.Origin, side.YAxis, side.XAxis)).Strict())

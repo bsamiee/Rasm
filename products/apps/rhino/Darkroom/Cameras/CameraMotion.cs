@@ -109,7 +109,7 @@ internal static class CameraMotion {
                 None, None, None, AnimationQuality.Rendered).With(authored)
             let series = entry.Series.Map(held => held with { Sequence = sequence }).IfNone(() => new AnimationSeries(sequence))
             from saved in existing.IsSome ? Changed(workspace, entry, series, Some(camera))
-                : Validated(doc, entry, camera, series) >> ViewRows.SavedCamera(workspace, new ViewportTarget.Active(), Some(camera), Some(series))
+                : Validated(doc, entry, camera, series) >> ViewRows.SavedCamera(workspace, ViewportTarget.Active, Some(camera), Some(series))
             select saved);
     }
 
@@ -142,7 +142,7 @@ internal static class CameraMotion {
     internal static IO<CameraPath> Rail(RhinoDoc doc, bool target)
         => Offered<CameraPath>(doc, target ? "Camera.TargetPath" : "Camera.EyePath", [
                ("Camera.DrawPath", Prompt.Of(Wording.Write(LocalText.Culture, target ? "Camera.DrawAimRail" : "Camera.DrawEyeRail"),
-                   StockRequest.Polyline(static getter => getter.MinPointCount = 2), polyline => Viewports.With(doc, new ViewportTarget.Active(), row => IO.lift(() =>
+                   StockRequest.Polyline(static getter => getter.MinPointCount = 2), polyline => Viewports.With(doc, ViewportTarget.Active, row => IO.lift(() =>
                        Fault.Unless(Viewports.SpaceIn(row.Viewport).Equals(Space.Model) && polyline.IsValid, RhinoReason.Invalid, Wording.Write(LocalText.Culture, "Camera.ModelPath"))
                            .Map<CameraPath>(_ => new CameraPath.FromPoints(toSeq(polyline.IsClosed ? polyline.Take(polyline.Count - 1) : polyline)) { Smooth = true, Closed = polyline.IsClosed })))).Ask(doc)),
                ("Camera.LinkCurve", Prompt.Of(Wording.Write(LocalText.Culture, target ? "Camera.ChooseAimRail" : "Camera.ChooseRail"),
@@ -165,7 +165,7 @@ internal static class CameraMotion {
 
     internal static IO<Point3d> Point(RhinoDoc doc, string prompt, PointRequest request)
         => Prompt.Of(Wording.Write(LocalText.Culture, prompt), request with { Guide = new() { Elevator = ElevatorMode.FromPlane } }, pick =>
-            Viewports.With(doc, pick.View.Map(static view => view.Viewport).IfNone(static () => new ViewportTarget.Active()), row => IO.lift(() =>
+            Viewports.With(doc, pick.View.Map<ViewportTarget>(static view => view.Viewport).IfNone(static () => ViewportTarget.Active), row => IO.lift(() =>
                 Fault.Unless(Viewports.SpaceIn(row.Viewport).Equals(Space.Model) && pick.Point.IsValid, RhinoReason.Invalid, pick.Point).Map(_ => pick.Point)))).Ask(doc);
 
     internal static IO<T> Picking<T>(RhinoDoc doc, IO<T> pick)

@@ -198,7 +198,7 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, Option<st
 
         IO<CameraTrack> Moved()
             => from camera in opening.Match(Some: IO.pure, None: () => new CameraSource.Port(ViewportName.Match<ViewportTarget>(
-                   Some: static name => new ViewportTarget.Named(name), None: static () => new ViewportTarget.Active())).Read(doc))
+                   Some: static name => name, None: static () => ViewportTarget.Active)).Read(doc))
                from track in IO.lift(() => Moving(doc, camera.In(doc.ModelUnits)).Map(moving => moving.Map(view => view.In(camera.Unit)))).OnMainThread
                select track;
 

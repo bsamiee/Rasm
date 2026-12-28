@@ -265,7 +265,7 @@ internal sealed record HeldBrush(double Width, DocumentUnits Units) {
     [Description("Lays what the pen reported since the last move. Each place is where its line of sight meets the face before or the face after")]
     private HeldBrush Passed(PointMove move, FaceHit next)
         => (from last in Laid.Last
-            from port in Optional(move.View.Viewport is ViewportTarget.Id { ViewportId: var id } ? RhinoViewport.FromId(id) : null)
+            from port in Optional(RhinoViewport.FromId(move.View.Viewport))
             select Pen.Take(int.Max(0, Pen.Count - 1)).Filter(sample => move.View.ParentView == Some(sample.View)).Fold(this, (brush, sample) =>
                 Viewports.Sight(port, sample.Client).Bind(ray => Seen(ray, last.Hit, next)).Map(hit => brush.To(hit, sample.Pressure, straight: false)).IfNone(brush)))
             .IfNone(this);

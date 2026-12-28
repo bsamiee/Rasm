@@ -219,7 +219,7 @@ internal static class ArchPlacement {
 
     private static Prompt<PlacementSession> Held(RhinoDoc doc, PlacementSession stage, string text, Property<ArchState, double> value,
         ArchState start, Option<ArchState> repeated, ArchGround ground, Func<ArchState, IO<PlacementSession>> then)
-        => Prompt.Of(text, Cutting(stage, new WidgetRequest<ArchState>(ArchWidget.Prompted, start) { Holding = Some<Property<ArchState>>(value), Viewport = Some(ground.View.Viewport) }), then) with {
+        => Prompt.Of(text, Cutting(stage, new WidgetRequest<ArchState>(ArchWidget.Prompted, start) { Holding = Some<Property<ArchState>>(value), Viewport = Some<ViewportTarget>(ground.View.Viewport) }), then) with {
             Accepts = new() {
                 Nothing = repeated.Bind(state => value.Read(state).Map(length => new NothingEntry<PlacementSession>(
                     Some(RhinoQuantities.Of(doc).Write(Scale.Length.Notation, length)), then(state)))),
@@ -310,7 +310,7 @@ internal static class ArchPlacement {
            let placed = pick with { Face = faced.Flatten() || pick.Face }
            from ground in placed.View.Match(
                Some: _ => IO.lift(() => ArchGround.Of(placed)),
-               None: () => Frame(doc, new ViewportTarget.Active()).Bind(frame => IO.lift(() => ArchGround.Of(placed, frame))))
+               None: () => Frame(doc, ViewportTarget.Active).Bind(frame => IO.lift(() => ArchGround.Of(placed, frame))))
            select ground;
 
     private static IO<ViewFrame> Frame(RhinoDoc doc, ViewportTarget target)
@@ -321,8 +321,8 @@ internal static class ArchPlacement {
         => Optional(picked.SelectionView()).Match<ViewportTarget>(
             Some: view => picked.SelectionViewDetailSerialNumber() is > 0u and var serial
                 && RhinoObject.FromRuntimeSerialNumber(serial) is DetailViewObject detail && detail.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber
-                ? new ViewportTarget.Detail(detail.Id) : new ViewportTarget.Serial(view.RuntimeSerialNumber),
-            None: static () => new ViewportTarget.Active());
+                ? detail.Id : view.MainViewport.Id,
+            None: static () => ViewportTarget.Active);
 
     private static IO<PlacementSession> FromLine(CommandRun run, PlacementSession stage)
         => from tolerance in IO.lift(() => run.Document.ModelAbsoluteTolerance)

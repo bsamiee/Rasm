@@ -1,9 +1,8 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Settings;
-using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -14,36 +13,35 @@ namespace Rasm.RhinoCommon.Viewport;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
+[Description("What a viewport shows beside the model, whatever its display mode")]
 public sealed partial class ViewportLook {
     public static readonly ViewportLook Grid = new(
-        static viewport => IO.lift(() => viewport.ConstructionGridVisible),
-        static (viewport, value) => IO.lift(() => { viewport.ConstructionGridVisible = value; }));
+        static viewport => viewport.ConstructionGridVisible, static (viewport, shown) => IO.lift(() => { viewport.ConstructionGridVisible = shown; }));
 
     public static readonly ViewportLook Axes = new(
-        static viewport => IO.lift(() => viewport.ConstructionAxesVisible),
-        static (viewport, value) => IO.lift(() => { viewport.ConstructionAxesVisible = value; }));
+        static viewport => viewport.ConstructionAxesVisible, static (viewport, shown) => IO.lift(() => { viewport.ConstructionAxesVisible = shown; }));
 
     public static readonly ViewportLook ConstructionZAxis = new(
-        static viewport => use(() => new ViewInfo(viewport)).Map(static view => view.ShowConstructionZAxis).Bracket(),
-        ConstructionPlanes.ShowZAxis);
+        static viewport => Viewports.ReadInfo(viewport, static view => view.ShowConstructionZAxis),
+        static (viewport, shown) => IO.lift(() => Viewports.WriteInfo(viewport, view => view.ShowConstructionZAxis = shown)));
 
     public static readonly ViewportLook WorldAxes = new(
-        static viewport => IO.lift(() => viewport.WorldAxesVisible),
-        static (viewport, value) => IO.lift(() => { viewport.WorldAxesVisible = value; }));
+        static viewport => viewport.WorldAxesVisible, static (viewport, shown) => IO.lift(() => { viewport.WorldAxesVisible = shown; }));
 
     public static readonly ViewportLook Wallpaper = new(
-        static viewport => IO.lift(() => viewport.WallpaperVisible),
-        static (viewport, value) => Calls.Accepted(() => viewport.SetWallpaper(viewport.WallpaperFilename, viewport.WallpaperGrayscale, value)));
+        static viewport => viewport.WallpaperVisible,
+        static (viewport, shown) => Calls.Accepted(() => viewport.SetWallpaper(viewport.WallpaperFilename, viewport.WallpaperGrayscale, shown)));
 
     [UseDelegateFromConstructor]
-    internal partial IO<bool> Read(RhinoViewport viewport);
+    private partial bool Read(RhinoViewport viewport);
 
     [UseDelegateFromConstructor]
-    internal partial IO<Unit> Write(RhinoViewport viewport, bool value);
+    private partial IO<Unit> Write(RhinoViewport viewport, bool shown);
 
-    public Preference<bool> Of(RhinoDoc doc, ViewportTarget target) => Viewports.Member(doc, target, Read, Write);
+    public Preference<bool> Of(RhinoDoc doc, ViewportTarget target) => Viewports.Member(doc, target, viewport => IO.lift(() => Read(viewport)), Write);
 }
 
+[Description("How a view is drawn while something runs, and as before once it has ended")]
 public sealed record ViewportDrawing {
     public Option<ObjectTarget> Objects { get; init; }
 
@@ -101,51 +99,4 @@ public sealed record ViewportDrawing {
                 frame => HostNative.rhino_frame_read(
                     (CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), RhinoMath.ZeroTolerance, draws: false, frame, pass: null, clip_planes: default), pipeline)
             .Map(static frame => frame.frames_per_second))));
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class ViewportClipping {
-    public static IO<Seq<(ViewportTarget Target, HashSet<Guid> Planes)>> Read(RhinoDoc doc, ViewportSet set)
-        => Viewports.Resolve(doc, set).Map(rows => rows.Map(row => (row.Target, Linked(doc, row))).Strict()).Bracket().OnMainThread;
-
-    public static IO<Seq<Guid>> Edit(RhinoDoc doc, ViewportSet set, Func<ViewportTarget, HashSet<Guid>, HashSet<Guid>> change, Redraw redraw)
-        => Commits.Drawn(doc, redraw, Viewports.Resolve(doc, set).Bind(rows => Planned(doc, rows, change)).Bracket()).OnMainThread;
-
-    public static Preference<ViewSectionBehavior> SectionBehavior(RhinoDoc doc, ViewportTarget target)
-        => Viewports.Member(doc, target, static viewport => use(() => new ViewInfo(viewport)).Map(static view => view.SectionBehavior).Bracket(), SetSectionBehavior);
-
-    internal static IO<Unit> SetSectionBehavior(RhinoViewport viewport, ViewSectionBehavior behavior)
-        => IO.lift(() => Conversions.Known(behavior)).Bind(valid => IO.lift(() => {
-            ignore(Interop.NativeNonConstPointer(viewport));
-            using ViewInfo view = new(viewport);
-            view.SectionBehavior = valid;
-        })).OnMainThread;
-
-    internal static HashSet<Guid> Linked(RhinoDoc doc, ViewportRef row)
-        => toHashSet(Conversions.Rows(doc.Objects.FindClippingPlanesForViewport(row.Viewport, includeHidden: true)).Map(static clip => clip.Id));
-
-    internal static IO<Unit> Restore(RhinoDoc doc, ViewportRef row, HashSet<Guid> planes)
-        => Planned(doc, Seq(row), (_, _) => planes).Map(unit);
-
-    private static IO<Seq<Guid>> Planned(RhinoDoc doc, Seq<ViewportRef> rows, Func<ViewportTarget, HashSet<Guid>, HashSet<Guid>> change)
-        => (from edits in IO.lift(() => rows.Bind(row => {
-            HashSet<Guid> current = Linked(doc, row);
-            HashSet<Guid> wanted = change(row.Target, current);
-            return toSeq(wanted - current).Map(plane => (Plane: plane, Viewport: row.Id, Enable: true))
-                + toSeq(current - wanted).Map(plane => (Plane: plane, Viewport: row.Id, Enable: false));
-        }).Strict())
-            let byPlane = edits.ToLookup(static edit => edit.Plane)
-            let target = new ObjectTarget.Ids(toSeq(byPlane.Select(static edits => edits.Key)))
-            from found in target.In(doc)
-            from planes in IO.lift(Calls.Each(found, static (obj, _) => Conversions.Cast<ClippingPlaneObject>(obj, obj.Id)))
-            from changed in planes.IsEmpty ? IO.pure(Seq<Guid>()) : Commits.Write(doc, planes.MapM(plane =>
-                Assigned(plane, byPlane[plane.Id].Aggregate(toHashSet(plane.ClippingPlaneGeometry.ViewportIds()), static (ids, edit) =>
-                    edit.Enable ? ids.Add(edit.Viewport) : ids.Remove(edit.Viewport))).Map(_ => plane.Id)))
-            select changed).OnMainThread;
-
-    private static IO<Unit> Assigned(ClippingPlaneObject plane, HashSet<Guid> viewports)
-        => IO.lift(() => plane.ClippingPlaneGeometry).Bind(surface => unless(toHashSet(surface.ViewportIds()) == viewports,
-            EditStage.InPlace<ClippingPlaneSurface>().Apply(surface, [ClippingPlanes.Viewports(toSeq(viewports))])
-                .Bind(_ => Calls.Accepted(plane.CommitChanges))).As());
 }

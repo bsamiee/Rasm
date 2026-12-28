@@ -70,7 +70,7 @@ internal static class RenderPicture {
 
     internal static Func<Size, IO<CameraFrame>> Compared(Workspace workspace, GradedFrame frame, CompareSide side)
         => size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(bound => side is CompareSide.Model model
-            ? Captured(workspace, new ViewportTarget.Id(model.Viewport), frame.Camera, model.Mode, frame.Extent.Fitted(bound))
+            ? Captured(workspace, model.Viewport, frame.Camera, model.Mode, frame.Extent.Fitted(bound))
             : from under in IO.lift(Under(workspace, frame, side).ToFin(Fault.Of(FinishingReason.Missing, side)))
               from texture in frame.Run(under, bound, output: Some(ColorEncoding.Srgb))
               select Framed(texture, side is CompareSide.Channel ? None : workspace.Picture.Tones));
@@ -171,7 +171,7 @@ internal static class RenderPicture {
         IO<TextureLease> Lines(PixelExtent extent)
             => from camera in entry.Camera(workspace.Document, moment)
                from sized in IO.lift(camera.Sized(new Size(extent.Width, extent.Height)))
-               from texture in Captured(workspace, new ViewportCapture(new ViewportTarget.Active(), sized, DisplayModeDescription.WireframeId), renderer =>
+               from texture in Captured(workspace, new ViewportCapture(ViewportTarget.Active, sized, DisplayModeDescription.WireframeId), renderer =>
                    LineWork.Read(workspace.Document, sized, DisplayModeDescription.WireframeId,
                        OverlayFeatures.Edges | OverlayFeatures.Isocurves | OverlayFeatures.Curves | OverlayFeatures.SectionBoundary, view => view.Upload(renderer.Textures)))
                select texture;
