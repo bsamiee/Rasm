@@ -95,16 +95,19 @@
                 },
                 "growth": { "domain": 0.022, "clustering": 1.34 }
             },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.46, 0.354, 0.243] } } },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.32, 0.29, 0.26] } } },
+            { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.00053, "wavelength": 0.09, "hurst": 0.56 }, "splitting": 0, "bruising": 0.03 },
+            { "stage": "material_rind", "base": "patina", "tint": [0.62, 0.61, 0.58], "loss": { "torn": { "share": 0.79, "size": 0.082, "border": 0.009 } } },
             { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.039, 0.029, 0.018] }, "pitch": 0.006, "speckle": 0.42, "relief": 0.00068, "patch": 0.047, "mottle": 0.41 } }, "joint": { "recess": 0.007 } },
             {
                 "stage": "material_growth",
                 "base": "moss",
                 "cover": {
-                    "fronts": { "preference": { "seam": 4.37, "pit": 0.38, "moisture": 0.16, "soil": 0.13, "reach": 0.003, "least": 2.82, "cluster": 0.132, "clustering": 1.84 }, "sites": { "spacing": 0.017, "delay": 46, "speed": 0.0019 } },
+                    "fronts": { "preference": { "seam": 2.5, "pit": 0.38, "moisture": 0.16, "soil": 0.13, "reach": 0.003, "least": 2.82, "cluster": 0.132, "clustering": 1.47 }, "sites": { "spacing": 0.031, "delay": 91, "speed": 0.00132 } },
                     "thickness": 0.002,
                     "matter": { "fresh": { "color": [0.146, 0.194, 0.023] }, "aged": { "color": [0.088, 0.096, 0.013] } }
-                }
+                },
+                "years": { "age": 17 }
             }
         ]
     },
@@ -134,7 +137,9 @@
                 },
                 "growth": { "domain": 0.022, "clustering": 1.34 }
             },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.46, 0.354, 0.243] } } },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.32, 0.29, 0.26] } } },
+            { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.00053, "wavelength": 0.09, "hurst": 0.56 }, "splitting": 0, "bruising": 0.03 },
+            { "stage": "material_rind", "base": "patina", "tint": [0.62, 0.61, 0.58], "loss": { "torn": { "share": 0.79, "size": 0.082, "border": 0.009 } } },
             { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.15, 0.125, 0.095] } } }, "joint": { "recess": 0.006 } }
         ]
     },
@@ -195,16 +200,19 @@
                 },
                 "growth": { "domain": 0.022, "clustering": 1.34 }
             },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.46, 0.354, 0.243] } } },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.32, 0.29, 0.26] } } },
+            { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.00053, "wavelength": 0.09, "hurst": 0.56 }, "splitting": 0, "bruising": 0.03 },
+            { "stage": "material_rind", "base": "patina", "tint": [0.62, 0.61, 0.58], "loss": { "torn": { "share": 0.79, "size": 0.082, "border": 0.009 } } },
             { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.039, 0.029, 0.018] }, "pitch": 0.006, "speckle": 0.42, "relief": 0.00068, "patch": 0.047, "mottle": 0.41 } }, "joint": { "recess": 0.0045 } },
             {
                 "stage": "material_growth",
                 "base": "moss",
                 "cover": {
-                    "fronts": { "preference": { "seam": 4.37, "pit": 0.38, "moisture": 0.16, "soil": 0.13, "reach": 0.003, "least": 2.82, "cluster": 0.132, "clustering": 1.84 }, "sites": { "spacing": 0.017, "delay": 46, "speed": 0.0019 } },
+                    "fronts": { "preference": { "seam": 2.5, "pit": 0.38, "moisture": 0.16, "soil": 0.13, "reach": 0.003, "least": 2.82, "cluster": 0.132, "clustering": 1.47 }, "sites": { "spacing": 0.031, "delay": 91, "speed": 0.00132 } },
                     "thickness": 0.002,
                     "matter": { "fresh": { "color": [0.146, 0.194, 0.023] }, "aged": { "color": [0.088, 0.096, 0.013] } }
-                }
+                },
+                "years": { "age": 17 }
             }
         ]
     }
