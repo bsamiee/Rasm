@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.Versioning;
@@ -56,7 +55,6 @@ internal static class RenderPicture {
 
     // --- [IMAGES]
 
-    [Description("A picture for a viewport, with the tones that keep what lies over it legible, read as it is drawn")]
     public static Func<Size, IO<CameraFrame>> Shown(Workspace workspace, GradedFrame frame, PictureKind kind)
         => size => from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
                    from drawn in Render(workspace, frame, kind, extent)
@@ -194,7 +192,6 @@ internal static class RenderPicture {
                select texture;
     }
 
-    [Description("Pixels around a place. A picture small enough to draw at once is drawn at its own size and kept, so the place moves over it without another drawing. Of a larger one, such as an A0 sheet, a piece around the place is drawn")]
     public static IO<ImageSource> Loupe(Workspace workspace, GradedFrame frame, PictureKind kind, UnitPoint center) {
         Rectangle lens = frame.Extent.Around(center, new Vector2(LoupeSide));
         return Backed((

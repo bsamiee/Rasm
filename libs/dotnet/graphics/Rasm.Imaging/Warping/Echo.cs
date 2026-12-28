@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
@@ -35,7 +34,6 @@ public sealed partial record Echo : IEffect<Echo> {
     }
 }
 
-[Description("Earlier pictures in order from the most recent, or a delay that reads the stream of results")]
 public sealed record EchoFrame(Echo Settings, Picture Picture, Gamut Working) : StreamFrame(Picture) {
     public Seq<Picture> Copies { get; init; }
 }

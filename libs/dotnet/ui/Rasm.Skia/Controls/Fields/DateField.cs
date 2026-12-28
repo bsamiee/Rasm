@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using NodaTime;
 using NodaTime.Text;
@@ -74,7 +73,6 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
     }
 }
 
-[Description("One date a person types, scrubs or picks, held in the calendar it is shown in")]
 file sealed record DateEditor<TDate>(Bound<TDate> Value, Clock<TDate> Clock, TDate Held, Option<TDate> Low, Option<TDate> High, CalendarSystem Calendar, BuildContext Context)
     where TDate : notnull, IComparable<TDate> {
     private CultureInfo Culture { get; } = Value.Formatted(Context.Format).Culture;
@@ -217,7 +215,6 @@ file sealed record DateEditor<TDate>(Bound<TDate> Value, Clock<TDate> Clock, TDa
     }
 }
 
-[Description("How one kind of date is made of a day and a time, written, scrubbed through its month or day, and stepped")]
 file sealed record Clock<TDate>(
     Func<LocalDate, LocalTime, TDate> At,
     Seq<string> Formats,
@@ -226,9 +223,7 @@ file sealed record Clock<TDate>(
     Func<TDate, double, StepSize, TDate> Positioned,
     Func<TDate, int, StepSize, TDate> Shifted) where TDate : notnull {
     internal Option<Lens<TDate, LocalDate>> Days { get; init; }
-    [Description("Whether a person picks a month of a year, which stays in the calendar of the value")]
     internal bool ByMonth { get; init; }
-    [Description("Patterns read after the formats of the culture. One writes a value those formats would cut short")]
     internal Func<TDate, Seq<(IPattern<TDate> Pattern, Func<TDate, bool> Writes)>> Exact { get; init; } = static _ => [];
 
     internal IPattern<TDate> Pattern(Option<string> stated, CultureInfo culture, TDate basis) {

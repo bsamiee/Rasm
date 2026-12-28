@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Reflection;
@@ -138,14 +137,11 @@ public sealed partial class ArchType {
     [IgnoreMember]
     internal Func<double, Func<ArchProfile>, Option<Complex>> Pin { get; private init; } = static (_, profile) => profile().Arcs.Head.Map(static arc => arc.Center);
 
-    [Description("Names this construction goes by, each at its own rise")]
     public Seq<ArchName> Names
         => Rises.Map(static range => range.Proportions).IfNone(() => Called.Map(name => name with { Rise = Struck(Crowns[0], Lobes.IfNone(1), 0d).Rise }));
 
-    [Description("The rise an arch of this type starts from, that of its first name unless it states another")]
     public double Start => (Usual || Rises.Map(static range => range.Proportions[0].Rise)).IfNone(0d);
 
-    [Description("Whether the arch leans on sloped abutments that every joint fans out from")]
     public bool HasSkewback => Family == ArchFamily.Flat;
 
     internal Option<Complex> Aim(double slope) => HasSkewback ? Some(new Complex(0d, -double.Tan(slope) / 2d)) : None;

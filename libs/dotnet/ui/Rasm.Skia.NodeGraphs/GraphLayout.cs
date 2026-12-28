@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using BitFaster.Caching;
@@ -27,41 +26,31 @@ public sealed partial class GraphLayoutKind {
     public static readonly GraphLayoutKind Tree = new();
     public static readonly GraphLayoutKind Circular = new();
     public static readonly GraphLayoutKind Force = new();
-    [Description("In layers, with the nodes of each frame together")]
     public static readonly GraphLayoutKind Compound = new();
 }
 
-[Description("How the nodes of a graph are placed and its wires run")]
 public sealed record GraphLayout {
     public GraphLayoutKind Kind { get; init; } = GraphLayoutKind.Layered;
 
-    [Description("Width of a node and height of one of its rows, in units of the plane. Gaps and wires follow it unless stated")]
     public Vector2 Cell { get; init => field = new(Stated(value.X).IfNone(1f), Stated(value.Y).IfNone(1f)); } = new(160f, 24f);
 
-    [Description("The axis wires run along. Inputs and outputs sit across it, on opposite sides of a node")]
     public PhysicalAxis Flow { get; init; } = PhysicalAxis.Horizontal;
 
-    [Description("Which way layers follow one another. Unless stated, to the right or down with the flow")]
     public Option<LayoutDirection> Direction { get; init; }
 
     public Option<float> LayerGap { get; init; }
 
-    [Description("Gap between neighbors in one layer")]
     public Option<float> NodeGap { get; init; }
 
-    [Description("How often layers are ordered anew in search of fewer crossings")]
     public int CrossingRestarts { get; init; }
 
     public bool RemoveOverlaps { get; init; } = true;
     public RouteMode Routing { get; init; } = RouteMode.Cubic;
 
-    [Description("How a wire runs through its waypoints, in place of a curve that leaves and enters at the ports")]
     public Option<Interpolation> Curve { get; init; }
 
-    [Description("How far a wire keeps from nodes")]
     public Option<float> Clearance { get; init; }
 
-    [Description("How wide a wire is to a pointer")]
     public Option<float> HitWidth { get; init; }
 
     internal LayoutDirection Heading => Direction.IfNone(() => Flow.Map(horizontal: LayoutDirection.LeftToRight, vertical: LayoutDirection.TopToBottom));
@@ -77,7 +66,6 @@ public sealed record GraphLayout {
 
     private static Option<float> Stated(float value) => value is > 0f and < float.PositiveInfinity ? Some(value) : None;
 
-    [Description("Places every node a person has not, and runs every wire. The plane says which way up and right are, down and right unless given")]
     public PlacedGraph Solve(Graph graph, Option<PlotPlane> plane = default, CancellationToken token = default) => new(graph, this, Facing(plane), token);
 
     internal static Vector2 Facing(Option<PlotPlane> plane)
@@ -86,7 +74,6 @@ public sealed record GraphLayout {
             held.Dimension(PhysicalAxis.Vertical).Exists(static axis => axis.Domain.Span > 0f) ? -1f : 1f)).IfNone(Vector2.One);
 }
 
-[Description("Solves the layout of a changing graph beside the interface, which shows the last one until the next is ready")]
 public sealed class GraphLayoutSession : IDisposable {
     private readonly Lock _gate = new();
     private readonly StateSource<long> _finished = StateSource.Held(0L);
@@ -96,7 +83,6 @@ public sealed class GraphLayoutSession : IDisposable {
     private readonly ConcurrentExclusiveSchedulerPair _workers = new(TaskScheduler.Default, maxConcurrencyLevel: 1);
     private bool _disposed;
 
-    [Description("Whether a layout is on its way, and why the last one failed. It changes when one arrives, which is the time to draw again")]
     public StateReading<(bool Solving, Option<Error> Failure)> State => new(IO.lift(() => { lock (_gate) return (_work.IsSome, _failure); }), _finished.Changed);
 
     public PlacedGraph Solve(GraphLayout layout, Graph graph, Option<PlotPlane> plane = default) {

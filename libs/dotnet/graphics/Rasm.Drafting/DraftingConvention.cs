@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
@@ -12,7 +11,6 @@ namespace Rasm.Drafting;
 
 public sealed record DraftingConvention {
     public required string Name { get; init; }
-    [Description("Sheets the practice draws on, lengths cut from a roll among them")]
     public required Seq<SheetSize> Sizes { get; init; }
     public required SheetFrame Frame { get; init; }
     public required SizeTable<LineGroup> Lines { get; init; }
@@ -20,7 +18,6 @@ public sealed record DraftingConvention {
     public required DimensionRule Dimensions { get; init; }
     public required ScaleSeries Scales { get; init; }
     public required RevisionScheme Revisions { get; init; }
-    [Description("Weight and screening of what lies at a distance behind the cut, in the model. An outline keeps its weight without them")]
     public Seq<(UnitsNet.Length Beyond, LineWeight Weight, Ratio Screening)> Depth { get; init; }
     public Option<NamingStandard> SheetNames { get; init; }
     public Option<NamingStandard> LayerNames { get; init; }
@@ -33,19 +30,16 @@ public sealed record DraftingConvention {
 
     // --- [SHEETS]
 
-    [Description("The published practice whose publication states a size, a roll and a length cut from it too, and ISO for any other")]
     public static DraftingConvention Of(SheetSize size) {
         Option<Publication> stating = size.Source.Map(static clause => clause.Publication);
         return Published.Find(practice => practice.Sizes.Exists(held => held.Source.Map(static clause => clause.Publication) == stating)).IfNone(Iso);
     }
 
-    [Description("The sheet of this practice a page of these sides is, however it lies")]
     public Option<Sheet> Match(UnitsNet.Length width, UnitsNet.Length height, UnitsNet.Length tolerance)
         => SheetBounds.Positive(width) && SheetBounds.Positive(height) && SheetBounds.Measured(tolerance)
             ? Sheets.Find(sheet => sheet.Extent.Width.Equals(width, tolerance) && sheet.Extent.Height.Equals(height, tolerance))
             : None;
 
-    [Description("The largest scale of this practice that holds a model of these sides, then the smallest sheet for it")]
     public Option<(Sheet Sheet, DrawingScale Scale)> Fit(UnitsNet.Length modelWidth, UnitsNet.Length modelHeight, Option<UnitsNet.Length> margin = default)
         => toSeq(Sheets.Choose(sheet => sheet.FitScale(modelWidth, modelHeight, margin).Map(scale => (Sheet: sheet, Scale: scale)))
             .OrderByDescending(static fitted => fitted.Scale)

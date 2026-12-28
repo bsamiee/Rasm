@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Modeling.Analysis;
@@ -13,7 +12,6 @@ namespace Rasm.RhinoCommon.Modeling.Solids;
 
 public sealed record ProfileExtrusion(Plane Plane, double Height) : IOperation<Seq<Curve>, Shapes<Extrusion>> {
     public bool Cap { get; init; } = true;
-    [Description("Makes one extrusion of the first profile, with a hole for each other one")]
     public bool Nested { get; init; }
 
     public IO<Shapes<Extrusion>> Run(Conditions conditions, Seq<Curve> profiles)
@@ -36,11 +34,8 @@ public sealed record ProfileExtrusion(Plane Plane, double Height) : IOperation<S
             .Bracket();
 }
 
-[Description("Solid an outline of straight and circular sides makes between two distances along the normal of its frame, with one face for the sides that go on smoothly")]
 public sealed record OutlineSolid(Plane Frame, Interval Through) : ISingleOperation<ArcPolygon, Brep> {
-    [Description("Length of one unit of the outline")]
     public double Scale { get; init; } = 1d;
-    [Description("The outline at either end, where the ends differ. It keeps every ring with the number and the order of its sides, and each side runs straight from one end to the other")]
     public Option<Func<ArcPolygon, double, ArcPolygon>> Drafted { get; init; }
 
     public IO<Brep> Run(Conditions conditions, ArcPolygon outline)

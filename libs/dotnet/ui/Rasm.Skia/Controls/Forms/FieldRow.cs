@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
@@ -13,13 +12,10 @@ namespace Rasm.Skia.Controls.Forms;
 
 [SmartEnum]
 public sealed partial class LabelPlacement {
-    [Description("In the column the labels of a form share")]
     public static readonly LabelPlacement Beside = new();
 
-    [Description("On a line of its own, with the tools of the row at its end")]
     public static readonly LabelPlacement Above = new();
 
-    [Description("Left to the control, which takes the whole width")]
     public static readonly LabelPlacement Within = new();
 
     internal static LabelPlacement Of(Option<ControlKind> kind, Option<Arrangement> arrangement)
@@ -30,22 +26,18 @@ public sealed partial class LabelPlacement {
 public sealed record FieldRow(string Label, View Control) : View.Component {
     public Option<string> Help { get; init; }
     public Option<Error> Refused { get; init; }
-    [Description("Whether a refusal stands in place of the label, or on a line of its own below the control")]
     public bool ReplacesLabel { get; init; }
     public LabelPlacement Placement { get; init; } = LabelPlacement.Beside;
     public TypeRole LabelRole { get; init; } = TypeRole.Label;
-    [Description("What stands at the end of the row, as a button that opens more of the field")]
     public Seq<View> Tools { get; init; }
     public Option<Key> SharedColumns { get; init; }
     public Search Highlight { get; init; } = Search.Everything;
-    [Description("Set back while a person changes another row")]
     public bool Quiet { get; init; }
 
     private Key Subject => (Key || Control.Key).IfNone(() => new Key.Named(Label));
 
     internal Option<Text> Refusal => Refused.Map(error => Form.Refusal(Subject, error));
 
-    [Description("The control and its tools without a label to be seen, as a sentence or a strip of frames shows them")]
     internal View Inline => Tooled(Shown(Control, None));
 
     public override View Build(BuildContext context) {

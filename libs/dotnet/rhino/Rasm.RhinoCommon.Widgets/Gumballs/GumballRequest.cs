@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.Editing;
@@ -41,7 +40,6 @@ public enum GumballMenu {
     AlignView = (int)rhino_gumball_menu_flags.align_view,
 }
 
-[Description("How far one step of a drag goes, and what a person can change meanwhile. What is left out stays as Rhino has it")]
 public sealed record GumballSteps {
     private static readonly GumballSteps s_host = new();
 
@@ -52,7 +50,6 @@ public sealed record GumballSteps {
     public bool PrefersGeometry { get; init; }
     public GumballMenu Menu { get; init; } = GumballMenu.None;
 
-    [Description("Goes from step to step in place of smoothly")]
     public Option<bool> Snappy { get; init; }
 
     internal bool IsConfigured => this != s_host;
@@ -132,7 +129,6 @@ public sealed record GumballAppearance {
     private static uint Masked(Option<Axes> axes) => axes.Map(static held => held.Mask).IfNone(0U);
 }
 
-[Description("Asks for a move with Rhino's gumball, which drags the subjects or a drawing of one's own. A prompt that takes other answers too runs it through a point prompt")]
 public sealed record GumballRequest(GumballFrame Frame, params Seq<ObjectReference> Subjects) : Request<GumballMove> {
     private sealed record Press(ViewportIdentity Site, System.Drawing.Point Window, Point3d Point, GumballMove Move) {
         internal bool In(RhinoViewport viewport) => ViewportIdentity.Of(viewport.ParentView, viewport.Id) == Some(Site);
@@ -157,7 +153,6 @@ public sealed record GumballRequest(GumballFrame Frame, params Seq<ObjectReferen
 
     public GumballAppearance Appearance { get; init; } = new();
 
-    [Description("Without steps Rhino runs the drag whole, as it does for selected objects")]
     public Option<GumballSteps> Steps { get; init; } = Some(new GumballSteps());
 
     public Option<GumballDirections> Directions { get; init; }
@@ -167,10 +162,8 @@ public sealed record GumballRequest(GumballFrame Frame, params Seq<ObjectReferen
     public bool MeasureScale { get; init; } = true;
     public bool GeometryActions { get; init; }
 
-    [Description("Bounds of the subjects in the plane of the frame, where the gumball was placed on them")]
     public Option<BoundingBox> LocalBounds { get; internal init; }
 
-    [Description("The axis along which an open end of a subject can be extended")]
     public Option<Axes> Extend { get; internal init; }
 
     internal uint DerivedScaleAxes { get; init; }
@@ -180,15 +173,12 @@ public sealed record GumballRequest(GumballFrame Frame, params Seq<ObjectReferen
 
     // --- [PLACEMENT]
 
-    [Description("A gumball standing on objects or parts of them, as Rhino's own would")]
     public static IO<GumballRequest> On(RhinoDoc doc, Seq<ObjectReference> subjects, Option<GumballPlacement> placement = default)
         => GumballFrames.Placed(doc, subjects, placement.IfNone(static () => new GumballPlacement()), individual: false).Bind(rows => IO.lift(Conversions.Required(rows.Head, subject: subjects)));
 
-    [Description("A gumball of its own for each object")]
     public static IO<Seq<GumballRequest>> OnEach(RhinoDoc doc, Seq<ObjectReference> subjects, Option<GumballPlacement> placement = default)
         => GumballFrames.Placed(doc, subjects, placement.IfNone(static () => new GumballPlacement()), individual: true);
 
-    [Description("A gumball in a plane, sized by geometry that is in no document")]
     public static IO<GumballRequest> On(Seq<GeometryBase> geometry, Plane basis, Option<GumballPlacement> placement = default)
         => IO.lift(() => GumballFrames.Measured(geometry, basis, placement.IfNone(static () => new GumballPlacement()))).OnMainThread;
 

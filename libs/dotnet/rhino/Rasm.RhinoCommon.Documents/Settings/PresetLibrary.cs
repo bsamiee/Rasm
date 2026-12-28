@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
@@ -75,7 +74,6 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
 
     public Seq<PresetEntry<T>> Stock { get; init; }
 
-    [Description("Raises a preset by one version each, from the form of the first release on. Every preset states the version it was written at, so old ones read and those of a newer release stay as they are")]
     public Seq<Func<JsonNode, Fin<JsonNode>>> Migrations { get; init; }
 
     // --- [READS]

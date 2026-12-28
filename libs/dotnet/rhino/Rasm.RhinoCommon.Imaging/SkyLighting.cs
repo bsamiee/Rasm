@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
@@ -30,15 +29,9 @@ namespace Rasm.RhinoCommon.Imaging;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[Description("""
-    One sky that lights a model, is mirrored and stands behind it, in Rhino's own sun and environment, so every renderer and display mode shows it.
-    The model keeps the weather. Place, day and hour are those of Rhino's sun, or its direction where a person set it by hand
-    """)]
 public static class SkyLighting {
-    [Description("A weather over the place, day and hour of a sun, and the color Rhino gives its own sun at that height")]
     private sealed record Moment(Sky Sky, Color Sun);
 
-    [Description("A sky as it is drawn, in its own white: all around without its lamps, its lamps below the clouds with the sun first, and the most that falls on a card of paper")]
     private sealed record Shine(PixelFrame Around, Seq<EffectLamp.Distant> Lamps, float Exposed);
 
     private const int Fine = 2_048;
@@ -47,13 +40,11 @@ public static class SkyLighting {
 
     private static readonly ConcurrentLru<(Sky Sky, NodaTime.Duration Drift, int Height), Shine> s_drawn = new(capacity: 4);
 
-    [Description("Lets a model keep its weather. A plug-in runs it once as it starts")]
     public static IO<Unit> Stored => s_weather.Register;
 
     // --- [LIGHTING]
 
     extension(Sky sky) {
-        [Description("Lights the model by this weather, in one undo step. A white surface in the sun, or on level ground where the sky gives more, shows as white. The environment of the weather before goes unless something still shows it")]
         public IO<Unit> Light(RhinoDoc doc, string name, int height = Fine)
             => from moment in RenderSettingsSource.Read(doc, static settings => settings.Sun, sun => Standing(sky, sun))
                from root in IO.lift(static () => Session.SettingsFolder)
@@ -67,7 +58,6 @@ public static class SkyLighting {
                    select unit, new Redraw.AllViews())
                select lit;
 
-        [Description("Lights one picture of a job by this weather, under the sun its other settings state, in the white of this sky so a dusk gets darker. The model is as it was once the picture is done. Drift is how long the clouds have moved on")]
         public Step<RenderSettings> Lighting(RhinoDoc doc, NodaTime.Duration drift = default, int height = Fine)
             => Step.Then<RenderSettings>(settings =>
                 from moment in RenderSettingsSource.Read(settings, static held => held.Sun, sun => Standing(sky, sun))
@@ -78,13 +68,8 @@ public static class SkyLighting {
                 select applied);
     }
 
-    [Description("The weather a model is lit by. None for another environment")]
     public static IO<Option<Sky>> Of(RhinoDoc doc) => Shown(doc).Map(static held => held.Map(static row => row.Weather));
 
-    [Description("""
-        Draws the sky again whenever the sun of the model stands elsewhere, by place, day, hour or hand, also after an undo, and where a model comes without its picture. The environment keeps its place and takes a new picture, so nothing enters the undo list.
-        A later move takes the place of a sky still being drawn. The strength a person gives the sun stays until then, and a job that moves the sun for a picture changes nothing here
-        """)]
     public static IO<Unit> Follow(RhinoDoc doc, int height = Fine)
         => (RenderEvents.SettingsChanged.In(doc).Choose(static change => Conversions.Present(change.Setting is RenderSetting.Sun, unit)) + RenderJob.Changed
                 + new HostEvent<Unit>(nameof(Follow), static deliver => IO.lift(() => deliver(unit)))).Within(_ =>
@@ -109,7 +94,6 @@ public static class SkyLighting {
                select shown).As()
            select unit;
 
-    [Description("Frames of a study of the sun, each in the sky of its own hour where a weather lights the model. Clouds drift on through a day and stand as they are through a season")]
     public static IO<Seq<JobFrame>> Through(RhinoDoc doc, SunWindow window, Seq<JobFrame> frames)
         => Of(doc).Map(held => held.Map(sky => frames.Zip(window.Frames)
             .Map(row => row.First with { Staged = row.First.Staged.Add(sky.Lighting(doc, (row.Second.TimeOfDay - window.Start.TimeOfDay).ToDuration())) }).Strict()).IfNone(frames));
@@ -173,7 +157,6 @@ public static class SkyLighting {
            from swept in when(white.IsNone, MaterialTexture.Trim(file.Folder, [ImageFormat.Radiance.Extension], [file])).As()
            select (file, Strength(gain * shine.Lamps.Head.Map(static lamp => Luminous(Falling(lamp))).IfNone(0f), moment.Sun, gamma), shown);
 
-    [Description("Intensity at which Rhino's sun lights a card that faces it as much. Its color goes by its height, and at 1 it gives 3.2 times that color")]
     private static double Strength(float falling, Color color, float gamma) {
         const float Facing = 3.2f;
         Color4f light = Color4f.ApplyGamma(new Color4f(color), gamma);
@@ -198,10 +181,8 @@ public static class SkyLighting {
 
     private static float Luminous(Vector3 color) => Vector3.Dot(Gamut.StandardRgb.Luminance, color);
 
-    [Description("Light of a lamp on a card that faces it")]
     private static Vector3 Falling(EffectLamp.Distant lamp) => float.Pi * float.Pow(float.Sin((float)lamp.Radius.Radians), 2f) * lamp.Radiance;
 
-    [Description("Light of the upper half of the surroundings on level ground")]
     private static float Level(PixelFrame around) {
         (int across, int down) = (around.Size.Width, around.Size.Height);
         double step = double.Pi / down;
@@ -211,7 +192,6 @@ public static class SkyLighting {
         });
     }
 
-    [Description("The surroundings turned to where Rhino looks each direction up, with the moon in them, as Rhino has no second sun. A disc below a pixel and a half gets that size and the same light")]
     private static PixelFrame Laid(Shine shine, float gain) {
         PixelFrame around = shine.Around;
         (int across, int down) = (around.Size.Width, around.Size.Height);

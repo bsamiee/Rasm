@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -31,7 +30,6 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
         TextureType.Opacity, TextureType.PBR_OpacityIor, TextureType.PBR_OpacityRoughness, TextureType.Bump, TextureType.PBR_Displacement,
     ];
 
-    [Description("Keeps the newest pictures within a share of the free space. An open model or the caller can hold a picture beyond that limit. Only files named by a 128-bit digest, optionally after a texture role, take part")]
     public static IO<Unit> Trim(FolderPath folder, Seq<string> extensions, Seq<FilePath> pending, double share = 1d / 8d)
         => (from room in folder.FreeBytes
             from files in IO.lift(() => toSeq(new DirectoryInfo(folder.To()).EnumerateFiles()
@@ -173,19 +171,15 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
 
 public enum BakeSide { Back, Front }
 
-[Description("Rhino's own bake of the textures an object wears into one picture for a slot, laid out as its texture coordinates are")]
 public sealed record TextureBake(RhinoObject Owner, Size Size) {
-    [Description("Instances around the object, the outermost first, for a piece of a block")]
     public Seq<InstanceObject> Ancestry { get; init; }
 
-    [Description("Omit for what the object wears")]
     public Option<RenderMaterial> Material { get; init; }
 
     public BakeSide Side { get; init; } = BakeSide.Front;
     public bool Asynchronous { get; init; }
     public bool AllowCancel { get; init; }
 
-    [Description("Sides a renderer has to bake before it can show the object, as it lacks these ways of drawing a texture")]
     public unsafe IO<Seq<BakeSide>> Needed(ChangeQueue.BakingFunctions functions, Guid renderer)
         => IO.lift(() => Native.Value<rhino_bake_need>(this, need => Pinned(surface => RenderNative.rhino_texture_bake_need_read(&surface, (uint)functions, renderer, need)), this))
             .Map(static Seq<BakeSide> (need) => (need.needed, need.double_sided) switch {
@@ -194,7 +188,6 @@ public sealed record TextureBake(RhinoObject Owner, Size Size) {
                 (true, true) => [BakeSide.Front, BakeSide.Back],
             }).OnMainThread;
 
-    [Description("The picture, or none where Rhino goes on baking it by itself. A person who stops it cancels this")]
     public unsafe IO<Option<FilePath>> Run(TextureType channel)
         => IO.lift(() => Native.Rows<rhino_bake_state, rhino_text, string>(this, Native.Text, (state, rows) => Pinned(surface => {
             rhino_bake_request request = new() {

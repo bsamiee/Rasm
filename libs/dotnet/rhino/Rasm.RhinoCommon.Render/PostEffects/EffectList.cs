@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Reflection;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Bindings;
@@ -17,7 +16,6 @@ namespace Rasm.RhinoCommon.Render.PostEffects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Where the effects of a render are listed: settings of a document or a render, a section of the render window, or a saved frame, which takes no edit")]
 public readonly union EffectListSource(RenderSettingsSource, EtoPostEffectCollapsibleSection, FrameFile) {
     public static implicit operator EffectListSource(RhinoDoc document) => (RenderSettingsSource)document;
 }
@@ -36,7 +34,6 @@ public closed record ListEdit {
         internal Option<(CustomPostEffectAttribute Effect, Seq<RenderChannel> Needs)> Declared { get; init; }
     }
 
-    [Description("The state of an effect of a plug-in, which also lists the effect where a document has not met it and asks for the channels it reads")]
     public static Fin<ListEdit> State<TEffect, TState>(TState state)
         where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull
         => from effect in Conversions.Required(typeof(TEffect).GetCustomAttribute<CustomPostEffectAttribute>(), subject: typeof(TEffect))
@@ -95,7 +92,6 @@ public static class EffectList {
 
     // --- [EDITS]
 
-    [Description("The state of an effect in a document as something to read, follow and edit, one undo step for each edit")]
     public static StateSource<TState> Source<TEffect, TState>(RhinoDoc doc) where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull
         => StateSource.Of(
             State<TEffect, TState>(doc),
@@ -107,7 +103,6 @@ public static class EffectList {
                     select unit, echo: true)
                 .Map(unit));
 
-    [Description("Writes the state of an effect together with other settings of the render")]
     public static IO<Unit> Write<TEffect, TState>(RenderSettingsSource target, TState state, params Seq<Step<RenderSettings>> steps)
         where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull
         => IO.lift(ListEdit.State<TEffect, TState>(state)).Bind(edit => RenderSettingsSource.Edit(target, Staged(edit) + steps));
@@ -118,10 +113,10 @@ public static class EffectList {
                 RenderSettingsSource.Edit(settings, Staged(edits)),
             EtoPostEffectCollapsibleSection host =>
                 SectionModels.Write(host, Provider.PostEffects, _ => edits.IterM(edit => edit switch {
-            ListEdit.Parameter { Effect: var id, Name: var name, Value: var value } => Running(host, id).Bind(listed => Calls.Accepted(() => listed.SetParam(name, value))),
-            ListEdit.Switched { Effect: var id, On: var on, Shown: var shown } => Running(host, id).Bind(listed => IO.lift(() => ignore((listed.On, listed.Shown) = (on, shown)))),
-            ListEdit.Selected or ListEdit.Ordered or ListEdit.CopiedFrom => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (source, edit))),
-        })).OnMainThread,
+                    ListEdit.Parameter { Effect: var id, Name: var name, Value: var value } => Running(host, id).Bind(listed => Calls.Accepted(() => listed.SetParam(name, value))),
+                    ListEdit.Switched { Effect: var id, On: var on, Shown: var shown } => Running(host, id).Bind(listed => IO.lift(() => ignore((listed.On, listed.Shown) = (on, shown)))),
+                    ListEdit.Selected or ListEdit.Ordered or ListEdit.CopiedFrom => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (source, edit))),
+                })).OnMainThread,
             FrameFile => edits.IterM(edit => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (source, edit)))),
         };
 

@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.ComponentModel;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Reflection;
@@ -58,7 +57,6 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
 
     internal static KernelRecord Of(PixelKernel kernel) => new(kernel.Library == typeof(PixelKernel).Assembly ? Shaders : kernel.Library, kernel.Entry, kernel.Record) { Constants = kernel.Constants };
 
-    [Description("Steps of a shape for a kernel that binds no picture of distances")]
     internal static Fin<DistanceProgram> Plain(DistanceField field, Matrix3x2 frame)
         => DistanceProgram.Of(field, frame).Bind(static shape => Fault.Unless(shape.Distances.IsNone, ImagingReason.Unsupported, nameof(DistanceField.Traced)).Map(_ => shape));
 

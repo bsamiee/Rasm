@@ -14,7 +14,7 @@ s/struct ([A-Za-z0-9_]+)\n *\{\n *public ([A-Za-z0-9_.]+) e0;/&\
         public readonly override int GetHashCode() { System.HashCode hash = default; hash.AddBytes(Bytes); return hash.ToHashCode(); }/
 }
 /^\/\/\/ <summary>Defines the annotation found/,/^}/d
-s/\[(NativeAnnotation\("([^"\\]|\\.)*"|System\.ComponentModel\.Description\("[a-z_]*")\)\] ?//g
+s/\[NativeAnnotation\("([^"\\]|\\.)*"\)\] ?//g
 /^ +$/d
 /new System\.Numerics\.Matrix4x4$/ {
 :matrix

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -56,7 +55,6 @@ public static class StateJson {
                     ? Reduced(options, only, error)
                     : Halved(options, rows.Take(rows.Count / 2).Strict(), rows.Skip(rows.Count / 2).Strict()));
 
-        [Description("What can be read of a value, where it can be made without the rest")]
         private Laid<TState> Reduced(JsonSerializerOptions options, Row row, Error error) {
             (JsonNode? core, Seq<Row> rest) = Parts(options, row);
             return (rest.IsEmpty ? None : Read(options, [row with { Value = core }]).ToOption()).Map(held => held.Settled(options, rest))
@@ -78,7 +76,6 @@ public static class StateJson {
     }
 
     extension(JsonSerializerOptions options) {
-        [Description("The same options with what a state holds written and read without a converter of the caller's own: cases of a closed record, items of a fixed set, keyed values, quantities, durations and dates, colors, published colour maps and collections of LanguageExt")]
         public JsonSerializerOptions WithCases()
             => new(options) {
                 TypeInfoResolver = JsonTypeInfoResolver.Combine(LanguageExtJson.Instance, NodaTimeJson.Instance, options.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver()).WithAddedModifier(Cased),
@@ -90,13 +87,11 @@ public static class StateJson {
                 },
             };
 
-        [Description("A state as JSON. Names of another version in the JSON it takes the place of stay beside the same case, and in a list with the item that holds them")]
         public JsonNode? Stored<TState>(TState state, Option<JsonNode> prior = default) where TState : notnull {
             JsonNode? held = JsonSerializer.SerializeToNode(state, options);
             return prior.Match<JsonNode?>(Some: stored => Beside(options, held, new Row([], [], stored, typeof(TState))), None: () => held);
         }
 
-        [Description("Reads a stored state over one to start from. What the file lacks keeps its start, and so does a value that cannot be read or lies outside its limits, with the reason. Names the state does not have are unknown")]
         public (TState State, Seq<(Key Setting, Error Reason)> Refused, Seq<Key> Unknown) Restored<TState>(JsonNode? stored, TState start) where TState : notnull {
             JsonNode? from = JsonSerializer.SerializeToNode(start, options);
             Row whole = new([], [], stored, typeof(TState));
@@ -104,7 +99,6 @@ public static class StateJson {
             return (read.State, read.Left.Map(static row => (row.Row.Key, row.Reason)).Strict(), Unknown(options, whole));
         }
 
-        [Description("Reads a stored state with none to start from. A value that cannot be read is left out where the state can be made without it, with the reason")]
         public Fin<(TState State, Seq<(Key Setting, Error Reason)> Refused, Seq<Key> Unknown)> Restored<TState>(JsonNode? stored) where TState : notnull
             => Deserialized<TState>(Lenient(options), stored)
                 .BindFail(error => Deserialized<TState>(Lenient(options), Parts(Lenient(options), new Row([], [], stored, typeof(TState))).Core).MapFail(_ => error))
@@ -144,7 +138,6 @@ public static class StateJson {
 
     private static string Placed(int index) => string.Create(CultureInfo.InvariantCulture, $"{index}");
 
-    [Description("The least a value can be made from, and what can be left out of it. An item of a list that cannot be made is left out whole, unless none can")]
     private static (JsonNode? Core, Seq<Row> Remaining) Parts(JsonSerializerOptions options, Row row) {
         return (row.Value, Contract(options, row.Type, row.Value)) switch {
             (JsonObject held, { Kind: JsonTypeInfoKind.Object or JsonTypeInfoKind.Dictionary }) => Divided(held),
@@ -209,7 +202,6 @@ public static class StateJson {
 
     // --- [CONTRACTS]
 
-    [Description("What stands directly in a value. A name its contract lacks is of another version, and what its constructor asks for is needed to make it")]
     private static Seq<Row> Children(JsonSerializerOptions options, Row row) {
         return (row.Value, Contract(options, row.Type, row.Value)) switch {
             (JsonObject held, { Kind: JsonTypeInfoKind.Object } info) => Entries(held).Map(entry => Stated(entry, info, info.Properties.FirstOrDefault(property => string.Equals(property.Name, entry.Key,
@@ -231,7 +223,6 @@ public static class StateJson {
             };
     }
 
-    [Description("How a value is written: as its case where it states one, and as what an Option holds")]
     private static JsonTypeInfo? Contract(JsonSerializerOptions options, Type? type, JsonNode? json) {
         return type switch {
             null => null,

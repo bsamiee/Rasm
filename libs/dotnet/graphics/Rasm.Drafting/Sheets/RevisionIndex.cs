@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using NodaTime;
 using NodaTime.Text;
@@ -15,14 +14,10 @@ public sealed record RevisionScheme {
     private RevisionScheme(string letters, int minWidth, int maxWidth, int draftDigits, params Seq<string> stages)
         => (Letters, MinWidth, MaxWidth, DraftDigits, Stages) = (letters, minWidth, maxWidth, draftDigits, stages);
 
-    [Description("Letters that count the revisions, one after another and then in pairs. A scheme without letters counts in digits")]
     public string Letters { get; }
-    [Description("Letters or digits of the first revision, the least any has")]
     public int MinWidth { get; }
     public int MaxWidth { get; }
-    [Description("Digits of a draft after a point, as in P01.02. There are no drafts without them")]
     public int DraftDigits { get; }
-    [Description("Prefix of each stage an issue passes through, blank for a scheme of one stage")]
     public Seq<string> Stages { get; }
     public Option<Clause> Source { get; private init; }
 

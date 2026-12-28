@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.Versioning;
 using Eto.Drawing;
 using Eto.Forms;
@@ -12,7 +11,6 @@ namespace Rasm.Skia.Eto;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Text typed into a field drawn on a Drawable, with what an input method composes and the place of its window. Someone else's Drawable gets its own input back when this is disposed")]
 public sealed class EtoTextInput : IDisposable {
     private readonly Drawable _surface;
     private readonly Func<Option<TextSession>> _current;
@@ -24,14 +22,12 @@ public sealed class EtoTextInput : IDisposable {
     private bool _marked;
     private bool _suppressing;
 
-    [Description("Reads the field that has the keyboard, sends what is typed with its pane where a field has it, and puts an area of a pane on the Drawable")]
     public EtoTextInput(Drawable surface, Func<Option<TextSession>> current, Func<InputEvent, bool> send, Func<Key, SKRect, Option<RectangleF>> placed) {
         (_surface, _current, _send, _placed) = (surface, current, send, placed);
         surface.TextComposition += Composed;
         surface.TextInsertionBoundsRequested += Bounded;
     }
 
-    [Description("Call it each time the panes show something new")]
     public Unit Follow() {
         Option<TextSession> next = _current();
         Option<(Key Pane, Key Field)> editor = next.Map(static session => (session.Pane, session.Field));
@@ -50,7 +46,6 @@ public sealed class EtoTextInput : IDisposable {
         }
     }
 
-    [Description("Ends what an input method composes, with nothing sent")]
     public void Cancel() {
         bool marked = _marked;
         (_marked, _ending) = (false, None);
@@ -63,7 +58,6 @@ public sealed class EtoTextInput : IDisposable {
         }
     }
 
-    [Description("Hands on the text of a TextInput event, and answers whether the panes took it")]
     public bool Insert(string text) {
         if (_suppressing) return true;
         (_marked, _ending) = (false, None);

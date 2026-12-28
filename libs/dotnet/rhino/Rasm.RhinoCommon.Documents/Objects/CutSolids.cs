@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -42,52 +41,36 @@ internal static class CutSolid {
     }
 }
 
-[Description("What a person is told of an edit that a solid or a cutter could not follow in full")]
 public closed record CutNotice {
-    [Description("A solid is gone or became part of another, so its cutters cut nothing")]
     public sealed record SolidGone : CutNotice;
 
-    [Description("A solid was reshaped, so its openings stay and follow nothing")]
     public sealed record SolidReshaped : CutNotice;
 
-    [Description("A cutter stands clear of its solid and cuts nothing until it is back")]
     public sealed record CutterClear : CutNotice;
 
-    [Description("A cutter cannot follow its solid and stays where it was")]
     public sealed record CutterStayed(Error Reason) : CutNotice;
 
-    [Description("A solid could not be cut again and keeps its last openings")]
     public sealed record CutRefused(Error Reason) : CutNotice;
 }
 
-[Description("""
-    Solids that custom objects cut openings in, as a wall by its windows. A solid keeps its uncut shape under its own id, with the objects that cut it and how they stood.
-    Inside the undo step of an edit it is cut again where one of them changed, moves the cutters it was moved without, and stands as their copy where all were copied
-    """)]
 public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name, int version) where T : notnull {
     private const ObjectType Cuttable = ObjectType.Brep | ObjectType.Extrusion;
 
     private readonly DictionaryCodec<CutSolid<T>> _codec = CutSolid<T>.Stored(name, version);
     private readonly ConditionalWeakTable<RhinoDoc, Atom<HashMap<Guid, (uint Serial, Lazy<Fin<Option<CutSolid<T>>>> Held)>>> _read = [];
 
-    [Description("The ids of the solids a cutter keeps in its state")]
     public required Lens<T, Seq<Guid>> Solids { get; init; }
 
-    [Description("The shape an uncut solid has with these objects cut into it")]
     public required Func<GeometryBase, Seq<T>, Tolerances, IO<Brep>> Cut { get; init; }
 
-    [Description("Whether a cutter stands in a solid")]
     public required Func<RhinoObject, T, bool> Meets { get; init; }
 
-    [Description("Whether two states cut alike, within a distance")]
     public required Func<T, T, double, bool> Coincides { get; init; }
 
-    [Description("Name of the undo step of a change made outside a command")]
     public required string Title { get; init; }
 
     public Func<CutNotice, IO<Unit>> Told { get; init; } = static _ => unitIO;
 
-    [Description("What else a solid states of its openings, from its uncut shape and what cuts it. Asked with none once it is whole again")]
     public Option<Func<RhinoDoc, Option<(GeometryBase Whole, Seq<(Guid Id, T State)> Cutters)>, Fin<Step<ObjectAttributes>>>> Stated { get; init; }
 
     // --- [READS]
@@ -113,10 +96,8 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
 
     private bool IsCut(RhinoObject solid) => Read(solid).Match(Succ: static held => held.IsSome, Fail: static _ => true);
 
-    [Description("The shape of a cut solid before its openings, none for any other object")]
     public Option<GeometryBase> Whole(RhinoObject solid) => Held(solid).Map(static held => held.Whole);
 
-    [Description("The solids a cutter has an opening in")]
     public Seq<RhinoObject> CutBy(RhinoDoc doc, Guid cutter, T state)
         => Solids.Get(state).Choose(id => Live(doc, id)).Filter(solid => Held(solid).Exists(held =>
             held.Cuts.Solid == solid.Id && held.Cuts.Cutters.Exists(known => known.Id == cutter))).Strict();
@@ -132,7 +113,6 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
     private bool Holds(CutSolid<T> solid, SolidCutter<T> cutter)
         => solid.Motion == Transform.Identity && solid.Cuts.Cutters.Exists(known => known.Id == cutter.Id && Coincides(known.State, cutter.State, 0d));
 
-    [Description("The solid with one more opening, to be asked for as the cutter moves. The document stays as it is")]
     public IO<Func<T, IO<Brep>>> Trial(RhinoDoc doc, RhinoObject solid)
         => from tolerances in Tolerances.Read(doc, Space.Model)
            from whole in Scopes.Acquired(Calls.Copied(Whole(solid).IfNone(() => solid.Geometry)))
@@ -141,7 +121,6 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
 
     // --- [EDITS]
 
-    [Description("Cuts a solid by objects that stand in it, and answers how many had no opening in it yet")]
     public IO<int> Open(RhinoDoc doc, Guid solid, Seq<Guid> objects)
         => from found in Found(doc, solid)
            from owners in objects.Distinct().MapM(id => Found(doc, id).Bind(member => IO.lift(() => cutters.OwnerOf(member).ToFin(Fault.Of(RhinoReason.Unsupported, id)))))
@@ -151,7 +130,6 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
            from cut in unless(fresh.IsEmpty, Update(doc, [solid])).As()
            select fresh.Count;
 
-    [Description("Closes the openings of a cutter, or all of a solid. Refuses an object that has none")]
     public IO<Unit> Close(RhinoDoc doc, Guid target)
         => Found(doc, target).Bind(found => cutters.OwnerOf(found).Match(
                Some: owner =>
@@ -166,7 +144,6 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
                            from whole in Written(doc, found, _ => held.Whole, None)
                            select whole));
 
-    [Description("Brings solids up to what cuts them now. With again, one that is up to date is cut anew from its uncut shape")]
     public IO<Unit> Update(RhinoDoc doc, Seq<Guid> solids, bool again = false)
         => Commits.Commit(doc, Title,
             from present in IO.lift(() => solids.Distinct().Choose(id => Live(doc, id)).Strict())
@@ -267,7 +244,6 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
 
     // --- [FOLLOWING]
 
-    [Description("Keeps every solid in step with what cuts it while the document is open")]
     public IO<Unit> Follow(RhinoDoc doc) {
         HostEvent<(Seq<Guid> Solids, bool Reverted)> touched = (DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectDeleted.In(doc) + DocumentEvents.ObjectUndeleted.In(doc))
                 .Choose(change => Optional(change.TheObject).Filter(static found => !found.IsInstanceDefinitionGeometry)

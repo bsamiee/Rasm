@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -64,7 +63,6 @@ internal sealed record PaneTree {
             .Select(static scroller => (scroller.Stored, scroller.Held(scroller.Value))));
     }
 
-    [Description("What the pane shows, apart from the ground its tier lays beneath it")]
     internal LayoutNode Content => SolvedTheme.IsGround(Layout.View) && Layout.Children is [var content] ? content : Layout;
 
     internal PaneColors Colors => Layout.Cascade.Colors;

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
@@ -13,7 +12,6 @@ namespace Rasm.Materials;
 
 public static class MeshAtlasRelief {
     extension(MeshAtlas atlas) {
-        [Description("The mesh as pictures of the size of this atlas, so stones, distances, water and padding of a texture painted on it cross the borders of its charts")]
         public IO<ReliefMesh> Relief()
             => from extent in IO.lift(PixelExtent.Validated(atlas.Size.Width, atlas.Size.Height))
                from surface in new MeshPlaces.Texels(atlas).Surface(MeshRows.Positions | MeshRows.Normals | MeshRows.Tangents | MeshRows.Charts, MeshSpace.Body)

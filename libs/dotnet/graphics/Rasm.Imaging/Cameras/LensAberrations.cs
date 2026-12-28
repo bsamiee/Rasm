@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
@@ -15,13 +14,12 @@ namespace Rasm.Imaging.Cameras;
 public sealed record LensProfile([property: Usual(0d, 0.15d)] double Dispersion = 0.05d, [property: Range(0d, 1d)] float Fit = 0f) : IEffect<LensProfile> {
     public static LensProfile Default { get; } = new();
 
-    [Description("Power of the distance from the axis by which dispersion grows, 2 as in most lenses")]
-    [Range(0f, 8f)] [Usual(1d, 6d)]
+    [Range(0f, 8f)]
+    [Usual(1d, 6d)]
     public float Order { get; init; } = 2f;
     public LensDistortion Lens { get; init; } = LensDistortion.Create(-0.05d, 0d, 0d, 0d, 0d);
-    [Description("Straightens what the lens bent, in place of bending as the lens does")] public bool Undistorts { get; init; }
+    public bool Undistorts { get; init; }
 
-    [Description("Width an anamorphic lens takes in over that of a round one, 1 for round glass, along which it distorts less")]
     [Range(0.5d, 2d)] public float Squeeze { get; init; } = 1f;
     public Sampler Sampler { get; init; } = new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp);
 
@@ -35,7 +33,6 @@ public sealed record LensProfile([property: Usual(0d, 0.15d)] double Dispersion 
         => context.WholeView.ToOption().Bind(static camera => camera.Rectilinear)
             .Map(rendering => new Warp(Map(rendering)) { Sampler = Sampler, Fringe = Dispersion is 0d ? None : Some(Fringe(rendering)) }.In(context));
 
-    [Description("Way between the picture a perfect lens gives and the one this lens gives")]
     public WarpMap.Lens Map(LensProjection.Rectilinear rendering) {
         LensProjection.Rectilinear distorted = rendering with { Window = rendering.Window.Scaled(new Vector2(1f / Squeeze, 1f)), Distortion = Lens };
         LensProjection.Fitted straight = new(distorted, Fit);

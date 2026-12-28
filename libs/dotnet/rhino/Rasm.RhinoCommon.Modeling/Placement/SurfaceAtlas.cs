@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Units;
 using RectangleBinPacking;
@@ -12,7 +11,6 @@ public sealed record AtlasMesh(Mesh Mesh, Seq<int> Faces, Seq<int> Charts, (int 
     public override Seq<GeometryBase> Geometry => [Mesh];
 }
 
-[Description("Gives every spot of a mesh a place in one picture, at its true size. Each flat or smoothly curved piece is a chart of its own that keeps up as up")]
 public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxValue)] double Texel) : IOperation<Mesh, AtlasMesh> {
     public Option<Seq<int>> Faces { get; init; }
 

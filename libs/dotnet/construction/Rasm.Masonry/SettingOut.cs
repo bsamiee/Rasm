@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using MathNet.Numerics;
 using Rasm.Geometry.Curves;
@@ -38,7 +37,6 @@ public enum MarkSubject {
 
 public closed record Mark {
     public sealed record Trace(params Seq<Complex> Through) : Mark {
-        [Description("Length to write where the points are not the two ends of a line")]
         public Option<double> Stated { get; init; }
 
         public Option<double> Length => Stated || (Through is [var from, var to] ? Some(Complex.Abs(to - from)) : None);
@@ -74,7 +72,6 @@ internal static class SettingOut {
 
     // --- [MARKS]
 
-    [Description("The plumb ordinates of the original line transferred to the line between the springings")]
     public static Seq<Mark> Ramp(ArchProfile profile) {
         ProfileLine line = profile.Line;
         Seq<double> stations = toSeq(Generate.LinearSpaced(13, 0d, 2d).Concat(line.Stations).Concat(line.Stations.Map(static at => 2d - at)).Distinct().Order());
@@ -89,10 +86,8 @@ internal static class SettingOut {
     public static Seq<Complex> Arc(PlanarCircle circle, double from, double to)
         => toSeq(Generate.LinearSpacedMap(49, from, to, angle => circle.Center + Complex.FromPolarCoordinates(circle.Radius, angle)));
 
-    [Description("Guide across the span at the height of a point of the left half")]
     public static Mark Across(Complex left) => new Mark.Trace(left, -Complex.Conjugate(left)) { Line = MarkLine.Guide, Whole = true };
 
-    [Description("Guide from the foot to the crown")]
     public static Mark Chord(ArchProfile profile) => new Mark.Trace(ArchProfile.Foot, new(0d, profile.Rise)) { Line = MarkLine.Guide };
 
     private static Mark.Angle Turned(CircularArc haunch) => new(haunch.Center, double.Pi, (haunch.End - haunch.Center).Phase);

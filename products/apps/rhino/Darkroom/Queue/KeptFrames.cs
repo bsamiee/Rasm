@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Net.Mime;
@@ -36,7 +35,6 @@ internal sealed partial class KeptSize {
     public NamePart File { get; }
 }
 
-[Description("One print of a moment. It is the same print wherever it is read, as a drive or a copy can round the time of its file")]
 internal sealed record KeptGeneration(Guid Entry, SequenceNumber Moment, long Generation, DateTime Written) {
     public bool Equals(KeptGeneration? other) => other is not null && (Entry, Moment, Generation) == (other.Entry, other.Moment, other.Generation);
 
@@ -247,14 +245,12 @@ internal static class KeptFrames {
             .Select(group => group.MaxBy(static row => row.Generation))
             .Select(row => Reference(entry, row.Moment, row.Generation, row.Folder))).Strict());
 
-    [Description("The animation a print belongs to, that print among the newest ones of the other frames")]
     internal static IO<Option<FrameSequence>> Shot(RhinoDoc doc, KeptGeneration kept)
         => ViewList.Rate(doc, kept.Entry).Bind(found => found.Traverse(rate => Scanned(folder => new FrameSequence(rate, toHashMap(Rows(folder, kept.Entry)
             .GroupBy(static row => row.Moment.To())
             .Select(moment => (moment.Key, moment.OrderByDescending(row => (moment.Key == kept.Moment.To() && row.Generation == kept.Generation, row.Generation)).First().Folder))
             .Select(static row => (row.Key, toSeq(KeptSize.Items).Map(size => row.Folder[size.File, s_layers]).Filter(static file => File.Exists(file.To())).Strict())))))).As());
 
-    [Description("The shot a run renders, with the frames of it that are kept here. One that isn't yet is missed by its number")]
     internal static IO<FrameSequence> Shot(AnimationSeries series, Seq<KeptGeneration> frames)
         => Scanned(folder => new FrameSequence(series.Rate, toHashMap(frames
             .Map(frame => (Number: frame.Moment.To(), Files: toSeq(KeptSize.Items).Choose(size => Located(folder, frame, size)).Distinct().Strict()))

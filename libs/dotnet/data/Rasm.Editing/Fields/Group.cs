@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Reflection;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
@@ -179,7 +178,6 @@ public static class Group {
     public static Seq<Group<TState>> Opened<TState>() where TState : notnull => Group<TState>.s_opened.Value;
 
     extension<TSlot>(TSlot row) where TSlot : Row {
-        [Description("Changes every row of a kind at any depth, or takes it out. A place that holds one kind only, as the actions of a field do, keeps its row where the change answers another kind")]
         public Option<TSlot> Rewritten<TRow>(Func<TRow, Option<TRow>> change) where TRow : Row
             => row.Beneath(change) switch {
                 TSlot kept and TRow found => change(found).Map(next => next is TSlot fitting ? fitting : kept),

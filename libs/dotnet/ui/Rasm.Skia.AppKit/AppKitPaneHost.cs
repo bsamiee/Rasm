@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.InteropServices;
 using AppKit;
 using CoreAnimation;
@@ -163,7 +162,6 @@ public sealed partial class AppKitPaneHost : OverlayHost {
         return Pace();
     }
 
-    [Description("Draws all panes anew where the look of a seat they are measured on changed. A window opened for one pane has the look of the others")]
     internal Unit Appeared(AppKitHostView seat) => ReferenceEquals(seat, _docked) || _overlays.Exists(held => ReferenceEquals(held.Seat, seat)) ? Appeared() : unit;
 
     private Unit Appeared() => Deferred(Restyle);

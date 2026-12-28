@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -176,7 +175,6 @@ internal sealed record Card<T>(CollectionView<T> Collection, CollectionRows<T> R
 
 internal static class ItemFaces {
     extension<T>(Item<T> item) where T : notnull {
-        [Description("The item on one line, as a tab, a crumb or a choice shows it. Compact, its icon stands for it")]
         internal View.Flex Lined(TypeRole role, bool compact = false, bool sectioned = false)
             => new(PhysicalAxis.Horizontal, [
                 .. item.Icon.Map<View>(static icon => new View.Glyph(icon)).ToSeq(),
@@ -188,7 +186,6 @@ internal static class ItemFaces {
     }
 
     extension(Interaction.Choose choose) {
-        [Description("Items side by side as the parts of one control, or below one another with a check mark each")]
         internal View Segmented(PhysicalAxis axis, string name, Seq<(Key Key, View Face)> offered, Option<Behavior> behavior = default)
             => choose.Drawn(member => new View.Flex(axis, offered.Map((row, index) => member(choose.Offered(axis == PhysicalAxis.Horizontal
                 ? row.Face with {
@@ -206,7 +203,6 @@ internal static class ItemFaces {
                 Accessibility = new() { Label = name, Orientation = axis },
             });
 
-        [Description("Says of an item whether it is chosen, and which of how many it is")]
         internal View Offered(View face, Key key, int index)
             => face with {
                 Accessibility = face.Accessibility with {

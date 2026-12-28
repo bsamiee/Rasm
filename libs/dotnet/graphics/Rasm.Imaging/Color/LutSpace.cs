@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
@@ -51,7 +50,6 @@ public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, Color
 
     // --- [BAKING]
 
-    [Description("Colors an operation gives, as a cube over the space with this many nodes a side")]
     public IO<ColorTransform> Baked(IRenderer renderer, int size, Func<Picture, Picture> graded, Gamut working, ColorEncoding target)
         => from nodes in IO.lift(Nodes(size, renderer.Largest))
            from extent in IO.lift(Folded(nodes, renderer.Largest))

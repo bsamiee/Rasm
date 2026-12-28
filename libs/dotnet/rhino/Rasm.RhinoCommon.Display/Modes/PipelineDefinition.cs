@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Bindings;
@@ -8,7 +7,6 @@ namespace Rasm.RhinoCommon.Display.Modes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Stages of a frame in the order Rhino draws them, each named for the step of its display pipeline")]
 [Flags]
 public enum PipelineStages {
     None = (int)rhino_pipeline_stage_flags.none,
@@ -24,13 +22,11 @@ public enum PipelineStages {
     Show = (int)rhino_pipeline_stage_flags.show,
 }
 
-[Description("A display pipeline of a plug-in's own. What it draws at a stage follows what Rhino draws there, or stands in its place")]
 public sealed record PipelineDefinition(Guid Id, string Name) {
     public bool Wireframe { get; init; } = true;
     public bool Shaded { get; init; } = true;
     public Seq<(PipelineStages At, Func<DisplayPipeline, Fin<Unit>> Draw, bool Replaces)> Stages { get; init; }
 
-    [Description("The box that has to stay inside the clipping planes, from the one Rhino measured, or from the one before it when Rhino's own is replaced")]
     public Option<(Func<DisplayPipeline, BoundingBox, Fin<BoundingBox>> Measure, bool Replaces)> Bounds { get; init; }
 
     public unsafe IO<Unit> Register() {

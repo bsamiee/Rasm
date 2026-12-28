@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.Imaging.Effects;
 
@@ -8,10 +7,8 @@ namespace Rasm.Imaging.Masks;
 
 [DefaultProperty(nameof(Value))]
 public sealed record Varying<T>(T Value) where T : notnull {
-    [Description("Where the number is whole, and none keeps it even over a picture")]
     public Option<Coverage> Follows { get; init; }
 
-    [Description("Share of the number left where coverage is 0, and below 0 it reverses")]
     [Range(-1d, 1d)]
     public float Least { get; init; }
 

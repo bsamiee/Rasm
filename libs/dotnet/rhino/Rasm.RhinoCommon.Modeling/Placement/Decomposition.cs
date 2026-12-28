@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using MathNet.Numerics.LinearAlgebra.Double;
 using MathNet.Numerics.LinearAlgebra.Factorization;
 
@@ -6,9 +5,7 @@ namespace Rasm.RhinoCommon.Modeling.Placement;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Parts of an affine transform. It scales by the diagonal along the orthogonal axes, then turns, then moves. A scale below 0 mirrors, and a scale of 0 flattens")]
 public sealed record Decomposition(Vector3d Translation, Transform Rotation, Transform Orthogonal, Vector3d Diagonal) {
-    [Description("Scale that is the same in every direction. A rigid transform has 1, or -1 where it also mirrors")]
     public Option<double> Dilation => Conversions.Present(Diagonal.X == Diagonal.Y && Diagonal.Y == Diagonal.Z, Diagonal.X);
 
     public Transform Composed => Transform.Translation(Translation) * Rotation * Stretched(Diagonal);

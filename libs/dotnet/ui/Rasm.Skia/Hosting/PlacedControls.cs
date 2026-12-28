@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Layout;
@@ -9,7 +8,6 @@ namespace Rasm.Skia.Hosting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Controls of the host's own toolkit inside one pane. The host states how one is added, moved and removed")]
 public sealed class PlacedControls<TControl>(
     Func<Key, (SKRect Frame, SKRect Clip), Option<AccessibilityNode>, IO<TControl>> added,
     Func<TControl, (SKRect Frame, SKRect Clip), IO<Unit>> moved,
@@ -20,7 +18,6 @@ public sealed class PlacedControls<TControl>(
 
     public IO<Unit> Released => IO.lift(() => Removed([]).RunEvery()).Flatten();
 
-    [Description("Puts every control where the pane has it, with the corner of the pane at the origin. One that failed is asked for again the next time")]
     public IO<Unit> Show(PresentedPane pane, SKPoint origin = default)
         => IO.lift(() => {
             SKRect shown = pane.Visible ? NodePlace.Absolute(pane.LocalClip, origin) : SKRect.Empty;

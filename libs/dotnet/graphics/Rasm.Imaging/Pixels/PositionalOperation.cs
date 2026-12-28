@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Analysis;
@@ -22,16 +21,13 @@ public sealed partial class ChannelSource {
     public static readonly ChannelSource SourceAlpha = new(7);
 }
 
-[Description("How far a difference is enlarged: by the whole number that brings its quantile nearest to a target, within two limits")]
 public sealed record DifferenceGain(float Low, float High) {
     public float Target { get; init; }
 
-    [Description("Least quantile the target is divided by")]
     public float Floor { get; init; }
 
     public static DifferenceGain Fixed(float gain) => new(gain, gain);
 
-    [Description("The gain a difference is drawn with")]
     public float Of(PictureDifference measured)
         => float.Clamp(float.Max(measured.Quantile, Floor) switch {
             > 0f and var reach => float.Round(Target / reach, MidpointRounding.ToEven),
@@ -43,37 +39,30 @@ public sealed record DifferenceAlpha(float Base, float Limit, float Slope) {
     public static DifferenceAlpha Opaque { get; } = new(1f, 1f, 0f);
 }
 
-[Description("Stripes drawn over a picture where its field reaches a level")]
 public sealed record OverlayHatch(SignalLight Color, float From, float Pitch, float Opacity) {
-    [Description("Angle of the hatch normal, clockwise from the right of the image")]
     public Angle Normal { get; init; } = Angle.FromDegrees(45d);
-    [Description("Filled share of each repeat")]
     public Fraction Duty { get; init; } = Fraction.Half;
-    [Description("Offset as a share of one repeat")]
     public Fraction Phase { get; init; }
-    [Description("Filter width in output pixels, with zero for a hard edge")]
     public float FilterWidth { get; init; }
 }
 
 public closed record PositionalOperation {
-    [Description("What a measurement finds between two pictures, enlarged around a gray")]
     public sealed record Difference(Measurement.Difference From, DifferenceGain Gain) : PositionalOperation {
         public float Midpoint { get; init; } = 0.5f;
         public DifferenceAlpha Alpha { get; init; } = DifferenceAlpha.Opaque;
     }
-    [Description("Levels of a field drawn over the picture: lines at even steps, stripes from one level up, and the picture held back below another")]
     public sealed record Overlay(Picture Field, SignalLight Line, Gamut Working) : PositionalOperation {
-        [Description("What of the field is its level")] public PixelMeasure Of { get; init; } = PixelMeasure.Light;
-        [Description("Value at level 0, from where levels count in stops. None takes the measure itself as the level")] public Option<float> Reference { get; init; }
-        [Description("Level of the first line")] public float Origin { get; init; }
-        [Description("Levels from line to line, 0 for the first alone")] public float Spacing { get; init; }
-        [Description("Pixels across the first line")] public float OriginWidth { get; init; } = 1f;
-        [Description("Pixels across the others")] public float LineWidth { get; init; } = 1f;
-        [Description("Ink of the lines above the first. None takes that of the first and of those below it")] public Option<SignalLight> Above { get; init; }
+        public PixelMeasure Of { get; init; } = PixelMeasure.Light;
+        public Option<float> Reference { get; init; }
+        public float Origin { get; init; }
+        public float Spacing { get; init; }
+        public float OriginWidth { get; init; } = 1f;
+        public float LineWidth { get; init; } = 1f;
+        public Option<SignalLight> Above { get; init; }
         public float LineOpacity { get; init; } = 1f;
-        [Description("Level from which the picture stays as it is")] public float KeptFrom { get; init; } = float.PositiveInfinity;
-        [Description("Color the picture keeps below that level")] public float Saturation { get; init; } = 1f;
-        [Description("Light it keeps there")] public float Dim { get; init; } = 1f;
+        public float KeptFrom { get; init; } = float.PositiveInfinity;
+        public float Saturation { get; init; } = 1f;
+        public float Dim { get; init; } = 1f;
         public Option<OverlayHatch> Hatch { get; init; }
     }
     public sealed record Matte(Picture Table) : PositionalOperation {
@@ -87,7 +76,6 @@ public closed record PositionalOperation {
     public sealed record ColorFill(Vector4 Color, BlendingMode Mode, BlendingSpace Space, uint Seed = 0u) : PositionalOperation;
     public sealed record WorldPosition(Camera Camera, Matrix4x4 Axes) : PositionalOperation;
     public sealed record Channels(Picture Source, ChannelSource Red, ChannelSource Green, ChannelSource Blue, ChannelSource Alpha) : PositionalOperation;
-    [Description("Color held with its alpha another way, whatever the picture says of it")]
     public sealed record AlphaConversion(AlphaConvention Convention) : PositionalOperation;
     public sealed record Reciprocal : PositionalOperation;
 }

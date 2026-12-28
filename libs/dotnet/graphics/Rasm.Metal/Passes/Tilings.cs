@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -127,7 +126,6 @@ whole: default, working: laid.Working, setting_seed: laid.Faces.Parameters());
             .. laid.Lead.Guides.Map(static guide => (imaging_mosaic_role.guides + (uint)guide.Kind, guide.Source)),
         ]).Following(laid.Lead.Motion.IsSome);
 
-    [Description("What the pieces of a whole mosaic are drawn from, by the role each has: their colors, the pieces themselves where they are laid one by one, and the contours they are cut along")]
     private static Fin<Seq<(imaging_mosaic_role Role, Picture Table)>> Tables(Tiling.Laid laid, PixelExtent extent, Seq<int> omitted) {
         bool single = laid.Mosaic.Arrangement is MosaicArrangement.Rows or MosaicArrangement.Points;
         bool cut = laid.Mosaic.Arrangement is MosaicArrangement.Drawing || (single && (laid.Lead.Outlines.IsSome || laid.Mosaic.Course.Contrast > 0f));
@@ -150,7 +148,6 @@ whole: default, working: laid.Working, setting_seed: laid.Faces.Parameters());
         static Field Texels(Picture table) => Field.Of(Some(table), Sampling.Nearest, area: UnitRect.Unit);
     }
 
-    [Description("The pixels of a mosaic whose tables stand. The size of a table tells how many pieces stand across and down")]
     private static Work Parted(Tiling.Laid laid, Seq<(imaging_mosaic_role Role, Picture Table)> tables, LaidWhole<Tiling.Laid> whole, PixelExtent extent)
         => Work.Operation((Laid: laid with { Whole = None, Detail = None, Glasses = None, Borders = None, Points = None, Lead = new() }, Tables: tables, whole.Canvas, whole.Origin), extent, static (held, size, textures) => {
             (Picture table, int margin) = held.Tables.Find(static row => row.Role is imaging_mosaic_role.tesserae).Map(static row => (row.Table, 0))
@@ -189,7 +186,6 @@ texels: default, origin: default, whole: default, course_interval: page.Lead.Mov
             .. page.Lead.Guides.Map(static guide => (imaging_glyph_role.guides + (uint)guide.Kind, guide.Source)),
         ]).Following(page.Lead.Motion.IsSome) with { Resizes = page.Plane is not PagePlane.Shown };
 
-    [Description("What a whole page is printed from, by the role each table has: the character and the ink of each cell, and the cells with the contours they stop at where they stand on rows")]
     private static Seq<(imaging_glyph_role Role, Picture Table)> Tables(Tiling.Typeset page, Picture sheet, float aspect, PixelExtent extent) {
         Seq<imaging_glyph_role> roles = [imaging_glyph_role.choices, imaging_glyph_role.inks, .. page.RequiresCellLayout ? Seq(imaging_glyph_role.cells) : [],
             .. page.RequiresCellLayout && (page.Lead.Outlines.IsSome || page.Page.Course.Contrast > 0f) ? Seq(imaging_glyph_role.contours) : []];

@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -55,7 +54,6 @@ file sealed class LayeredProperty<T>(Func<T> read, Action<T> write) {
     private void Write() => write(_changes.Aggregate(_original!, static (held, change) => change(held)));
 }
 
-[Description("Work of which the newest alone counts, such as moving a view. Each run cancels the one before it and starts once that has ended")]
 public sealed class LatestWork {
     private sealed class Turn : IDisposable {
         internal CancellationTokenSource Cancellation { get; } = new();
@@ -88,7 +86,6 @@ public sealed class LatestWork {
                 held.Turn.Dispose();
             }).OnMainThread);
 
-    [Description("Cancels the work and answers once it has ended")]
     public IO<Unit> Stop() => IO.lift(() => Canceled(_running.Active, _running.Ended)).OnMainThread.Flatten();
 
     private static IO<Unit> Canceled(Option<Turn> turn, Task ended)
@@ -111,7 +108,6 @@ public static class Scopes {
     public static IO<Unit> Changed<T>(Func<T> read, Action<T> write, T value)
         => IO.lift(read).Bind(prior => Released(IO.lift(() => write(prior)).OnMainThread) >> IO.lift(() => write(value))).OnMainThread;
 
-    [Description("Changes a host's property for the scope. Scopes that hold one property together can end in any order, and the last one puts the original value back")]
     public static IO<Unit> Changed<TOwner, T>(TOwner owner, Expression<Func<TOwner, T>> property, Func<T, T> change, Action<TOwner, T>? write = null) where TOwner : class
         => (from member in IO.lift(Fin<PropertyInfo> () => property.Body is MemberExpression { Member: PropertyInfo { CanRead: true, CanWrite: true } held }
                 ? held : Fault.Of(RhinoReason.Unsupported, property))
@@ -162,7 +158,6 @@ public static class Scopes {
 
     public static IO<T> Attached<T>(IO<T> body) => IO.env.Bind(parent => body.Bind(value => IO.lift(scope => parent.Resources.Acquire(scope).Return(value))).BracketFail());
 
-    [Description("Starts on first use and shares that one result among every reader. The owning scope supplies the lifetime, each reader may stop waiting")]
     public static IO<T> Shared<T>(IO<T> body, EnvIO owner) {
         AsyncLazy<T> shared = new(() => body.RunAsync(owner).AsTask(), joinableTaskFactory: null);
         return IO.liftAsync(scope => shared.GetValueAsync(scope.Token));

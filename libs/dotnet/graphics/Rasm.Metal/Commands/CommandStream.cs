@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -56,7 +55,6 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal CommandPurpose Purpose { get; }
 
-    [Description("Seconds from the first command starting to the last one ending, on the GPU and in the scheduler before it. 0 until all have ended")]
     internal (double Gpu, double Schedule) Took { get; private set; }
 
     internal CommandStream(
@@ -67,7 +65,6 @@ internal sealed class CommandStream : MPSCommandBuffer {
         ignore(purpose is CommandPurpose.Lent ? Followed(first) : unit);
     }
 
-    [Description("Holds what a host's commands read until they end or are dropped. This stream retains them, so it is closed as soon as they are written, and they never wait for themselves")]
     private Unit Followed(IMTLCommandBuffer commands) => WorkEnd.Follow(commands, done => done.Match(Some: Completed, None: () => _ = PublishAsync(Errors.Closed, default)));
 
     internal static Fin<IMTLCommandBuffer> Opened(IMTLCommandQueue queue) {
@@ -132,7 +129,6 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     // --- [READINGS]
 
-    [Description("Buffer the counts of a histogram go into, which its reading is answered from")]
     internal IO<IMTLBuffer> Histogram(MPSImage target, HistogramScale scale)
         => Shared(target.Texture.Device, (nuint)scale.Bins * HistogramScale.Planes * sizeof(uint))
             .Map(buffer => {
@@ -317,7 +313,6 @@ internal sealed class CommandStream : MPSCommandBuffer {
             .Apply(static (_, _, _) => unit).As());
     }
 
-    [Description("How these commands end, asked before they are committed or after. A buffer nobody commits is closed once Metal frees it")]
     internal static Task<Fin<Unit>> EndAsync(IMTLCommandBuffer command)
         => command switch {
             CommandStream stream => stream._completion.Task,

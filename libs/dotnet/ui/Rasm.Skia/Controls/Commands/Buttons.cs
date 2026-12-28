@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -16,7 +15,6 @@ namespace Rasm.Skia.Controls.Commands;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A row as a button. What it runs and previews is settled once, and copies with other labels keep it")]
 internal sealed record CommandButton<TState>(Row<TState> Row, Snapshot<TState> State, Option<GroupPresentation> Grouping = default) where TState : notnull {
     private (Option<(Command<TState> Command, CommandState<TState> State)> Lead, Seq<Row<TState>> Members) Resolved { get; } = Resolve(Row, State, Grouping);
 
@@ -143,7 +141,6 @@ public static class Buttons {
             Accessibility = spoken.Combine(new() { Role = AccessibilityRole.Button }),
         };
 
-    [Description("The chevron that folds and unfolds what an owner holds. Without anything to fold it keeps the room of one, so that rows stay in line")]
     public static View Disclosure(Option<bool> open, Option<IO<Unit>> toggle = default, Option<Key> owner = default, Option<string> label = default)
         => open.Map(shown => CommandAppearance.Chevron(UnitPoint.Trailing, CommandAppearance.Folds(shown, toggle.IsSome)) with {
             Key = owner.Map(static key => new Key.Named(nameof(Disclosure)).Under(key)),
@@ -158,7 +155,6 @@ public static class Buttons {
 internal static class CommandAppearance {
     private static readonly BoxSizing s_icon = new(new Sizing.Fixed(new StyleLength { Icons = 1f }), new Sizing.Fixed(new StyleLength { Icons = 1f }));
 
-    [Description("The icon of a row, else its picture at the size of one, and then its name")]
     internal static Seq<View> Caption<TState>(Row<TState> row, Func<string, View> label) where TState : notnull
         => (row.Icon.Map<View>(static icon => new View.Glyph(icon)) || row.Picture.Map(static picture => LivePicture.Pictured(picture) with { BoxSizing = s_icon })).ToSeq()
             + row.Name.Map(label).ToSeq();
@@ -184,7 +180,6 @@ internal static class CommandAppearance {
 
     internal static Option<View> HelpTip(Option<string> text) => text.Map<View>(static help => new View.Text(help) { Role = TypeRole.Note });
 
-    [Description("How a chevron and its header show that what they fold is open, and that nobody may change it")]
     internal static HashSet<StyleState> Folds(bool open, bool enabled)
         => HashSet<StyleState>().Union(open ? [StyleState.Chosen] : []).Union(enabled ? [] : [StyleState.Disabled]);
 
@@ -192,7 +187,6 @@ internal static class CommandAppearance {
 
     internal static View Overlay(string text) => new View.Flex(PhysicalAxis.Horizontal, Badge(text)) { Align = UnitPoint.TopTrailing }.Grown();
 
-    [Description("An arrow head toward an edge as its reader takes it, so that trailing is left from right to left. Changed, it shows where a row hides its own until a person reaches for them")]
     internal static View Chevron(UnitPoint toward, HashSet<StyleState> states = default) {
         Vector2 reach = toward.Vector - UnitPoint.Center.Vector;
         return new View.Layers {

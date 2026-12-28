@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
@@ -95,7 +94,6 @@ public static class DocumentOperations {
             => document.Read(key).Bind(stored => stored.Present.Traverse(value => Held(rhino, data).Bind(held =>
                 unless(held.Equals(value), data.Writable(rhino) >> data.Restore(rhino, value)).As())).As()).Map(unit);
 
-        [Description("Keeps a value the same in both documents. Where both changed in one turn of the main loop, the later change is copied")]
         public IO<Unit> Follow<T>(RhinoDoc rhino, DocumentData<T> data, StoredValueKey<T> key, Option<HostEvent<Unit>> rhinoChanged = default) where T : notnull, IEquatable<T>
             => IO.lift(static () => Ref(Option<Owned<Unit>>.None)).Bind(slot => Scopes.Replace(slot,
                 from post in MainLoop.Mailbox<Unit, IO<Unit>>(static copies => copies.Find(unit).IfNone(unitIO))

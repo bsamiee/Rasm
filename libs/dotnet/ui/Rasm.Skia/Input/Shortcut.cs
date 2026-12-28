@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Rasm.Editing;
@@ -27,7 +26,6 @@ public closed record Shortcut(KeyEquivalent Key) {
 
     public KeyModifiers Modifiers { get; init; } = KeyModifiers.Primary;
 
-    [Description("Typed as text in a field, so it rests while a field has the keyboard")]
     internal bool Rests
         => (Modifiers & ~KeyModifiers.Shift) is KeyModifiers.None && Key.Canonical is not (ConsoleKey and >= ConsoleKey.F1 and <= ConsoleKey.F24);
 
@@ -55,7 +53,6 @@ public closed record Shortcut(KeyEquivalent Key) {
 
     // --- [CHORDS]
 
-    [Description("What one stroke fires and what it arms for the next. Shortcuts that wait for this stroke come before the others")]
     public static (Seq<TTarget> Fired, Seq<(TTarget Target, Pressed Next)> Armed) Advance<TTarget>(
         Seq<(TTarget Target, Shortcut Keys)> bindings, Seq<(TTarget Target, Pressed Pending)> armed, KeyEquivalent key, KeyModifiers modifiers, ModifierConvention? convention = null) {
         (Seq<(TTarget Target, Shortcut Keys)> fired, Seq<(TTarget Target, Pressed Next)> next) = Advanced(bindings, armed, keys => keys.Struck(key, modifiers, convention));

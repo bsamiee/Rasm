@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using Rasm.Editing;
@@ -22,13 +21,10 @@ public readonly record struct PointerPoint(Vector2 At, NodaTime.Duration Time) {
     public Option<Stylus> Stylus { get; init; }
 }
 
-[Description("How people drag grips below a view, stated by a theme, a panel or one control")]
 public sealed record DragStyle : Monoid<DragStyle> {
     public static DragStyle Empty { get; } = new();
 
-    [Description("How much slower a grip goes while Option is held")]
     public Option<Factor> Fine { get; init; }
-    [Description("Whether a drag lands on the grid. Shift turns it the other way")]
     public Option<bool> Snaps { get; init; }
 
     public DragStyle Combine(DragStyle rhs) => new() { Fine = rhs.Fine | Fine, Snaps = rhs.Snaps | Snaps };
@@ -39,18 +35,13 @@ public closed record Interaction {
     // --- [PRESSING]
 
     public sealed record Press(Func<SKRect, IO<Unit>> Run) : Interaction {
-        [Description("How long a held press waits before it runs again")]
         public Option<NodaTime.Duration> Repeats { get; init; }
-        [Description("Runs at each repeat in place of the press")]
         public Option<Func<SKRect, IO<Unit>>> RepeatAction { get; init; }
-        [Description("Runs when the press is let go outside, or taken away")]
         public Option<IO<Unit>> Cancelled { get; init; }
         public Option<Func<SKRect, IO<Unit>>> Secondary { get; init; }
         public Option<IO<Unit>> Reset { get; init; }
         public Option<IO<Unit>> Delete { get; init; }
-        [Description("Runs at a double press, in place of the second press")]
         public Option<Func<SKRect, IO<Unit>>> Activated { get; init; }
-        [Description("Runs with true as the press starts and with false however it ends")]
         public Option<Func<bool, IO<Unit>>> Held { get; init; }
 
         internal Reply Holding(SKRect bounds, Func<SKPoint, bool> hits)
@@ -79,27 +70,18 @@ public closed record Interaction {
             }
         } = Keys;
 
-        [Description("Runs at a double press or Return on an item. Without a selection to change, one press does")]
         public Option<Func<Key, IO<Unit>>> Activated { get; init; }
-        [Description("The item arrow keys start from and the view scrolls to, before the selection says")]
         public Option<Key> Anchor { get; init; }
-        [Description("Items that neither move nor go")]
         public HashSet<Key> Pinned { get; init; }
-        [Description("The row of a list that holds an item, where a row holds several")]
         public Func<Key, Key> Entry { get; init; } = static key => key;
-        [Description("Every press adds an item or takes it away, as in a set of toggles")]
         public bool Toggles { get; init; }
-        [Description("A press or Return commits and closes the menu or popover the items are in. Until then arrow keys only preview, and closing it takes that back")]
         public bool Picks { get => field || (Activated.IsSome && Choosing.IsNone); init; }
-        [Description("The order of the items, written as a person drags or deletes them")]
         public Option<Bound<Seq<Key>>> Order { get; init; }
         public bool Ordered { get; init; } = true;
         public bool Removable { get; init; }
         public Option<Func<Option<Key>, IO<Unit>>> Hovered { get; init; }
-        [Description("Runs with the items in sight as they change")]
         public Option<Func<HashSet<Key>, IO<Unit>>> Viewed { get; init; }
         public HashSet<Key> Highlighted { get; init; }
-        [Description("The shape a drag from between the items draws around them")]
         public Marquee Marquee { get; init; } = Marquee.Box;
 
         internal Lazy<HashSet<Key>> Members { get; private init; } = new(() => toHashSet(Keys));
@@ -118,14 +100,12 @@ public closed record Interaction {
                 Selection.Many => AccessibilityRole.List,
             };
 
-        [Description("Draws the items in a container of the caller's, which marks each with the function it gets")]
         public View Drawn(Func<Func<View, Key, View>, View> content) {
             Func<View, Key, View> mark = Marks(StyleRole.ListRow);
             View held = content((node, key) => Members.Value.Contains(key) ? mark(node, key) : mark(node, key).WithState(StyleState.Disabled));
             return held with { Behavior = held.Behavior with { Interaction = this }, Accessibility = held.Accessibility.Combine(new() { Role = Composite }) };
         }
 
-        [Description("Draws the items in a list that builds only those in sight")]
         public View.List Listed(PhysicalAxis axis, Func<Key, View> element) {
             Func<View, Key, View> mark = Marks(None);
             return new View.List(axis, Keys, key => mark(element(key), key)) {
@@ -154,19 +134,14 @@ public closed record Interaction {
 
     public abstract record Drag : Interaction {
         public Option<Bound<Selection>> Chosen { get; init; }
-        [Description("The shape a drag from between the grips draws around them. Without one, that press places a grip")]
         public Option<Marquee> Marquee { get; init; }
         public Func<Key, Vector2, View> Face { get; init; } = static (_, _) => new View.Layers { Style = StyleRole.Handle };
         public Func<Key, Option<Vector2>> Span { get; init; } = static _ => None;
         public Option<CursorShape> Ground { get; init; }
-        [Description("With grips to choose, arrow keys go to the next one that way and choose it, Shift adds it, and Command moves a grip")]
         public bool Walks { get; init; }
-        [Description("Places a grip catches on, beside the default of the value and the other grips")]
         public Seq<Vector2> Detents { get; init; } = [];
-        [Description("How far a value moves as the pointer does, where the plane does not say. The function gets how far the pointer went along each axis of the plane, in points")]
         public Option<Func<Vector2, Vector2>> Travel { get; init; }
         public Option<Func<SKRect, IO<Unit>>> Activated { get; init; }
-        [Description("Whether the drag arranges the interface itself, so the pane around it stays as it is")]
         public bool Arranges { get; init; }
 
         private protected Drag() { }
@@ -224,19 +199,14 @@ public closed record Interaction {
     public sealed record Navigate(Bound<PlotPlane> Plane) : Interaction {
         public HashSet<PhysicalAxis> Free { get; init; } = toHashSet(PhysicalAxis.Items);
         public Option<PlotPlane> Bounds { get; init; }
-        [Description("Whether a drag draws the box to zoom to, in place of panning")]
         public bool Boxed { get; init; }
-        [Description("The least and most the plane magnifies, counted from its default")]
         public (float Least, float Most) Magnification { get; init; } = (0f, float.PositiveInfinity);
-        [Description("Units of the plane for each point at its natural size, which a double press takes in turn with the default")]
         public Option<Vector2> Natural { get; init; }
-        [Description("How much one notch of the wheel or one press of a button magnifies")]
         public Factor Notch { get; init; } = Factor.Create(1.2f);
 
         internal Option<PlotWindow> Window
             => Plane.Value.Filter(_ => Plane.Settable).Map(plane => new PlotWindow(this, plane)).Filter(static window => !window.Movable.IsEmpty);
 
-        [Description("Buttons that zoom in, zoom out and go back to the default")]
         public View Zooms
             => new View.Adaptive(context => {
                 Messages words = Messages.Of(typeof(View).Assembly);
@@ -257,7 +227,6 @@ public closed record Interaction {
                     };
             });
 
-        [Description("The whole plane with a brush over the part in view, which moves the view")]
         public View Overview(params Seq<View> content)
             => (Plane.Default || Plane.Value).Match(
                 Some: rest => (View)new View.Plotted(rest, content.Add(new Brush(Plane with {
@@ -271,7 +240,6 @@ public closed record Interaction {
                 },
                 None: static () => new View.Layers());
 
-        [Description("A press that zooms out by a number of notches, or in where it is negative")]
         public Interaction Stepped(int notches) => new Press(_ => Moved(window => window.Stepped(notches)).IfNone(unitIO));
 
         private Option<IO<Unit>> Moved(Func<PlotWindow, Option<PlotPlane>> next)
@@ -283,9 +251,7 @@ public closed record Interaction {
 
     // --- [TRACING]
 
-    [Description("Draws freehand. The function gets the whole stroke so far, in units of the plane")]
     public sealed record Trace(Func<Seq<PointerPoint>, EditPhase, IO<Unit>> Drawn) : Interaction {
-        [Description("Whether letting go joins the stroke to its start")]
         public bool Closed { get; init; }
 
         internal Option<Reply> Began(Gesture.Press press, HitTarget aim)
@@ -309,9 +275,7 @@ public closed record Interaction {
     // --- [TEXT]
 
     public sealed record Select(Bound<TextSelection> Selection) : Interaction {
-        [Description("Whether the text can be selected but not copied")]
         public bool Secret { get; init; }
-        [Description("Where this text starts in a longer one, so that a selection runs through several views")]
         public Option<int> Start { get; init; }
 
         internal Option<int> Located(string flow, string content)
@@ -348,7 +312,6 @@ public closed record Interaction {
     public sealed record Enter(Bound<string> Text, TextRules Rules) : Interaction {
         public Option<Bound<TextSelection>> Selection { get; init; }
         public Option<Func<string, IO<Unit>>> Submitted { get; init; }
-        [Description("Accepts, changes or refuses an entry. It also gets the text refused before, so that a second Return can accept it")]
         public Option<Func<string, Option<string>, Fin<string>>> Confirm { get; init; }
         public bool PreserveOnBlur { get; init; }
         public Option<IO<Unit>> Closed { get; init; }
@@ -434,7 +397,6 @@ public closed record Interaction {
             Navigate or Trace or Select or Enter or Chord or Browse => None,
         };
 
-    [Description("Takes back what is only previewed as the popover it is in closes")]
     internal Option<IO<Unit>> Withdrawn => this is Choose { Picks: true, Choosing: var choosing } ? choosing.Map(static bound => bound.Edited(new Edit<Selection>(EditPhase.Cancel, static held => held))) : None;
 
     internal Option<CursorShape> Cursor(HitTarget aim, SKPoint at)
@@ -457,7 +419,6 @@ public closed record Interaction {
             Press or Navigate or Select or Enter or Chord or Browse => false,
         };
 
-    [Description("Whether holding it changes a value, so that the pane around it can fade")]
     internal bool Edits => this is Drag { Arranges: false } or Press { Repeats.IsSome: true };
 
     // --- [ELEMENTS]

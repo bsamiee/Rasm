@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
@@ -17,7 +16,6 @@ namespace Rasm.RhinoCommon.PlugIns;
 public sealed record LicenseDefinition(Either<LicenseBuildType, LicenseCapabilities> Request, Func<string, IO<LicenseData>> Validate) {
     public Option<string> TextMask { get; init; }
 
-    [Description("Commands of the plug-in that refuse with the reason while no license is held. With none stated here, the plug-in loads with its license alone")]
     public Seq<CommandDefinition> Commands { get; init; }
 
     public Func<Option<LicenseLease>, IO<Unit>> LeaseChanged { get; init; } = static _ => unitIO;
@@ -161,7 +159,6 @@ public static class Licensing {
                _ = held.Owner.Run(IO.lift(() => held.License.LeaseChanged(lease)).Flatten(), nameof(LicenseDefinition.LeaseChanged));
            }));
 
-    [Description("Rhino frees a lease with its event, so a plug-in receives a copy it can hold")]
     private static Option<LicenseLease> Kept(LicenseLeaseChangedEventArgs args) {
         LicenseLease lent = args.Lease;
         Option<LicenseLease> kept = Conversions.Present(lent.LeaseId).Map(id => new LicenseLease(lent.ProductId, lent.GroupName, lent.GroupId, lent.UserName, lent.UserId,
@@ -209,7 +206,6 @@ public static class Accounts {
 
     // --- [ENTITLEMENT]
 
-    [Description("What the marketplace signed for this Rhino, or none where Rhino was not bought there. Fails as declined once the marketplace denied it, and as unavailable while it cannot tell")]
     public static IO<Option<string>> Entitlement
         => IO.lift(CloudHostUtils.CheckEntitlement)
             >> IO.lift(static Fin<Option<string>> () => CloudHostUtils.AppliesToThisInstance switch {

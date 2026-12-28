@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
@@ -26,7 +25,6 @@ public closed record Printing : PictureGenerator {
 
     public sealed record Captured(SheetSurface Sheet, Vector2 Size, SheetCapture Capture, uint Page) : Printing;
 
-    [Description("Directions rows run along, averaged over so many pixels: those of strokes, then of a surface, then of a normal map, and of the picture where none of them leads. None crosses an outline")]
     public sealed record Form(Picture Picture, float Smoothing) : Printing {
         public Seq<LiquifyStroke> Strokes { get; init; }
         public Option<Picture> Positions { get; init; }
@@ -36,7 +34,6 @@ public closed record Printing : PictureGenerator {
 }
 
 public sealed partial record PrintScreen {
-    [Description("Distance from repeat to repeat of the figure this screen makes with another where both print. The eye finds none under two pitches. None where the rows of either are not straight, and where the figure has no end, as with a screen of the same ruling and angle")]
     public Option<UnitsNet.Length> Figure(PrintScreen other)
         => from first in Straight
            from second in other.Straight
@@ -44,7 +41,6 @@ public sealed partial record PrintScreen {
            where float.IsNormal(repeat)
            select UnitsNet.Length.FromMeters(repeat);
 
-    [Description("Angle to a second screen like this one at which their figure repeats after this distance")]
     public Option<Angle> TurnFor(UnitsNet.Length figure)
         => Straight.Map(static screen => Seq(0u, 1u, 2u).Map(which => ScreenTypes.imaging_screen_wave_vector(screen, which).Length()).Min(float.PositiveInfinity))
             .Map(marks => Angle.FromRadians(ScreenTypes.imaging_screen_turn(marks * (float)UnitsNet.Length.FromInches(1m).Meters, (float)figure.Meters)));
@@ -61,26 +57,21 @@ public sealed partial record PrintScreen {
 }
 
 public sealed partial record PrintPlate {
-    [Description("Name the plate and its file carry, that of its ink where left out")]
     public Option<string> Name { get; init; }
 }
 
 public sealed partial record PagePhotograph {
-    [Description("Lens the page is seen through. The straight one shows what its focus and its sensor take in")]
     public PanoramaProjection Lens { get; init; } = new PanoramaProjection.Rectilinear();
 
-    [Description("The lens as it draws a photograph of this many pixels")]
     public Fin<LensProjection> Projected(PixelExtent extent)
         => ViewWindow.Centered((float)(Focus.SensorHeight / Focus.FocalLength) * extent.Width / extent.Height, extent)
             .Bind(window => Lens.Of(new LensProjection.Rectilinear(extent, window)));
 }
 
 public sealed partial record WholeSheet {
-    [Description("The sheet with one more rip along a line, drawn from the edge it starts at")]
     public WholeSheet Ripped(PaperRip rip, params Seq<RipPoint> line)
         => this with { Rips = Rips.Add(rip with { First = (uint)Points.Count, Count = line.Count }), Points = Points + line };
 
-    [Description("The same sheet cut to another size. Folds, rips and fasteners keep their place on it, and their radii, widths and heights stay as they are")]
     public WholeSheet Sized(UnitsNet.Length width, UnitsNet.Length height) {
         (double across, double down) = (width / Paper.SizeWidth, height / Paper.SizeHeight);
         return this with {
@@ -114,7 +105,6 @@ public sealed partial record PrintProof {
 
     // --- [PLATES]
 
-    [Description("Plates in print order by the name their files carry, with a number after one that repeats")]
     public Seq<(string Name, PrintPlate Plate)> Named() {
         Seq<string> names = Plates.Map(static plate => plate.Name.IfNone(() => Item.Of(plate.Ink).Name)).Strict();
         return names.Map((name, index) => (names.Take(index).Count(earlier => string.Equals(earlier, name, StringComparison.Ordinal)) switch {
@@ -125,7 +115,6 @@ public sealed partial record PrintProof {
 
     public PrintProof EachPlate(Func<PrintPlate, PrintPlate> change) => this with { Plates = Plates.Map(change).Strict() };
 
-    [Description("A plate for each ink, on the screens and press units in place. An ink that already prints neutrals goes on doing so")]
     public PrintProof Inked(params Seq<PrintInk> inks)
         => Plates.IsEmpty ? this : this with {
             Plates = inks.Map((ink, index) => Plates[index % Plates.Count] with {
@@ -135,7 +124,6 @@ public sealed partial record PrintProof {
             }).Strict(),
         };
 
-    [Description("Colors on white in place of the inks, first plate first")]
     public PrintProof Colored(Seq<Unicolour> colors)
         => this with {
             Plates = Plates.Map((plate, index) => colors.At(index).Map(color => plate with {
@@ -157,7 +145,6 @@ public sealed partial record PrintProof {
         };
     }
 
-    [Description("Inks laid without a fault of the press on a sheet without tooth, as a clean halftone")]
     public PrintProof Faultless()
         => EachPlate(static plate => plate with {
             Ink = plate.Ink with { Refusal = 0f },
@@ -209,7 +196,6 @@ public sealed partial record PrintProof {
     internal PrintProof EachScreen(Func<PrintScreen, PrintScreen> change)
         => EachPlate(plate => plate with { Screen = change(plate.Screen) }) with { Screens = Screens.Map(change).Strict() };
 
-    [Description("Rows of every screen along the form of what is drawn. Plates of one ruling share their rows and so begin and end them together. The leading plate runs along the form, and each other plate keeps its angle to it as nearly as whole steps of those rows allow, so the rosette holds where they bend")]
     public PrintProof AlongForm(int lead = 0) {
         HashMap<float, int> fields = toHashMap(AllScreens.Filter(Straight).Map(static screen => screen.Ruling).Distinct()
             .Map(static (ruling, index) => (ruling, int.Min(index, (int)imaging_screen_tile.fields - 1))));
@@ -232,12 +218,10 @@ public sealed partial record PrintProof {
         }
     }
 
-    [Description("Fields of rows the screens follow, none where every screen stands straight")]
     internal Seq<int> Fields => AllScreens.Filter(static screen => screen is { Layout: ScreenLayout.Form, Ruling: > 0f }).Map(static screen => screen.Field).Distinct().Strict();
 
     // --- [CHARTS]
 
-    [Description("Color of every combination of solids. The bits of a pixel's number, row by row, say which plates print")]
     public Fin<Picture> Chart()
         => PixelExtent.Validated(1 << ((Plates.Count + 1) / 2), 1 << (Plates.Count / 2)).Map(Picture (extent) => new Picture.Generated(extent, new Printing.Overprints(this)));
 }

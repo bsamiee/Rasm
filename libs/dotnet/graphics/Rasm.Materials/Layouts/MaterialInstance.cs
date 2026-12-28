@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Editing.Values;
@@ -11,18 +10,13 @@ namespace Rasm.Materials.Layouts;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Numbers a host gives a surface. Every draw of its stages starts from them, so two walls of one design differ. All 0 leaves the design as it is alone")]
 public readonly record struct SurfaceIdentity(uint Object, uint Instance = 0u, uint Face = 0u);
 
-[Description("Lot of a layout with how often it is drawn against the share the design gives it, 1 for just that")]
 public sealed record LayoutLot(LayoutEntry Lot, double Weight) {
-    [Description("Kind this weight serves. Omit for all kinds without a mix of their own")]
     public Option<LayoutEntry> Kind { get; init; }
 }
 
-[Description("Share of a lot among units of one kind, or among all kinds without a mix of their own")]
 public sealed record LayoutShare(LayoutEntry Lot, double Share, Option<LayoutEntry> Kind = default) {
-    [Description("Lots and shares the design draws from, including the mixes it gives to individual kinds")]
     public static Seq<LayoutShare> Of(MaterialDesign design) {
         FrozenDictionary<uint, LayoutEntry> names = design.Names.Map(LayoutEntry.Of).DistinctBy(static entry => entry.Number).ToFrozenDictionary(static entry => entry.Number);
         return design.Bound.Map(Rows).IfFail([]).Map(lot => new LayoutShare(Entry(lot.name), lot.share, lot.kind is 0u ? None : Some(Entry(lot.kind)))).Strict();
@@ -47,16 +41,13 @@ public sealed record LayoutShare(LayoutEntry Lot, double Share, Option<LayoutEnt
     }
 }
 
-[Description("Letters for a bond drawing in reading order. Columns follow the drawing, numbers count from one in its list of letters")]
 public sealed record LayoutMarks(int Columns, int Rows) {
-    [Description("Read the middle of every place in a unit square, from the top left")]
     public Seq<uint> Sample(Func<Complex, uint> letter) => toSeq(Enumerable.Range(0, Columns * Rows).Select(index =>
         letter(new Complex(MaterialTypes.material_cell_middle((uint)(index % Columns), (uint)Columns), MaterialTypes.material_cell_middle((uint)(index / Columns), (uint)Rows))))).Strict();
 
     public Seq<uint> Picture<T>(CellGrid<T> picture, Func<T, uint> letter) where T : notnull
         => Sample(at => letter(picture.Cells[Pixel(at.Imaginary, picture.Rows) * picture.Columns + Pixel(at.Real, picture.Columns)]));
 
-    [Description("A round stroke in drawing squares, from the top left")]
     public Seq<uint> Stroke(ArcChain path, double width, uint ink, uint ground)
         => Sample(at => path.Closest(new Complex(at.Real * Columns, at.Imaginary * Rows)).Exists(hit => hit.Distance <= width / 2d) ? ink : ground);
 
@@ -66,18 +57,13 @@ public sealed record LayoutMarks(int Columns, int Rows) {
     private static int Pixel(double at, int count) => int.Min((int)(at * count), count - 1);
 }
 
-[Description("What belongs to a surface and not to its design. A bake, a scene and a list of units that take the same one lay the same units")]
 public sealed record MaterialInstance(SurfaceIdentity Identity = default) {
-    [Description("Walls on which the units stand as they were set out, each known by the number of its object. One alone serves every object")]
     public Seq<LayoutWall> Walls { get; init; }
 
-    [Description("Letters shared by the bond drawings of this surface. Leave empty to keep the marks of the design")]
     public Seq<uint> Marks { get; init; }
 
-    [Description("Strokes painted on this surface, by the name of the field of the design that reads them. One the design has no such field for shows nowhere")]
     public HashMap<string, Seq<field_waypoint>> Strokes { get; init; }
 
-    [Description("Weights from MaterialOrder.Weighed, applied to the design's shares within each kind. A design with different kinds or lots keeps its own mix")]
     public Seq<LayoutLot> Lots { get; init; }
 
     public static MaterialInstance Of(LayoutWall wall) => new(new SurfaceIdentity(wall.Object)) { Walls = [wall] };

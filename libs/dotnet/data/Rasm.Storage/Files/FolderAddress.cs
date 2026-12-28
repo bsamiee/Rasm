@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using LanguageExt.Traits.Domain;
 using NodaTime;
 using Rasm.Storage.Serialization;
@@ -25,7 +24,6 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
         = CodecKind.Items.Index().ToFrozenDictionary(static row => $"{FileExtension.Mark}{row.Item.Key}",
             static row => (Kind: row.Item, Order: row.Index), StringComparer.OrdinalIgnoreCase);
 
-    [Description("How often a watch lists the folder. Left out, every two seconds on a network drive that reports no change another machine makes, and never elsewhere")]
     public Option<NodaTime.Duration> Polling { get; init; }
 
     internal Option<NodaTime.Duration> Looks => Polling || Some(s_look).Filter(_ => NativeFiles.Shared(Root));

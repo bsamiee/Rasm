@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Text.Json;
@@ -136,9 +135,7 @@ public sealed record DictionaryOwner(IO<ArchivableDictionary> Read, Func<Func<Ar
     public IO<Unit> Remove<T>(DictionaryCodec<T> codec) => Edit(target => codec.Write(target, None, Transform.Identity));
 }
 
-[Description("A value laid on an object in axes of its own, which move, turn and scale with the object")]
 public sealed record Placed<T>(Point3d Origin, Vector3d X, Vector3d Y, Vector3d Z, T Value) {
-    [Description("From the axes of the value to the model")]
     public Transform ToModel => Transform.ChangeBasis(Origin, X, Y, Z, Point3d.Origin, Vector3d.XAxis, Vector3d.YAxis, Vector3d.ZAxis);
 
     internal Placed<T> Moved(Transform motion) => this with { Origin = motion * Origin, X = motion * X, Y = motion * Y, Z = motion * Z };

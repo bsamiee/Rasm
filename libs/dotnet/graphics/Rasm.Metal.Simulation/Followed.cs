@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
@@ -21,13 +20,9 @@ namespace Rasm.Metal.Simulation;
 
 // --- [NUMBERS]
 
-[Description("A number, or a field that gives it from place to place and in time")]
-public readonly record struct Followed<T>([property: Description("The number, or the most it takes where a field gives it as it stands")] T Value) where T : notnull {
-    [Description("A drawn mask, a moving picture, a noise, an earlier result of a solver or what these make together. One number takes the first of a field, and W is the share of a picture that is painted. "
-        + "A picture lies on the box of what follows it as it is seen, its top toward the end of the second axis, and a volume in its own box. Hold the frame a volume comes from until the scene is given to its solver")]
+public readonly record struct Followed<T>(T Value) where T : notnull {
     public Option<Field> Field { get; init; }
 
-    [Description("Values of the number by rising value of the field, blended between them. None takes the field as it stands, in SI units")]
     public Seq<(float At, T Value)> Points { get; init; }
 
     public static implicit operator Followed<T>(T value) => new(value);
@@ -40,12 +35,10 @@ public readonly record struct Followed<T>([property: Description("The number, or
 }
 
 internal readonly record struct StatedNumber(Vector4 Value, Seq<FieldPart.Following> Follows) {
-    [Description("Numbers of a record inside another one, as controls of the outer one name them")]
     internal static Seq<FieldPart.Following> Within(int offset, Seq<FieldPart.Following> numbers)
         => numbers.Map(number => number with { Offset = number.Offset + offset }).Strict();
 }
 
-[Description("Numbers of one row of a list of its scene. The list is its place in the scene counted from 1, and 0 for the scene itself")]
 internal readonly record struct FollowedRow(nint List, int Row, Seq<FieldPart.Following> Numbers) {
     internal static Seq<FollowedRow> Of<T>(int list, Seq<T> rows, Func<T, Seq<FieldPart.Following>> follows)
         => rows.Map((row, index) => new FollowedRow(list + 1, index, follows(row)));
@@ -53,7 +46,6 @@ internal readonly record struct FollowedRow(nint List, int Row, Seq<FieldPart.Fo
 
 // --- [SCENES]
 
-[Description("A record with the numbers of it that follow fields. It is written once the fields are bound, as a shape names the field that cuts it")]
 internal sealed record FollowingRecord(uint Type, Seq<FieldPart.Following> Follows, Func<BoundFields, PinnedMemory, nint> Record) {
     internal static unsafe FollowingRecord Of<T>(uint type, Seq<FieldPart.Following> follows, Func<BoundFields, T> record) where T : unmanaged
         => new(type, follows, (fields, pins) => (nint)pins.Of<T>(new[] { record(fields) }));
@@ -61,7 +53,6 @@ internal sealed record FollowingRecord(uint Type, Seq<FieldPart.Following> Follo
     internal static FollowingRecord Of<T>(uint type, (T Record, Seq<FieldPart.Following> Follows) stated) where T : unmanaged => Of(type, stated.Follows, _ => stated.Record);
 }
 
-[Description("Fields a scene names, each after those it reads, with the textures of what they show")]
 internal sealed record BoundFields(Seq<Field> Fields, Seq<(KernelResource Shown, IMTLTexture Texture)> Bound, Seq<FollowedRow> Rows) {
     internal Seq<KernelResource> Shown => Bound.Map(static held => held.Shown);
 
@@ -75,10 +66,8 @@ internal sealed record BoundFields(Seq<Field> Fields, Seq<(KernelResource Shown,
 
     // --- [TEXTURES]
 
-    [Description("1 where a texture has no digest that names its content, as those of a solver, and so may be written again after the frame it served")]
     internal static uint Passing(Seq<KernelResource> shown) => shown.Exists(static held => held is KernelVolume.Held { Resource.Version.IsNone: true }) ? 1u : 0u;
 
-    [Description("Texture of a picture, uploaded at the depth asked for, or the one a volume holds")]
     internal static IO<IMTLTexture> Textured(MetalRenderer renderer, KernelResource shown, MTLTextureType type)
         => shown switch {
             Picture image => renderer.Rendered(image).Bind(frame => IO.lift(() => Uploaded(renderer, frame, type))),
@@ -141,12 +130,10 @@ internal sealed record BoundFields(Seq<Field> Fields, Seq<(KernelResource Shown,
         };
     }
 
-    [Description("The fields themselves, each at the number controls name it by")]
     internal unsafe field_node[] Nodes(PinnedMemory pins)
         => [.. Fields.Map(field => Node(field.Kind, (nint)pins.Of<byte>(field.Written(
             Number, shown => Bound.Find(held => ReferenceEquals(held.Shown, shown)).Map(static held => (nint)held.Texture.Handle).IfNone(0), rows => (nint)pins.Of<byte>(rows))), field.Follows, pins))];
 
-    [Description("Records that each hold what they follow, in their order")]
     internal field_node[] Nodes(Seq<FollowingRecord> records, PinnedMemory pins) => [.. records.Map(record => Node(record.Type, record.Record(this, pins), record.Follows, pins))];
 
     private unsafe field_node Node(uint type, nint record, Seq<FieldPart.Following> follows, PinnedMemory pins)

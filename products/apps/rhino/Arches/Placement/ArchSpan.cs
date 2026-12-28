@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Arches.Walls;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -12,7 +11,6 @@ namespace Arches.Placement;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Where an arch stands: its two feet and the side it faces. Ground picked by a person, a line, the face of a wall and a row each lead to one")]
 [ComplexValueObject]
 [ValidationError<Fault<ArchReason>>]
 internal sealed partial class ArchSpan {
@@ -101,7 +99,6 @@ internal sealed partial class ArchSpan {
     }
 }
 
-[Description("What a person picked to stand an arch on: a point, the view it was picked in, and the face and wall under it")]
 internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d At, Plane Frame)> Face) {
     public Seq<Placed<double>> Courses { get; init; }
     public Option<(ObjectRevision Revision, double Depth)> Wall { get; init; }

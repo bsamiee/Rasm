@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Events;
@@ -51,7 +50,6 @@ public sealed record ObjectResponses<TState> where TState : notnull {
     public Func<Guid, IO<Unit>> Detached { get; init; } = static _ => unitIO;
     public Option<Func<TState, Quality, IO<RhinoObject>>> Replaced { get; init; }
 
-    [Description("What follows once an object with moved grips stands in the document, given the edit that writes its state. By default it writes, and refuses a copy")]
     public Func<GripInstallation<TState>, IO<Unit>, IO<Unit>> GripsMoved { get; init; } = static (moved, write) => moved.IsCopy ? IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, moved)) : write;
 }
 

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using MathNet.Numerics;
 
@@ -8,12 +7,10 @@ namespace Rasm.Geometry.Curves;
 
 public readonly record struct ArcVertex(
     Complex Position,
-    [property: Description("Tangent of a quarter of the turn of the side that leaves here, 0 for a straight side and positive where it turns left")] double Bulge = 0d) {
-    [Description("The side that leaves here follows the polygon this one was cut by")]
+    double Bulge = 0d) {
     public bool IsCut { get; init; }
 }
 
-[Description("Region inside a shell and outside its holes, all of straight and circular sides. The shell runs counterclockwise and every hole clockwise, whichever way they are given")]
 public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes = default) {
     private const double Roundoff = 1e-9;
     private const double Smooth = 1e-7;
@@ -62,7 +59,6 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
     public static ArcPolygon Rectangle(double left, double bottom, double right, double top)
         => new([new(new(left, bottom)), new(new(right, bottom)), new(new(right, top)), new(new(left, top))]);
 
-    [Description("Vertices along a curve that turns sharply at its stations alone, with sides that follow it to the tolerance and that go on as one line, or as one circle up to half a turn, where neighbors agree. The last vertex ends the curve")]
     public static Seq<ArcVertex> Traced(Func<double, Complex> curve, Seq<double> stations, double tolerance) {
         Seq<Side> sides = Smoothed(stations.Zip(stations.Tail).Bind(span => Fitted(span.First, span.Second)));
         return (sides.Map(static side => side.Vertex) + sides.Last.Map(static side => new ArcVertex(side.Arc.End)).ToSeq()).Strict();
@@ -78,23 +74,18 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
 
     // --- [MEASURES]
 
-    [Description("Sides of the shell and then of each hole, from one vertex to the next")]
     public Seq<Seq<CircularArc>> Rings => Edges.Map(static ring => ring.Map(static side => side.Arc).Strict()).Strict();
 
-    [Description("Length along the vertices of an open path")]
     public static double Length(Seq<ArcVertex> path) => Sided(path).Init.Sum(static side => side.Arc.Length);
 
-    [Description("An open path as a line that leaves a circular side by no more than the tolerance")]
     public static Seq<Complex> Flattened(Seq<ArcVertex> path, double tolerance)
         => (Sided(path).Init.Bind(side => side.Arc.Steps(tolerance)) + path.Last.Map(static end => end.Position).ToSeq()).Strict();
 
-    [Description("Shell and then each hole as a closed line that leaves a circular side by no more than the tolerance")]
     public Seq<Seq<Complex>> Flattened(double tolerance)
         => Edges.Map(ring => ring.Bind(side => side.Arc.Steps(tolerance)).Add(ring[0].Arc.Start).Strict()).Strict();
 
     public double Area => Edges.Sum(static ring => Measured(ring));
 
-    [Description("Box in the plane z = 0")]
     public Bounds Bounds => Sided(Shell).Map(static side => side.Arc.Bounds).Reduce(static (box, next) => box.Union(next));
 
     public bool Contains(Complex point) => Held(Edges, point);
@@ -111,7 +102,6 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
         Seq<ArcVertex> Moved(Seq<ArcVertex> ring) => ring.Map(vertex => vertex with { Position = origin + scaleRotation * vertex.Position }).Strict();
     }
 
-    [Description("Sides moved out of the region by the distance, into it where it is negative, and extended until neighbors meet. It crosses itself where sides that face one another pass")]
     public ArcPolygon Inflated(double distance) {
         return new(Vertices(Moved(Sided(Shell))), Holes.Map(hole => Moved(Sided(hole))).Filter(static ring => Measured(ring) < 0d).Map(static ring => Vertices(ring)));
 
@@ -131,13 +121,10 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
 
     // --- [COMBINATIONS]
 
-    [Description("Regions either polygon holds")]
     public Seq<ArcPolygon> Union(ArcPolygon other, double tolerance) => Combined(other, within: false, enclosed: false, tolerance);
 
-    [Description("Regions both polygons hold")]
     public Seq<ArcPolygon> Intersection(ArcPolygon other, double tolerance) => Combined(other, within: true, enclosed: true, tolerance);
 
-    [Description("Regions of this polygon the other leaves")]
     public Seq<ArcPolygon> Difference(ArcPolygon other, double tolerance) => Combined(other, within: false, enclosed: true, tolerance);
 
     private Seq<ArcPolygon> Combined(ArcPolygon other, bool within, bool enclosed, double tolerance) {

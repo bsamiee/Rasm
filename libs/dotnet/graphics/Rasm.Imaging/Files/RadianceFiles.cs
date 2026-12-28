@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
@@ -200,7 +199,6 @@ internal static class RadianceFiles {
 
     // --- [WRITING]
 
-    [Description("The variables a Radiance header has for these facts, ahead of the lines and rows of the coder, which opens with its own signature as a comment")]
     internal static IO<Unit> Written(PictureFile.Raster file, FileMetadata metadata, Stream stream)
         => from linear in IO.lift(Fault.Unless(file.Pixels.Content.Encoding.ForAll(static encoding => encoding.Transfer is Transfer.Linear), ImagingReason.Unsupported, file.Pixels.Content))
            from valid in IO.lift(metadata.Fields.ToSeq().Find(static field => field.Key.Length is 0 || field.Key[0] is '#' || field.Key.Contains('=', StringComparison.Ordinal)

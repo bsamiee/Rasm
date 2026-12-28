@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using Rasm.RhinoCommon.Units;
 using SuperLinq;
 
@@ -7,7 +6,6 @@ namespace Rasm.RhinoCommon.Modeling;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What only a point cloud has. Every other change is a GeometryEdit")]
 public closed record CloudEdit : GeometryEdit {
     public sealed record Normals(int Neighbors) : CloudEdit;
 

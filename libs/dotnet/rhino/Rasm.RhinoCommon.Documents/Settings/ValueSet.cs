@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
@@ -34,7 +33,6 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
     public static ValueSet Fields<T>(string owner, T record, Seq<string> prefix = default, Option<Guid> target = default)
         => Keyed(owner.Cons(prefix), JsonSerializer.SerializeToNode(record, RhinoJson.Options), target);
 
-    [Description("The values of an owner laid over its current ones. One that cannot be read or lies outside its limits keeps what it is, with the reason")]
     public Fin<(T State, Seq<(Key Setting, Error Reason)> Refused)> Recalled<T>(string owner, T current, Seq<string> prefix = default, Option<Guid> target = default) where T : notnull
         => toSeq(Entries.AsIterable())
             .Filter(entry => entry.Key.Target == target && string.Equals(entry.Key.Owner, owner, StringComparison.Ordinal) && entry.Key.Path.Take(prefix.Count) == prefix)

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Reflection;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Events;
@@ -34,7 +33,6 @@ public static class InstalledPlugIns {
             string name => PlugIn.IdFromName(name),
         }).Bind(id => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Missing, plugIn)));
 
-    [Description("Rhino's record of one plug-in, loaded or not: its file, version, English commands and file types, and whether it is protected from loading")]
     public static IO<Option<PlugInInfo>> Find(PlugInReference plugIn) => IO.lift(() => Identity(plugIn).Bind(Info).ToOption()).OnMainThread;
 
     public static IO<Seq<FolderPath>> InstalledFolders

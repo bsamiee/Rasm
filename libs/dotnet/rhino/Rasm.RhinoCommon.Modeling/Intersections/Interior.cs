@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Units;
@@ -19,7 +18,6 @@ public closed record Interior {
         [MethodShape]
         public static Fin<Solid> Validated(Brep brep) => Fault.Unless(brep.IsSolid, RhinoReason.Invalid, brep.ObjectType).Map(_ => new Solid(brep));
 
-        [Description("A closed brep or extrusion as a solid, held until the scope ends")]
         public static IO<Solid> Of(GeometryBase shape)
             => IO.lift(() => Fault.Unless(shape is Brep { IsSolid: true, IsValid: true } or Extrusion { IsSolid: true, IsValid: true }, RhinoReason.Unsupported, shape.ObjectType))
                 .Bind(_ => shape is Extrusion extrusion
@@ -77,7 +75,6 @@ public closed record Interior {
 
     // --- [FIELDS]
 
-    [Description("Signed distance everywhere, negative inside, to be read while the shape is held")]
     public IO<T> Field<T>(Conditions conditions, Func<ScalarField, IO<T>> sampled)
         => (from held in this switch {
             Solid solid => DetachedFrom(solid.Brep, Solid.Validated),

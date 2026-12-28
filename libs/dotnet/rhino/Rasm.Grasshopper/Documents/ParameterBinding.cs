@@ -14,7 +14,6 @@ namespace Rasm.Grasshopper.Documents;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[System.ComponentModel.Description("What a parameter shows at one site, and the stored data an edit of it lands in")]
 internal sealed record ParameterBinding(Option<IParameter> Parameter, Access Access, Option<Site> Site, ITree Persistent) {
     internal static readonly Site FirstSite = new(Paths.Zero[0], 0);
     private static readonly ParameterBinding s_setting = new(None, Access.Item, Some(FirstSite), Garden.ITreeEmpty());
@@ -79,7 +78,6 @@ internal sealed record ParameterBinding(Option<IParameter> Parameter, Access Acc
 
     // --- [STORAGE]
 
-    [System.ComponentModel.Description("An input keeps its own data, or follows the slider or the parameter that is its only source")]
     private static Option<IParameter> Origin(IParameter input)
         => !input.IsDriven() ? Some(input)
             : input is { Inputs.Count: 1, Document: { } document } && !input.IsModified && WireGraph.Ends(document, input.Inputs) is [var source]
@@ -89,7 +87,6 @@ internal sealed record ParameterBinding(Option<IParameter> Parameter, Access Acc
 
     private static bool IsNumber(Type type) => !type.IsEnum && Type.GetTypeCode(type) is >= TypeCode.SByte and <= TypeCode.Decimal;
 
-    [System.ComponentModel.Description("Whether the parameter keeps the data itself, which a pose of the component can then animate")]
     internal bool Local => Site.IsSome && (Parameter.IsNone || Stored);
 
     private bool Stored => Parameter.Exists(own => Store.Exists(held => ReferenceEquals(held, own)));

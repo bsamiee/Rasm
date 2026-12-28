@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using Metal;
@@ -35,7 +34,6 @@ namespace Rasm.Metal.Passes;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[Description("What each filter and each drawn field asks of the native library: one plan, its record and the pictures in its roles")]
 internal static class PictureOperations {
     // --- [WORK]
 
@@ -62,12 +60,10 @@ internal static class PictureOperations {
                     stable: pass.Filter is not (HatchFilter { Lead.Motion.IsSome: true } or StippleFilter { Lead.Motion.IsSome: true } or PaintFilter { Lead.Motion.IsSome: true })),
         };
 
-    [Description("Work of a picture a plan generates. What its settings refuse by themselves is refused here, before anything is recorded")]
     internal static Fin<Work> Plan(PictureGenerator generator, PixelExtent extent)
         => Stated(generator, extent, Unread).Map(static _ => unit).BindFail(static Fin<Unit> (error) => error.HasReason(ImagingReason.Unsupported) ? unit : error)
             .Map(_ => Work.Operation(generator, extent, Stated));
 
-    [Description("How far a step over a picture of a size reads around a pixel, refused where the whole picture decides")]
     internal static Fin<EffectReach> Reach(PictureStep step, PixelExtent whole)
         => step switch {
             Outlines outlines => Contours.Reach(outlines, whole),
@@ -80,7 +76,6 @@ internal static class PictureOperations {
             SortOrder order => Sorted(order, new Picture.Frame()).Reach(whole, order.GetType()),
         };
 
-    [Description("Stands for a texture where an operation is asked about ahead of its pictures")]
     private static Fin<IMTLTexture> Unread(Picture picture) => Fault.Of(ImagingReason.Unsupported, picture.GetType());
 
     // --- [FILTERS]
@@ -219,7 +214,6 @@ internal static class PictureOperations {
 
     // --- [RESIZING]
 
-    [Description("Numbers a pass holds, at another size")]
     internal static IO<MPSImage> Resized(CommandScope scope, MPSImage source, PixelExtent extent)
         => IO.lift(source.Dimensions).Bind(size => size == extent ? IO.pure(source)
             : from held in scope.Scratch(extent, (int)source.FeatureChannels)
@@ -262,7 +256,6 @@ internal static class PictureOperations {
 
     // --- [GENERATORS]
 
-    [Description("A generated picture whose settings state all there is to its operation. What has to be lowered or asked first stands in the graph")]
     internal static Fin<PlannedOperation> Stated(PictureGenerator generator, PixelExtent size, Func<Picture, Fin<IMTLTexture>> textures)
         => generator switch {
             MotionBlur blur => Reprojections.Stated(blur),
@@ -326,7 +319,6 @@ internal static class PictureOperations {
 }
 
 internal static class LocalContrast {
-    [Description("The tone of a part of a picture, by the curves of the tiles and the light of the air found once in a copy of the whole")]
     internal static Fin<Work> Parted(Picture input, LocalToneFilter filter)
         => filter.Whole.ToFin(Fault.Of(ImagingReason.Missing, nameof(filter.Whole))).Map(whole => {
             Seq<imaging_local_tone_role> roles = [.. filter.Equalization.IsSome ? Seq(imaging_local_tone_role.curves) : [], .. filter.Haze.Exists(static haze => haze.Air.IsNone) ? Seq(imaging_local_tone_role.air) : []];
@@ -335,7 +327,6 @@ internal static class LocalContrast {
             return Work.Operation((Filter: filter, Input: input, Tables: tables), input, static (held, _, _) => Stated(held.Filter, held.Input, [imaging_local_tone_role.picture], held.Tables));
         });
 
-    [Description("Share of the light that comes from the air before each surface, by the distance to it")]
     internal static PlannedOperation Stated(DepthVeil veil)
         => PlannedOperation.Of(nameof(Planners.imaging_local_tone_plan), pins => Settings(new LocalToneFilter([], Gamut.StandardRgb), pins) with { density = veil.Density }, imaging_local_tone_role.veil,
             [(imaging_local_tone_role.depth, veil.Distances)]);

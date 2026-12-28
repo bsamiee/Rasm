@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Data;
 using System.Data.Common;
 using System.Text.Json;
@@ -77,7 +76,6 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
     public PostgresLimits Limits { get; init; } = new();
     public Option<JsonSerializerOptions> JsonOptions { get; init; }
     public Option<TimeProvider> Clock { get; init; }
-    [Description("Judges leases, expiry and the time of an event by the clock of the server, which every machine shares. Off, by the clock the store is opened with")]
     public bool ServerClock { get; init; } = true;
     internal Option<ILoggerFactory> Loggers { get; init; }
 

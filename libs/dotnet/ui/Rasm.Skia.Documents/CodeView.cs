@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -17,13 +16,10 @@ namespace Rasm.Skia.Documents;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A mark on a line of a file, counted from 0, or on a part of a page by the number KeyAt gives")]
 public sealed record LineMark(int Line) {
-    [Description("Part of the line it covers. Without one its states color the whole line")]
     public Option<System.Range> Range { get; init; }
     public Option<StyleRole> Role { get; init; }
     public HashSet<StyleState> States { get; init; }
-    [Description("Drawn beside the number of the line")]
     public Option<StyleRole> Glyph { get; init; }
     public Option<string> Help { get; init; }
 
@@ -31,35 +27,25 @@ public sealed record LineMark(int Line) {
         => toHashMap(marks.AsEnumerable().GroupBy(static mark => mark.Line).Select(static group => (group.Key, toSeq(group).Strict())));
 }
 
-[Description("Shows a file with line numbers. It can be searched, folded, selected and copied, and lays out only the lines in sight")]
 public sealed record CodeView(string Source) : View.Component {
-    [Description("Styles a line, given its number from 0 and its text")]
     public Func<int, string, Seq<Span>> Tokens { get; init; } = static (_, line) => [line];
     public Seq<LineMark> Marks { get; init; }
-    [Description("Marks worked out for a line as it comes in sight")]
     public Func<int, Seq<LineMark>> MarksAt { get; init; } = static _ => [];
-    [Description("Lines that fold under the first of them")]
     public Seq<System.Range> Folds { get; init; }
-    [Description("First lines of the folds that are closed. Without it the session keeps them")]
     public Option<Bound<HashSet<Key>>> Closed { get; init; }
 
     // --- [FINDING]
 
     public Search Find { get; init; } = Search.Everything;
-    [Description("Words typed into a field above the lines, found together with Find. Without it the session keeps them")]
     public Option<Bound<string>> Query { get; init; }
-    [Description("Whether the field stands there without a Query of the caller's")]
     public bool Searchable { get; init; } = true;
 
     // --- [CHOOSING]
 
-    [Description("Text a person selects and copies, as the file holds it. Without it the session keeps the place")]
     public Option<Bound<TextSelection>> Selection { get; init; }
-    [Description("Whole lines a person chooses, by LineKey")]
     public Option<Bound<Selection>> Chosen { get; init; }
     public Option<Func<Key, IO<Unit>>> Activated { get; init; }
     public Option<Func<Option<Key>, IO<Unit>>> Hovered { get; init; }
-    [Description("Line to scroll to, by LineKey, out of any fold it is in")]
     public Option<Key> Anchor { get; init; }
 
     // --- [DRAWING]
@@ -67,7 +53,6 @@ public sealed record CodeView(string Source) : View.Component {
     public bool Wrap { get; init; }
     public bool Numbered { get; init; } = true;
     public int TabSize { get; init; } = 4;
-    [Description("Direction of a line. In one from left to right, a comment that opens in Persian, Arabic or Hebrew still reads from right to left")]
     public TextDirection Direction { get; init; } = TextDirection.LeftToRight;
 
     public static implicit operator CodeView(string source) => new(source);
@@ -76,7 +61,6 @@ public sealed record CodeView(string Source) : View.Component {
 
     public Key KeyAt(int offset) => LineKey(SourceText.Of(Source).PartAt(offset));
 
-    [Description("Every place the words stand, folded lines included, as ranges a selection takes")]
     public Seq<System.Range> Matches(Search find, CultureInfo culture) => SourceText.Of(Source).Matches(find, culture);
 
     public override View Build(BuildContext context) {
@@ -97,7 +81,6 @@ public sealed record CodeView(string Source) : View.Component {
     }
 }
 
-[Description("Lines of one file as rows, for a file alone and for each side of a comparison")]
 internal sealed class CodeLines(CodeView view, BuildContext context, Reader reader, Option<Bound<TextSelection>> selection) {
     private static readonly StyleRole s_rightToLeft = new();
     private static readonly Func<(TextDirection Direction, int Tab), StyleSheet> s_sheets = memoUnsafe<(TextDirection Direction, int Tab), StyleSheet>(static given => new([
@@ -155,7 +138,6 @@ internal sealed class CodeLines(CodeView view, BuildContext context, Reader read
         };
     }
 
-    [Description("A comment that opens in a script from right to left reads that way as a whole, after the marks that open it")]
     private Seq<Span> Isolated(Seq<Span> spans)
         => view.Direction is not TextDirection.LeftToRight ? spans : spans.Bind(static span => span.Text.AsSpan().IndexOfAnyInRange('\u0590', '\u08ff') switch {
             >= 0 and var first when new Bidi(span.Text, CultureInfo.InvariantCulture).ParagraphDirection(0) is TextDirection.RightToLeft => Seq(
@@ -164,7 +146,6 @@ internal sealed class CodeLines(CodeView view, BuildContext context, Reader read
             _ => Seq(span),
         });
 
-    [Description("A row that is chosen, activated or pointed at by itself, where its list holds the lines of two files")]
     internal View Choosable(View row, int at)
         => view.Chosen.IsNone && view.Activated.IsNone && view.Hovered.IsNone ? row
             : Choosing(Source.Lines).Drawn(mark => new View.Layers(mark(row, CodeView.LineKey(at))) { Behavior = Behavior.None with { Lift = Lift } }.Stretched(PhysicalAxis.Horizontal));
@@ -180,7 +161,6 @@ internal sealed class CodeLines(CodeView view, BuildContext context, Reader read
             static given => new Func<string, float>(line => given.Text(line) + given.Gap));
     }
 
-    [Description("Lines that do not wrap share the height of the tallest script in the file, so that none is measured before it is in sight")]
     internal View Scrolled(View.List list, Func<Key, float> estimate, Option<Key> follows = default, Option<float> height = default) {
         View rows = new View.Scroll(PhysicalAxis.Vertical, view.Wrap ? list with { Estimate = estimate } : list with { Extent = new StyleLength(height.IfNone(Height)) }) {
             Follows = Shared(PhysicalAxis.Vertical),

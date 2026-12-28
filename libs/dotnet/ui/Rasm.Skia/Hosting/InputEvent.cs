@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Skia.Accessibility;
@@ -21,7 +20,6 @@ public sealed partial class PointerButton {
     public Touches Takes { get; }
 }
 
-[Description("What a person does to the panes, with points in the coordinates of the stage")]
 public closed record InputEvent {
     public closed record Located(EditPhase Phase, SKPoint At) : InputEvent;
 
@@ -74,23 +72,18 @@ public closed record InputEvent {
         public bool Unmark { get; init; }
     }
 
-    [Description("The keyboard went to something outside the panes")]
     public sealed record Unfocused : InputEvent;
 
-    [Description("The window of a pane was closed from outside the pane")]
     public sealed record Closed : InputEvent;
 
-    [Description("An action at a point, or without one on what has the keyboard")]
     public sealed record Perform(InputAction Action) : InputEvent {
         public Option<SKPoint> At { get; init; }
     }
 
-    [Description("What assistive technology asks of an element. AccessibilityNode, AccessibilityTree and NavigableText make it")]
     public sealed record Act(Key Element, AccessibilityAction Action) : InputEvent;
 
     public KeyModifiers Modifiers { get; init => field = value & KeyModifiers.All; }
 
-    [Description("The pane that got the event, where the host knows it. Stated, it wins over what stands on top at the point")]
     public Option<Key> Pane { get; init; }
 
     public Option<SKPoint> Location
@@ -101,7 +94,6 @@ public closed record InputEvent {
             Pressed or Released or TextInput or Unfocused or Closed or Act => None,
         };
 
-    [Description("The same event where the panes are drawn through a matrix, given its inverse")]
     public InputEvent Transformed(SKMatrix matrix) {
         Matrix4x4 transform = (SKMatrix44)matrix;
         return matrix.IsIdentity || !matrix.Finite

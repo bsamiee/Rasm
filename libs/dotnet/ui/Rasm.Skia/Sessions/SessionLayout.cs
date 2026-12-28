@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -18,7 +17,6 @@ namespace Rasm.Skia.Sessions;
 public sealed partial class PanelState {
     public static readonly PanelState Docked = new(nameof(Docked));
     public static readonly PanelState Undocked = new(nameof(Undocked));
-    [Description("One tool open beside the icon that opened it")]
     public static readonly PanelState Flyout = new(nameof(Flyout));
     public static readonly PanelState Collapsed = new(nameof(Collapsed));
     public static readonly PanelState Closed = new(nameof(Closed));
@@ -61,7 +59,6 @@ public sealed record SessionLayout(Key Tool) {
     public HashSet<Key> Pinned { get; init; }
     public HashSet<Key> Linked { get; init; }
     public HashMap<Key, string> Queries { get; init; }
-    [Description("What a person selected in a text that is only read, with the length the text had")]
     public HashMap<Key, (int Anchor, int Focus, CaretAffinity Affinity, int Length)> Selected { get; init; }
     public Key Query => new Key.Named(nameof(Queries)).Under(Tool);
 }
@@ -92,7 +89,6 @@ public static class SessionLayouts {
         public Bound<string> Query(Key key)
             => layout.Setting(key, nameof(SessionLayout.Queries), held => held.Queries.Find(key), (held, text) => held with { Queries = held.Queries.AddOrUpdate(key, text) });
 
-        [Description("Holds nothing once the text is no longer as long as it was")]
         public Bound<TextSelection> Selected(Key key, string text)
             => layout.Setting(key, nameof(SessionLayout.Selected),
                 held => held.Selected.Find(key).Filter(kept => kept.Length == text.Length)

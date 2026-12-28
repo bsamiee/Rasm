@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Numerics.Tensors;
 using Rasm.Editing;
@@ -25,7 +24,6 @@ public sealed record ReferenceLine {
 
     public ReferenceLine(float value) => Value = value;
 
-    [Description("A line a person drags to change the value, where it can be set")]
     public ReferenceLine(Bound<float> bound) => (Value, Bound) = (bound.Value, Some(bound));
 
     internal Option<View> Handle(PlotPlane.Track track)
@@ -75,7 +73,6 @@ public sealed record LegendEntry(Key Key, string Label) {
     public Option<double> Value { get; init; }
 }
 
-[Description("What the colors of a plot stand for: a swatch for each entry, which shows and hides it where the selection can be set, and the ramp its values are colored by")]
 public sealed record Legend(params Seq<LegendEntry> Entries) : View.Component {
     private static readonly Figure s_line = new Figure.Path([new Vector2(0f, 0.5f), new Vector2(1f, 0.5f)]);
     private static readonly Figure s_area = new Figure.Region();

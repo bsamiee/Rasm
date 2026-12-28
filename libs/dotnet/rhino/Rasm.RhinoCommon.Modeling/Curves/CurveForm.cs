@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using MathNet.Numerics;
 using MathNet.Numerics.RootFinding;
@@ -90,7 +89,6 @@ public closed record CurveForm : ISingleOperation<Plane, Curve> {
         };
 }
 
-[Description("A drawing in a frame with X to the right and Y down. Each curve names its subpath in Sources. A return to the starting point ends a curve")]
 public sealed record PathOutlines(VectorPath Path) : IOperation<Plane, Shapes<Curve>> {
     public double Scale { get; init; } = 1d;
 

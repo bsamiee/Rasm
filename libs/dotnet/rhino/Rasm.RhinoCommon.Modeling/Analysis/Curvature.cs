@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Modeling.Meshes;
@@ -13,16 +12,13 @@ namespace Rasm.RhinoCommon.Modeling.Analysis;
 
 public enum MeshCurvatureMethod { Stored, Dihedral, Laplacian, Approximation }
 
-[Description("How a shape bends at places on it, seen from the side its normals look to. A singular place, or one beside a trimmed face, has no curvature")]
 public sealed record Curvature {
-    [Description("Reading of a mesh. Unless stated, what the mesh stores, else the best this system can work out")]
     public Option<MeshCurvatureMethod> Method { get; init; }
 
     public SubD.ExtraordinaryVertexCurvature Extraordinary { get; init; }
 
     // --- [PLACES]
 
-    [Description("At the places of a surface, a solid, a SubD or a mesh nearest to the points")]
     public IO<Seq<Option<SurfaceCurvature>>> At(Conditions conditions, GeometryBase shape, Seq<Point3d> points)
         => Calls.OnGeometry([shape], shape switch {
             SubD subd => IO.lift(() => Calls.Each(points, (point, index) => Fault.Unless(subd.ClosestPoint(point, out _, out SubDComponentParameter on), RhinoReason.Declined, point, index).Map(_ => on)))

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Geometry.Curves;
@@ -16,7 +15,6 @@ namespace Rasm.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Rows there is room for while lines are found")]
 internal sealed record LineRoom(int Segments, int Samples, int Joints, int Ribbons) {
     private const int Most = 1 << 30;
 
@@ -25,7 +23,6 @@ internal sealed record LineRoom(int Segments, int Samples, int Joints, int Ribbo
         return new(segments, 8 * segments, 2 * segments, segments);
     }
 
-    [Description("Larger room where rows went without. Past the first that did, those after it are not counted and grow alike")]
     internal Option<LineRoom> Wider(viewport_line_counts counts) {
         double growth = Seq((Segments, counts.segments), (Samples, counts.samples), (Joints, counts.joints), (Ribbons, counts.ribbons)).Map(static row => (double)row.Item2 / row.Item1).Max(0d);
         return growth <= 1d ? None : Some(new LineRoom(Grown(Segments, counts.segments), Grown(Samples, counts.samples), Grown(Joints, counts.joints), Grown(Ribbons, counts.ribbons)));
@@ -36,7 +33,6 @@ internal sealed record LineRoom(int Segments, int Samples, int Joints, int Ribbo
 
 internal sealed record DrawnLines(
     viewport_line_counts Counts, ReadOnlyMemory<vector_ribbon> Ribbons, ReadOnlyMemory<vector_ribbon_path> Paths, ReadOnlyMemory<vector_joint> Joints) {
-    [Description("The places of a stretch in view or hidden, and whether it goes all the way round")]
     internal (Seq<Vector3> Places, bool Closed) Line(vector_ribbon ribbon) {
         vector_ribbon_path path = Paths.Span[(int)ribbon.path];
         (int first, int count) = ((int)path.first_joint, (int)path.joint_count);
@@ -57,11 +53,6 @@ public static class ModelDrawing {
     private const int Sights = 3;
 
     extension(Model model) {
-        [Description("""
-            The lines of the model as a camera sees them, by pen and with what is hidden parted from what is in view, as a drawing for a picture, a sheet, a mask or a tool.
-            One unit is a pixel of the camera, which measures what it shows in a parallel view, so a VectorView with a scale of 0.01 lays it on a sheet at 1:100.
-            In perspective a unit is 1/96 inch, and the drawing lies over the picture of the view as it is. Each shape has the number of its object
-            """)]
         public IO<VectorDrawing> Drawn(MetalRenderer renderer, Camera camera, ModelLines lines)
             => (from sectioned in IO.lift(Models.Sectioned(model.Section))
                 from rows in use(IO.lift(() => ModelRows.Of(renderer, model)))
@@ -101,7 +92,6 @@ public static class ModelDrawing {
             bias = lines.Bias, steadied = (uint)lines.Steadied,
         };
 
-    [Description("Strokes of a pen numbered by its place, those in view, hidden and within one after another")]
     private static viewport_pen Pen(ModelPen pen, int place) {
         return new() { kinds = (viewport_line_flags)pen.Kinds, visible = Row(pen.Visible, 0), hidden = Row(pen.Hidden, 1), within = Row(pen.Within, 2) };
 
@@ -130,7 +120,6 @@ public static class ModelDrawing {
         }).As().Map(stated => (cuts + contours + stated.Flatten()).Strict());
     }
 
-    [Description("Multiples of an interval within a range, in as many levels as they take at the most lines one can draw, or one line alone")]
     private static Seq<viewport_level> Repeated(viewport_level level, LevelRange range, Option<double> interval, float alone)
         => interval.Match(
             Some: rise => {
@@ -145,7 +134,6 @@ public static class ModelDrawing {
             },
             None: () => [level with { first = alone }]);
 
-    [Description("Least and greatest height of a model over a plane")]
     private static LevelRange Span(Model model, viewport_plane plane)
         => model.Bounds.Map(bounds => {
             Vector3 normal = Vector3.Cross(plane.across, plane.up);
@@ -156,7 +144,6 @@ public static class ModelDrawing {
 
     // --- [DRAWING]
 
-    [Description("Hidden lines lie under the others and the first pen on top")]
     private static VectorDrawing.Group Shown(DrawnLines found, ModelLines lines, Camera camera) {
         (Func<Vector3, Complex> at, UnitsNet.Length unit) = Sheet(camera);
         ILookup<uint, vector_ribbon> strokes = MemoryMarshal.ToEnumerable(found.Ribbons).Take((int)found.Counts.drawn).ToLookup(static ribbon => ribbon.stroke);
@@ -176,7 +163,6 @@ public static class ModelDrawing {
         }
     }
 
-    [Description("Pixels a camera shows a place at, from its top left corner, and the length one of them measures")]
     private static (Func<Vector3, Complex> At, UnitsNet.Length Unit) Sheet(Camera camera) {
         shading_camera_lens lens = camera.Lens.Parameters();
         Matrix4x4 eye = camera.ViewToWorld;

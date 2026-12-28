@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
@@ -69,10 +68,8 @@ public static class FrameImaging {
     // --- [FRAMES]
 
     extension(IRenderedFrame frame) {
-        [Description("Gamut the light was saved or captured in, none for one Rhino still holds")]
         public Option<Gamut> Working => frame.Source switch { FrameSource source => source.Working, FrameArchive archive => archive.Working, _ => None };
 
-        [Description("Part of a channel, placed where it lies in the whole picture")]
         public IO<PixelFrame> Plane(RenderChannel.Standard channel, PixelContent content, Option<Rectangle> region = default)
             => from size in frame.Size
                from area in IO.lift(RenderRegion.Within(size, region))
@@ -95,7 +92,6 @@ public static class FrameImaging {
             => frame.Plane(new RenderChannel.Standard(channel), new PixelContent.Values(), region)
                 .Map(static plane => new Memory2D<float>(plane.Block.ToArray(), plane.Size.Height, 4 * plane.Size.Width));
 
-        [Description("A channel read a part at a time")]
         public IO<PixelReader> Stream(RenderChannel.Standard channel, PixelContent content)
             => from size in frame.Size
                from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
@@ -139,7 +135,6 @@ public static class FrameImaging {
     }
 
     extension(ViewTile tile) {
-        [Description("Light of the tile where it lies in the whole picture, with the samples a renderer took")]
         [SupportedOSPlatform("macos")]
         public IO<(PixelFrame Frame, Option<int> Samples)> Frame(Gamut gamut)
             => from size in IO.lift(PixelExtent.Validated(tile.Area.Width, tile.Area.Height))
@@ -187,10 +182,8 @@ public static class SceneImaging {
     // --- [LIGHTS]
 
     extension(LightingSetup setup) {
-        [Description("Lights of a model that light a subject as the setup does, the sun of a clear day, the slope and the rim among them. A graded sky becomes even light. Cards are refused, as a model has no light that holds others back")]
         public Fin<Seq<RigLight>> Lights => Fault.Unless(setup.Cards.IsEmpty, RhinoReason.Unsupported, nameof(LightingSetup.Cards)).Bind(_ => Standing(setup.Plain));
 
-        [Description("Setup of the lights that stand around a subject, whose colors a model holds by a gamma. Each keeps its direction, its distance, the angle it covers and its light on the subject. A light without the name of a role is an accent")]
         public static LightingSetup Around(Seq<RigLight> lights, float gamma)
             => LightingSetup.Unlit with {
                 Sky = lights.Find(static light => light.Emitter is RigEmitter.AmbientLight).Map(light => Seen(light, gamma) switch {

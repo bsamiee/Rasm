@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Grasshopper2.Bake;
 using Grasshopper2.Extensions;
@@ -191,7 +190,6 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
     private static Seq<(File3dmObject Instance, Transform Motion)> Instances(File3dm file, Guid block)
         => Conversions.Rows(file.Objects).Choose(held => held is { IsDeleted: false, Geometry: InstanceReferenceGeometry placed } && placed.ParentIdefId == block ? Some((held, placed.Xform)) : None);
 
-    [Description("What a file can let go of once every bake into it is done, and what something in it still shows")]
     internal static (Seq<BakeRecord.Resource> Blocks, Seq<BakeRecord.Resource> Materials, IO<Unit> Cleared) Clearing(
         File3dm file, Seq<BakeRecord.Resource> blocks, Seq<BakeRecord.Resource> materials, Seq<BakeRecord.Resource> named) {
         (Seq<BakeRecord.Resource> freed, HashSet<Guid> members) = blocks.Rev().Fold((Freed: Seq<BakeRecord.Resource>(), Members: HashSet<Guid>()), (held, row) =>
@@ -234,7 +232,6 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
 
     // --- [READING]
 
-    [Description("What stands of the bakes of these sources, and whether a designer changed it since")]
     public IO<Seq<BakedObject>> Baked(params Seq<Guid> sources)
         => IO.pure(this).Bind(target => IO.lift(() => target.Found(toHashSet(sources.Filter(static id => id != Guid.Empty)))).OnMainThread
             .Bind(found => toSeq(found.GroupBy(static row => row.Object.Key.ProcessGuid)).MapM(rows => BakeRecord.Read(target, Some(rows.Key)).Map(record => record.Standing(toSeq(rows).Strict()))))

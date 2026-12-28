@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using MathNet.Numerics;
 using NodaTime;
@@ -14,7 +13,6 @@ namespace Rasm.Skia.Figures;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct Tick(float Value, bool Major) {
-    [Description("Multiples of an interval through an extent, every nth of them major, as the contour lines of a map are stated")]
     public static Seq<Tick> Every(float interval, int nth, DataExtent extent)
         => extent.Range.Map(range => toSeq(ScaleTicks.Ranks(Math.Ceiling((double)range.Low / interval), Math.Floor((double)range.High / interval))
             .Select(rank => new Tick(Samples.Canonical((float)(rank * interval)), rank % int.Max(1, nth) is 0d))).Strict()).IfNone([]);

@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Traversals;
@@ -22,7 +21,6 @@ public sealed record MeshPlacement(MeshShape Shape) {
 
     public uint Identity { get; init; }
 
-    [Description("Shelters the others alone, as the leaves of a tree do. No water runs over it")]
     public bool Shelters { get; init; }
 }
 
@@ -64,7 +62,6 @@ public sealed unsafe class MeshScene : IDisposable {
 
     // --- [SEARCHES]
 
-    [Description("Nearest place to each point of the scene with its distance in meters, the largest number where none is within reach")]
     public IO<(ReadOnlyMemory<mesh_site> Sites, ReadOnlyMemory<float> Distances)> Nearest(
         ReadOnlyMemory<Vector3> points, Length reach, Option<int> body = default, Option<int> except = default, Option<IProgress<double>> progress = default)
         => Native.Walked(progress, (scene, cancelled, share) => {
@@ -74,7 +71,6 @@ public sealed unsafe class MeshScene : IDisposable {
                 .Map(_ => ((ReadOnlyMemory<mesh_site>)sites, (ReadOnlyMemory<float>)distances));
         });
 
-    [Description("Follows rain over every body, down each face and from one body to the next. The drainage of a scene before a change gives over what no changed body stands in the way of")]
     public IO<MeshDrainage> Drainage(MeshRain rain, Option<MeshDrainage> before = default, Option<IProgress<double>> progress = default)
         => Native.Walked(progress, (scene, cancelled, share) => {
             return before.Match(Some: earlier => earlier.Native.Retained(Followed), None: () => Followed(0));
@@ -85,8 +81,6 @@ public sealed unsafe class MeshScene : IDisposable {
             });
         });
 
-    [Description("Edges of one kind on a body. A crease is the least turn between faces that makes an arris or an inner corner, 30 degrees where omitted, and a gap the greatest distance between bodies that "
-        + "touch, 2 millimeters where omitted")]
     public IO<MeshLines> Edges(int body, MeshEdgeKind kind, Option<Angle> crease = default, Option<Length> gap = default, Option<IProgress<double>> progress = default)
         => Native.Walked(progress, (scene, cancelled, share) => Made((body, kind), static lines => new MeshLines(lines), made => {
             mesh_edge_search stated = new() {
@@ -103,7 +97,6 @@ public sealed unsafe class MeshLines : IDisposable {
 
     public void Dispose() => Native.Dispose();
 
-    [Description("Drawn curves and painted strokes, each a dab where it has one point. A closed one joins its last point to its first")]
     public static IO<MeshLines> Of(params Seq<(ReadOnlyMemory<mesh_line_point> Points, bool Closed)> strokes)
         => Loaded.Bind(_ => IO.lift(() => {
             using PinnedMemory pins = new();
@@ -119,7 +112,6 @@ public sealed unsafe class MeshLines : IDisposable {
         });
 }
 
-[Description("Rain followed over every body of a scene, for any places on any of them")]
 public sealed unsafe class MeshDrainage : IDisposable {
     internal NativeResource Native { get; }
 

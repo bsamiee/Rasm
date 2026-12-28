@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.Threading;
 using NodaTime;
@@ -90,7 +89,6 @@ public sealed record HistoryBinding(Guid Id, string Caption, ValueBinding Values
 
     private IO<ValueDiff> Commit(ValueHistory history, ValueSet incoming, HashSet<EntryKey> locks) => Now.Bind(at => Write(history, incoming, locks, diff => history.Committed(diff, at, Capacity, Window)));
 
-    [Description("Keeps a change that is made already. Inside an undo record the undo of that record takes it back too")]
     public IO<ValueDiff> Commit(ValueDiff diff)
         => Serialized(prior =>
             from bindings in Values.Targets

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using NodaTime;
 using Rasm.Storage.Serialization;
 
@@ -12,7 +11,6 @@ public enum CacheRemoval {
     Remove,
 }
 
-[Description("A value with what its source said of it. A fill gets the stale one, and answers with it where the source reports no change")]
 public sealed record Cached<TValue>(TValue Value, Option<string> ETag = default, Option<Instant> LastModified = default, Option<CacheEntryPolicy> Policy = default);
 
 public sealed record CacheEntryPolicy(

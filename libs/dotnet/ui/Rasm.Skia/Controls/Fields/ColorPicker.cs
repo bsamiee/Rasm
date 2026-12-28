@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using Rasm.Editing;
@@ -278,7 +277,6 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ColorText {
-    [Description("What one number of a color function counts: its whole at 100%, the least and most it takes, or an angle")]
     private sealed record Channel(double Whole, double Low = double.NegativeInfinity, double High = double.PositiveInfinity) {
         internal bool Turns { get; init; }
     }

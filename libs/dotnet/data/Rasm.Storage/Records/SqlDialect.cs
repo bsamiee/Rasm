@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.ComponentModel;
 using System.Globalization;
 using System.IO.Hashing;
 using System.Text;
@@ -38,7 +37,6 @@ public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFa
     internal IQueryable<T> Unlocked<T>(IQueryable<T> rows) where T : class
         => Postgres ? rows.AsPostgreSQL().ForUpdateSkipLockedHint() : rows;
 
-    [Description("Text as an index holds it, folded by SearchIndex.Folding")]
     public string Folded(string operand)
         => Postgres
             ? $"translate({operand}, '{SearchIndex.Folding.From}', '{SearchIndex.Folding.To}')"

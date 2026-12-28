@@ -15,7 +15,6 @@ namespace Rasm.Materials.Interchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("One EXR with every property of the surface in a layer of its own, for compositors, renderers and this library, which reads all of it back")]
 public sealed record MaterialExr : MaterialFormat {
     private const string TexelAttribute = "material:texel";
     private const string ComponentsAttribute = "material:components";
@@ -30,10 +29,8 @@ public sealed record MaterialExr : MaterialFormat {
         return listing.RootElement.GetProperty("channels").GetRawText();
     });
 
-    [Description("A part of the file for each property, in place of one part with a layer for each. A file saved again keeps the parts it has")]
     public bool Multipart { get; init; }
 
-    [Description("Uncompressed suits a wall that is larger than memory. Its file is read where it is looked at, and saving maps read from it writes only the parts laid on them since")]
     public ExrCompression Compression { get; init; } = ExrCompression.Zip;
 
     public override string Name => "OpenEXR";
@@ -54,7 +51,6 @@ public sealed record MaterialExr : MaterialFormat {
                 .IfNone(() => new BlobSource.Writer(stream => image.Write(FileMetadata.Empty, stream)))));
         }));
 
-    [Description("The picture file itself, with the statements it makes in its fields")]
     public Fin<PictureFile.Exr> Image(MaterialMaps maps)
         => from planes in toSeq(maps.Planes) switch {
             [] => from property in maps.Values.Properties.Head.ToFin(Fault.Of(ImagingReason.NoSamples, nameof(maps)))
@@ -64,7 +60,6 @@ public sealed record MaterialExr : MaterialFormat {
         }
            select Image(planes, Fields(maps, maps.Values.Omitted(planes.Map(static plane => plane.Property)))) with { DisplayOrigin = maps.DisplayOrigin };
 
-    [Description("Writes planes as a caller forms them, holding one band of rows at a time. A range that is known is stated, so whoever opens the file need not find it")]
     public IO<Unit> Write(Stream stream, MapPlacement placement, MaterialValues constants, Seq<(MaterialProperty Property, PixelReader Pixels, Option<LaneRange> Range)> planes)
         => from extent in IO.lift(planes.Head.Map(static plane => plane.Pixels.Extent).ToFin(Fault.Of(ImagingReason.NoSamples, nameof(planes))))
            let fields = Stated(Map<string, string>(), placement, placement.Pitched(extent), constants.Omitted(planes.Map(static plane => plane.Property)))
@@ -137,7 +132,6 @@ public sealed record MaterialExr : MaterialFormat {
            select new Description(values, pitch, across, down, fields.Find(UvAttribute),
                fields.Filter(static (key, _) => key is not (TexelAttribute or PropertiesAttribute or RangesAttribute or ComponentsAttribute or PitchAttribute or AcrossAttribute or DownAttribute or UvAttribute)));
 
-    [Description("Word for what lies past an edge, as OpenEXR and MaterialX write it. MaterialX calls black constant")]
     internal static string AddressMode(WrapMode mode)
         => mode switch {
             WrapMode.TransparentBlack => "black",

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Units;
@@ -8,19 +7,16 @@ namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What only a surface has. Every other change is a GeometryEdit")]
 public closed record SurfaceEdit : GeometryEdit {
     public static SurfaceEdit Transpose { get; } = new Plain();
 
     private sealed record Plain : SurfaceEdit { public override string ToString() => nameof(Transpose); }
 
-    [Description("Draws a surface again in one direction alone and keeps the other")]
     public sealed record RebuildAlong(SurfaceDirection Direction, int Points) : SurfaceEdit {
         public LoftType Type { get; init; } = LoftType.Normal;
         public Option<double> Accuracy { get; init; }
     }
 
-    [Description("Draws a side together into one point")]
     public sealed record CollapseSide(IsoStatus Side) : SurfaceEdit {
         public Option<Point3d> To { get; init; }
     }

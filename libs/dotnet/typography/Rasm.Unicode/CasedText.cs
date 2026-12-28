@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Meziantou.Framework;
 
@@ -12,7 +11,6 @@ public enum TextCase {
     Lower,
 }
 
-[Description("Text shown in another case than it is written in, with every offset found from one to the other where a letter becomes two")]
 public sealed record CasedText {
     private CasedText(string written, string shown) => (Written, Shown) = (written, shown);
 
@@ -20,7 +18,6 @@ public sealed record CasedText {
     public string Shown { get; }
     private Option<(int[] ToShown, int[] ToWritten)> Offsets { get; init; }
 
-    [Description("Joins runs in the case of each, by the rules of its language")]
     public static CasedText Of(params Seq<(string Text, TextCase Case, CultureInfo Culture)> runs) {
         Seq<(string Written, string Shown, TextCase Case, CultureInfo Culture)> rows = runs.Map(static run => (run.Text, Cased(run.Text, run.Case, run.Culture), run.Case, run.Culture)).Strict();
         Seq<(int Written, int Shown)> spans = rows.Bind(static row => {

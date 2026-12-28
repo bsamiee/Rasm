@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Rasm.Editing;
@@ -75,7 +74,6 @@ public sealed partial class InputAction {
 
     public string Label(CultureInfo culture) => Messages.Of(typeof(InputAction).Assembly).Localized(culture, $"{nameof(InputAction)}.{Name}", Name);
 
-    [Description("The action a stroke stands for on every system. A ModifierConvention can answer before it")]
     public static Option<InputAction> Of(KeyEquivalent key, KeyModifiers modifiers)
         => s_bindings.Value.Find(key.Canonical)
             .Bind(chords => chords.Find(chord => modifiers.Matches(chord.Required, chord.Allowed)))

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using QuikGraph;
 using Rasm.Editing.Properties;
@@ -27,15 +26,12 @@ namespace Rasm.RhinoCommon.Render;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Renders to be made of a model and where their pictures go, looked over before the first one starts")]
 public sealed record RenderPlan(RhinoDoc Document, Seq<RenderJob> Jobs, Seq<FileOutput> Outputs = default) {
-    [Description("Views a person compares the renders with")]
     public ViewportSet Views { get; init; } = ViewportTarget.Active;
     public long Reserve { get; init; } = 256L << 20;
     public long Required { get; init; }
     public double MemoryShare { get; init; } = 0.8d;
 
-    [Description("Whether the render runs with nobody at the machine, so whatever asks a person first stops it")]
     public bool Unattended { get; init; }
 
     private Func<RhinoDoc, IO<LinkClosure>> ReadLinks { get; init; } = OpenLinks;
@@ -44,7 +40,6 @@ public sealed record RenderPlan(RhinoDoc Document, Seq<RenderJob> Jobs, Seq<File
     public IO<LinkClosure> Linked => ReadLinks(Document);
     public IO<DefinitionGraph> Definitions => ReadDefinitions(Document);
 
-    [Description("What stands in the way of the renders, and what will look wrong in them. The standard checks where none are named")]
     public IO<Seq<RenderFinding>> Check(Option<Seq<RenderCheck>> checks = default)
         => IO.lift(() => this with { ReadLinks = Shared(OpenLinks), ReadDefinitions = Shared(DefinitionGraph.Read) })
             .Bind(plan => checks.IfNone(static () => RenderCheck.Standard).MapM(check => check.Find(plan))).Map(static found => found.Flatten().Strict());
@@ -62,8 +57,7 @@ public sealed record RenderPlan(RhinoDoc Document, Seq<RenderJob> Jobs, Seq<File
     }
 }
 
-[Description("One thing found before a render: why, what it concerns and what mends it")]
-public sealed record RenderFinding(Error Reason, [property: Description("Whether the renders cannot be made as long as it stands")] bool Refuses = false) {
+public sealed record RenderFinding(Error Reason, bool Refuses = false) {
     internal RenderFinding(string message, Error cause) : this(Error.New(cause.Code, message, cause)) { }
 
     public Option<string> Asset { get; init; }
@@ -72,7 +66,6 @@ public sealed record RenderFinding(Error Reason, [property: Description("Whether
     public Seq<int> Jobs { get; init; }
     public Seq<Guid> Objects { get; init; }
 
-    [Description("Fails with every reason that refuses the renders")]
     public static Fin<Unit> Accepted(Seq<RenderFinding> found)
         => found.Filter(static row => row.Refuses).Map(static row => row.Reason) switch {
             { IsEmpty: true } => unit,
@@ -80,7 +73,6 @@ public sealed record RenderFinding(Error Reason, [property: Description("Whether
         };
 }
 
-[Description("Looks a plan over for one kind of trouble")]
 public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) {
 
     // --- [JOBS]
@@ -145,7 +137,6 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
                     IO.lift(() => ignore(plan.Document.LinkedInstanceDefinitionUpdate = LinkedInstanceDefinitionUpdateStyle.AlwaysUpdate))),
             }).ToSeq());
 
-    [Description("Files a copy of the model in a folder leaves behind, and whether that folder has room for the copy")]
     public static RenderCheck CopiedTo(OutputFolder folder)
         => new(plan =>
             from links in plan.Linked
@@ -193,7 +184,6 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
 
     // --- [LIGHT]
 
-    [Description("Lights a person switched off, each with a way to switch it on")]
     public static RenderCheck LightsOn { get; } = new(static plan => IO.lift(() => Conversions.Rows(plan.Document.Lights)
         .Filter(static row => !row.IsDeleted && !row.LightGeometry.IsEnabled).Map(row => {
             string name = Conversions.Present(row.Name).IfNone(static () => LocalText.Of("A light").Local);

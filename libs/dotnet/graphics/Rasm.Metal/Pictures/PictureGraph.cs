@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
@@ -34,7 +33,6 @@ namespace Rasm.Metal.Pictures;
 
 internal enum TargetKind { Written, Drawn }
 
-[Description("How large a picture is that is drawn: as stated, or as the one it is drawn over")]
 internal readonly union WorkSize(PixelExtent, Picture);
 
 internal closed record Work {
@@ -54,7 +52,6 @@ internal closed record Work {
         Func<CommandScope, Node, IO<Made>> Encode,
         bool Stable = true, bool CacheOutput = true, bool Retain = false) : Work;
 
-    [Description("A native operation whose size comes from a picture or a stated extent. It receives the textures it reads and writes integer results to a separate texture")]
     internal static Work Operation<T>(T state, WorkSize over, Func<T, PixelExtent, Func<Picture, Fin<IMTLTexture>>, Fin<PlannedOperation>> stated, bool stable = true, bool numbers = false)
         => new Render(hash => hash.Appended((new XxHash128(), []), (state, over)), (scope, node) => scope.Operated(node, over, size => stated(state, size, scope.Stands), numbers), stable);
 
@@ -94,10 +91,8 @@ internal sealed class PictureGraph {
     private ImmutableHashSet<UInt128> _retained = [];
     private Seq<(PixelSource Source, UInt128 Digest)> _sources;
 
-    [Description("Pictures of streams that need earlier ones, which can be drawn again. Each comes after those it reads")]
     internal Seq<(Picture.Generated Picture, StreamFrame Frame, UInt128 Digest)> Replays { get; private set; }
 
-    [Description("Pictures drawn in commands of their own, which the commands of a host take only where they are kept already")]
     internal ImmutableHashSet<UInt128> Apart { get; private set; } = [];
 
     private PictureGraph(Func<PixelSource, Fin<UInt128>> content, Func<KernelRecord, Fin<Option<Seq<scheduling_constant>>>> stitched, GpuSupport support, Option<FramePixels> supplied)
@@ -115,7 +110,6 @@ internal sealed class PictureGraph {
         });
     }
 
-    [Description("Whether every file and held texture still has the content this graph was lowered from")]
     internal bool Current(Func<PixelSource, Fin<UInt128>> content) => _sources.ForAll(read => content(read.Source).Exists(digest => digest == read.Digest));
 
     private Fin<UInt128> Content(PixelSource source)
@@ -139,7 +133,6 @@ internal sealed class PictureGraph {
         return Separate(digest);
     }
 
-    [Description("Key of an item this graph was lowered from. Asking changes nothing, so several frames can read one graph at once")]
     internal Fin<UInt128> Digest(GraphItem item) => _digests.TryGetValue(item.Identity, out UInt128 known) ? known : Fault.Of(MetalReason.Missing, item.Identity.GetType());
 
     private Fin<UInt128> Walked(GraphItem root) {
@@ -283,7 +276,6 @@ internal sealed class PictureGraph {
             KernelOutput.Updated updated => HashRead((held.Digest.Integer(3), held.Edges), updated.Prior),
         };
 
-    [Description("The picture, rows, volume or run of a node")]
     internal Option<object> Item(UInt128 digest) => toSeq(_digests).Find(entry => entry.Value == digest).Map(static entry => entry.Key);
 
     // --- [CONTENT]

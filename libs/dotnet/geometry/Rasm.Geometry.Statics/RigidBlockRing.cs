@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using Highs;
@@ -8,7 +7,6 @@ namespace Rasm.Geometry.Statics;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Stone between two beds, weighed by its face")]
 public sealed record Block(Joint Start, Joint End, ArcPolygon Face) {
     public static Fin<Seq<Block>> Cut(ParametricCurve edge, Seq<double> shares, double depth, double chordTolerance, double gap = 0d, Option<Complex> aim = default)
         => from valid in (Fault.Unless(shares.Count >= 2, GeometryReason.Count, shares.Count),
@@ -55,7 +53,6 @@ public sealed record Block(Joint Start, Joint End, ArcPolygon Face) {
     }
 }
 
-[Description("Stones on their beds from one support to the other, or up a slice of a dome from its springing to its open eye")]
 public sealed record RigidBlockRing {
     private sealed record Section(Joint Joint, int Bed, int Before, Complex Middle, Complex UnitHalf, double Reach) {
         public (double Moment, double Shift, double Slide) Dead { get; init; }
@@ -84,7 +81,6 @@ public sealed record RigidBlockRing {
 
     private sealed record Trial(double Margin, double Band, State State);
 
-    [Description("What the program may add to the reaction, an amount within its limits of a load that acts before a bed or of slack in every bed")]
     private sealed record Column(Func<int, (Complex Force, double Moment)> Carried) {
         public double Cost { get; init; }
         public double Slack { get; init; }
@@ -110,7 +106,6 @@ public sealed record RigidBlockRing {
 
     public Option<double> Friction { get; }
 
-    [Description("Way the closed ring of each course pushes its stone, by as much as it takes. A ring with these is a slice of a dome whose last joint is open and carries nothing, and none makes an arch")]
     public Seq<Load> Hoops { get; }
 
     private RigidBlockRing(Seq<Joint> joints, Seq<Seq<Load>> blocks, Seq<Seq<Joint>> faces, double tolerance, Option<double> friction, Seq<Load> hoops, Loading loading, (int Sense, int Span) sides) {
@@ -166,7 +161,7 @@ public sealed record RigidBlockRing {
 
     public static Fin<RigidBlockRing> Of(
         Seq<Block> blocks, double density, double tolerance, Seq<Seq<Load>> added = default, Option<Complex> gravity = default, Option<double> friction = default,
-        [Description("The blocks are the courses of a dome laid so far, from its springing up, in a slice one radian wide about the line through the origin along gravity")] bool dome = false)
+        bool dome = false)
         => from paired in Fault.Unless(!blocks.IsEmpty && (added.IsEmpty || added.Count == blocks.Count), GeometryReason.Count, (blocks.Count, added.Count))
            from pull in Load.Pull(gravity)
            from weights in blocks.Map(block => Load.Region(block.Face, density, pull, revolved: dome)).Traverse(identity).As()
@@ -207,7 +202,6 @@ public sealed record RigidBlockRing {
         => Fault.Unless(Hoops.IsEmpty && double.IsFinite(thrust) && double.IsFinite(start) && double.IsFinite(end), GeometryReason.OutOfRange, (thrust, start, end))
             .Bind(_ => Line(Joints[0].At(start), Joints[^1].At(end), _sides.Span * thrust));
 
-    [Description("The line through the middle of both feet and of the bed farthest from the chord between them, without the solver. It shows about where the thrust runs while the exact line is worked out")]
     public Fin<ThrustLine> Estimate() {
         (Complex foot, double trial) = (Joints[0].Middle, Complex.Abs(Resultant));
         Complex chord = Joints[^1].Middle - foot;
@@ -304,7 +298,6 @@ public sealed record RigidBlockRing {
             }),
         };
 
-    [Description("Least value found not below 0, within the accuracy of one below it, by the ITP method of Oliveira and Takahashi (2020). It takes one step more than halving at the most, and few where the values run smoothly")]
     private static Fin<double> Root(Func<double, Fin<double>> evaluate, (double At, double Value) low, (double At, double Value) high, double accuracy) {
         double whole = high.At - low.At;
         double most = double.Ceiling(double.Log2(whole / accuracy)) + 1d;
@@ -406,7 +399,6 @@ public sealed record RigidBlockRing {
                 Values: (double[])[side * section.UnitHalf.Real - friction * normal.Imaginary, side * section.UnitHalf.Imaginary + friction * normal.Real, 0d, .. added.Map(terms => side * terms.Slide + friction * terms.Shift)])));
     }
 
-    [Description("Balance of the whole slice at its open eye, across, up and about the first joint")]
     private Seq<(double Lower, double[] Values)> Eye(Seq<Column> columns) {
         (Complex force, double moment) = _loading.Carried[^1];
         Seq<(Complex Force, double Moment)> added = columns.Map(column => column.Carried(Blocks.Count)).Strict();

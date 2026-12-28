@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using MathNet.Numerics.Integration;
 using NetTopologySuite.Geometries;
@@ -28,7 +27,6 @@ public sealed record Load(Complex At, Complex Force) {
 
     // --- [REGIONS]
 
-    [Description("Weight of a region one unit thick. A revolved one is a slice of a dome that turns one radian about the line through the origin along gravity, so it is as thick as it lies far from that line")]
     public static Fin<Load> Region(ArcPolygon region, double density, Option<Complex> gravity = default, bool revolved = false)
         => from pull in Pull(gravity)
            from finite in Fault.Unless(!region.Shell.IsEmpty && region.Shell.ForAll(static vertex => Complex.IsFinite(vertex.Position)), GeometryReason.OutOfRange, region.Shell)
@@ -64,7 +62,6 @@ public sealed record Load(Complex At, Complex Force) {
 
     // --- [FILL]
 
-    [Description("Weight of what fills the space above each surface up to a crest, a load for each surface that carries any. The higher of two surfaces carries what lies above both")]
     public static Fin<Seq<Seq<Load>>> Fill(Seq<Seq<Complex>> surfaces, Seq<(double At, double Height, double Depth)> crest, double density, Option<Complex> gravity = default)
         => (Pull(gravity),
             Fault.Unless(density is >= 0d and < double.PositiveInfinity, GeometryReason.OutOfRange, density),

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Documents;
 using Rhino;
 using Rhino.Collections;
@@ -13,7 +12,6 @@ namespace Rasm.RhinoCommon.PlugIns.Input;
 [Flags]
 public enum SelectionScope { None = 0, SubObjects = 1, Groups = 1 << 1, References = 1 << 2, Locked = 1 << 3, Grips = 1 << 4, InactiveDetails = 1 << 5, BottomObject = 1 << 6 }
 
-[Description("Asks for objects, one unless told otherwise. What is left out stays as Rhino has it")]
 public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
     private static readonly Seq<(SelectionScope Scope, Action<GetObject, bool> Set)> s_scopes = [
         (SelectionScope.SubObjects, static (getter, on) => getter.SubObjectSelect = on),
@@ -29,10 +27,8 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
     public Option<GetObjectGeometryFilter> Filter { get; init; }
     public int Minimum { get; init; } = 1;
 
-    [Description("How many end the selection. Without it the person goes on until Enter")]
     public Option<int> Maximum { get; init; } = 1;
 
-    [Description("Ends with the pick that reaches Minimum, however many objects that pick brings")]
     public bool EndsAtMinimum { get; init; }
 
     public Option<SelectionScope> Scope { get; init; }
@@ -58,7 +54,6 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
         => IO.env.Bind(scope => Selected(doc, prompt, getter =>
             Scopes.Acquired(Calls.Many(getter.Objects, minimum: Minimum)).Scoped(Some(scope)).Bind(answered)));
 
-    [Description("The same objects as a list Rhino draws while they move, with their grips or whole")]
     public Request<TransformObjectList> AsTransformList(bool grips = false, bool feedback = true) => new TransformListRequest(this, grips, feedback);
 
     internal IO<T> Selected<T>(RhinoDoc doc, Prompt<T> prompt, Func<GetObject, IO<T>> selected)

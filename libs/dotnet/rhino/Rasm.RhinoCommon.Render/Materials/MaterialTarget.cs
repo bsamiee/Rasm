@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Blocks;
@@ -90,7 +89,6 @@ public readonly record struct SurfaceTarget(Guid Object, ComponentIndex Face) {
 }
 
 public sealed record ReachedSurface(PlacedObject Placed, Seq<ComponentIndex> Faces) {
-    [Description("The object whose material the surface shows: its own, or the instance around it that hands one down")]
     public RhinoObject Wearer
         => Placed.Within.Rev().Fold(Placed.Object, static (held, outer) => held.Attributes.MaterialSource is ObjectMaterialSource.MaterialFromParent ? outer : held);
 
@@ -249,7 +247,6 @@ public closed record MaterialTarget {
                 >> toSeq(laid.AsIterable()).IterM(row => Calls.Of(() => doc.Objects.FindId(row.Key)).Bind(row.Value.Assign)))
             select material).Bracket().OnMainThread;
 
-    [Description("Returns objects to their layer and painted faces to their object, keeping the materials in the model. Answers the number of assignments removed in one undo step")]
     public IO<int> Clear(RhinoDoc doc)
         => (from change in Changed(doc)
             from found in change.Materials.Count is 0 ? IO.pure(change.Objects + change.Owners) : ObjectTarget.All.Every(ObjectType.AnyObject).In(doc)

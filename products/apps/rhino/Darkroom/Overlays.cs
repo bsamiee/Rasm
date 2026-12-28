@@ -150,7 +150,6 @@ internal static class Overlays {
            from spot in effect.Kind.Fine ? Some(workspace.View.Spot) : workspace.Picture.Reached(effect.Id)
            select (panel.Edge, control.Frame, spot);
 
-    [Description("Where a place of the picture stands in the first of these viewports that shows it")]
     private static Option<(SKRect Bounds, Vector2 At)> Staged(Workspace workspace, SolvedTheme theme, SKRect room, Seq<StageRegion> regions, UnitPoint place)
         => from at in regions.Choose(region => workspace.Picture.Projected(region.Key, place).Map(point => new Vector2(region.Frame.Left, region.Frame.Top)
                + point.Vector * new Vector2(region.Frame.Width, region.Frame.Height))).Head
@@ -230,7 +229,6 @@ internal static class Overlays {
         Shown = Magnifies,
     };
 
-    [Description("The loupe over the place that is held, while the pointer is on a control or a control is dragged")]
     public static Pane<Workspace> HeldLoupe { get; } = new(nameof(HeldLoupe), new Place.Floating(UnitPoint.Center) { Region = Region.Active, Overlaps = true },
         static (workspace, state, session, theme) =>
             from away in Conversions.Present(session.Spot.Bind(workspace.Picture.Projected).IsNone, unit)
@@ -312,7 +310,6 @@ internal static class Overlays {
         };
     }
 
-    [Description("A place of the picture in its own pixels. Over a strip it shows the band a person points at, there or among the buttons")]
     private static Option<View> Lens(Workspace workspace, SessionView session, Snapshot<Workspace> state, UnitPoint center)
         => workspace.Picture.Frame.Map(frame => workspace.StackFor(session).Match<View>(
             Succ: stack => workspace.View.Held<PictureTool.Strip>().Filter(_ => session.Tool == PanelInterface.Picture).Match(
@@ -371,7 +368,6 @@ internal static class Overlays {
             => guard<Error>(ready || Open(workspace.View), () => Wording.Reason(LocalText.Culture, refusal)).ToFin();
     }
 
-    [Description("How the picture is looked at and what opens over it, stated once for the keyboard, the search and a macro. The view comes first, so a macro can grade one view alone")]
     internal static Seq<Row<Workspace>> Commands => [
         new Field<Workspace, Option<Guid>>(new Property<Workspace, Option<Guid>>(new Key.Named(nameof(QueuedRender.View)), Wording.Write(LocalText.Culture, "Picture.View"), static workspace => Some(workspace.View.Entry)) {
             Write = Some<Func<Workspace, Option<Guid>, Fin<Workspace>>>(static (workspace, entry) => workspace with {
@@ -390,7 +386,6 @@ internal static class Overlays {
         Light.Row, Compare.Row, Levels.Row, Layers.Row, Frame.Row, .. Filmstrip.Commands, Done(LocalText.Culture) with { Shown = static workspace => workspace.View.Tool.IsSome },
     ];
 
-    [Description("Moves the held place by a pixel, or with Shift by all the loupe shows")]
     internal static Seq<Row<Workspace>> Steps => Seq((ConsoleKey.LeftArrow, "Rail.StepLeft", -Vector2.UnitX), (ConsoleKey.RightArrow, "Rail.StepRight", Vector2.UnitX),
             (ConsoleKey.UpArrow, "Rail.StepUp", -Vector2.UnitY), (ConsoleKey.DownArrow, "Rail.StepDown", Vector2.UnitY))
         .Bind(static way => Seq((KeyModifiers.Option, 1), (KeyModifiers.Option | KeyModifiers.Shift, RenderPicture.LoupeSide)).Map<Row<Workspace>>(step =>

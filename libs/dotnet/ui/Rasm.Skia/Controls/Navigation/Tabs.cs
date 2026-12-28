@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -31,7 +30,6 @@ public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : Vi
     public bool Ordered { get; init; } = true;
     public bool Removable { get; init; } = true;
     public PhysicalAxis Axis { get; init; } = PhysicalAxis.Horizontal;
-    [Description("Adaptive shows icons alone once the names no longer fit")]
     public LabelPresentation Labels { get; init; } = LabelPresentation.Adaptive;
 
     public override View Build(BuildContext context) {

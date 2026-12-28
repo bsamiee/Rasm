@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -21,27 +20,20 @@ namespace Rasm.Skia.Controls.Collections;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Items a person selects in, orders, filters, removes from, drops into and looks through, in the arrangement given")]
 public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Func<T, Key> Identity) : View.Component where T : notnull {
     private static readonly Key s_added = new Key.Named(nameof(Added));
 
     public Arrangement Arrangement { get; init; } = new Arrangement.List();
-    [Description("Items still on their way, none, or an error, shown where the items stand")]
     public Option<Content<Seq<T>>> Arrival { get; init; }
-    [Description("Height to expect of an item before it is drawn")]
     public Option<Func<T, float>> Estimate { get; init; }
 
     // --- [FINDING]
 
     public Search Find { get; init; } = Search.Everything;
-    [Description("Words typed into a search field above the items, asked together with Find")]
     public Option<Bound<string>> Query { get; init; }
     public Func<T, bool> Holds { get; init; } = static _ => true;
-    [Description("States what a list reads of every item, in place of making each face to read it there")]
     public Option<Func<T, IndexEntry>> Indexed { get; init; }
-    [Description("How well each item answers a search made elsewhere. Matched items come first, best first, whatever words were typed")]
     public Option<Func<T, Option<SearchMatch>>> Matched { get; init; }
-    [Description("Opens what a fact speaks of, once a person presses it")]
     public Option<Func<T, SearchFact, IO<Unit>>> Followed { get; init; }
 
     // --- [CHOOSING]
@@ -60,10 +52,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     public Option<IO<Unit>> Added { get; init; }
     public Option<Func<T, Edit<string>, IO<Unit>>> Renamed { get; init; }
     public Option<Func<Seq<Seq<T>>, DataTransfer>> Lifted { get; init; }
-    [Description("Follows items carried beyond the panes, as Lift does")]
     public Option<Func<Seq<T>, Func<EditPhase, IO<bool>>>> Carried { get; init; }
     public Option<Drop> Dropped { get; init; }
-    [Description("Where dragged rows of a list or a table go, once they land beside or inside another. Without it they take that place in the order")]
     public Option<Func<Seq<Key>, Key, DropPosition, Fin<IO<Unit>>>> Moved { get; init; }
     public Option<IO<Unit>> Cancelled { get; init; }
     public bool Disabled { get; init; }
@@ -74,29 +64,22 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     public Option<Func<T, Seq<T>, Fin<T>>> WithChildren { get; init; }
     public bool ScopeDescendants { get; init; }
     public Option<Bound<HashSet<Key>>> Open { get; init; }
-    [Description("Items of one key stand under one heading, which folds")]
     public Option<Func<T, Key>> Grouped { get; init; }
     public Option<Func<Key, Seq<T>, View>> GroupFace { get; init; }
 
     // --- [TABLE]
 
-    [Description("Columns of a table. Without them each field of an item has one")]
     public Option<Seq<Column<T>>> Columns { get; init; }
     public Option<Bound<Seq<(Key Column, ListSortDirection Direction)>>> Sort { get; init; }
-    [Description("Which columns show, in which order, and which stay in place as the rest scroll")]
     public Option<Bound<Seq<ColumnLayout>>> ColumnLayouts { get; init; }
-    [Description("Widths a person gave the columns. Without a value of the caller's, the session keeps them")]
     public Option<Bound<HashMap<Key, float>>> Sized { get; init; }
 
     // --- [PICTURES]
 
     public Factor Aspect { get; init; } = Factor.Unit;
-    [Description("Columns and rows a tile of a gallery covers. Tiles fill the gaps beside a larger one in the order of the items")]
     public Option<Func<T, TrackSpan>> Span { get; init; }
-    [Description("Width over height of an item's picture. Rows of a gallery then run edge to edge, with whole pictures at one height")]
     public Option<Func<T, Factor>> Proportion { get; init; }
     public Option<ImageComparison> Compared { get; init; }
-    [Description("Which part of an item's picture is compared with the others, and how it lies on them")]
     public Option<Func<T, ImageRegistration>> Registration { get; init; }
     public Option<Func<T, float>> Weight { get; init; }
     public Option<Func<Seq<(T Item, float Start, float End)>, View>> Track { get; init; }
@@ -196,7 +179,6 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         };
     }
 
-    [Description("What stands where the items do: the items, why there are none, or how far they are on their way")]
     internal View Arriving(CollectionRows<T> rows, CultureInfo culture, Func<View> drawn) {
         return Arrival.Map(content => content.Drawn(_ => Found())).IfNone(Found);
 
@@ -309,7 +291,6 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         Seq<TPart> Held<TPart>(Seq<Key> moving, Func<OutlineRow<CollectionItem<T>>, TPart> part) => moving.Choose(key => rows.ByKey.Find(key)).Map(entry => part(entry.Row)).Strict();
     }
 
-    [Description("Takes rows of this list dropped beside or inside one of them")]
     internal Option<Drop> Receiving(CollectionRows<T> rows, Key target)
         => Moved.Filter(_ => Receives).Map(moved => Drop.Of<CarriedItems>((items, _, position) => moved(
             items.Paths.Filter(static path => !path.IsEmpty).Map(path => Keyed.Address(path, ScopeDescendants)).Strict(), target, position)) with {

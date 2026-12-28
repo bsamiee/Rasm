@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -17,23 +16,19 @@ namespace Rasm.Metal.Commands;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What stands in a role of a plan: a picture, rows or a volume of the graph, pictures copied for it, or what a pass already holds. None leaves the role empty")]
 internal readonly union PlannedSource(Option<Picture>, Picture, KernelResource, PictureCopies, MPSImage, Option<IMTLTexture>, BufferRange, IMTLResource) {
     internal static PlannedSource Of<T>(Option<T> resource) where T : KernelResource => resource.Map(static held => new PlannedSource(held)).IfNone(new PlannedSource(Option<Picture>.None));
 }
 
-[Description("Copies of pictures of one size, as a plan reads them. An empty list leaves the role empty")]
 internal sealed record PictureCopies(Seq<Picture> Pictures) {
-    [Description("Layers of one array, also where there is one picture")] internal bool Layered { get; init; }
-    [Description("Each with its smaller copies")] internal bool Mipmapped { get; init; }
-    [Description("Alone the layer of this number, of a picture that has several")] internal Option<int> Layer { get; init; }
+    internal bool Layered { get; init; }
+    internal bool Mipmapped { get; init; }
+    internal Option<int> Layer { get; init; }
     internal MTLPixelFormat Format { get; init; } = MTLPixelFormat.RGBA16Float;
 
-    [Description("One picture with its smaller copies. One that has them stays as it is")]
     internal static PictureCopies WithMipmaps(Option<Picture> picture) => new(picture.ToSeq()) { Mipmapped = true };
 }
 
-[Description("A resource a plan reads or fills. The library makes one that is asked for and has none")]
 internal sealed record PlannedResource(uint Role, Option<IMTLResource> Object, bool Filled) {
     internal ulong Offset { get; init; }
     internal ulong Version { get; init; }
@@ -41,18 +36,17 @@ internal sealed record PlannedResource(uint Role, Option<IMTLResource> Object, b
     internal ulong Bit => 1UL << (int)Role;
 }
 
-internal sealed record PlannedWindow(Option<int> Across, Option<int> Down, int Step, [property: Description("Pictures of a stream that decide one, as scheduling_plan counts them")] uint Earlier,
-    [property: Description("Pairs a picture hands on as it got them")] ulong Carried, [property: Description("Size of the picture it was asked for")] Option<PixelExtent> Size, [property: Description("Length of the buffer it was asked for")] ulong Bytes);
+internal sealed record PlannedWindow(Option<int> Across, Option<int> Down, int Step, uint Earlier,
+    ulong Carried, Option<PixelExtent> Size, ulong Bytes);
 
-[Description("An operation of the native library: its plan, its record, the roles it writes and what stands in the roles it reads. Stated once, it draws, runs for a caller, and says how far it reads and how large its result is")]
 internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMemory, nint> Record, Seq<uint> Written, Seq<(uint Role, PlannedSource Source)> Read) {
-    [Description("Size of the work, where it is not that of the picture it is drawn over or into")] internal Option<PixelExtent> Size { get; init; }
-    [Description("Whether its plan decides how large the result is")] internal bool Resizes { get; init; }
-    [Description("Names what goes on from the frame before")] internal Option<object> Kept { get; init; }
-    [Description("Roles left out where it is asked how far it reads, as what stands there is read at each pixel alone or is no part of the picture")] internal Seq<uint> Beside { get; private init; }
-    [Description("Roles of what the library prepares once, which count as filled where it is asked")] internal Seq<uint> Prepared { get; private init; }
-    [Description("What the record or the rows it reads name by address or handle alone, as the buffers of a mesh")] internal Seq<PlannedSource> Reached { get; init; }
-    [Description("Library whose shaders the plan names")] internal Assembly Library { get; init; } = typeof(PlannedOperation).Assembly;
+    internal Option<PixelExtent> Size { get; init; }
+    internal bool Resizes { get; init; }
+    internal Option<object> Kept { get; init; }
+    internal Seq<uint> Beside { get; private init; }
+    internal Seq<uint> Prepared { get; private init; }
+    internal Seq<PlannedSource> Reached { get; init; }
+    internal Assembly Library { get; init; } = typeof(PlannedOperation).Assembly;
 
     internal static unsafe PlannedOperation Of<T, TRole>(string planner, Func<PinnedMemory, T> record, Seq<TRole> written, Seq<(TRole Role, PlannedSource Source)> read = default)
         where T : unmanaged where TRole : unmanaged, Enum
@@ -66,7 +60,6 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
 
     internal static uint Number<TRole>(TRole role) where TRole : unmanaged, Enum => Unsafe.BitCast<TRole, uint>(role);
 
-    [Description("The operation as one that goes on from the frame before, told from others of its kind by its layer")]
     internal PlannedOperation Following(bool follows, object? layer = null) => this with { Kept = follows ? Some(layer ?? (Name, Written)) : None };
 
     internal PlannedOperation Asking<TRole>(Seq<TRole> beside = default, Seq<TRole> prepared = default) where TRole : unmanaged, Enum
@@ -74,7 +67,6 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
 
     // --- [RUNS]
 
-    [Description("The operation as a run of the graph. A version names what its record holds, so what it makes is kept for reuse")]
     internal KernelRun Run(PixelExtent extent, Option<UInt128> version, params Seq<KernelOutput> outputs)
         => new(new KernelPlan(Library, Planner, extent, () => {
             PinnedMemory pins = new();
@@ -95,19 +87,16 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
 
     // --- [QUESTIONS]
 
-    [Description("How far the operation reads around a pixel of a picture this large, refused where all of it decides")]
     internal Fin<EffectReach> Reach(PixelExtent whole, Type subject)
         => Asked(Size.IfNone(whole)).Bind(window => (window.Across, window.Down).Apply((across, down) => new EffectReach(int.Max(across, down), window.Step)).As()
             .ToFin(Fault.Of(ImagingReason.Unsupported, subject)));
 
-    [Description("Size of its result over a picture this large")]
     internal Fin<PixelExtent> Made(PixelExtent whole) => Resizes ? Asked(Size.IfNone(whole)).Bind(window => window.Size.ToFin(Fault.Of(MetalReason.Missing, Written))) : whole;
 
     internal static scheduling_request Request(PixelExtent size, Seq<PlannedResource> resources)
         => resources.Fold(new scheduling_request { width = (uint)size.Width, height = (uint)size.Height }, static (held, resource) => resource.Filled
             ? held with { held = held.held | resource.Bit } : held with { wanted = held.wanted | resource.Bit });
 
-    [Description("What the plan answers for a size, with the pairs a stream holds")]
     internal unsafe Fin<PlannedWindow> Asked(PixelExtent size, ulong kept = 0UL) {
         delegate* unmanaged[Cdecl]<void*, scheduling_request*, void*, nuint, scheduling_refusal*, nuint> plan
             = (delegate* unmanaged[Cdecl]<void*, scheduling_request*, void*, nuint, scheduling_refusal*, nuint>)Planner;
@@ -144,7 +133,6 @@ internal sealed unsafe class PlannedCall(PlannedOperation operation, PixelExtent
     internal Option<GraphicsStream> Stream { get; init; }
     internal Option<GraphicsShaders> Shaders { get; init; }
 
-    [Description("The call, told no version where it runs ahead of the commands that fill what it reads")]
     internal graphics_operation* Stated(bool dated = true) {
         ignore(resources.Iter(resource => _roles[resource.Role] = new graphics_resource {
             @object = (void*)resource.Object.Map(static held => (nint)held.Handle).IfNone(0), offset = resource.Offset, version = dated ? resource.Version : 0UL,
@@ -170,7 +158,6 @@ internal sealed unsafe class PlannedCall(PlannedOperation operation, PixelExtent
             return handle.DangerousGetHandle();
         }).IfNone(0);
 
-    [Description("What the library made for the roles its caller left empty")]
     internal HashMap<uint, IMTLResource> Made()
         => toHashMap(resources.Filter(static resource => resource is { Object.IsNone: true, Filled: false })
             .Choose(resource => Optional(Runtime.GetINativeObject<IMTLResource>((nint)_roles[resource.Role].@object, owns: true)).Map(made => (resource.Role, made))));
@@ -182,15 +169,11 @@ internal sealed unsafe class PlannedCall(PlannedOperation operation, PixelExtent
     }
 }
 
-[Description("What a native library refused, with its place in the call")]
 public sealed record RefusedPlace(object Subject) {
-    [Description("Operation of the call, counted from 0")]
     public Option<int> Operation { get; init; }
 
-    [Description("Value of the role in the enumeration of that operation")]
     public Option<int> Role { get; init; }
 
-    [Description("Row of the array the refused control lies in, counted from 0")]
     public Option<int> Row { get; init; }
 
     public Option<(double Value, double Least, double Most)> Limits { get; init; }
@@ -200,14 +183,12 @@ public sealed record RefusedPlace(object Subject) {
 
 internal static class PlannedResults {
     extension(IMTLResource made) {
-        [Description("A resource by its kind, as one the library made comes back as any")]
         internal Option<T> As<T>() where T : class, IMTLResource => Optional(made as T ?? Runtime.GetINativeObject<T>(made.Handle, owns: false));
     }
 }
 
 internal static unsafe class PinnedOptions {
     extension(PinnedMemory pins) {
-        [Description("A record that can be left out, null without it")]
         internal T* Of<T>(Option<T> record) where T : unmanaged => pins.Of(record.Map(static held => (ReadOnlyMemory<T>)new[] { held }).IfNone(default(ReadOnlyMemory<T>)));
     }
 }
@@ -221,7 +202,6 @@ public static unsafe class SchedulingOutcome {
             None: () => Fault.Of(MetalReason.OutOfMemory, subject));
 
     extension(scheduling_status status) {
-        [Description("Result of a native call. Its error is released here, and the control it refused stands in for the subject")]
         public Fin<Unit> Answered(void* error, object subject) {
             graphics_fault fault = error is null ? default : NativeMethods.graphics_error_read(error);
             using NSError? told = Runtime.GetNSObject<NSError>((nint)error, owns: true);

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -16,27 +15,20 @@ namespace Rasm.Materials.Designs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Member of a stage, field or part, as (ref material_fired_clay brick) => ref brick.kiln.temperature")]
 public delegate ref TControl MaterialMember<TStage, TControl>(ref TStage stage) where TStage : unmanaged where TControl : unmanaged;
 
 [SmartEnum]
-[Description("Where the value of a control comes from")]
 public sealed partial class MaterialOrigin {
-    [Description("Its author set it")]
     public static readonly MaterialOrigin Author = new();
 
-    [Description("The presets of the stage give it")]
     public static readonly MaterialOrigin Preset = new();
 
-    [Description("The presets gave it when the design was made, and give another today")]
     public static readonly MaterialOrigin Earlier = new();
 }
 
 // --- [VALUES]
 
-[Description("What the lanes of a control are to its reader: a number, a color, a case, or the member of a record")]
 internal sealed record MaterialValue<T>(Func<T, Seq<double>> Lanes, Func<Seq<double>, Option<T>> Of) where T : notnull {
-    [Description("Names something by its number, which no field can drive")]
     internal bool Counts { get; init; }
 
     internal Option<Driven<T>> In(MaterialStep step, string path)
@@ -53,7 +45,6 @@ internal sealed record MaterialValue<T>(Func<T, Seq<double>> Lanes, Func<Seq<dou
 
     // --- [EDITS]
 
-    [Description("The design without what its author set there, where its presets give the value wanted")]
     internal Option<MaterialDesign> Unset(MaterialDesign design, string step, string path, T wanted)
         => from now in design.Step(step)
            where now.Standard(path).Bind(lanes => Of(lanes)) == Some(wanted)
@@ -93,28 +84,17 @@ internal sealed record MaterialValue<T>(Func<T, Seq<double>> Lanes, Func<Seq<dou
 
 // --- [CONTROLS]
 
-[Description("""
-    Whatever a stage or field holds, named by its member: a number, a color, or a part as the record it is. It holds no design, so one serves every design,
-    and the stage may be one an earlier edit of the same call adds. Values are in the unit of the record
-    """)]
 public sealed class MaterialControl<T> where T : unmanaged {
     private readonly MaterialListing _listing;
     private readonly Fin<string> _path;
     private readonly Option<MaterialValue<T>> _value;
 
-    [Description("Name of the entry it is, or what a person calls the number")]
     private readonly Option<string> _name;
 
-    [Description("Name of its stage or field, or the place of one without a name")]
     public string Step { get; }
 
-    [Description("As wall.kiln.heat, or why the stage has no such control")]
     public Fin<string> Place => _path.Map(path => MaterialPath.Joined(Step, path));
 
-    [Description("""
-        The control as one value of a design. A part that is written changes the numbers that differ, as one edit,
-        and keeps its name, its preset and what its other controls follow
-        """)]
     public Property<MaterialDesign, T> Property
         => new(MaterialPath.KeyOf(Step, _path.IfFail("")), (_name || _listing.Record(typeof(T).Name).Map(static record => record.Title)).IfNone(typeof(T).Name), Read) {
             Section = [Step],
@@ -129,10 +109,8 @@ public sealed class MaterialControl<T> where T : unmanaged {
                     None: () => design.Edit(Read(design).Filter(_ => _value.IsNone).Match(Some: held => Between(held, value), None: () => Set(value))))),
         };
 
-    [Description("What a part can start from, the usual one first. Empty for a number")]
     public Seq<MaterialPreset> Presets => _listing.Presets<T>();
 
-    [Description("The presets a part can start from, and the one it stands on")]
     public Field<MaterialDesign, MaterialPreset> Preset
         => Row.Of<MaterialDesign, MaterialPreset>("Preset", Base, (design, preset) => design.Edit(Set(preset)), _ => new Domain<MaterialPreset>.Offered(Presets),
             MaterialPath.KeyOf(Step, MaterialPath.Joined(_path.IfFail(""), "base"))) with {
@@ -144,31 +122,23 @@ public sealed class MaterialControl<T> where T : unmanaged {
 
     // --- [READING]
 
-    [Description("Its number, or the record a part is. A list in a record can be read while the design is held")]
     public Option<T> Read(MaterialDesign design) => In(design).Map(static held => held.Value);
 
-    [Description("Its value and the field it can follow, and which of the two it uses")]
     public Option<Driven<T>> In(MaterialDesign design)
         => Held(design).Bind(held => _value.Match(Some: value => value.In(held.Step, held.Path), None: () => held.Step.Record<T>(held.Path).Map(static record => new Driven<T>(record))));
 
-    [Description("What the presets of its stage give")]
     public Option<T> Standard(MaterialDesign design)
         => Held(design).Bind(held => _value.Match(Some: value => held.Step.Standard(held.Path).Bind(value.Of), None: () => held.Step.Usual<T>(held.Path)));
 
-    [Description("Who set its number. None for a part, whose controls answer one by one")]
     public Option<MaterialOrigin> Origin(MaterialDesign design) => Held(design).Bind(static held => held.Step.Origin(held.Path));
 
-    [Description("Preset a part stands on")]
     public Option<MaterialPreset> Base(MaterialDesign design)
         => Held(design).Bind(static held => held.Step.Entry(held.Path)).Bind(static entry => entry.Base).Map(name => _listing.Preset(typeof(T).Name, name));
 
-    [Description("Where a part came from, as the file of a drawing a path follows")]
     public Option<string> Source(MaterialDesign design) => Held(design).Bind(static held => held.Step.Entry(held.Path)).Bind(static entry => entry.Source);
 
-    [Description("The control as an editor shows it, in the unit a person reads")]
     public Option<Field<MaterialDesign>> Field(MaterialDesign design) => Held(design).Bind(static held => MaterialEditor.Field(held.Step, held.Path));
 
-    [Description("Every control of a part or entry as an editor shows it, to follow what is measured too")]
     public Seq<Row<MaterialDesign>> Fields(MaterialDesign design, params Seq<MeasuredProperty> measures)
         => (from held in Held(design) from record in _listing.Record(typeof(T).Name) select MaterialEditor.Fields(design, held.Step, record, held.Path, measures)).IfNone([]);
 
@@ -176,13 +146,11 @@ public sealed class MaterialControl<T> where T : unmanaged {
 
     // --- [MEMBERS]
 
-    [Description("A number or a part inside this part")]
     public MaterialControl<TInner> Control<TInner>(MaterialMember<T, TInner> member) where TInner : unmanaged {
         Fin<MaterialPlace> found = MaterialPath.Of(_listing, member);
         return new(_listing, Step, Inside(found), found.ToOption().Filter(static place => place.Parameter is MaterialParameter.Valued).Map(static place => place.Title), found.ToOption().Bind(MaterialValue.Of<TInner>));
     }
 
-    [Description("A list this part holds, or an array of records")]
     public MaterialRows Rows<TList>(MaterialMember<T, TList> member) where TList : unmanaged {
         Fin<MaterialPlace> found = MaterialPath.Of(_listing, member);
         return new(_listing, Step, Inside(found), found.Bind(place => Some(place).Filter(static held => held.IsList).Bind(held => _listing.Inside(held.Parameter))
@@ -193,39 +161,27 @@ public sealed class MaterialControl<T> where T : unmanaged {
 
     // --- [EDITS]
 
-    [Description("Sets the number, and keeps the field it followed for later. A record takes the place of a part, whose preset goes with all its controls followed")]
     public MaterialEdit Set(T value)
         => At(place => _value.Match(Some: held => held.Set(place, value), None: () => MaterialEdit.Of(new Change.Node(place, typeof(T), _name, [.. MaterialPath.Bytes(value)]))));
 
-    [Description("Sets the number, the field and which of the two it uses")]
     public MaterialEdit Set(Driven<T> value) => Driving((place, held) => held.Set(place, value));
 
-    [Description("Starts a part from one of its presets, which the design keeps")]
     public MaterialEdit Set(MaterialPreset preset) => MaterialEdit.At(Place.Bind(place => preset.Fits(typeof(T).Name, place)), place => MaterialEdit.Preset(place, preset.Name));
 
-    [Description("Sets what it names: a case, an entry of a list, a surface, a field, a word, or the file of a picture")]
     public MaterialEdit Set(string name) => At(place => MaterialEdit.Set(place, name));
 
-    [Description("Shows a picture held in memory")]
     public MaterialEdit Set(PixelFrame picture) => At(place => MaterialEdit.Set(place, picture));
 
-    [Description("""
-        Lets a field drive the control through points, each a value of the field and the value the control takes there.
-        One point gives a constant, and none passes the field through
-        """)]
     public MaterialEdit Follow(string field, params ReadOnlySpan<(double At, T Value)> knots)
         => Follow(field, new Response<T>(toSeq(knots.ToArray()).Map(static knot => new Knot<T>(knot.At, knot.Value)).Strict()));
 
     public MaterialEdit Follow(string field, Response<T> response, Option<FieldLane> lane = default, FieldReach reach = default)
         => Driving((place, held) => MaterialEdit.Stated(place, held.Followed(Some((field, lane, reach)), response)));
 
-    [Description("Goes back to the number and keeps the field and its points")]
     public MaterialEdit Hold() => At(static place => MaterialEdit.Stated(place, ("follows", JsonValue.Create(value: false))));
 
-    [Description("Goes back to the number and forgets the field")]
     public MaterialEdit Release() => At(static place => MaterialEdit.Remove($"{place}.field"));
 
-    [Description("Goes back to what the presets give")]
     public MaterialEdit Reset() => At(MaterialEdit.Remove);
 
     private MaterialEdit At(Func<string, MaterialEdit> edit) => MaterialEdit.At(Place, edit);
@@ -239,9 +195,7 @@ public sealed class MaterialControl<T> where T : unmanaged {
             .Fold(MaterialEdit.Empty, (held, change) => held + At(place => MaterialEdit.Set($"{place}.{change.Path}", change.Lanes)));
 }
 
-[Description("List of a stage. An entry is called by its name, or by its number as [2]")]
 public sealed class MaterialRows {
-    [Description("Member of the record around a drawing that states how many squares stand in a row")]
     private const string Columns = nameof(material_bond_drawing.columns);
 
     private readonly MaterialListing _listing;
@@ -258,18 +212,15 @@ public sealed class MaterialRows {
 
     // --- [ENTRIES]
 
-    [Description("What an entry can start from, the usual one first")]
     public Seq<MaterialPreset> Presets => _record.Map(static record => record.Presets).IfFail([]);
 
     public Seq<(Option<string> Name, TRow Row)> In<TRow>(MaterialDesign design) where TRow : unmanaged
         => (from path in _path.ToOption() from step in design.Step(Step) select step.Names(path).Map((name, index) => (Name: name, Row: step.Record<TRow>(string.Create(CultureInfo.InvariantCulture, $"{path}[{index}]")))))
             .ToSeq().Flatten().Choose(static entry => entry.Row.Map(row => (entry.Name, Row: row))).Strict();
 
-    [Description("The entry as one record, through which its controls are named")]
     public MaterialControl<TRow> Row<TRow>(string row) where TRow : unmanaged
         => new(_listing, Step, _path.Map(path => row.StartsWith('[') ? path + row : $"{path}.{row}"), Some(row).Filter(static name => !name.StartsWith('[')));
 
-    [Description("Puts these entries in place of all there are")]
     public MaterialEdit Set<TRow>(params ReadOnlySpan<TRow> rows) where TRow : unmanaged => Filled(toSeq(rows.ToArray()).Map(static row => (Option<string>.None, row)).Strict());
 
     public MaterialEdit Set<TRow>(params ReadOnlySpan<(string Name, TRow Row)> rows) where TRow : unmanaged
@@ -277,7 +228,6 @@ public sealed class MaterialRows {
 
     public MaterialEdit Add<TRow>(string name, TRow row) where TRow : unmanaged => MaterialEdit.At(Place, place => StageStart.Of(row).Entered($"{place}[]", name));
 
-    [Description("Adds an entry that starts from one of its presets, which the design keeps")]
     public MaterialEdit Add(string name, MaterialPreset preset)
         => MaterialEdit.At(from place in Place from record in _record from held in preset.Fits(record.Name, place) select held, place => StageStart.Of(preset).Entered($"{place}[]", name));
 
@@ -286,7 +236,6 @@ public sealed class MaterialRows {
 
     // --- [WEIGHTS]
 
-    [Description("Weight each entry has among the others, and what the presets give. No value for a list without weights")]
     public Property<MaterialDesign, Shares> Weights {
         get {
             return new(Key, Titled, design => Weighed(design, static (step, place) => step.Lanes(place))) {
@@ -310,7 +259,6 @@ public sealed class MaterialRows {
         }
     }
 
-    [Description("Sets the weight of every entry as one edit")]
     public MaterialEdit Weigh(Shares shares) => Weighing(static (place, weight) => MaterialEdit.Set(place, weight), shares.Weights);
 
     private MaterialEdit Weighing(Func<string, double, MaterialEdit> edit, Seq<double> weights)
@@ -318,17 +266,12 @@ public sealed class MaterialRows {
             Succ: held => weights.Map((weight, index) => edit(string.Create(CultureInfo.InvariantCulture, $"{held.Place}[{index}].{held.Weight}"), weight)).Fold(MaterialEdit.Empty, static (edits, next) => edits + next),
             Fail: MaterialEdit.Failed);
 
-    [Description("Member that weighs an entry among the others")]
     internal Fin<string> Weight
         => _record.Bind(static record => record.Parameters.Find(static parameter => parameter is MaterialParameter.Number { Share: true }).Map(static parameter => parameter.Name)
             .ToFin(Fault.Of(MaterialReason.Unfit, new MaterialRefusal(record.Name))));
 
     // --- [DRAWINGS]
 
-    [Description("""
-        The list as a drawing on squares, as the figure of a bond, or the tie-up, lift plan or crossings of a weave. A square names a letter of the list beside it, empty for none.
-        Squares run row after row from the top left, and the first row of a weave is its first pick
-        """)]
     public Property<MaterialDesign, CellGrid<string>> Squares
         => new(Key, Titled, design =>
             from path in _path.ToOption()
@@ -346,7 +289,6 @@ public sealed class MaterialRows {
                 select drawn),
         };
 
-    [Description("What every entry names by its number, counted from 0, as the shaft of each end of a draft or the treadle of each pick. Empty where each has its own")]
     public Property<MaterialDesign, Seq<int>> Numbers
         => new(Key, Titled, design =>
             from path in _path.ToOption()
@@ -361,7 +303,6 @@ public sealed class MaterialRows {
                 select drawn),
         };
 
-    [Description("The drawing a list of a stage holds, as an editor shows it")]
     internal static Option<Field<MaterialDesign, CellGrid<string>>> Drawn(MaterialStep step, MaterialPlace place)
         => from record in place is { IsList: true, Parameter: MaterialParameter.Rows } ? step.Listing.Inside(place.Parameter) : None
            from around in place.Within.Match(Some: outer => step.Listing.Inside(outer.Parameter), None: () => Some(step.Stage))
@@ -374,7 +315,6 @@ public sealed class MaterialRows {
 
     private string Titled => _path.Map(static path => path[(path.LastIndexOf('.') + 1)..]).IfFail(Step);
 
-    [Description("The one member an entry has")]
     private Fin<MaterialParameter> Member
         => _record.Bind(static record => (record.Parameters is [var only] ? Some(only) : None).ToFin(Fault.Of(MaterialReason.Unfit, new MaterialRefusal(record.Name))));
 
@@ -387,10 +327,8 @@ public sealed class MaterialRows {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[Description("What the figure of a bond and the draft of a weave say beside their squares")]
 public static class MaterialDrawings {
     extension(MaterialControl<material_bond_drawing> drawing) {
-        [Description("Places each repeat below stands further to the right, as CellPen counts them")]
         public Property<MaterialDesign, int> Shift {
             get {
                 MaterialControl<uint> step = drawing.Control(static (ref held) => ref held.step);
@@ -407,7 +345,6 @@ public static class MaterialDrawings {
     }
 
     extension(MaterialControl<material_draft> draft) {
-        [Description("One repeat of the cloth, true where the warp passes over. A shaft or treadle the squares lack leaves the weft on top, as in the weave")]
         public Option<CellGrid<bool>> Cloth(MaterialDesign design)
             => draft.Read(design).Map(held => {
                 int wide = int.Max(1, (int)held.columns);
@@ -428,7 +365,6 @@ public static class MaterialDrawings {
 internal static class MaterialValue {
     internal static MaterialValue<double> Number { get; } = new(static value => [value], static lanes => lanes.Head);
 
-    [Description("Its lanes as they are")]
     internal static MaterialValue<Seq<double>> Lanes(MaterialParameter.Valued parameter) => new(identity, static lanes => Some(lanes)) { Counts = Named(parameter) };
 
     internal static MaterialValue<Unicolour> Color(MaterialParameter.Color color)
@@ -436,7 +372,6 @@ internal static class MaterialValue {
 
     internal static MaterialValue<MaterialCase> Case(MaterialParameter.Choice choice) => new(static held => [held.Value], lanes => choice.Cases.Find(held => Seq((double)held.Value) == lanes));
 
-    [Description("The member as its record holds it, none for a part or a list")]
     internal static Option<MaterialValue<T>> Of<T>(MaterialPlace place) where T : unmanaged
         => from valued in place.Parameter is MaterialParameter.Valued held ? Some(held) : None
            let count = place.Lane.IsSome ? 1 : int.Min(valued.Lanes, Unsafe.SizeOf<T>() / valued.Scalar.Size)
@@ -449,7 +384,6 @@ internal static class MaterialValue {
     private static bool Named(MaterialParameter.Valued parameter) => parameter is MaterialParameter.Entry or MaterialParameter.Surface or MaterialParameter.Field or MaterialParameter.Word;
 }
 
-[Description("Key an editor knows a field by, with the lane of it a control reads and where it reads")]
 internal static class FieldDriver {
     internal static Key Of(string field, FieldLane lane, FieldReach reach) => new Key.Path([new Key.Named(field), new Key.Ordinal((uint)lane), new Key.Ordinal((uint)reach)]);
 
@@ -461,21 +395,16 @@ internal static class FieldDriver {
         };
 }
 
-[Description("Places as a design writes them, and the members they stand for")]
 internal static class MaterialPath {
-    [Description("Whether a place is another, or lies inside it")]
     internal static bool Within(string place, string outer)
         => outer.Length is 0 || (place.StartsWith(outer, StringComparison.Ordinal) && (place.Length == outer.Length || place[outer.Length] is '.' or '['));
 
     internal static string Joined(string outer, string inner) => outer.Length is 0 ? inner : inner is "" or ['[', ..] ? outer + inner : $"{outer}.{inner}";
 
-    [Description("A member beside the one at a path, in the same record")]
     internal static string Beside(string path, string member) => string.Concat(path.AsSpan(0, path.LastIndexOf('.') + 1), member);
 
-    [Description("The rest of a place inside another")]
     internal static string Inside(string place, string outer) => place[outer.Length..].TrimStart('.');
 
-    [Description("A place in or at the first, in or at the second instead. Any other stays")]
     internal static string Moved(string place, string from, string to) => Within(place, from) ? string.Concat(to, place.AsSpan(from.Length)) : place;
 
     internal static Key KeyOf(string step, string path) => new Key.Path([new Key.Named(step), new Key.Named(path)]);
@@ -484,10 +413,8 @@ internal static class MaterialPath {
 
     // --- [ENTRIES]
 
-    [Description("What a control calls an entry: its name, or [2] for the third where it has none")]
     internal static string Called(Option<string> name, int index) => name.IfNone(() => string.Create(CultureInfo.InvariantCulture, $"[{index}]"));
 
-    [Description("Number the native library knows an unnamed entry by, counted from 1, and 0 for none")]
     internal static Option<int> Numbered(string name) => name switch {
         "" => Some(0),
         ['[', .. var index, ']'] => parseInt(index).Map(static at => at + 1),
@@ -496,12 +423,10 @@ internal static class MaterialPath {
 
     // --- [MEMBERS]
 
-    [Description("Whether a record is the one a type binds")]
     internal static bool Names<TRecord>(MaterialRecord record) where TRecord : unmanaged => string.Equals(record.Name, typeof(TRecord).Name, StringComparison.Ordinal);
 
     internal static byte[] Bytes<T>(T value) where T : unmanaged => MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value)).ToArray();
 
-    [Description("Where a member stands in its record")]
     internal static Fin<MaterialPlace> Of<TStage, TControl>(MaterialListing listing, MaterialMember<TStage, TControl> member) where TStage : unmanaged where TControl : unmanaged {
         TStage stage = default;
         int offset = (int)Unsafe.ByteOffset(ref Unsafe.As<TStage, byte>(ref stage), ref Unsafe.As<TControl, byte>(ref member(ref stage)));

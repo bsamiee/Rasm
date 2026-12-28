@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Text;
 using Rasm.Editing;
 using Rasm.RhinoCommon.PlugIns;
@@ -13,7 +12,6 @@ namespace Rasm.RhinoCommon.Widgets;
 
 public static class PlugInWidgets {
     extension(PointRequest request) {
-        [Description("Draws a widget made from where the pointer is, over the model or among its objects")]
         public PointRequest Previewed(Func<PointPick, Widget> preview, bool inModelPass = false)
             => request.Opened((doc, held) =>
                 from pointed in atomIO(Option<PointPick>.None)

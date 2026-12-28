@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Units;
@@ -98,7 +97,6 @@ public static class SpatialSearch {
                 static found => (First: found.Id, Second: found.IdB))
             select pairs).Bracket();
 
-    [Description("Boxes that reach each region. A sphere is held to its own shape, any other geometry to its box")]
     public static IO<Seq<Seq<int>>> Within(Seq<BoundingBox> boxes, Seq<Operand> regions)
         => Planted(boxes).Bind(tree => Calls.Each(regions.Map((region, index) => region switch {
             Sphere sphere => Collected(tree.Count > 0, found => tree.Search(sphere, found), static found => found.Id),

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -78,7 +77,6 @@ internal static class ExrOutput {
         private (int Width, int Height) Size(int level) => ((int)long.Max(1L, Header.DataWindow.Width >> level), (int)long.Max(1L, Header.DataWindow.Height >> level));
     }
 
-    [Description("A file under way behind its headers and an empty chunk table. Chunks follow in the order they come")]
     private sealed class Chunks(Stream stream, long origin, bool multipart, Seq<PartPlan> parts) {
         private readonly long[] _table = new long[parts.Sum(static part => part.Blocks)];
         private readonly long _end = stream.Position;
@@ -105,7 +103,6 @@ internal static class ExrOutput {
             }));
     }
 
-    [Description("Compresses a block as the one tile of a file in memory, as a writer compresses the blocks of a file one after another")]
     private sealed class Lane : IDisposable {
         private readonly ExrContext _context = new();
         private readonly MemoryStream _file = new();

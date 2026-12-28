@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
@@ -30,7 +29,6 @@ public sealed record Sheet {
     public SheetBounds DrawingSpace { get; }
     public LineGroup Lines => Convention.Lines.At(Size);
 
-    [Description("Lettering, dimensions and lines of a drawing at a scale on this sheet, and what is drawn with them")]
     public StyleMetrics At(DrawingScale scale) => new(Size, scale, Convention);
 
     // --- [FITTING]
@@ -91,7 +89,6 @@ public sealed record Sheet {
         }
     }
 
-    [Description("The title block of the practice in the lower right corner, or of a form of your own. With blanks, a field of the block without a value has its place and an empty label too, for whoever fills it in later")]
     public DrawingMarks TitleBlock(TitleBlock block, Option<TitleBlockForm> form = default, bool blanks = false)
         => (form || Convention.TitleBlocks.Map(forms => forms.At(Size))).Map(held => held.Marks(block, At(DrawingScale.Full), blanks).Moved(DrawingSpace.Right - held.Width, DrawingSpace.Bottom))
             .IfNone(static () => new DrawingMarks());

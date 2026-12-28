@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -29,12 +28,9 @@ namespace Rasm.RhinoCommon.Materials.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("The model of one run as a scene. A row that changes changes its own shapes, and a camera that moves changes nothing of it")]
 internal sealed class ModelScene {
-    [Description("A mesh of the model with its places on every mapping channel and the frame its object was given")]
     private sealed record Shape(Mesh Mesh, bool Solid, MeshIntersectionCache Cache, Point3d Middle, MeshBody Body, HashMap<int, MeshBody> Channels, Option<Transform> Frame);
 
-    [Description("What covers a surface, and the faces where a plane cuts through it. A design is coarse until nothing has changed for some frames")]
     private sealed record Cover(SceneMaterial Shown, SceneMaterial Section) {
         internal Option<SceneMaterial> Finer { get; init; }
         internal Option<(int Channel, Transform Repeat)> Lies { get; init; }
@@ -44,7 +40,6 @@ internal sealed class ModelScene {
 
     private sealed record Part(MeshBody Body, Point3d At);
 
-    [Description("What Rhino has stated up to its last batch, ahead of what the passes hold")]
     private sealed record Stated(float Gamma, HashMap<uint, uint> Worn, Option<uint> Floor, HashMap<RenderSettings.EnvironmentUsage, SceneEnvironment> Environments) {
         internal HashSet<SceneEnvironment> Skies => toHashSet(Environments.Values);
         internal HashSet<uint> Materials => toHashSet(toSeq(Worn.Values) + Floor.ToSeq());
@@ -59,7 +54,6 @@ internal sealed class ModelScene {
         internal HashMap<uint, (Option<Lying> Lying, Seq<SceneShape> Shapes)> Standing { get; init; }
         internal Option<SceneGround> Ground { get; init; }
 
-        [Description("Whether the camera of the last pass saw the ground")]
         internal bool Grounded { get; init; }
         internal HashMap<Guid, Func<float, SceneLamp>> Lamps { get; init; }
         internal Option<Func<float, SceneLamp>> Sun { get; init; }
@@ -117,7 +111,6 @@ internal sealed class ModelScene {
 
     private Option<Shape> Held(Guid mesh) => _shapes.Value.Find(mesh).Map(static owned => owned.Value);
 
-    [Description("One refused material, mesh or sky leaves the rest of the view as it is, and the log says why")]
     private static IO<T> Else<T>(IO<T> work, Func<T> otherwise, string subject)
         => work | @catch(RhinoResults.NotCancelled, error => IO.lift(() => Session.Failed(error, subject).Return(otherwise())));
 
@@ -178,7 +171,6 @@ internal sealed class ModelScene {
         }
     }
 
-    [Description("Each further set of lamps adds its light alone. The first already holds the sky, coverage and what the surfaces give off")]
     private static Unit Added(Span<float> target, ReadOnlySpan<float> light, int weight) {
         Span<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(target);
         ReadOnlySpan<Vector4> extra = MemoryMarshal.Cast<float, Vector4>(light);
@@ -187,7 +179,6 @@ internal sealed class ModelScene {
         return unit;
     }
 
-    [Description("Only the light the model takes from the ground darkens the background, where both ground and background show")]
     private static Unit Opaque(float[] pixels, Size size, Model model, ReadOnlySpan<float> bare = default, ReadOnlySpan<float> cast = default) {
         Span2D<Vector4> rows = MemoryMarshal.Cast<float, Vector4>(pixels.AsSpan()).AsSpan2D(size.Height, size.Width);
         ReadOnlySpan<Vector4> open = MemoryMarshal.Cast<float, Vector4>(bare);
@@ -214,7 +205,6 @@ internal sealed class ModelScene {
 
     // --- [READING]
 
-    [Description("Reads the materials, the environments and the gamma that changes bring, and answers what hands them to the pass that takes the changes")]
     private IO<IO<Unit>> Read(SceneChanges changes) {
         (Stated held, bool every) = (_stated.Value, changes.Workflow.IsSome);
         Stated stated = held with {
@@ -308,7 +298,6 @@ internal sealed class ModelScene {
             => changes.Instances.ContainsKey(id) || changes.Materials.ContainsKey(id) || changes.Transforms.ContainsKey(id) || changes.Meshes.ContainsKey(instance.MeshId);
     }
 
-    [Description("The open meshes of each object, which close a cut together")]
     private HashMap<(Seq<Guid> Path, Guid Member), Seq<(uint Id, Shape Shape)>> Apart(HashMap<uint, SceneInstance> instances)
         => toHashMap(toSeq(instances.AsIterable()).Choose(row => Held(row.Value.MeshId).Filter(static shape => !shape.Solid).Map(shape => (row.Value.Whole, Part: (Id: row.Key, Shape: shape))))
             .GroupBy(static row => row.Whole, static row => row.Part).Select(static parts => (parts.Key, toSeq(parts).Strict())));
@@ -325,7 +314,6 @@ internal sealed class ModelScene {
         => Scopes.Acquired(Calls.Copied(mesh, copy => copy.SetTextureCoordinates(placement.Mapping, placement.Local.IfNone(Transform.Identity), lazy: false, seamCheck: true)))
             .Map(copy => SurfaceMeasurement.Body(copy, Transform.Identity, _meters)).Bracket();
 
-    [Description("How a design lies on an instance. One without a channel keeps the place it had in the box of the model while a person drags the object")]
     private Option<Lying> Lies(SceneInstance instance, Cover cover)
         => from lies in cover.Lies
            from shape in Held(instance.MeshId)
@@ -371,7 +359,6 @@ internal sealed class ModelScene {
                 });
         });
 
-    [Description("A direction across a plane of the model, in the coordinates of a mesh that stands there")]
     private static Vector3 Within(Vector3d normal, Transform placement) => new(
         (float)((normal.X * placement.M00) + (normal.Y * placement.M10) + (normal.Z * placement.M20)),
         (float)((normal.X * placement.M01) + (normal.Y * placement.M11) + (normal.Z * placement.M21)),
@@ -382,7 +369,6 @@ internal sealed class ModelScene {
             return Conversions.Rows(Intersection.MeshPlane(shape.Mesh, shape.Cache, cut, _tolerances.MeshIntersection)).Strict();
     }
 
-    [Description("The faces that close a solid where a plane cuts it, and where the cut ends if it has a depth. Of a solid in parts, the one with the longest cut has them. What is no solid stays open")]
     private IO<Seq<(MeshBody Body, Point3d Middle)>> Closed(uint id, Seq<(uint Id, Shape Shape)> parts, Transform placement, SceneClip clip)
         => (from back in IO.lift(Fin<Transform> () => placement.TryGetInverse(out Transform inverse) ? inverse : Fault.Of(RhinoReason.Invalid, placement))
             let normal = Within(clip.Plane.ZAxis, placement)
@@ -412,7 +398,6 @@ internal sealed class ModelScene {
             var cover => new(new SceneForm.Mesh(_levels((ground.Altitude, cover.Lies.Map(lies => lies.Repeat * ground.Laid)))), cover.Shown),
         };
 
-    [Description("The ground as far as a person sees it. A whole number of repeats is left out of its places, which are single numbers")]
     private MeshBody Level((double Altitude, Option<Transform> Laid) ground) {
         const float Reach = 1000f;
         (Point3d middle, MeshBody level) = (new(_origin.X, _origin.Y, ground.Altitude), SurfaceMeasurement.Level(Reach));
@@ -430,7 +415,6 @@ internal sealed class ModelScene {
 
     private static Cover Plain() => Even(MaterialValues.Of(material_texel.Unformed));
 
-    [Description("Rhino glows by shares of white, and a scene by candela")]
     private static Cover Even(MaterialValues values) {
         SceneMaterial.Even even = new(values.With(MaterialProperty.Emission, lane: 3, White * values.Texel.Values(MaterialProperty.Emission).W));
         return new(even, even);
@@ -443,7 +427,6 @@ internal sealed class ModelScene {
                 Some: own => IO.lift(own.Maps.Stored).Bind(maps => Baked(maps, own.Channel)),
                 None: () => IO.lift(() => MaterialFinish.Of(material)).Bind(finish => finish.Match(Some: Formed, None: () => ObjectForming.Even(_start.Document, material).Map(Even)))))));
 
-    [Description("A wall's own maps in their unwrapped channel. The scene measures the coat heights of the mesh from the same rows it shades")]
     private IO<Cover> Baked(MaterialMaps maps, int channel) {
         ulong mask = toSeq(maps.Planes).Fold(0ul, static (bits, plane) => bits | plane.Property.Rows);
         SceneMaterial.Even shared = new(maps.Values);
@@ -537,7 +520,6 @@ internal sealed class ModelScene {
                };
     }
 
-    [Description("A light as Raytraced weighs one of its kind: what falls on a surface that faces it a meter away, or for a tube what it gives off. Its light falls off with the square of the distance, whatever the light states")]
     private Option<Func<float, SceneLamp>> Lamp(Light light) {
         const float Facing = 3.2f;
         const float Panel = 4.3f;
@@ -578,10 +560,6 @@ internal sealed class ModelScene {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class MetalRenderEngine {
-    [Description("""
-        A renderer for a display mode, which names it by its id. It shows each design as it forms, a wall with its own maps and relief where it rises, and other materials as even surfaces, under the sun, the sky and the lamps of the model, and gathers light while nothing changes.
-        Rhino chooses the environment for skylight, reflections and the background independently. Clipping planes leave solids closed, also those in parts that wear different materials
-        """)]
     public static RenderEngine Of(LocalizeStringPair caption, TimeProvider clock, Guid id, SceneSampling? sampling = null)
         => new(caption, clock, start => ModelScene.Open(start, sampling ?? SceneSampling.Moving)) { Viewport = new ViewportMode(id) };
 }

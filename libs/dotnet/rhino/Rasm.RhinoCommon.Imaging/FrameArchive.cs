@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.IO.Hashing;
 using System.Text.Json;
@@ -23,7 +22,6 @@ namespace Rasm.RhinoCommon.Imaging;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A rendered frame saved with its channels. What it states is read once, and its pixels a part at a time as they are asked for")]
 public sealed class FrameArchive : IRenderedFrame {
     private const int HeldHeaders = 1 << 14;
 
@@ -88,11 +86,9 @@ public sealed class FrameArchive : IRenderedFrame {
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
         => this.Samples(channel, region);
 
-    [Description("A channel, or a part of it, read once it is drawn")]
     internal Picture Deferred(RenderChannel.Standard channel, PixelContent content, Option<Rectangle> region = default)
         => Deferred(channel.Channel.ToString(), content, region, this.Plane(channel, content, region).Map(static plane => plane.Rebased()));
 
-    [Description("Share of each pixel that belongs to the subject. Its size is the finder's own")]
     internal Picture Subject
         => Deferred(nameof(Subject), new PixelContent.Values(), None, this.Plane(RenderChannel.Rgba, FrameImaging.Light(Working)).Bind(static light => FrameImaging.Subject(light.Rebased())));
 
@@ -101,7 +97,6 @@ public sealed class FrameArchive : IRenderedFrame {
             .Optional(region, static (digest, area) => digest.Integer(area.X).Integer(area.Y).Integer(area.Width).Integer(area.Height)).GetCurrentHashAsUInt128(),
             content, read.Map(static frame => (PixelReader)frame)));
 
-    [Description("The shot as effects read it. A frame comes from the smallest file that holds the size asked for, so a preview and the full picture read one file where they ask for one size")]
     internal static IO<Shot> Shot(FrameSequence frames, PixelExtent drawn, Func<FrameArchive, Option<PixelExtent>, Fin<(Picture Input, EffectContext Context)>> build)
         => frames.Files.AsIterable().ToSeq().MapM(Environment.ProcessorCount, static row => row.Value.MapM(Read).Map(saved => (row.Key, Saved: toSeq(saved.OrderBy(static file => file.Extent.Width)).Strict())))
             .Map(rows => {
@@ -117,7 +112,6 @@ public sealed class FrameArchive : IRenderedFrame {
 
     // --- [KEEPING]
 
-    [Description("Saves a frame with every channel an effect can ask for, and smaller copies of it beside")]
     public static IO<Unit> Keep(RenderedView view, Gamut working, TimeProvider clock, Seq<(FilePath Layers, Option<int> LongSide)> files)
         => from software in IO.lift(static () => Session.PlugIn.Map(static plugIn => plugIn.Name))
            from density in RenderSettingsSource.Read(view.Document, static settings => IO.lift(() => settings.ImageDpi))

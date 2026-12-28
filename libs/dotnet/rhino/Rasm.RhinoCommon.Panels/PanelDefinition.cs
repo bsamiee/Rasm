@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -33,14 +32,12 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
     public PanelType Kind { get; init; } = PanelType.PerDoc;
     public Func<WidgetState<TState>, Widget> Model { get; init; } = static _ => Widget.Empty;
 
-    [Description("What each view shows beside the model, drawn again when its camera moves")]
     public Option<Func<WidgetState<TState>, ViewportRef, Widget>> InViewport { get; init; }
 
     public Func<RhinoDoc, Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>> Drafted { get; init; } = static (_, _) => unitIO;
     public Func<RhinoDoc, StateReading<Option<SessionView>>, IO<Unit>> Observe { get; init; } = static (_, _) => unitIO;
     public Func<RhinoView, bool> Viewports { get; init; } = static _ => true;
     public Func<TState, Seq<BoundingBox>> Subjects { get; init; } = static _ => [];
-    [Description("Places a drop from a pane or another application at the pointer in a view or detail. Return None for a transfer the model does not take")]
     public Option<Func<TState, DataTransfer, ViewportRef, Point2d, Option<IO<Unit>>>> Placed { get; init; }
 
     public bool PointerDepth { get; init; }
@@ -65,13 +62,9 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
     public CommandDefinition Open
         => new(Presentation.Name, run => Show(run.Document, expand: true).Map(unit)) { Presentation = Panel.Presentation };
 
-    [Description("""
-        Opens the panel, and in a script goes down through what it shows: a tool, a group of it, then the rows of that group as options.
-        Each has the name, the choices and the rules it has in the panel, and Enter goes back up
-        """)]
     public CommandDefinition Editing(
-        [Description("What a person gets who runs the command. Omit to dock the panel")] Func<RhinoDoc, IO<Unit>>? opened = null,
-        [Description("How the panel shows the tool a script goes into. Omit to show it where the panel is")] Func<RhinoDoc, Key, IO<Unit>>? shown = null)
+        Func<RhinoDoc, IO<Unit>>? opened = null,
+        Func<RhinoDoc, Key, IO<Unit>>? shown = null)
         => new(Presentation.Name, run => run.Mode switch {
             RunMode.Interactive => opened is null ? Show(run.Document, expand: true).Map(unit) : opened(run.Document),
             RunMode.Scripted => IO.lift(() => State(run.Document)).Bind(source => Stepped(run, source, Panel.Presentation.Text,
@@ -129,7 +122,6 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
             .Bind(shown => shown.Session.Ask(question).OnMainThread)
             .Bind(answer => answer.Match(Some: accepted, None: static () => unitIO)).Bracket(), question.Title)));
 
-    [Description("Prompts a button of the panel opens, once its click has ended and Rhino's window has the keyboard. A person who worked the panel by keys goes on there once they end")]
     public IO<T> Prompted<T>(RhinoDoc doc, IO<T> asked) {
         IO<T> prompted = MainLoop.Turn >> IO.lift(() => RhinoApp.SetFocusToMainWindow(doc)).OnMainThread >> asked.OnMainThread;
         return Present(doc).OnMainThread.Bind(present => present.Match(Some: shown => shown.Session.Lending(prompted), None: () => prompted));

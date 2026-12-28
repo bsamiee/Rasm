@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using HarfBuzzSharp;
 using Rasm.Unicode;
@@ -37,7 +36,6 @@ public sealed record TextStyle : Monoid<TextStyle> {
     public Option<string> Family { get; init; }
     public Seq<string> FallbackFamilies { get; init; }
     public Option<float> Size { get; init; }
-    [Description("1 to 1000, where 400 is regular and 700 bold. A variable font takes any weight between its limits, and any other family its nearest")]
     public Option<int> Weight { get; init; }
     public Option<SKFontStyleWidth> Width { get; init; }
     public Option<bool> Italic { get; init; }

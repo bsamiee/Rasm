@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Linq.Expressions;
 using System.Numerics;
@@ -48,7 +47,6 @@ public sealed partial class LensFilter {
     public static readonly LensFilter Green = new("green", shortest: 500f, longest: 565f);
     public static readonly LensFilter Blue = new("blue", shortest: 0f, longest: 475f);
 
-    [Description("Wavelengths in nanometers where the filter and a panchromatic film pass half the light")]
     public float Shortest { get; }
     public float Longest { get; }
 
@@ -70,11 +68,10 @@ public sealed partial class LensFilter {
     }
 }
 
-public sealed record Monochrome(LensFilter Filter, [property: Unit(RatioUnit.DecimalFraction)] [property: Range(0f, 1f)] float Amount = 1f) : IEffect<Monochrome> {
+public sealed record Monochrome(LensFilter Filter, [property: Unit(RatioUnit.DecimalFraction)][property: Range(0f, 1f)] float Amount = 1f) : IEffect<Monochrome> {
     public static Monochrome Default { get; } = new(LensFilter.Clear);
     public static Seq<EffectLook<Monochrome>> Looks { get; } = [.. LensFilter.Items.Select(static filter => new EffectLook<Monochrome>(filter.Key, new Monochrome(filter)))];
 
-    [Description("Ink added to or taken from each hue before the conversion")]
     public InkFamilies Inks { get; init; } = InkAdjustment.Default.Inks;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
@@ -102,7 +99,7 @@ public sealed partial class ConeKind {
            select response * Gamut.Columns(cones => cones - severity * (Vector3.Dot(normal, cones) / Vector3.Dot(normal, Axis)) * Axis) * inverse;
 }
 
-public sealed record ColorVision(ConeKind Cone, [property: Description("Share of the cone's response lost")][property: Unit(RatioUnit.DecimalFraction)] [property: Range(0f, 1f)] float Severity = 1f)
+public sealed record ColorVision(ConeKind Cone, [property: Unit(RatioUnit.DecimalFraction)][property: Range(0f, 1f)] float Severity = 1f)
     : IEffect<ColorVision> {
     public static ColorVision Default { get; } = new(ConeKind.Medium);
 
@@ -111,7 +108,6 @@ public sealed record ColorVision(ConeKind Cone, [property: Description("Share of
         new("Deuteranomaly Corrected", new ColorVision(ConeKind.Medium, 0.6f) { Corrected = true }),
     ];
 
-    [Description("Moves the lost difference into colors the eye still tells apart, in place of showing the loss")]
     public bool Corrected { get; init; }
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)

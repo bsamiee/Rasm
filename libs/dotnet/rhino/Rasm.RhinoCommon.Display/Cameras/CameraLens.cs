@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rhino;
 using Rhino.DocObjects;
 
@@ -6,21 +5,17 @@ namespace Rasm.RhinoCommon.Display.Cameras;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Lens of a camera, stated by the shorter side of its whole picture. A part cut from the picture keeps the lens of the whole")]
 public closed record CameraLens {
-    public sealed record Parallel([property: Description("Half the shorter side, in the unit of the camera")] double Extent) : CameraLens {
-        [Description("Scale along the axes of the camera. A negative Z mirrors the picture, as a reflected ceiling plan does")]
+    public sealed record Parallel(double Extent) : CameraLens {
         public Vector3d Scale { get; init; } = new(1d, 1d, 1d);
     }
 
-    public sealed record Perspective([property: Description("Half the angle the shorter side takes in")] double Radians) : CameraLens {
-        [Description("Keeps upright lines upright. An aim up or down then shifts the lens and leaves the camera level")]
+    public sealed record Perspective(double Radians) : CameraLens {
         public bool TwoPoint { get; init; }
     }
 
     internal const double HalfFilm = 12d;
 
-    [Description("Focal length on 35 mm film, 24 mm for the shorter side of the whole picture. None for a parallel lens")]
     public Option<UnitsNet.Length> FocalLength
         => this is Perspective { Radians: > 0d and < double.Pi / 2d and var radians } ? Some(UnitsNet.Length.FromMillimeters(HalfFilm / double.Tan(radians))) : None;
 
@@ -78,18 +73,13 @@ public closed record CameraLens {
 
 public enum CameraMeasureAxis { Horizontal, Vertical, Diagonal }
 
-[Description("A number a person states a lens by")]
 public closed record CameraMeasure {
-    [Description("Angle taken in, in radians")]
     public sealed record FieldOfView(CameraMeasureAxis Axis) : CameraMeasure;
 
-    [Description("Length taken in at the distance of the target")]
     public sealed record Extent(CameraMeasureAxis Axis, LengthUnit Unit) : CameraMeasure;
 
-    [Description("Millimeters, as Rhino states them for 35 mm film, or on a sensor of this size with the picture fitted inside")]
     public sealed record FocalLength(Option<(UnitsNet.Length Width, UnitsNet.Length Height)> Sensor = default) : CameraMeasure;
 
-    [Description("None where a lens has no such measure, as the angle of a parallel one")]
     public Option<double> Of(CameraView camera) {
         FrustumWindow window = camera.Window;
         return ((this, camera.Lens) switch {
@@ -144,7 +134,6 @@ public closed record CameraMeasure {
     }
 }
 
-[Description("How much a camera takes in, stated by one of its measures")]
 public sealed record CameraFraming(CameraMeasure Measure, double Value) {
     public Fin<CameraView> Apply(CameraView camera)
         => from held in Measure.Of(camera).ToFin(Fault.Of(RhinoReason.Unsupported, Measure))

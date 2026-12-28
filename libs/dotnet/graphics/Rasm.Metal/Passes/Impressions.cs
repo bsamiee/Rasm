@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
@@ -71,7 +70,6 @@ internal static unsafe class Impressions {
             (imaging_print_role.back, sheet.Back.Map(back => back.Behind(sheet.View))), (imaging_print_role.stock, sheet.Formed.Map(static formed => formed.Face)), (imaging_print_role.stock_light, sheet.Formed.Map(static formed => formed.Within))];
     }
 
-    [Description("How far a proof reads around each pixel. Asking for the separations includes the pixels read for trapping")]
     internal static Fin<EffectReach> Reach(PrintedSheet sheet, PixelExtent whole)
         => Followed(sheet).Bind(chain => Printed(sheet, chain, Plates(sheet), [imaging_print_role.sheet, imaging_print_role.separations]).Operation.Reach(whole, typeof(PrintedSheet)));
 
@@ -133,7 +131,6 @@ internal static unsafe class Impressions {
 
     // --- [RECORDS]
 
-    [Description("Draws what an operation writes into the layers of one picture, or all of it into so many layers of an array")]
     private static Work Drawn((PlannedOperation Operation, object Settings) stated, PixelExtent extent, Option<int> stack = default)
         => Work.Draw((stated.Settings, stated.Operation.Written, stated.Operation.Read), extent, (scope, _, destination) =>
             (from textures in stack.IsSome ? CommandScope.Layers(destination).Map(static held => Seq(held)) : scope.Slices(destination).Map(static planes => planes.Map(static plane => plane.Texture))
@@ -165,7 +162,6 @@ internal static unsafe class Impressions {
         }
     }
 
-    [Description("The operation of a print with the settings that tell it from others")]
     private static (PlannedOperation Operation, object Settings) Printed(
         PrintedSheet sheet, FieldChain chain, Seq<(imaging_print_role Role, PlannedSource Source)> read, Seq<imaging_print_role> written, Option<(PlateSetter Setter, Point First, int Rows)> exposed = default) {
         (SheetView view, PrintProof print) = (sheet.View, sheet.Print);

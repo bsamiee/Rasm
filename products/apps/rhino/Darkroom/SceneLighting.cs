@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Darkroom.Grading;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -145,7 +144,6 @@ internal static class SceneLighting {
         ("Sky", static doc => IO.pure(s_weathers.Map(row => new Addition(Word($"Sky.{row.Name}"), _ => row.Weather.Light(doc, Word("Sky")))).Strict())),
     ];
 
-    [Description("Weathers a model can stand in. The hour comes from its sun")]
     private static readonly Seq<(string Name, Sky Weather)> s_weathers = [
         ("Clear", Sky.Default), (nameof(Sky.Overcast), Sky.Overcast), (nameof(Sky.Fair), Sky.Fair), (nameof(Sky.Towering), Sky.Towering),
         (nameof(Sky.Thunderstorm), Sky.Thunderstorm), (nameof(Sky.Foggy), Sky.Foggy), (nameof(Sky.Dusty), Sky.Dusty),
@@ -165,7 +163,6 @@ internal static class SceneLighting {
            from focused in Focus(doc, (changes.Created + changes.Changed).Head.Map(static light => light.Id))
            select unit;
 
-    [Description("Keeps the lights as they stand around a subject in this view, moved ones among them, as a setup of one's own")]
     private static IO<Unit> Saved(RhinoDoc doc)
         => from stood in Surrounded(doc, "PickLit")
            from lights in LightRig.Standing(doc, stood.Subject, stood.Facing)
@@ -198,7 +195,6 @@ internal static class SceneLighting {
 
     // --- [HISTORY]
 
-    [Description("The lights of a model, each with the history its document is saved with")]
     internal static StateSource<Seq<LightState>> State(RhinoDoc doc) {
         StateSource<Seq<LightState>> lights = Lights.State(doc);
         return lights with { Write = commit => Commits.Commit(doc, commit.Name, Kept(doc, lights.Write(commit)), new Redraw.AllViews()) };
@@ -213,7 +209,6 @@ internal static class SceneLighting {
             Document = doc, Redraw = new Redraw.AllViews(), Window = NodaTime.Duration.Zero, Capacity = 100,
         };
 
-    [Description("Adds what the work changes in a light to its history. Rhino turns the other lights off for a light that shows alone, which is no edit of theirs")]
     private static IO<T> Kept<T>(RhinoDoc doc, IO<T> work)
         => from before in Lights.Read(doc)
            from done in work

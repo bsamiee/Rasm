@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.InteropServices;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
@@ -15,28 +14,20 @@ namespace Rasm.Metal.Simulation;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A scene with the time from one state to the next. Equal ones solve the same frames, whichever way a moment is reached")]
 public closed record SolvedScene(NodaTime.Duration Interval) {
-    [Description("Smoke, fire, wind or ink in water")]
     public sealed record Flow(SimulationDomain Box, FluidResolution Resolution, FluidScene Scene, NodaTime.Duration Interval) : SolvedScene(Interval) {
-        [Description("Particles its air carries, as the embers of a fire, and the most of them at once")]
         public Option<(ParticleDesign Design, uint Capacity)> Carried { get; init; }
     }
 
-    [Description("A sea with the white water its crests leave")]
     public sealed record Water(OceanSea Sea, OceanFoam Foam, NodaTime.Duration Interval) : SolvedScene(Interval);
 
-    [Description("Time of the frame a time falls on")]
     internal NodaTime.Duration Moment(NodaTime.Duration time) => Interval * (long)double.Round(double.Max(time / Interval, 0d), MidpointRounding.AwayFromZero);
 }
 
 // --- [CACHE]
 
-[Description("Worlds of the scenes a host draws, each named by its scene, with the last ones used kept for the pictures to come. One that made room for another solves the same frames again once a picture asks for them. "
-    + "The history is the bytes each keeps for earlier frames")]
 public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong history) : IDisposable {
     private sealed record Standing<TSolver>(SimulationWorld World, TSolver Solver, Seq<IDisposable> Parts) : IDisposable {
-        [Description("Names its frames, so what a picture draws from one of them is found again for the next picture")]
         internal UInt128 Name { get; } = MemoryMarshal.Read<UInt128>(Guid.NewGuid().ToByteArray());
 
         public void Dispose() => Parts.Iter(static part => part.Dispose());
@@ -49,8 +40,6 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
 
     // --- [MOMENTS]
 
-    [Description("A quantity of a flow at every moment, for the pictures of a shot. One moment is solved before this answers and tells how the cells are read. "
-        + "Any other is solved as a picture that reads it is drawn and held until its commands end, so pictures drawn one after another hold one moment each")]
     public IO<Func<NodaTime.Duration, VolumeGrid>> Volume(SolvedScene.Flow flow, FluidQuantity quantity, NodaTime.Duration now, Option<IProgress<double>> progress = default, bool clears = true) {
         IO<Standing<(Solver<FluidScene> Fluid, Option<Solver<ParticleDesign>> Carried)>> standing = Leased(_flows, flow, Opened);
         return Roomed((from world in standing
@@ -63,7 +52,6 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
                        }))).Bracket(), clears);
     }
 
-    [Description("A sea at every moment in the same way, with the foam on it")]
     public IO<Func<NodaTime.Duration, SeaRelief>> Sea(SolvedScene.Water water, NodaTime.Duration now, Option<IProgress<double>> progress = default, bool clears = true) {
         IO<Standing<(Solver<OceanSea> Sea, Solver<OceanFoam> Foam)>> standing = Leased(_waters, water, Opened);
         return Roomed((from world in standing
@@ -81,7 +69,6 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
         }
     }
 
-    [Description("The particles a flow carries at every moment in the same way, as a camera sees them, lit and hidden by the volumes around them where those are given. The camera stands in the axes the flow is solved in")]
     public IO<Func<NodaTime.Duration, Camera, Option<SurroundingVolumes>, SpriteScene>> Sprites(SolvedScene.Flow flow, Seq<ParticleLook> looks, NodaTime.Duration now, Option<IProgress<double>> progress = default, bool clears = true) {
         IO<Standing<(Solver<FluidScene> Fluid, Option<Solver<ParticleDesign>> Carried)>> standing = Leased(_flows, flow, Opened);
         return Roomed((from world in standing
@@ -107,7 +94,6 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
             return new KernelVolume.Deferred(key, opened);
         };
 
-    [Description("What is read of a world at a moment, with a name for it. The number tells one thing read of the world from another")]
     private (UInt128 Key, IO<IGpuResource> Opened) Reached<TSolver>(
         SolvedScene scene, UInt128 name, uint number, IO<Standing<TSolver>> standing, NodaTime.Duration time, Func<SimulationFrame, TSolver, IO<KernelResource>> read)
         => (name ^ ((UInt128)number << 96) ^ (UInt128)scene.Moment(time).ToInt128Nanoseconds(), Roomed(standing.Bind(world =>
@@ -134,7 +120,6 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
             from foam in use(world.Foam(sea, water.Foam))
             select new Standing<(Solver<OceanSea> Sea, Solver<OceanFoam> Foam)>(world, (sea, foam), [foam, sea, world])).BracketFail();
 
-    [Description("Once more with the room of every world no picture reads now, where a Mac has none left. A caller that spares them gets an answer from the room there is")]
     private IO<T> Roomed<T>(IO<T> solving, bool clears = true) => solving | @catch(error => clears && error.HasReason(MetalReason.OutOfMemory), _ => IO.lift(Clear) >> solving);
 
     private static IO<Standing<TSolver>> Leased<TScene, TSolver>(IScopedAsyncCache<TScene, Standing<TSolver>> worlds, TScene scene, Func<TScene, IO<Standing<TSolver>>> opened) where TScene : SolvedScene {
@@ -146,7 +131,6 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
     private static IScopedAsyncCache<TScene, Standing<TSolver>> Kept<TScene, TSolver>(int capacity) where TScene : SolvedScene
         => new ConcurrentLruBuilder<TScene, Standing<TSolver>>().WithCapacity(capacity).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
 
-    [Description("Lets go of every world. Pictures under way keep those they read")]
     public void Clear() {
         _flows.Clear();
         _waters.Clear();

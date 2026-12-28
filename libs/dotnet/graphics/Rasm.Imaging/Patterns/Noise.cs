@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.IO.Hashing;
 using System.Numerics;
@@ -17,31 +16,26 @@ namespace Rasm.Imaging.Patterns;
 
 public readonly record struct HashSeed(
     int Seed,
-    [property: Description("Number of the draw. Held for a clip it keeps every place, and another number draws them again")] uint Draw,
-    [property: Description("Use the draw serves, apart from every other use of one seed")] uint Stream) {
+    uint Draw,
+    uint Stream) {
     public static uint Named(string stream) => XxHash32.HashToUInt32(Encoding.UTF8.GetBytes(stream));
 
-    [Description("Same seed for something else within one stream. A scatter takes use 1 and its clusters use 2")]
     public HashSeed Use(uint use, uint draw = 0u) => new(Seed, draw, XxHash32.HashToUInt32(MemoryMarshal.AsBytes([Stream, use])));
 
-    [Description("The three as one number, for a record that takes a plain seed")]
     public uint Hashed => XxHash32.HashToUInt32(MemoryMarshal.AsBytes([this]));
 
     public float Swing => 2f * Share - 1f;
 
-    [Description("The three as a number from 0 to 1")]
     public float Share => (float)Hashed / uint.MaxValue;
 }
 
 // --- [NOISE]
 
-[Description("Kind of a noise, with the settings it alone has")]
 public closed record NoiseBasis;
 
 public sealed partial record Perlin : NoiseBasis;
 
 public sealed partial record Voronoi : NoiseBasis {
-    [Description("Give the nearest cell a draw of its own in W")]
     public bool Draw { get; init; }
 }
 
@@ -53,40 +47,33 @@ public sealed partial record WaveNoise : NoiseBasis;
 
 public sealed partial record Shard : NoiseBasis;
 
-[Description("A level of its own in each cell")]
 public sealed record White : NoiseBasis {
     public static White Default { get; } = new();
 }
 
 public sealed record NoiseSource(
     NoiseBasis Basis,
-    [property: Description("Distance from one swell, cell or wave to the next across")] ShortSideLength ScaleX,
-    [property: Description("That distance up and down. 0 runs the pattern on")] ShortSideLength ScaleY) {
+    ShortSideLength ScaleX,
+    ShortSideLength ScaleY) {
     public static NoiseSource Default { get; } = new(Perlin.Default, ShortSideLength.Create(1f), ShortSideLength.Create(1f));
 
-    [Description("That distance in depth. 0 runs the pattern on")] public ShortSideLength ScaleZ { get; init; } = ShortSideLength.Create(0f);
+    public ShortSideLength ScaleZ { get; init; } = ShortSideLength.Create(0f);
 
-    [Description("Finer copies of the noise that are added to it. Gabor, magic and white noise take none")]
     public Octaves Octaves { get; init; } = Octaves.Default;
 
-    [Description("How far another noise pulls it out of place, as a standard deviation in its own scale. Magic noise bends each of its turns by it instead")]
     [Range(0f, float.MaxValue)][Usual(0d, 1d)] public float Distortion { get; init; }
 
-    [Description("Times that pull is bent by itself. 0 and 1 bend it once")]
     [Range(0, (int)shading_noise_limit.stages)] public int Stages { get; init; }
 
-    [Description("Short sides it travels to the right each second")][Usual(-1d, 1d)] public float DriftX { get; init; }
-    [Description("Short sides it travels up each second")][Usual(-1d, 1d)] public float DriftY { get; init; }
+    [Usual(-1d, 1d)] public float DriftX { get; init; }
+    [Usual(-1d, 1d)] public float DriftY { get; init; }
 
-    [Description("Times a second it turns into another pattern, 0 to keep one")]
     [Range(0f, float.MaxValue)][Usual(0d, 4d)] public float Evolution { get; init; }
 
-    [Description("Time until the pattern repeats, zero for a noise that runs on")]
     public NodaTime.Duration Period { get; init; }
 
-    [Description("Another draw of the same pattern")] public int Seed { get; init; }
+    public int Seed { get; init; }
 
-    [Description("How far from one half a level of one standard deviation lies in a share, 0 for a kind that answers from 0 to 1 itself")]
     public float Swing {
         get {
             float detail = float.Min(Octaves.Roughness is 0f ? 0f : Octaves.Detail, (float)(Basis is Shard ? shading_octaves_limit.cells : shading_octaves_limit.count) - 1f);
@@ -101,7 +88,6 @@ public sealed record NoiseSource(
 
     internal bool Animated => this is not { DriftX: 0f, DriftY: 0f, Evolution: 0f };
 
-    [Description("The noise at another width, its height in proportion")]
     public Fin<NoiseSource> Rescaled(ShortSideLength width)
         => ((float)ScaleX switch {
             > 0f and var held => ShortSideLength.Validated((float)((double)(float)width * (float)ScaleY / held)),
@@ -110,7 +96,6 @@ public sealed record NoiseSource(
 
     // --- [RECORDS]
 
-    [Description("The noise a native record states")]
     public static Fin<NoiseSource> Of(field_noise stated)
         => from across in ShortSideLength.Validated(stated.wavelength.X)
            from down in ShortSideLength.Validated(stated.wavelength.Y)
@@ -141,7 +126,6 @@ public sealed record NoiseSource(
                Distortion = stated.distortion, Stages = (int)stated.stages, DriftX = stated.drift.X, DriftY = stated.drift.Y, Evolution = stated.evolution, Seed = unchecked((int)stated.seed),
            };
 
-    [Description("The noise as a native record states it, its lengths as the reader counts them and its motion by the time of the reader")]
     public field_noise Parameters() {
         field_noise shared = new() {
             period = (float)Period.TotalSeconds,
@@ -177,13 +161,11 @@ public sealed record NoiseSource(
         };
     }
 
-    [Description("The noise as a field, its scales counted in a width and drawn by a seed of the caller beside its own")]
     public field_noise Field(float width, HashSeed seed) {
         field_noise noise = Parameters();
         return noise with { wavelength = width * noise.wavelength, drift = width * noise.drift, seed = (seed with { Seed = unchecked(seed.Seed + Seed) }).Hashed };
     }
 
-    [Description("The noise at a place of a picture. X is its level, in standard deviations about 0 for Perlin, shard and Gabor noise and from 0 to 1 for the others")]
     public Field Drawn(HashSeed seed, FieldPlacement placement, PixelExtent extent) {
         field_noise noise = Field(1f, seed) with { place = placement.Laid(extent) };
         Vector3 drift = noise.drift * new Vector3(1f, -1f, 1f);
@@ -200,13 +182,11 @@ public sealed record NoiseSource(
 
     private static double Travel(double seconds, double period) => double.SinPi(2d * (seconds % period) / period) * period / double.Tau;
 
-    [Description("The level of that noise from 0 to 1 about one half")]
     public Field Share(HashSeed seed, FieldPlacement placement, PixelExtent extent) {
         Field level = Drawn(seed, placement, extent);
         return Swing is > 0f and var swing ? level.Through((-0.5f / swing, 0f), (0.5f / swing, 1f)) : level;
     }
 
-    [Description("The noise moved to a moment. A loop leaves its evolution to the clock of the drawing and returns the drift to its start")]
     public field_noise At(double seconds, HashSeed seed) {
         field_noise noise = Field(1f, seed);
         double travel = noise.period > 0f ? Travel(seconds, noise.period) : seconds;
@@ -225,16 +205,14 @@ public sealed record NoiseSource(
     }
 }
 
-[Description("Patches of every size up to their reach, which share an area as soil, wear and thin cover do. Lengths count in short sides of the picture")]
 public sealed record Patches(
-    [property: Description("Distance across the largest patches")] float Reach,
-    [property: Description("Share of the area they cover")] float Share) {
-    [Description("Distance across the smallest specks")] public float Finest { get; init; } = 0.0005f;
-    [Description("Power of frequency by which their energy falls. 2 gives every size an equal part, more leaves smoother borders")] public float Exponent { get; init; } = 2f;
-    [Description("0 for patches as dense at their border as inside, 1 for patches that begin at nothing")] public float Rise { get; init; } = 1f;
-    [Description("Length of a patch over its width")] public float Stretch { get; init; } = 1f;
+    float Reach,
+    float Share) {
+    public float Finest { get; init; } = 0.0005f;
+    public float Exponent { get; init; } = 2f;
+    public float Rise { get; init; } = 1f;
+    public float Stretch { get; init; } = 1f;
 
-    [Description("How far a place lies within a patch, from 0 outside to 1")]
     public Field Drawn(HashSeed seed) {
         const float Crest = 3.5f;
         return this is not { Reach: > 0f, Share: > 0f } ? 0f : Raised((float)Normal.InvCDF(0d, 1d, double.Min(Share, double.BitDecrement(1d))));

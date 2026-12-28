@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.ComponentModel;
 using System.Xml.Linq;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -31,12 +30,10 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
         Importing = Some(Imported),
     };
 
-    [Description("Saves or restores these clients, or every one when none are named")]
     public Option<Seq<Guid>> Clients { get; init; }
 
     public bool Animate { get; init; }
 
-    [Description("Asks the person before a restore replaces a model state no snapshot holds")]
     public bool WarnUnsaved { get; init; }
 
     // --- [STATES]
@@ -122,7 +119,6 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
             }));
         })).OnMainThread;
 
-    [Description("Writes the switches of these clients of the stored snapshot")]
     public IO<Unit> WriteClients(RhinoDoc doc, params Seq<SnapshotClient> clients) {
         return Edited(doc, ReadClients(doc).Bind(held => clients.IterM(client => IO.lift(held.Find(row => row.Id == client.Id).ToFin(Fault.Of(RhinoReason.Missing, client.Id)))
             .Bind(prior => Switched(client, prior)))));
@@ -140,7 +136,6 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
                 DocumentNative.rhino_snapshot_client_partial_restore_set(doc.RuntimeSerialNumber, title, client, partial, held)))).Map(Some)
             : Option<bool>.None;
 
-    [Description("Reads what one client stored with the snapshot, in the client's own form")]
     public IO<ReadOnlyMemory<byte>> ReadData(RhinoDoc doc, Guid client) => IO.lift(() => Stored(doc, Name, client)).OnMainThread;
 
     public IO<Unit> WriteData(RhinoDoc doc, Guid client, ReadOnlyMemory<byte> data)
@@ -157,10 +152,6 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
 
     // --- [MATERIALS]
 
-    [Description("""
-        Those of these render contents a saved snapshot gives back to an object as its material. A restore looks for them in the model.
-        Rhino tells it on a Mac alone, so elsewhere a model with snapshots answers all of them
-        """)]
     public static IO<Seq<Guid>> Holding(RhinoDoc doc, Seq<Guid> contents)
         => IO.lift(() => (doc.Snapshots.Count, Native.Available) switch {
             (0, _) => Seq<Guid>(),
@@ -179,7 +170,6 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
 
     // --- [VIEW]
 
-    [Description("Reads the view the snapshot was saved from")]
     public IO<ViewInfo> ReadView(RhinoDoc doc)
         => Scopes.Transfer(static () => new ViewInfo(), view => IO.lift(() => Native.Sent(Name, title => Native.Value<byte>(
                 Name, _ => DocumentNative.rhino_snapshot_view_read(doc.RuntimeSerialNumber, title, (ON_3dmView*)view.NonConstPointer()), view)))

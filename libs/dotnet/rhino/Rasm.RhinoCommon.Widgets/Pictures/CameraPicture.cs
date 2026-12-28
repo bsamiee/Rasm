@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using Metal;
@@ -15,7 +14,6 @@ namespace Rasm.RhinoCommon.Widgets.Pictures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A texture the GPU has finished writing, for a viewport to draw. The owner is disposed of once, after the last frame that holds the texture. The viewport's own commands can still read it then, so nobody may write the texture again")]
 public sealed class CameraFrame : IDisposable {
     private sealed class Shares(IDisposable owner) {
         private int _held = 1;
@@ -39,7 +37,6 @@ public sealed class CameraFrame : IDisposable {
     public Option<ToneField.Grid> Tones { get; init; }
     public Option<SKColorSpace> ColorSpace { get; init; }
 
-    [Description("Brightest light the colors hold, 1 for reference white. Light above it rolls off to fit the viewport")]
     public float EdrHeadroom { get; init; } = 1f;
 
     public CameraFrame(IMTLTexture texture, IDisposable owner) : this(texture, new Shares(owner)) { }
@@ -77,7 +74,6 @@ public sealed class CameraFrame : IDisposable {
     public void Dispose() => Interlocked.Exchange(ref _shares, value: null)?.Returned();
 }
 
-[Description("What a widget last drew of a camera picture in one view, for an interface that lies over it")]
 public sealed record CameraSample(Guid Viewport, Option<ToneField.Grid> Tones) : IDisposable {
     internal CameraPicture.FrameKey Source { get; init; }
 

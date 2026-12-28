@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Units;
@@ -7,7 +6,6 @@ namespace Rasm.RhinoCommon.Modeling.Booleans;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A solid of one or more parts, less what a function takes out of each part, as the leaves of a cavity wall are cut each for itself. The parts come back in one brep")]
 public sealed record PartwiseDifference(Func<Interior.Solid, IO<Seq<Brep>>> Voids) : ISingleOperation<GeometryBase, Brep> {
     public IO<Brep> Run(Conditions conditions, GeometryBase subject)
         => (from solid in Interior.Solid.Of(subject)

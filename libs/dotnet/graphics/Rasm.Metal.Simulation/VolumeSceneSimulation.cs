@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
@@ -14,7 +13,6 @@ public static class VolumeSceneSimulation {
     private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
 
     extension(VolumeScene scene) {
-        [Description("The scene over a picture with the embers of one of its fires in it, for EffectSupply.Embers. Their light falls on the smoke in the box of that fire, wherever their own volume states one, and they are lit and hidden by all the scene holds")]
         public Fin<Picture> With(Volume fire, Func<NodaTime.Duration, Camera, Option<SurroundingVolumes>, SpriteScene> embers, Seq<VolumeGrid> grids, Picture over, EffectContext context) {
             (NodaTime.Duration time, NodaTime.Duration held, uint _) = scene.Clock.At(context);
             Option<Picture> depth = context.Guide(PlaneRole.Depth);

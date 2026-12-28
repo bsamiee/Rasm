@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -45,7 +44,6 @@ public sealed class Markups : Table<Markup> {
             Table.Inserted(doc, IO.lift(() =>
                 Conversions.Present(doc.Markups.Create(view, geometries, attributes)).ToFin(Fault.Of(RhinoReason.Declined, view.MainViewport.Id))))));
 
-    [Description("Draws these members from this view in place of what the markup holds")]
     public static IO<Unit> Replace(RhinoDoc doc, ComponentRef<Markup> address, RhinoView view, Seq<GeometryPair> members)
         => Commits.Write(doc, Table.Find(doc, address).Bind(markup => (
             from shown in use(() => new ViewInfo(view.ActiveViewport))
@@ -64,7 +62,6 @@ public sealed class Markups : Table<Markup> {
     public static IO<Unit> View(RhinoDoc doc, ComponentRef<Markup> address)
         => Commits.Write(doc, Table.Find(doc, address).Bind(markup => EditTransaction.Held(Session(doc), Ended(doc) >> Calls.Accepted(() => doc.Markups.View(markup.Index)))));
 
-    [Description("Brings back the open markup and the view of the active viewport")]
     public static IO<DocumentHold> Session(RhinoDoc doc)
         => IO.lift(() => (
                 Mode: doc.MarkupMode,

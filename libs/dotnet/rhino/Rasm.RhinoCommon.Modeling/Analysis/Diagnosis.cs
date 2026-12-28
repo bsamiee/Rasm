@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Units;
@@ -74,7 +73,6 @@ public sealed record Diagnosis(Option<string> Log, Seq<Defect> Defects) {
 
     // --- [DEFECTS]
 
-    [Description("What is wrong with a shape and where, with the edits that mend it")]
     public static IO<Diagnosis> Of(Conditions conditions, GeometryBase geometry)
         => Operations.Detached(Seq(geometry), held =>
             from validity in IO.lift(() => (Valid: held[0].IsValidWithLog(out string log), Log: Conversions.Present(log)))

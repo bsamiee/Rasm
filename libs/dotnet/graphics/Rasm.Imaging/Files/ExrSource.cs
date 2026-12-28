@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Numerics.Tensors;
@@ -84,7 +83,6 @@ public sealed class ExrSource {
             Some: name => resolved.Channels.Find(held => string.Equals(held.Name, name, StringComparison.Ordinal)).Map(ExrLayout.Scalar),
             None: () => Whole(resolved.Channels, resolved.Layout)))).Bind(view => Streamed(view, level, _partial));
 
-    [Description("Byte at which each row of each channel of a plane starts, for a caller that maps the file. None unless its part holds every row as plain 32-bit floats")]
     public Option<Seq<ImmutableArray<long>>> Rows(ExrPlane plane)
         => from resolved in Resolved(plane, 0).ToOption()
            let header = Parts[plane.Part]
@@ -192,7 +190,6 @@ public sealed class ExrSource {
                decoding.Integers.Map(static integers => (ReadOnlyMemory2D<uint>)integers)) { Damage = damage }.Cut(window)).As())
            select frames.Strict();
 
-    [Description("A region widened to the samples its first and last pixels lie between, where channels hold fewer than one a pixel")]
     private static Rectangle Sampled(Header header, Rectangle window, Rectangle region) {
         (int across, int down) = (header.Channels.Max(static channel => channel.XSampling), header.Channels.Max(static channel => channel.YSampling));
         return Rectangle.FromLTRB(region.Left - (region.Left - window.Left) % across, region.Top - (region.Top - window.Top) % down, region.Right + across, region.Bottom + down);
@@ -233,7 +230,6 @@ public sealed class ExrSource {
                 .Map(lane => (decoding.Pixels, lane.Component));
     }
 
-    [Description("The blocks a region needs, by where they stand, as a file can hold a million of them. A row of fewer samples also fills the reach of rows after it")]
     private IEnumerable<BlockInfo> Blocks(int part, int level, Box2i wanted, int reach) {
         Box2i data = Parts[part].DataWindow;
         Grid grid = Laid(part, level);

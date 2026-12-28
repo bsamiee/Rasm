@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using MathNet.Numerics;
 using NetTopologySuite.Geometries;
@@ -21,7 +20,6 @@ public closed record ArcTurn {
 
     public abstract Complex Center { get; init; }
 
-    [Description("Straight to a point, as a turn about a center at infinity")]
     public static To Line(Complex end) => new(Complex.Infinity, end);
 
     internal Fin<Option<CircularArc>> Resolve(Option<CircularArc> incoming, Complex start, Option<ArcTurn> next, double tolerance, int index) {
@@ -122,7 +120,6 @@ public sealed partial class ArcChain {
 
     public Seq<double> Stations => toSeq(Reached).Tail.Map(reached => reached / Length);
 
-    [Description("Corners of a polygon with these sides, the last one left out where the chain closes")]
     public Seq<ArcVertex> Vertices
         => (Arcs.Bind(static arc => arc.Pieces).Map(static arc => new ArcVertex(arc.Start, arc.Bulge)) + (IsClosed ? [] : Seq(new ArcVertex(End)))).Strict();
 

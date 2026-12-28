@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using System.IO.Compression;
 using System.Numerics;
@@ -138,7 +137,6 @@ internal static class TiffFiles {
            from image in recorded ? PictureFile.Camera(bytes, path, RasterFiles.Developed(bytes, path) | @catch(PictureFile.Unread, _ => finished)) : finished
            select image;
 
-    [Description("Whether a camera recorded this and it is still to be developed: a DNG but one of finished light in floats, the old JPEG a CR2 opens with, or a color filter array")]
     private static bool Recorded(Tiff tiff)
         => (tiff.GetField(TiffTag.DNGVERSION) is not null && ((SampleFormat)tiff.Field(TiffTag.SAMPLEFORMAT) is not SampleFormat.IEEEFP || EncodingOf(tiff).IsNone))
             || (tiff.GetField(TiffTag.MAKE) is not null && (BitMiracle.LibTiff.Classic.Compression)tiff.Field(TiffTag.COMPRESSION) is OJPEG)

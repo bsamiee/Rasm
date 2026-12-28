@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Text.Json;
@@ -25,7 +24,7 @@ public closed record QueueEvent(QueuedJob Job) {
     public sealed record Rendering(QueuedJob Job) : QueueEvent(Job);
 
     public sealed record Saved(QueuedJob Job, Seq<FilePath> Files) : QueueEvent(Job) {
-        [Description("Every job with its times, once each job queued with this one rendered its lead")] public Option<Seq<QueuedJob>> Forecast { get; init; }
+        public Option<Seq<QueuedJob>> Forecast { get; init; }
     }
 
     public sealed record Failed(QueuedJob Job, Error Reason, bool Again) : QueueEvent(Job);
@@ -33,9 +32,9 @@ public closed record QueueEvent(QueuedJob Job) {
 }
 
 public enum JobFailure {
-    [Description("Try the job again after the others")] Last,
-    [Description("Leave the job out")] Skip,
-    [Description("Cancel what was queued with the job")] Stop,
+    Last,
+    Skip,
+    Stop,
 }
 
 public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs) {
@@ -46,7 +45,6 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
     private sealed record Round(RenderWorker Worker) {
         internal Step Step { get; init; }
         internal HashSet<Guid> Passed { get; init; }
-        [Description("Jobs that failed here while another machine was at work. They are left to it for as long as it is")]
         internal HashSet<Guid> Left { get; init; }
         internal int Missed { get; init; }
         internal int Blocked { get; init; }
@@ -57,12 +55,12 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
 
     public required TimeProvider Clock { get; init; }
     public JobFailure Failure { get; init; }
-    [Description("Tries after a frame failed")][Range(0, int.MaxValue)] public int FrameRetries { get => Failure is JobFailure.Last ? int.Max(1, field) : field; init; }
-    [Description("Tries after a job failed to open, and after the folder of the queue failed to answer")][Range(0, int.MaxValue)] public int Retries { get; init; } = 3;
+    [Range(0, int.MaxValue)] public int FrameRetries { get => Failure is JobFailure.Last ? int.Max(1, field) : field; init; }
+    [Range(0, int.MaxValue)] public int Retries { get; init; } = 3;
     public NodaTime.Duration Delay { get; init; } = NodaTime.Duration.FromSeconds(1);
     public NodaTime.Duration Interval { get; init; } = NodaTime.Duration.FromSeconds(3);
-    [Description("How long a machine can stop answering before another takes its job")] public NodaTime.Duration Silence { get; init; } = NodaTime.Duration.FromSeconds(30);
-    [Description("Frames of every job to render before any job goes on")][Range(0, int.MaxValue)] public int Lead { get; init; }
+    public NodaTime.Duration Silence { get; init; } = NodaTime.Duration.FromSeconds(30);
+    [Range(0, int.MaxValue)] public int Lead { get; init; }
     public IO<bool> Stays { get; init; } = IO.pure(value: false);
     public Option<FolderPath> Tiles { get; init; }
     public Func<FilePath, DocumentSource> Open { get; init; } = static path => new DocumentSource.Window(path) { Close = OperatingSystem.IsMacOS() };
@@ -96,7 +94,6 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
                    select rendered;
         }, RenderQueue.Removed);
 
-    [Description("Renders until the queue is empty. Where a worker of this Rhino already does, that one looks again with these settings and this call ends")]
     public IO<Unit> Run
         => s_workers.Exchange(held => held.AddOrUpdate(Here, _ => Some(this), Option<RenderWorker>.None)).Using(
             prior => prior.ContainsKey(Here) ? unitIO
@@ -154,10 +151,8 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
     private static bool Unreachable(Error error)
         => error.HasException<IOException>() || Seq(StorageReason.Unavailable, StorageReason.NotFound, StorageReason.AccessDenied, StorageReason.Contended).Exists(reason => reason.IsCauseOf(error));
 
-    [Description("Whether this machine alone stands in the way for now, by a folder without room or one it cannot write, or a renderer at work for someone else")]
     internal static bool Blocked(Error error) => error.Only(RhinoReason.Unwritable, RhinoReason.Taken) || StorageReason.Full.IsCauseOf(error);
 
-    [Description("Whether another machine renders from the queue now")]
     internal static bool Accompanied(Seq<WorkItem<Unit, Unit>> open, Instant now, WorkerId owner)
         => open.Exists(row => row.VisibleAt > now && row.Owner.Exists(other => !string.Equals(other.Host, owner.Host, StringComparison.OrdinalIgnoreCase)));
 
@@ -266,7 +261,6 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
 
     // --- [LEASE]
 
-    [Description("Whether the job failed here and is left to the machines beside this one")]
     internal IO<bool> Run(OpenModel models)
         => (from registered in Scopes.Acquired(s_running.SwapIO(running => running.AddOrUpdate(opening.Id, this)).Map(unit) >> Signalled,
                 _ => s_running.SwapIO(running => running.Find(opening.Id).Exists(turn => ReferenceEquals(turn, this)) ? running.Remove(opening.Id) : running).Map(unit) >> Signalled)
@@ -330,7 +324,6 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
             | @catch(error => error.Is(Errors.Cancelled) && _yields.Value.IsSome, _ => IO.lift(() => _yields.Value.IfNone(Returned)))
             | @catch(Recoverable, error => Failed(scope, error, worker.Failure is JobFailure.Last ? worker.FrameRetries : 0));
 
-    [Description("Gives the job back to be tried after the others, or gives it up. A try does not count while this machine is blocked, or while another one is at work and can take the job. A worker that leaves out failed jobs, or stops for them, counts each try from the first frame on")]
     private IO<WorkOutcome> Failed(LeaseScope<JsonElement, JsonElement> scope, Error error, int most) {
         (int tried, QueuedJob held, bool blocked) = (Tries, _job.Value, RenderWorker.Blocked(error));
         bool begun = held.Frame.IsSome || held.Saved > opening.Saved;

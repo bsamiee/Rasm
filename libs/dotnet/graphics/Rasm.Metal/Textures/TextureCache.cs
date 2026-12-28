@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Metal;
@@ -113,7 +112,6 @@ internal sealed class TextureCache(TexturePool pool, Lock gate) {
     }
 }
 
-[Description("Streams at rest, each after a picture its digest names, so the picture that follows goes on from there")]
 internal sealed class StreamCache : IDisposable {
     private const int Kept = 4;
 
@@ -121,7 +119,6 @@ internal sealed class StreamCache : IDisposable {
     private Seq<(UInt128 Digest, int Number, GraphicsStream Stream)> _resting = [];
     private bool _disposed;
 
-    [Description("Stream to go on with toward a picture, and the last number it has seen: the one that rests nearest before it, or a new one where a later start shows the same. The functions name an earlier picture as the caller has it now, and count those that decide it")]
     internal Fin<(int Number, GraphicsStream Stream)> Taken(int number, Func<int, Option<UInt128>> named, Func<int, (uint Earlier, ulong Carried)> counted) {
         Seq<(UInt128 Digest, int Number, GraphicsStream Stream)> resting;
         lock (_gate)

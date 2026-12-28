@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Bindings;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -15,7 +14,6 @@ public sealed record DrawState {
     public Option<Seq<Light>> Lights { get; init; }
     public Option<bool> ClipTesting { get; init; }
     public Option<(Atom<ViewLine> Line, bool Opposite)> Side { get; init; }
-    [Description("The object this is drawn in place of, after the instances that lead to it from the outside in. A clipping plane that spares the object spares the drawing too")]
     public Seq<Guid> StandsFor { get; init; }
     public DepthClearing DepthClearing { get; init; }
     public bool BackBuffer { get; init; }

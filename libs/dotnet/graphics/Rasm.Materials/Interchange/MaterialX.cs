@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.Intrinsics;
@@ -17,9 +16,7 @@ namespace Rasm.Materials.Interchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("OpenPBR in a MaterialX document, for renderers and film tools, with its pictures beside it")]
 public sealed record MaterialX : MaterialFormat {
-    [Description("The pictures it takes for what varies")]
     public TextureSet Textures { get; init; } = TextureSet.OpenPbr;
 
     public override string Name => "MaterialX";
@@ -43,7 +40,6 @@ public sealed record MaterialX : MaterialFormat {
         => IO.lift(() => Document(maps, Path.GetFileNameWithoutExtension(file)).Map(document => document.Images.Add((file, new BlobSource.Writer(stream =>
             IO.liftAsync(env => document.Graph.SaveAsync(stream, SaveOptions.None, env.Token).ToUnit()))))));
 
-    [Description("The document itself, with pictures named after the stem")]
     public Fin<(XDocument Graph, Seq<(string Name, BlobSource Source)> Images)> Document(MaterialMaps maps, string stem)
         => Composed(maps, stem).Map(static composition => (composition.Document, composition.Images));
 
@@ -60,7 +56,6 @@ public sealed record MaterialX : MaterialFormat {
            from read in Read(graph, file => PictureFile.Read(Path.GetFullPath(Path.Combine(path, "..", file)), values: true))
            select read;
 
-    [Description("Materials of a document held in memory, whose pictures the caller opens by the names it gives them")]
     public static IO<Seq<MaterialImport>> Read(XDocument graph, Func<string, IO<PixelFrame>> open) => MaterialGraph.Opened(graph, open).Bind(static held => IO.lift(() => held.Materials));
 
     // --- [LOWERING]
@@ -98,7 +93,6 @@ public sealed record MaterialX : MaterialFormat {
             internal LevelRange Range => Picture.Ranges[Component];
         }
 
-        [Description("What each property of the folded surface is worked out from beside itself, so a wall larger than memory is read no more than that")]
         private static readonly FrozenDictionary<MaterialProperty, Seq<MaterialProperty>> s_apart = new Dictionary<MaterialProperty, Seq<MaterialProperty>> {
             [MaterialProperty.Base] = [MaterialProperty.Conductor, MaterialProperty.ConductorWeight, .. SurfacePicture.Returned],
             [MaterialProperty.Subsurface] = SurfacePicture.Returned,

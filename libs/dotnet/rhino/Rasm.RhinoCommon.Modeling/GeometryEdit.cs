@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Runtime.CompilerServices;
 using Rasm.Editing.Properties;
@@ -19,31 +18,23 @@ namespace Rasm.RhinoCommon.Modeling;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("An end of a curve, a side of a surface, or whichever of them is nearest a point")]
 public readonly union BoundarySide(CurveEnd, IsoStatus, Point3d);
 
-[Description("How far a shape goes on: a length, which cuts back below 0, a point, the first of some shapes it meets, along a surface, or the parameters it covers afterwards")]
 public readonly union ExtensionReach(double, Point3d, Seq<GeometryBase>, Surface, Interval, (Option<Interval> U, Option<Interval> V));
 
-[Description("A direction, a path, a point where every line ends, or a move of the parts themselves")]
 public readonly union ExtrusionPath(Vector3d, Curve, Point3d, Transform);
 
-[Description("A control point by its number, or by both on a surface. A mesh and a SubD take a vertex as Rhino picks it too")]
 public readonly union ControlPointIndex(int, (int U, int V), ComponentIndex);
 
-[Description("What an edit made, with what Rhino tells of it")]
 public sealed record EditShapes(params Seq<GeometryBase> Values) : Shapes<GeometryBase>(Values) {
-    [Description("Parts the edit added, such as the walls of a thickened mesh")]
     public Seq<ComponentIndex> Added { get; init; }
 
     public Seq<ComponentIndex> Moved { get; init; }
 
-    [Description("Where each part of the shape went, complete where Rhino names every one")]
     public Option<(bool Complete, Seq<(ComponentIndex Source, ComponentIndex Target)> Pairs)> Correspondence { get; init; }
 
     public Option<uint> Affected { get; init; }
 
-    [Description("Rounded sheets of an offset that joined no solid")]
     public Seq<Brep> Blends { get; init; }
 
     public Seq<Brep> Walls { get; init; }
@@ -51,10 +42,6 @@ public sealed record EditShapes(params Seq<GeometryBase> Values) : Shapes<Geomet
     public override Seq<GeometryBase> Geometry => [.. Values, .. Blends, .. Walls];
 }
 
-[Description("""
-    A change to one shape of any kind. Parts are named by Rhino's component index, as a pick, a ray and a closest point answer it.
-    An extrusion, a surface and a SubD are changed as the solid of the same shape where Rhino has no way of their own, and what Rhino cannot do for a kind is refused by the names of both
-    """)]
 public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase> {
 
     // --- [KINDS]
@@ -101,7 +88,6 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
 
     // --- [RUNS]
 
-    [Description("The edit as one step of a change to a document")]
     public Step<GeometryBase> Stepped(Conditions conditions) => new(subject => Changed(conditions, subject), this);
 
     internal virtual Seq<Step<GeometryBase>> Steps(Conditions conditions) => [Stepped(conditions)];
@@ -117,14 +103,11 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                : Operations.Edited(subject, steps)
            select edited;
 
-    [Description("Hands the shape on as the kind asked for, or refuses another one")]
     public IO<T> Run<T>(Conditions conditions, GeometryBase subject) where T : GeometryBase => Scopes.Transfer(Run(conditions, subject), made => IO.lift(Conversions.Cast<T>(made, this)));
 
-    [Description("Prepares the edit once for every shape")]
     public virtual IO<Shapes<T>> Run<T>(Conditions conditions, Seq<T> subjects) where T : GeometryBase
         => Prepared(conditions).Bind(steps => Operations.Copies([.. subjects], [steps])).Bind(static made => made.Cast<T>()).Bracket();
 
-    [Description("Answers what Rhino tells of the edit beside the shape: the parts it added, and where each other one went")]
     public IO<EditShapes> Tracked(Conditions conditions, GeometryBase subject) {
         return SelfContained ? Operations.Abandonable(Seq(subject), Reporting) : Operations.Detached(Seq(subject), Reporting);
 
@@ -161,7 +144,6 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
 
     // --- [WITHOUT_SETTINGS]
 
-    [Description("Makes a curve a polyline and a surface a plane where the tolerance allows it")]
     public static GeometryEdit Linearize { get; } = new Plain(nameof(Linearize)) {
         Curves = Some(static (Conditions conditions) => Fitted<Curve, NurbsCurve>(conditions.Tolerances, rhino_fit_kind.polyline, static curve => curve.Nurbs)),
         Surfaces = Some(static (Conditions conditions) => Fitted<Surface, NurbsSurface>(conditions.Tolerances, rhino_fit_kind.linearize, static surface => surface.Nurbs)),
@@ -190,7 +172,6 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
 
     // --- [MENDING]
 
-    [Description("Mends a shape that isn't valid, a mesh by drawing it again")]
     public sealed record Repair : GeometryEdit {
         public bool PreserveTexture { get; init; } = true;
 
@@ -205,7 +186,6 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
 
     // --- [EXTENT]
 
-    [Description("Extends a curve at an end or a surface at a side. Both ends or every open side go on where none is named")]
     public sealed record Extend(ExtensionReach To) : GeometryEdit {
         public Option<BoundarySide> At { get; init; }
 
@@ -269,30 +249,21 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                     .Filter(row => !surface.IsClosed(row.Axis)).Map(static row => row.Side).Strict());
     }
 
-    [Description("""
-        Moves a shape along its own normal, as a sheet or as the solid between both places. A flat curve moves inside its plane, and CurveOffset takes any other.
-        Tracked answers every sheet, and the walls of a mesh
-        """)]
     public sealed record Offset(double Distance) : GeometryEdit {
-        [Description("The one face of a solid that moves, in place of all")]
         public Option<ComponentIndex> Face { get; init; }
 
         public bool Solid { get; init; }
 
         public bool BothSides { get; init; }
 
-        [Description("Lets the faces of a solid go on until they meet")]
         public bool Extends { get; init; } = true;
 
         public bool Shrinks { get; init; }
 
-        [Description("Keeps the control points of the one face, without a tolerance")]
         public bool Loose { get; init; }
 
-        [Description("Direction a mesh moves in, in place of its normals")]
         public Option<Vector3d> Direction { get; init; }
 
-        [Description("Distances of a surface that differ, at its corners and inside")]
         public Seq<(GeometryAddress At, double Distance)> Varied { get; init; }
 
         internal override Option<Step<Curve>> OnCurve(Conditions conditions)
@@ -340,10 +311,6 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                select new EditShapes(made.Value) { Added = Conversions.Rows(made.Out).Map(static face => new ComponentIndex(ComponentIndexType.MeshFace, face)).Strict() };
     }
 
-    [Description("""
-        Carries a curve or parts of a shape along a direction or a path, or to a point. A curve becomes a sheet or a capped solid.
-        Of a solid the faces named or one loop become a body, or its open edges where none is named. Of a mesh or a SubD the parts named move and draw walls behind them
-        """)]
     public sealed record Extrude(ExtrusionPath By) : GeometryEdit {
         public Seq<ComponentIndex> Parts { get; init; }
 
@@ -353,7 +320,6 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
 
         public Option<Taper> Taper { get; init; }
 
-        [Description("Reads the move of a mesh in the directions of each part, the third along its normal")]
         public bool AlongNormals { get; init; }
 
         public bool EdgeFrames { get; init; }
@@ -366,7 +332,6 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
 
         public Option<MeshExtruderFaceDirectionMode> FaceDirection { get; init; }
 
-        [Description("Moves the open edges of a SubD where they bound the parts named")]
         public bool BoundaryEdges { get; init; }
 
         public bool PermitNonManifold { get; init; }
@@ -463,7 +428,6 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
 
     // --- [PARAMETERS]
 
-    [Description("A direction left out means both of a surface")]
     public sealed record Reparameterize(Interval Domain) : GeometryEdit {
         public Option<SurfaceDirection> Direction { get; init; }
 
@@ -474,9 +438,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                 .Bind(_ => Calls.Accepted(() => Along(Direction).ForAll(axis => surface.SetDomain(axis.Index, Domain) && surface.Domain(axis.Index) == Domain))));
     }
 
-    [Description("Moves the place where a closed curve, surface or face begins, by its parameter there or by a point")]
     public sealed record Seam(GeometryAddress At) : GeometryEdit {
-        [Description("Direction the seam runs across, or the one that is closed")]
         public Option<SurfaceDirection> Direction { get; init; }
 
         public Option<ComponentIndex> Face { get; init; }
@@ -500,7 +462,6 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
         }
     }
 
-    [Description("Brings the ends of a curve or two sides of a surface together where they are within the tolerance")]
     public sealed record Close : GeometryEdit {
         public Option<SurfaceDirection> Direction { get; init; }
 
@@ -522,13 +483,11 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                 Along(Direction).Map(axis => Modified<Surface>(held => Surface.CreatePeriodicSurface(held, axis.Index, Smoothed))).Strict()));
     }
 
-    [Description("Draws a curve or a surface again with this many control points. The second direction of a surface takes the same ones unless stated")]
     public sealed record Rebuild(int Points) : GeometryEdit, IDomains<Rebuild> {
         [Range(1, KnotChange.MaximumDegree)] public int Degree { get; init; } = 3;
 
         public Option<(int Points, int Degree)> Across { get; init; }
 
-        [Description("Keeps the directions at the ends of a curve")]
         public bool PreserveTangents { get; init; } = true;
 
         public static Seq<DomainRule<Rebuild>> Domains { get; } = [DomainRule.Of(static (Rebuild held) => held.Points, static held => KnotChange.PointScale(held.Degree))];
@@ -544,11 +503,9 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
         }
     }
 
-    [Description("Draws a curve or a surface again with as few control points as the accuracy allows")]
     public sealed record Fit : GeometryEdit {
         public int Degree { get; init; } = 3;
 
-        [Description("Degree of the second direction of a surface, where it differs")]
         public Option<int> Across { get; init; }
 
         public Option<double> Accuracy { get; init; }
@@ -574,9 +531,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
 
     // --- [POINTS]
 
-    [Description("Pulls a curve or a surface at one place and lets the move fade out beside it")]
     public sealed record SoftMove(GeometryAddress At, Vector3d Delta, double Falloff) : GeometryEdit {
-        [Description("Falloff in the second direction of a surface, where it differs")]
         public Option<double> Across { get; init; }
 
         public bool FixEnds { get; init; }
@@ -590,7 +545,6 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
     }
 
     public sealed record ControlPoints(params Seq<(ControlPointIndex At, ControlChange Change)> Changes) : GeometryEdit {
-        [Description("Computes the normals of a mesh around each vertex again")]
         public bool UpdateNormals { get; init; } = true;
 
         private Fin<Seq<(T At, ControlChange Change)>> Read<T>(GeometryBase subject, Func<ControlPointIndex, Option<T>> read)
@@ -647,13 +601,11 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                 select edited with { Affected = moved });
     }
 
-    [Description("Moves faces, edges or vertices and lets what joins them follow")]
     public sealed record Move(Seq<ComponentIndex> Parts, Transform By) : GeometryEdit {
         public Option<NodaTime.Duration> TimeLimit { get; init; }
 
         public bool MultipleThreads { get; init; } = true;
 
-        [Description("Whether the control net or the surface of a SubD goes where it is moved to")]
         public SubDComponentLocation Location { get; init; } = SubDComponentLocation.ControlNet;
 
         internal override Option<Step<Brep>> OnBrep(Conditions conditions)
@@ -684,11 +636,9 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
 
     // --- [FACES]
 
-    [Description("Turns a curve around, the normals of a surface, a solid, a mesh or a SubD to the other side, or those of the faces named")]
     public sealed record Flip : GeometryEdit {
         public Seq<ComponentIndex> Faces { get; init; }
 
-        [Description("Direction of a surface that turns, which turns its normal")]
         public SurfaceDirection Direction { get; init; } = SurfaceDirection.U;
 
         public bool VertexNormals { get; init; } = true;
@@ -716,15 +666,11 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
             => Faces.IsEmpty ? Some<Func<SubDStage, IO<EditShapes>>>(static stage => stage.Unchanged(Calls.Accepted(stage.Staged.Flip))) : None;
     }
 
-    [Description("Takes parts out of a shape, or all but them: faces of a solid or a mesh, any part of a SubD, points of a cloud")]
     public sealed record Delete(Seq<ComponentIndex> Parts) : GeometryEdit {
-        [Description("Keeps the parts named and takes out every other one")]
         public bool Others { get; init; }
 
-        [Description("Takes out the vertices of a mesh nothing uses any more")]
         public bool Compact { get; init; } = true;
 
-        [Description("Joins what lies beside a deleted edge or vertex of a SubD, in place of leaving a hole")]
         public bool Dissolve { get; init; }
 
         public bool MarkDeletedFaceEdges { get; init; }
@@ -750,10 +696,6 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                 select deleted));
     }
 
-    [Description("""
-        Makes one face of those that lie in one plane: every pair of them where none is named, one face with its neighbors, or two.
-        Two faces of a solid also join on one cylinder, and those of a mesh are named by the edge between them
-        """)]
     public sealed record MergeFaces : GeometryEdit {
         public Seq<ComponentIndex> Parts { get; init; }
 
@@ -783,15 +725,9 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                 Distance.IfNone(stage.Conditions.Tolerances.Absolute), Angle.IfNone(stage.Conditions.Tolerances.Angle))))) : None;
     }
 
-    [Description("""
-        Closes holes: the inner loops of a solid's faces, the open rims of a mesh and the closed boundaries of a SubD. All of them close where none is named, the outer rim of a sheet as well,
-        so an open mesh or SubD states the longest. Openings between the faces of a solid are BrepEdit.CapHoles
-        """)]
     public sealed record FillHoles : GeometryEdit {
-        [Description("Loops of a solid, or an edge on each rim of a mesh or a SubD")]
         public Seq<ComponentIndex> Parts { get; init; }
 
-        [Description("Length around the largest hole to close")]
         public Option<double> Longest { get; init; }
 
         public SubDPatchStyle Patch { get; init; } = SubDPatchStyle.Automatic;
@@ -873,7 +809,6 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
 
     // --- [EDGES]
 
-    [Description("Divides an edge at places along it, in the middle of a SubD's where none is stated. A number is the parameter of a solid's edge, and the share of a straight one from its start")]
     public sealed record SplitEdge(ComponentIndex Edge, params Seq<GeometryAddress> At) : GeometryEdit {
         internal override Option<Step<Brep>> OnBrep(Conditions conditions)
             => Step.Write<Brep>(brep =>
@@ -911,7 +846,6 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                 select made);
     }
 
-    [Description("Makes one edge of a solid's edges that go on smoothly, all of them where none is named, or of two that follow each other on a SubD, of which the first stays")]
     public sealed record MergeEdges : GeometryEdit {
         public Seq<ComponentIndex> Edges { get; init; }
 
@@ -926,12 +860,9 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
             => Edges.Count is 2 ? Some<Func<SubDStage, IO<EditShapes>>>(stage => stage.Applied(rhino_subd_edit_kind.merge_consecutive, default, Edges.Map(static edge => (edge, false)))) : None;
     }
 
-    [Description("Draws an edge, or a face or vertex of a mesh, together into one vertex")]
     public sealed record Collapse(ComponentIndex At) : GeometryEdit {
-        [Description("Vertex that stays")]
         public Option<int> Into { get; init; }
 
-        [Description("Closes the gap a solid's trims show where the edge was")]
         public bool CloseTrimGap { get; init; } = true;
 
         internal override Option<Step<Brep>> OnBrep(Conditions conditions)
@@ -953,7 +884,6 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
     }
 }
 
-[Description("Edits made one after the other on one copy. The first that is refused leaves the shape as it was and is named by its place")]
 public sealed record EditSequence(params Seq<GeometryEdit> Edits) : GeometryEdit {
     internal override bool SelfContained => Edits.ForAll(static edit => edit.SelfContained);
 

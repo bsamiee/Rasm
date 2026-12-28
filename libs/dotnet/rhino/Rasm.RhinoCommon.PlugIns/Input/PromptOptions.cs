@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -35,13 +34,11 @@ internal static class PromptOptions {
 
     private sealed record Listing<TState, T>(TState State, Func<Commit<TState>, IO<T>> Changed, Option<Func<IO<T>>> AfterOperation, Seq<TState> Targets)
         : CommandReader<TState, Option<PromptRoute<T>>> where TState : notnull {
-        [Description("A field names its choices in a prompt as it does in a panel")]
         private sealed record Fielded(Listing<TState, T> Owner) : FieldReader<TState, Option<PromptRoute<T>>> {
             public override Option<PromptRoute<T>> Read<TValue>(Field<TState, TValue> field)
                 => field.Member.Write.Bind(_ => Lowered(field.Member with { Name = field.Name.IfNone(field.Member.Name) }, Owner.State, Owner.Changed, Owner.Targets,
                     value => field.Face(Owner.State, value).Name));
 
-            [Description("A list whose items do something once chosen asks for the name of one")]
             public override Option<PromptRoute<T>> Read<TItem>(Items<TState, TItem> items)
                 => from activate in items.Activated
                    from resumed in Owner.AfterOperation
@@ -97,7 +94,6 @@ internal static class PromptOptions {
         return (properties.Choose(listing.Property) + rows.Bind(listing.Rows)).Strict();
     }
 
-    [Description("An option for each item, or one that lists them where an item has no word of its own or two have the same")]
     internal static Seq<PromptRoute<T>> Choices<TValue, T>(string prompt, Seq<TValue> items, Option<TValue> current, Func<TValue, IO<T>> chosen) where TValue : notnull
         => items.Traverse(static item => ScriptWord.OptionName(NameOf(item), Item.Named(unit, item).Name).Map(name => (Item: item, Name: name))).As()
             .Bind(static options => Conversions.Unique(options, static entry => entry.Name.English, StringComparer.OrdinalIgnoreCase)).Match(
@@ -265,7 +261,6 @@ internal static class PromptOptions {
 
     // --- [WORDS]
 
-    [Description("The word of an option on the prompt. Where an earlier option has the same translation the English word stands, so typing reaches both")]
     private static IO<LocalizeStringPair> Shown(GetBaseClass getter, Fin<LocalizeStringPair> word)
         => IO.lift(() => word.Map(name => s_shown.GetValue(getter, static _ => new(StringComparer.CurrentCultureIgnoreCase)).TryAdd(name.Local, name)
             ? name : new LocalizeStringPair(name.English, name.English)));
@@ -276,7 +271,6 @@ internal static class PromptOptions {
             return ignore(s_shown.Remove(getter));
         });
 
-    [Description("Names that each leave a word of their own at the command line. One that leaves none, or the word of another, goes by its place as well, as Section 1.1 beside Section 11")]
     private static Seq<string> Words(Seq<string> names, Func<string, Fin<LocalizeStringPair>> worded) {
         Seq<Option<string>> words = names.Map(name => worded(name).ToOption().Map(static word => word.English)).Strict();
         return names.Map((name, index) => words[index].Exists(word => words.Count(other => other.Exists(held => string.Equals(held, word, StringComparison.OrdinalIgnoreCase))) is 1)
@@ -287,7 +281,6 @@ internal static class PromptOptions {
         => Words(choices.Map(static choice => choice.Name), static name => ScriptWord.OptionValue(name)).Zip(choices, static (name, choice) => ScriptWord.OptionValue(name, choice.Said))
             .Traverse(identity).As();
 
-    [Description("The script word of each choice where it has one of its own, and the label it goes by where not, with what a panel translates")]
     private static Seq<(string Name, Seq<string> Said)> Named<TValue>(Seq<TValue> items, Func<TValue, string>? named) where TValue : notnull {
         Seq<Option<string>> words = items.Map(static item => ScriptValue.Of(item).Word).Strict();
         return items.Map((item, index) => {
@@ -297,7 +290,6 @@ internal static class PromptOptions {
         }).Strict();
     }
 
-    [Description("The word a prompt offers for one of the choices")]
     internal static Option<string> WordOf<TValue>(Seq<TValue> items, TValue value, Option<Func<TValue, string>> named) where TValue : notnull
         => from place in items.Map(static (item, index) => (Item: item, Index: index)).Find(row => row.Item.Equals(value)).Map(static row => row.Index)
            from words in Valued(Named(items, named.ValueUnsafe())).ToOption()

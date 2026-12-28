@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
@@ -10,7 +9,6 @@ namespace Rasm.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Lay a stroke on the tooth of the page. Coverage carries pressure in green and lean in blue and alpha. Places gives the distance along the stroke, offset, half width and heading")]
 public sealed record VectorDeposit(VectorMedium Medium, VectorPage Page, Picture Coverage, PixelExtent Extent) {
     public Option<Picture> Places { get; init; }
     public Option<Picture> Earlier { get; init; }
@@ -20,7 +18,6 @@ public sealed record VectorDeposit(VectorMedium Medium, VectorPage Page, Picture
     public float Length { get; init; } = float.PositiveInfinity;
     public uint Stroke { get; init; }
 
-    [Description("Premultiplied picture of the mark, then the deposit and contact that a painting follows")]
     public (Picture Picture, Picture Deposit, Picture Contact) Drawn(Vector4 color) {
         KernelRun run = PlannedOperation.Of(nameof(NativeMethods.vector_deposit_plan), pins => Stated(pins, color),
             Seq(vector_deposit_role.picture, vector_deposit_role.deposits, vector_deposit_role.contacts),

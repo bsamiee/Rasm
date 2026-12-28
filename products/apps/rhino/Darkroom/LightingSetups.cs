@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Darkroom.Grading;
 using Darkroom.Output.Formats;
 using Rasm.Editing;
@@ -22,16 +21,14 @@ namespace Darkroom;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A setup a person can choose, under its name and the other words it is found by")]
 internal sealed record OfferedSetup(string Title, LightingSetup Setup) {
-    [Description("Its name without the place it is kept in")] internal string Name { get; init; } = Title;
+    internal string Name { get; init; } = Title;
     internal bool Own { get; init; }
     internal Seq<string> Terms { get; init; }
 
     internal LightingSetup On(SetupSide side) => side.OtherSide ? Setup with { Mirrored = !Setup.Mirrored } : Setup;
 }
 
-[Description("Side of the subject a chosen setup stands on, that of its name or the other")]
 internal sealed record SetupSide(bool OtherSide = false) {
     internal static string Caption => Wording.Write(LocalText.Culture, "Reference.OtherSide");
 }
@@ -48,13 +45,11 @@ internal static class LightingSetups {
 
     private static Guid IdOf(Preset<LightingSetup> look) => ContentKeys.Of("lighting-setup", hash => hash.Text(look.Key)).Id;
 
-    [Description("Every setup a model can be lit by, one's own and the stock ones, each under the name a person picks it by")]
     internal static IO<Seq<OfferedSetup>> Offered(RhinoDoc doc)
         => Saved.Of(Some(doc)).Read.Map(static setups => setups.Choose(static setup => setup.Value.ToOption().Map(held => new OfferedSetup(Named(setup), held) {
             Name = setup.Name, Own = setup.Location.IsSome, Terms = s_terms.Find(setup.Id).IfNone([]),
         })).Strict());
 
-    [Description("Asks for one of the items, with a switch beside them that stands a setup on the other side of its subject")]
     internal static IO<(T Item, SetupSide Side)> Sided<T>(RhinoDoc doc, string prompt, Seq<T> items, Func<T, string> named) where T : notnull
         => new Stages<SetupSide, (T Item, SetupSide Side)>(new(), side => Prompt.Choose(Wording.Write(LocalText.Culture, prompt), items, named)
             .Bind(item => IO.pure(Next.Done<SetupSide, (T Item, SetupSide Side)>((item, side)))) with { TransparentCommands = false }) {

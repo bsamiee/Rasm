@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.RhinoCommon.Documents;
@@ -24,7 +23,6 @@ public static class HostedGroups {
     private static readonly IconResource s_options = new IconResource.Embedded(typeof(HostedGroups).Assembly, "options.svg");
 
     extension<TState>(Seq<Group<TState>> groups) where TState : notnull {
-        [Description("Mounts the groups over a state, with actions above them. An action gets the effect that shows it anew")]
         public Func<RowScope, IO<Mounted>> In(TimeProvider clock, Func<RowScope, StateSource<TState>> state, params Seq<Func<IO<Unit>, IO<Seq<Command<TState>>>>> actions)
             => scope => Mount(scope, groups, clock, state(scope), actions);
 
@@ -42,7 +40,6 @@ public static class HostedGroups {
             Command<TState>(nameof(HistoryBinding.Redo), history.Redo.Map(unit), s_options),
             Command<TState>(nameof(HistoryBinding.Clear), history.Clear, s_options)));
 
-    [Description("Back, Next and the presets by name. What others save, rename or delete shows while they are open")]
     public static Func<IO<Unit>, IO<Seq<Command<TState>>>> Presets<TState, T>(StateReading<Seq<PresetEntry<T>>> presets, Func<TState, T, bool> shown, Func<TState, T, Fin<TState>> apply)
         where TState : notnull where T : notnull {
         return refresh =>
@@ -67,7 +64,6 @@ public static class HostedGroups {
     private static Command<TState> Command<TState>(string name, IO<Unit> run, IconResource icon) where TState : notnull => Row.Run<TState>(name, _ => run)
         .Styled(icon: icon.Drawn.ToOption());
 
-    [Description("Rows as a list no longer divided, each under the rules of the groups it stood in, and a property named twice kept once")]
     internal static Seq<Row<TState>> Leaves<TState>(Seq<Row<TState>> rows) where TState : notnull {
         return toSeq(rows.Bind(static row => Under(row, static _ => true)).DistinctBy(static row => row.Key)).Strict();
 

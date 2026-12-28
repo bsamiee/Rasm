@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.PlugIns.Input;
@@ -10,7 +9,6 @@ namespace Rasm.RhinoCommon.Widgets.Interactions;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Asks how far by dragging along a shape, by typing it or by taking what is shown, for sliding edges, an offset or a radius. Slide makes the shapes of a value, or of the one nearest a point")]
 public sealed record SlideRequest<TValue, TShape>(
     TValue Start, Property<TValue, double> Amount, Func<TValue, Option<Point3d>, IO<Option<(Seq<TShape> Shapes, TValue Value)>>> Slide)
     : Request<(Seq<TShape> Shapes, TValue Value)> where TValue : notnull where TShape : GeometryBase {

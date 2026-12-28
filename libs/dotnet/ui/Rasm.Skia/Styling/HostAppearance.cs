@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -13,36 +12,26 @@ namespace Rasm.Skia.Styling;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("How the machine of a person looks, reads and times things. A host states its colors and typeface, and the rest where its system says otherwise")]
 public sealed record HostAppearance(ColorScheme ColorScheme, TextStyle TextStyle, FontCatalog Fonts) {
     public TextStyle CodeStyle { get; init; } = TextStyle.Tabular;
     public float TextSize { get; init; } = 13f;
     public float ControlHeight { get; init; } = 22f;
-    [Description("Radius of a corner as a share of the height of its control")]
     public float CornerShare { get; init; } = Rounding.Standard.Share;
     public QuantityFormat Format { get; init; } = new(CultureInfo.CurrentUICulture);
     public HashSet<DisplayChoice> Choices { get; init; }
-    [Description("Brightest white of the display over the white of paper")]
     public float Headroom { get; init; } = 1f;
     public ModifierConvention Modifiers { get; init; } = ModifierConvention.Current;
-    [Description("Time between two steps of a key or a button that is held")]
     public NodaTime.Duration Repeat { get; init; } = NodaTime.Duration.FromSeconds(1d / 30d);
-    [Description("Rest of the pointer before help shows")]
     public NodaTime.Duration HelpDelay { get; init; } = NodaTime.Duration.FromMilliseconds(700);
-    [Description("How long a press stays down before it counts as held")]
     public NodaTime.Duration HoldDelay { get; init; } = NodaTime.Duration.FromMilliseconds(500);
-    [Description("How long the first stroke of a chord waits for the next")]
     public NodaTime.Duration ChordDelay { get; init; } = NodaTime.Duration.FromSeconds(2);
-    [Description("How long a message stays, at least and for each character")]
     public (NodaTime.Duration Least, NodaTime.Duration Each) ReadingTime { get; init; } = (NodaTime.Duration.FromSeconds(3), NodaTime.Duration.FromMilliseconds(60));
 
     public Fin<SolvedTheme> Solved() => Theme.Of(this).Solved(this);
 
-    [Description("Theme of the host with the changes of the caller")]
     public Fin<SolvedTheme> Solved(Func<Theme, Theme> styled) => styled(Theme.Of(this)).Solved(this);
 }
 
-[Description("What a person asks of every display, as the system states it")]
 [SmartEnum]
 public sealed partial class DisplayChoice {
     public static readonly DisplayChoice MoreContrast = new(StyleState.MoreContrast);

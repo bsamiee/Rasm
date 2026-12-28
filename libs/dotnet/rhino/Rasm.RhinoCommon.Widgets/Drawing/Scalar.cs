@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
@@ -9,7 +8,6 @@ namespace Rasm.RhinoCommon.Widgets.Drawing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A number the viewport works out again in every frame from values, places on screen, the pointer and held keys")]
 public closed record Scalar {
     internal sealed record Constant(double Amount) : Scalar;
     internal sealed record Read(Bound Of, int Component) : Scalar {
@@ -31,10 +29,8 @@ public closed record Scalar {
     internal sealed record Applied(rhino_operation_kind Operation, Scalar Left, Scalar Right) : Scalar;
     internal sealed record Uniform(rhino_operation_kind Kind, KeyModifiers Modifiers) : Scalar;
 
-    [Description("Size at which the display mode of the viewport draws a point")]
     public static Scalar PointSize { get; } = new Uniform(rhino_operation_kind.point_size, KeyModifiers.None);
 
-    [Description("1 while every one of the keys is held, 0 otherwise")]
     public static Scalar Held(KeyModifiers modifiers) => new Uniform(rhino_operation_kind.modifier, modifiers);
 
     // --- [CONVERSIONS]
@@ -184,10 +180,8 @@ public closed record Scalar {
 }
 
 public sealed record ScalarPoint(Scalar X, Scalar Y, Scalar Z) {
-    [Description("A place over a control of the panel beside the widget, as far from the eye as the part that reads it")]
     public static ScalarPoint AtPane(Key pane, Key control, UnitPoint at) => new(new Scalar.Pane(pane, control, at, 0), new Scalar.Pane(pane, control, at, 1), new Scalar.Pane(pane, control, at, 2));
 
-    [Description("A share of the viewport from its top left that holds still while the camera moves. A facing part with its origin there is pinned to the view and laid out from it in points, y up")]
     public static ScalarPoint AtViewport(UnitPoint at) => new(new Scalar.ViewportPlace(at, 0), new Scalar.ViewportPlace(at, 1), new Scalar.ViewportPlace(at, 2));
 
     public static ScalarPoint Origin { get; } = Point3d.Origin;
@@ -204,13 +198,10 @@ public sealed record ScalarPoint(Scalar X, Scalar Y, Scalar Z) {
 
     public static ScalarPoint Polar(Plane plane, Scalar radius, Scalar angle) => ((ScalarPoint)plane.Origin).Around(plane, radius, angle);
 
-    [Description("Where a part stands, in the frame of the part that reads it")]
     public static ScalarPoint Of(WidgetPart part) => new(new Scalar.Placed(part, 0), new Scalar.Placed(part, 1), new Scalar.Placed(part, 2));
 
-    [Description("Where a part stands on screen, in points from the top left of the viewport")]
     public static ScalarPoint OnScreen(WidgetPart part) => new(new Scalar.Projected(part, 0), new Scalar.Projected(part, 1), 0d);
 
-    [Description("Where a share of the viewport lies on screen, in points from its top left. The last corner gives its size")]
     public static ScalarPoint OnScreen(UnitPoint at) => new(new Scalar.ViewportPoint(at, 0), new Scalar.ViewportPoint(at, 1), 0d);
 
     public ScalarPoint Offset(Plane axes, Scalar x, Scalar y) => Offset(axes, x, y, 0d);
@@ -242,7 +233,6 @@ internal sealed record ScalarScope(Func<Bound, int, double> Component, Func<Scal
     internal Func<Key, Key, UnitPoint, Point2d> Control { get; init; } = static (_, _, _) => Point2d.Unset;
     internal Func<UnitPoint, Point2d> Viewport { get; init; } = static _ => Point2d.Unset;
 
-    [Description("A place in the model under a point of the screen, halfway through what the camera sees. None stands without a viewport")]
     internal Func<Point2d, Point3d> Place { get; init; } = static _ => new Point3d(double.NaN, double.NaN, double.NaN);
 
     internal Func<WidgetPart, double> Proximity { get; init; } = static _ => double.MaxValue;

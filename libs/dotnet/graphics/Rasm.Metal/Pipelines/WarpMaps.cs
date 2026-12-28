@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -19,7 +18,6 @@ namespace Rasm.Metal.Pipelines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class WarpMaps {
-    [Description("Strokes a pixel walks through itself. A plane of offsets holds a longer list")]
     private const int StrokesInChain = 64;
 
     private static readonly BoundRecord s_moment = new(default, []);
@@ -29,7 +27,6 @@ internal static class WarpMaps {
 
     // --- [PICTURES]
 
-    [Description("A part of a picture that more maps move than one chain holds, as two pictures. A whole one reads the places of the first maps, which a part does not hold")]
     internal static Option<Picture> Parted(Picture.Warped pass)
         => Some(pass.Warp).Filter(static warp => warp.Window.IsSome && warp.Moments.Exists(static maps => maps.Count > InternalMetalTypes.imaging_warp_most_maps))
             .Map(static warp => warp.Parted(InternalMetalTypes.imaging_warp_most_maps))
@@ -47,7 +44,6 @@ internal static class WarpMaps {
                 }).As());
         });
 
-    [Description("Draws an image a pass holds through a warp into another")]
     internal static IO<Unit> Drawn(CommandScope scope, MPSImage source, MPSImage destination, Warp warp)
         => from stated in IO.lift(from record in Chained(warp, new Picture.Frame())
                                   from size in source.Dimensions
@@ -57,12 +53,10 @@ internal static class WarpMaps {
            from drawn in scope.Record(stated.Operation, stated.Extent, destination)
            select unit;
 
-    [Description("Places a warp reads, as shares of its source and with heights upward, for other programs")]
     internal static Fin<Work> Places(STMap map, PixelExtent extent)
         => Chained(map.Warp, new Picture.Frame(), Some(map.Source))
             .Map(record => Traced((Record: record, Source: Some(map.Source), Placement: new imaging_warp_placement { moment = (uint)(map.Warp.Moments.Count / 2), exchanged = 1u }), extent));
 
-    [Description("Places a chain reads, downward and past the edges, for a later one")]
     internal static Fin<Work> Traced(Picture input, Warp warp)
         => Chained(warp, input).Map(record => Traced((Record: record, Source: Option<PixelExtent>.None, Placement: default), input));
 
@@ -70,13 +64,11 @@ internal static class WarpMaps {
         => Work.Operation(places, over, static (held, size, textures) => held.Record.Named(textures)
             .Map(moments => Stated(moments, None, held.Source.IfNone(size), imaging_warp_role.places, held.Placement) with { Reached = held.Record.Resources }));
 
-    [Description("How far a pixel reads through maps, which the numbers of the chain bound before any picture stands")]
     internal static Fin<EffectReach> Reach(STMap map, PixelExtent whole)
         => Chained(map.Warp, new Picture.Frame(), Some(map.Source)).Bind(record => Stated(record.Bytes, None, map.Source, imaging_warp_role.places, default).Reach(whole, typeof(STMap)));
 
     // --- [CHAINS]
 
-    [Description("The operation over a record with the handles of its pictures in place. A part of a picture states where it lies in the whole, at the size its plane has there")]
     private static unsafe PlannedOperation Stated(
         ReadOnlyMemory<byte> record, Option<(PixelExtent Extent, Rectangle Part)> window, PixelExtent source, imaging_warp_role written, imaging_warp_placement placement, ReadOnlyMemory<byte> frames = default,
         params imaging_warp_content[] contents) {
@@ -107,7 +99,6 @@ internal static class WarpMaps {
                    shutter = warp.Shutter.Parameters(), moments = (uint)warp.Moments.Count, frames = (uint)warp.Earlier.Count + 1u,
                }).Followed(chains).Following(warp.Share, static (ref held) => ref held.share, static (ref imaging_warp_sampling held) => ref held.fields));
 
-    [Description("A chain the kernel can walk, the first maps of a longer one held as a picture of the places they reach")]
     private static Seq<WarpMap> Within(Seq<WarpMap> maps, Sampler sampler, Picture input)
         => maps.Count <= InternalMetalTypes.imaging_warp_most_maps ? maps
             : Within(new WarpMap.Places(new Picture.Filtered(input, new TracedWarp(new Warp(maps.Take(InternalMetalTypes.imaging_warp_most_maps)) { Sampler = sampler })))
@@ -219,7 +210,6 @@ internal static class WarpMaps {
         return NativeMethods.imaging_warp_strokes_farthest(&stated);
     }
 
-    [Description("Strokes as a plane of moves. Over a whole picture a part of which is drawn it is as fine as the finest brush asks, and else as large as the picture")]
     internal static Fin<PlannedOperation> Brushed(Brushwork brushwork, PixelExtent size) {
         PixelExtent canvas = brushwork.Canvas.IfNone(size);
         return brushwork.Canvas.Match(Some: whole => Fine(brushwork.Strokes, whole), None: () => size).Map(plane => PlannedOperation.Of(

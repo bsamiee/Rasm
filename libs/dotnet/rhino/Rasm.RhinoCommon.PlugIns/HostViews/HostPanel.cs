@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Eto.Drawing;
 using Eto.Forms;
 using Rasm.Editing.Values;
@@ -144,7 +143,6 @@ public sealed record HostPanel(Guid Id) {
             from marked in Marked(panel.GetType(), icon)
             select unit).OnMainThread;
 
-    [Description("Rhino redraws a tab for a theme only from a resource, and shows that resource over any other icon until it is taken away")]
     internal static IO<Unit> Marked(Type control, IconResource icon)
         => Scopes.Replace(s_marked, control, RhinoAppearance.Applied(None, Icons.DrawingIcon(icon, IconSlot.PanelTab).Bind(drawn => IO.lift(() => {
             Panels.ChangePanelIcon(control, fullPathToResource: null);

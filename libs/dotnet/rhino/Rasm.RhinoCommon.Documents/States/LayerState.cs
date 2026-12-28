@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -30,10 +29,8 @@ public sealed record LayerState(string Name) : NamedState(Table, Name) {
 
     public Option<Guid> Viewport { get; init; }
 
-    [Description("Saves the layers as they look under these changes and leaves the model as it is")]
     public Option<StyleOverride> Style { get; init; }
 
-    [Description("Restores these properties, or those checked in Rhino's Layer State Manager when none are named")]
     public Option<RestoreLayerProperties> Properties { get; init; }
 
     // --- [STATES]
@@ -66,7 +63,6 @@ public sealed record LayerState(string Name) : NamedState(Table, Name) {
 
     // --- [CHECKED]
 
-    [Description("Reads which properties Rhino's Layer State Manager restores in this document")]
     public static IO<RestoreLayerProperties> Checked(RhinoDoc doc)
         => from panel in Panel
            from section in IO.lift(() => KeyName.Validated(panel.ToString()))
@@ -85,7 +81,6 @@ public sealed record LayerState(string Name) : NamedState(Table, Name) {
            })
            select checkedNow;
 
-    [Description("Checks these properties in Rhino's Layer State Manager for this document")]
     public static IO<Unit> Check(RhinoDoc doc, RestoreLayerProperties properties)
         => from section in Panel.Bind(static panel => IO.lift(() => KeyName.Validated(panel.ToString())))
            let halves = s_halves.Map(half => (half.Key, half.Half, On: (properties & half.Half) is not RestoreLayerProperties.None))

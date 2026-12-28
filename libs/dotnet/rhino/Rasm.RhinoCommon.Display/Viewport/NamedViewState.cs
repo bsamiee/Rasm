@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Display.Cameras;
@@ -22,7 +21,6 @@ namespace Rasm.RhinoCommon.Display.Viewport;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A view the document keeps: its camera, construction plane, clipping planes and display mode. Restore shows it at once. For a journey there, run a CameraMove toward its camera first")]
 public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
     public static NamedTable Table { get; } = new(StringComparer.OrdinalIgnoreCase, static doc => Rows(doc, static view => IO.pure<NamedState>(Of(view)))) {
         Hold = static (doc, viewports) => Held(doc, ViewportSet.Of(viewports)),
@@ -31,17 +29,14 @@ public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
                 (view, scaling) => Moved(view, scaling) >> Saved(doc, view.Name, view))),
     };
 
-    [Description("Saves what this viewport shows. With neither a source nor a camera, the stored view is saved again")]
     public Option<ViewportTarget> Source { get; init; }
 
     public Option<CameraView> Camera { get; init; }
 
-    [Description("Changes the view before it is stored")]
     public Func<ViewInfo, IO<Unit>> Stage { get; init; } = static _ => unitIO;
 
     public ViewportSet Targets { get; init; } = ViewportTarget.Active;
 
-    [Description("Gives the view the proportions of the stored one before it is shown")]
     public bool MatchAspect { get; init; }
 
     public HostSetting Projection { get; init; }
@@ -87,13 +82,11 @@ public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
 
     protected override IO<DocumentHold> Hold(RhinoDoc doc) => Held(doc, Targets);
 
-    [Description("Moves, turns or scales the stored view with the model around it")]
     public IO<Unit> TransformBy(RhinoDoc doc, Transform xform)
         => Edited(doc, Read(doc, view => Moved(view, xform) >> Saved(doc, view.Name, view)), new Redraw.AllViews(Deferred: true));
 
     // --- [READING]
 
-    [Description("Finds the named view a viewport shows")]
     public static IO<Option<NamedViewState>> Current(RhinoDoc doc, ViewportTarget viewport)
         => Viewports.With(doc, viewport, row =>
             from shown in CameraView.Read(doc, row)
@@ -102,11 +95,9 @@ public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
             from matched in IO.lift(() => Matched(doc, row.Viewport, shown, space, tolerances))
             select matched);
 
-    [Description("Reads the stored view, by its id where the state has one")]
     public IO<T> Read<T>(RhinoDoc doc, Func<ViewInfo, IO<T>> read)
         => Find(doc, Name, Id).Bind(index => use(Snapshot(doc, index)).Bind(read).Bracket()).OnMainThread;
 
-    [Description("Reads stored views by their ids, in the order asked for")]
     public static IO<Seq<T>> Read<T>(RhinoDoc doc, Seq<Guid> ids, Func<ViewInfo, IO<T>> read) {
         HashSet<Guid> requested = toHashSet(ids);
         return from rows in Rows(doc, view => Identified(view).Filter(requested.Contains).Match(
@@ -192,7 +183,6 @@ public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
 
     // --- [VIEWPORTS]
 
-    [Description("Shows a stored view on a viewport that belongs to no view, so none on the screen changes")]
     public static IO<Unit> Shown(RhinoDoc doc, string name, RhinoViewport free)
         => (from index in Find(doc, name)
             from stored in use(Calls.Of(() => doc.NamedViews[index]))

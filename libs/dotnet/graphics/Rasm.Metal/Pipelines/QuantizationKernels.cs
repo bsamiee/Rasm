@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -39,7 +38,6 @@ internal static class QuantizationKernels {
 
     // --- [PASSES]
 
-    [Description("Rounds a picture by a plan: one that passes errors on, or one that paints in a palette, which is found in the picture where only its size is stated")]
     internal static IO<Unit> Rounded(CommandScope scope, QuantizationScheme scheme, MPSImage input, MPSImage destination)
         => (from size in IO.lift(input.Dimensions)
             from entries in scheme is QuantizationScheme.Palettized { Colors: var colors }
@@ -58,7 +56,6 @@ internal static class QuantizationKernels {
            }, imaging_measurement_role.entries, [(imaging_measurement_role.picture, input)]), size, entries)
            select (MPSImage)entries;
 
-    [Description("How far a scheme that passes errors on reads around a pixel. One that takes its colors from the picture reads all of it")]
     internal static Fin<EffectReach> Reach(QuantizationScheme scheme)
         => scheme is QuantizationScheme.Uniform { Pattern: DitherPattern.Diffusion } or QuantizationScheme.Palettized { Colors.IsRight: true, Pattern: DitherPattern.Diffusion }
             ? Stated(scheme, new Picture.Frame(), new Picture.Frame()).Bind(operation => operation.Reach(PixelExtent.Reference, scheme.GetType()))

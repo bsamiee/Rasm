@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Xml;
@@ -19,7 +18,6 @@ namespace Rasm.RhinoCommon.Display.Capture;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Drawn over a page, in lengths from its lower left")]
 public closed record PageMark {
     public sealed record Text(
         FieldText Content, (UnitsNet.Length X, UnitsNet.Length Y) Anchor, UnitsNet.Length Height, Rhino.DocObjects.Font Font, Color Fill,
@@ -43,36 +41,28 @@ public closed record PageMark {
     }
 }
 
-[Description("Layouts, details or views as pages with true lines, text and scale, or a blank sheet to mark. It goes to a PDF, an SVG, a printer or a picture")]
 public sealed record PageCapture {
     private readonly Option<ViewportSet> _views;
     private readonly Option<PagePrint> _print;
     private readonly double _density;
 
-    [Description("Each layout at its own size and each view at its size on screen, at this many dots per inch")]
     public PageCapture(ViewportSet views, double density) => (_views, _density) = (Some(views), density);
 
-    [Description("Each layout or view on this paper")]
     public PageCapture(ViewportSet views, PagePrint print) => (_views, _print) = (Some(views), Some(print));
 
-    [Description("A sheet with nothing but its marks")]
     public PageCapture(PagePrint print, params Seq<PageMark> marks) => (_print, Marks) = (Some(print), IO.pure(marks));
 
     public Option<ViewportType> Kind { get; init; }
 
-    [Description("A saved view, shown in place of what the view shows, with the view left as it is")]
     public Option<string> Named { get; init; }
 
-    [Description("Made when a page is drawn and released after it. A PDF and a printer take them. Windows prints the page beneath them as a picture at printer resolution")]
     public IO<Seq<PageMark>> Marks { get; init; } = IO.pure(Seq<PageMark>());
 
     public Option<FieldText> Header { get; init; }
     public Option<FieldText> Footer { get; init; }
 
-    [Description("Rhino's settings of the page beyond its paper and scale. Any member of ViewCaptureSettings is one (`Step.Set`, or `Step.Write` for its methods)")]
     public Seq<Step<ViewCaptureSettings>> Steps { get; init; }
 
-    [Description("Captures the part of the view a window covers in a picture of it at another size")]
     public static Step<ViewCaptureSettings> Window(Rectangle window, Size preview)
         => Step.Write<ViewCaptureSettings>(settings => IO.lift(() => {
             RhinoViewport? viewport = settings.GetViewport();
@@ -87,7 +77,6 @@ public sealed record PageCapture {
             Point2d At(int x, int y) => new(port.X + (double)x * port.Width / preview.Width, port.Y + (double)y * port.Height / preview.Height);
         }));
 
-    [Description("Pixels of a part of each page, in dots from its top left, without drawing the rest of it")]
     public unsafe IO<Seq<T>> Read<T>(RhinoDoc doc, Rectangle part, Func<PixelView, T> read, Option<Guid> mode = default)
         => Pages(doc).Bind(pages => pages.MapM(page => page.Plain(settings => IO.lift(() => PixelView.Read(part, read, rows => Native.Sent(mode, shown =>
             DisplayNative.rhino_print_tile_read((CRhinoPrintInfo*)Interop.NativeNonConstPointer(settings), shown, part, *rows)), settings)).OnMainThread).Bracket())).Bracket();
@@ -140,7 +129,6 @@ public sealed record PageCapture {
 }
 
 internal sealed record PrintedPage(PageCapture Capture, PagePrint Print, Func<string, IO<string>> Format) {
-    [Description("None for a blank sheet")]
     internal Option<IO<ViewCaptureSettings>> Settings { get; init; }
 
     internal Option<RhinoPageView> Layout { get; init; }

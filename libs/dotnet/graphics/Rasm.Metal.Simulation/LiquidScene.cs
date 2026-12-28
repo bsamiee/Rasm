@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Metal;
 using Rasm.Imaging.Patterns;
@@ -10,23 +9,18 @@ namespace Rasm.Metal.Simulation;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record LiquidScene([property: Description("Most liquid parcels at once")] uint Capacity) {
-    [Description("Corner of the volume to fill at first, in meters")]
+public sealed record LiquidScene(uint Capacity) {
     public Vector3 Start { get; init; }
 
-    [Description("Size of the volume to fill. Zero starts with the sources alone")]
     public Vector3 Span { get; init; }
 
     public Vector3 Gravity { get; init; } = new(0, -9.80665f, 0);
     public Density Density { get; init; } = Density.FromKilogramsPerCubicMeter(998);
     public DynamicViscosity Viscosity { get; init; } = DynamicViscosity.FromPascalSeconds(0.001);
-    [Description("Surface tension in newtons per meter")]
     public float Tension { get; init; } = 0.073f;
     public Angle Contact { get; init; } = Angle.FromDegrees(90);
     public float Spin { get; init; } = 1;
-    [Description("Diffusivity of heat and dye in square meters per second")]
     public float Mixing { get; init; }
-    [Description("Number of parcels to a full cell")]
     public float Rest { get; init; } = 8;
     public float Restitution { get; init; }
     public float Onset { get; init; } = 0.5f;
@@ -36,7 +30,6 @@ public sealed record LiquidScene([property: Description("Most liquid parcels at 
     public uint Seed { get; init; }
     public Seq<FluidSource> Sources { get; init; }
     public Seq<SimulationBody> Bodies { get; init; }
-    [Description("A sheet over x and z carrying sea level in meters and three velocities in meters per second")]
     public Option<KernelResource> Sea { get; init; }
 
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer) {

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using System.Threading.Channels;
@@ -32,7 +31,6 @@ internal sealed record PictureKey(Guid SourceId, long SourceRevision, PictureKin
     internal Option<KeptGeneration> Kept { get; init; }
     internal Option<ComparisonPage> Comparison { get; init; }
 
-    [Description("Pixels at their own size for the loupe. Those of one picture are kept, for as long as the loupe is over it")]
     internal bool Native { get; init; }
 }
 
@@ -94,7 +92,6 @@ internal sealed class PictureCache : IDisposable {
         }),
             static picture => IO.lift(() => picture.Texture.Retain().ToFin(Errors.Cancelled)));
 
-    [Description("States what a comparison of styles shows now. Its captures of an earlier scene or camera leave, and one that still waits is given up, so the styles keep up with a light that is dragged")]
     internal IO<Unit> Follow(Option<(DocumentStamp Scene, CameraView Camera)> compared) => _compared.SwapIO(_ => compared).Map(unit);
 
     internal IO<TextureLease> GetOrCapture(CaptureKey key, Func<IO<TextureLease>> capture)
@@ -190,7 +187,6 @@ internal sealed class PictureCache : IDisposable {
             : IO.pure(unit);
     }
 
-    [Description("An entry of a cache, made once for all who ask for it at one time. It is given up once the last of them has left, its page was turned or its document has closed")]
     private IO<Lifetime<T>> Lease<TKey, T>(IScopedAsyncCache<TKey, T> cache, TKey key, Func<IO<T>> create, Option<ComparisonPage> page = default) where TKey : notnull where T : class, IDisposable
         => IO.liftVAsync(async caller => {
             Option<Owned<(ComparisonPage Page, CancellationToken Token)>> owner = page.Bind(requested => _active.Value.Filter(held => held.Value.Page == requested));

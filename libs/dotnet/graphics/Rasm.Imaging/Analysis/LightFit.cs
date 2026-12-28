@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using MathNet.Numerics.LinearAlgebra;
 using Rasm.Imaging.Color;
@@ -12,14 +11,12 @@ namespace Rasm.Imaging.Analysis;
 // --- [SETUPS]
 
 public sealed partial record LightingSetup {
-    [Description("Setup with the light of a photograph: the even light, and as many lamps as change the picture by more than a trace, the brightest first as the key. A sun or a bare bulb keeps all the light it gives")]
     public static Fin<LightingSetup> Of(PixelFrame photograph, PictureRegion region, int lamps = 3)
         => from asked in Fault.Unless(lamps is >= 0 and <= 16, ImagingReason.Range, lamps)
            from swatch in region.Swatch(photograph, shortSide: 32)
            from covered in Fault.Unless(toSeq(Range(0, swatch.Size.Width * swatch.Size.Height)).Exists(cell => swatch[cell].W > 0f), ImagingReason.NoSamples, swatch.Size)
            select Lit(new LightFit(swatch).Lights(lamps));
 
-    [Description("Setup of even light and of lamps by the middle, the sharpness and the light of their glow in a picture. Parts without light stay out")]
     internal static LightingSetup Lit((Vector3 Even, Seq<(Vector2 Center, float Sharpness, Vector3 Light)> Lamps) light)
         => Unlit with {
             Sky = LightSky.Even with { Level = Vector3.Dot(Gamut.StandardRgb.Luminance, light.Even), Gel = LightGel.Of(light.Even) },
@@ -29,11 +26,9 @@ public sealed partial record LightingSetup {
         };
 }
 
-[Description("What a surface shows of a setup, that faces the camera in the middle of the picture and turns away to a quarter turn at its edges")]
 public sealed record ReferencePicture(LightingSetup Lighting) : PictureGenerator;
 
 public sealed partial record LightRigDistribution {
-    [Description("Setup of a seed, the same in every host. Each choice has a draw of its own, so a changed range leaves the others as they fell")]
     public LightingSetup Drawn(uint seed) {
         uint key = ShadingTypes.shading_mixed_word(seed);
         double reached = (double)Unit(0u) * Sets.Sum(static set => set.Share);

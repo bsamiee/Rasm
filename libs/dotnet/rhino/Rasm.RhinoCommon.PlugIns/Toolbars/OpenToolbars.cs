@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.PlugIns.Commands;
@@ -14,7 +13,6 @@ namespace Rasm.RhinoCommon.PlugIns.Toolbars;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Arrangement of Rhino's panels and toolbars, found by its id or else by its name. Where a stored one and one of Rhino's own share the name, BuiltIn says which")]
 public sealed record WindowLayout(string Name) {
     public Option<Guid> Id { get; init; }
     public bool BuiltIn { get; init; }
@@ -88,7 +86,6 @@ public static class OpenToolbars {
             GeneralSettings.MiddleMouseMode = mode;
         })));
 
-    [Description("The plug-in's own toolbar file. Rhino opens it with the plug-in, and `open` opens it again where the person closed it")]
     public static IO<ToolbarFile> Own(bool open = false)
         => IO.lift(static () => Session.Product).Bind(id => IO.lift(() =>
             (Conversions.Rows(RhinoApp.ToolbarFiles).Find(file => file.Id == id)
@@ -106,11 +103,9 @@ public static class OpenToolbars {
 
         public Seq<Toolbar> Toolbars => Conversions.Rows(toSeq(Range(0, file.ToolbarCount)).Map(file.GetToolbar));
 
-        [Description("Whether a container shows. Rhino selects other tabs in its neighbors when one appears, so each neighbor keeps the tab it had")]
         public Preference<bool> Visible(ToolbarGroup container, Option<RhinoDoc> doc = default)
             => Preference.Of(IO.lift(() => container.Visible).OnMainThread, shown => Live(doc).Bind(open => file.Showing(container, shown, open)).OnMainThread);
 
-        [Description("Tab a container of the plug-in's own file shows")]
         public Preference<Guid> ActiveTab(ToolbarGroup container, Option<RhinoDoc> doc = default) {
             IO<(Guid Bar, Option<RhinoDoc> Doc)> context = Live(doc).Bind(open =>
                 IO.lift(() => file.DockBar(container).ToFin(Fault.Of(RhinoReason.Unavailable, container.Id))).Map(bar => (bar, open)).OnMainThread);

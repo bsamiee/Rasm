@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.IO.Pipelines;
 using Microsoft.Win32.SafeHandles;
 using Rasm.Storage.Digests;
@@ -124,7 +123,6 @@ public static class FilePublication {
             from published in Together(siblings + staged, mode, durability)
             select published);
 
-    [Description("Writes a new folder of files, which appears with all of them or not at all")]
     public static IO<Seq<FileReceipt>> WriteDirectory(FolderPath target, Seq<(string Key, BlobSource Source)> files, Option<DigestKind> digest = default,
         Durability durability = Durability.ContentAndDirectory) {
         return from distinct in IO.lift(Fault.Unless(!files.IsEmpty && files.Map(static file => file.Key).ToHashSet(StringComparer.OrdinalIgnoreCase).Count == files.Count,

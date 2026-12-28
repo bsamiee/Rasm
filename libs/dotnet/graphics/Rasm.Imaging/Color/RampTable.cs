@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using MathNet.Numerics;
 using Rasm.Editing.Values;
@@ -11,7 +10,6 @@ namespace Rasm.Imaging.Color;
 public sealed class RampTable {
     private RampTable(float offset, ImmutableArray<Vector4> samples) => (Offset, Samples) = (offset, samples);
 
-    [Description("Share of a cell before the first sample: 0 for samples on both ends of the ramp, a half for one in the middle of each cell, as a mean over cells takes")]
     public float Offset { get; }
     public ImmutableArray<Vector4> Samples { get; }
 

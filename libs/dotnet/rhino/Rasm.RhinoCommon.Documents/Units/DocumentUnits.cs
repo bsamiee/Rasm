@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using Rasm.Drafting;
@@ -109,7 +108,6 @@ public sealed partial class DocumentUnits {
     public string Format(UnitsNet.Length length, bool appendUnit = true, Option<int> precision = default, Option<CultureInfo> culture = default)
         => Format(Quantities.As(length, Length), appendUnit, precision, culture);
 
-    [Description("A length in the digits and with the decimal mark of Rhino's language. The invariant culture writes plain ones, for a file or a macro to read back")]
     public string Format(double length, bool appendUnit = true, Option<int> precision = default, Option<CultureInfo> culture = default)
         => new QuantityFormat(culture.IfNone(static () => Session.Language)) {
             Written = (_, shown) => Some((Figure(shown, appendUnit, precision), Option<string>.None)),

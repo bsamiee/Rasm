@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Text.Json;
@@ -15,7 +14,6 @@ namespace Rasm.Imaging.Patterns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Two draws of a noise that pull a pattern across and up, in short sides of the picture")]
 public sealed record NoiseWarp(NoiseSource Noise, ShortSideLength Distance) {
     internal (Field Across, Field Up) Drawn(PixelExtent extent, HashSeed seed) {
         return (Pull(1u), Pull(2u));
@@ -37,12 +35,12 @@ public sealed partial class GridPattern {
 public sealed record Grid(
     GridPattern Pattern,
     FieldPlacement Placement,
-    [property: Description("Height of a row of cells")][property: Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)][property: Usual(0.02d, 0.5d)] ShortSideLength Cell,
-    [property: Description("Brick width over cell height")] Factor Aspect,
-    [property: Description("Shift of alternate rows as a share of a brick")] float Offset,
+    [property: Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)][property: Usual(0.02d, 0.5d)] ShortSideLength Cell,
+    Factor Aspect,
+    float Offset,
     Unicolour LineColor,
     Unicolour CellColor,
-    [property: Description("Color of alternate checks, which each brick blends toward by a seeded draw")] Unicolour AlternateColor,
+    Unicolour AlternateColor,
     int Seed = 0) : IEffect<Grid> {
     private const float Rise = 0.8660254f;
 
@@ -54,27 +52,21 @@ public sealed record Grid(
 
     public Option<ShortSideLength> LineWidth { get; init; }
 
-    [Description("Where lines have their full width. They narrow to nothing where coverage falls to zero")]
     public Option<Coverage> Widest { get; init; }
 
     public Option<NoiseWarp> Warp { get; init; }
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    [Description("Offset every N rows, 0 keeps all rows aligned")]
     [Range(0, 16)]
     public int OffsetPeriod { get; init; } = 2;
 
-    [Description("Width multiplier for shortened rows")]
     public Factor Squash { get; init; } = Factor.Unit;
 
-    [Description("Shorten every N rows, 0 keeps all rows the same width")]
     [Range(0, 16)]
     public int SquashPeriod { get; init; }
 
-    [Description("Share of alternate color available to a randomly colored cell")]
     public Fraction ColorSpread { get; init; } = Fraction.MaxValue;
 
-    [Description("Width over which lines and cell edges soften, one pixel when none")]
     public Option<ShortSideLength> Feather { get; init; }
 
     public EffectNeeds Needs => Widest.Map(static held => held.Needs).IfNone(EffectNeeds.None) + (Warp.Exists(static held => held.Noise.Animated) ? Clock.Needs : EffectNeeds.None);
@@ -87,7 +79,6 @@ public sealed record Grid(
            let drawn = Drawn(context.Canvas, context.Seeded(Seed), context.Placed(widths).Followed)
            select Some<EffectResult>(new EffectResult.Layer(context.Painted(drawn, Clock.At(context).Held.TotalSeconds, Feather.Pixels(context.Canvas))));
 
-    [Description("The grid over a whole picture. A line grows no wider than what covers a whole cell")]
     public Field Drawn(PixelExtent extent, HashSeed seed, Option<Field> widths = default) {
         (bool dotted, bool alternating) = (Pattern == GridPattern.Dots, Pattern == GridPattern.Checker);
         Vector4 cell = Field.Light(CellColor);
@@ -140,22 +131,19 @@ public sealed record Stripes(
     WaveProfile Profile,
     FieldPlacement Placement,
     [property: Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)][property: Usual(0.02d, 0.5d)] ShortSideLength Wavelength,
-    [property: Description("Angle folding the stripes into chevrons about the vertical axis of their placement")] Angle Bend,
-    [property: Description("Start of the first wave in turns")] float Phase,
-    [property: Description("Waves passing per second")] float Speed,
+    Angle Bend,
+    float Phase,
+    float Speed,
     ColorRamp Colors) : IEffect<Stripes> {
     public static Stripes Default { get; } = new(WaveProfile.Sine, FieldPlacement.Default, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f,
         Ramps.Threshold(new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d, 0.4d), Fraction.MinValue, Fraction.MaxValue));
 
-    [Description("Share of a square-wave period occupied by the last ramp color")]
     public Fraction Duty { get; init; } = Fraction.Half;
 
-    [Description("Where the last color lasts for its full share of a square wave")]
     public Option<Coverage> Longest { get; init; }
 
     public Option<NoiseWarp> Warp { get; init; }
 
-    [Description("Blend from straight or bent stripes to concentric rings")]
     public Fraction Radial { get; init; }
 
     public static Stripes Rings { get; } = Default with { Radial = Fraction.MaxValue };
@@ -175,7 +163,6 @@ public sealed record Stripes(
            from colors in Drawn(context.Canvas, seconds, context.Placed(duties).Followed, context.Seeded(0))
            select Some<EffectResult>(new EffectResult.Layer(context.Painted(colors, seconds)));
 
-    [Description("The stripes over a whole picture, so many seconds after they began to pass")]
     public Fin<Field> Drawn(PixelExtent extent, double seconds = 0d, Option<Field> duties = default, HashSeed seed = default)
         => from colors in Field.Ramped(Colors)
            let travel = Speed * seconds
@@ -196,7 +183,6 @@ public sealed record Stripes(
                Some: duty => Field.Lerp(colors.Knots[0].Value, colors.Knots[^1].Value, Field.Above(phase, 1f - duty)),
                None: () => phase.Through(Waved(colors)));
 
-    [Description("Colors along one wave, whose level runs over them. A square one gives the last of them for the share stated as its duty")]
     private Response<Vector4> Waved(Response<Vector4> colors) {
         const int Samples = 128;
         Seq<Knot<Vector4>> knots = colors.Knots;

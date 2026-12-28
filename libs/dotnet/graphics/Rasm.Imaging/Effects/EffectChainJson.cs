@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.IO.Hashing;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -53,7 +52,6 @@ file sealed record EffectEntry(Guid Id, string Kind, JsonNode State) {
            select supported;
 }
 
-[Description("Reads and writes a chain that stands in another record by the standard catalog")]
 internal sealed class StandardChainJson : JsonConverter<EffectChain> {
     public override EffectChain? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => JsonSerializer.Deserialize(ref reader, EffectCatalog.Standard.Info);
 
@@ -163,7 +161,6 @@ internal sealed class RowConverter : JsonConverterFactory {
 internal static class EffectChainJson {
     private static readonly ConditionalWeakTable<Effect, StrongBox<UInt128>> s_digests = [];
 
-    [Description("Digest of all an effect is set to, whichever effect it is")]
     internal static UInt128 Digest(Effect effect)
         => s_digests.GetOrAdd(effect, static held => {
             JsonSerializerOptions options = EffectCatalog.Standard.Info.Options;

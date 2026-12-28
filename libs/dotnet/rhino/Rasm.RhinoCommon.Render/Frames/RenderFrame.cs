@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
@@ -25,12 +24,9 @@ public interface IRenderedFrame {
     public IO<FrameChannels> Channels { get; }
     public IRenderedFrame Source => this;
     public Option<CameraView> View => None;
-    [Description("What the numbers in its object and material channels stand for, once the picture is captured or saved with them")]
     public Option<Seq<RenderOwnerId>> Owners => None;
-    [Description("Four samples a pixel, row after row from the top. A lone value fills all three colors, and what holds no alpha is opaque")]
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default);
 
-    [Description("One picture of frames that each hold a tile of it")]
     public static Fin<IRenderedFrame> Joined(Size picture, Seq<(PictureTile Tile, IRenderedFrame Frame)> tiles)
         => Fault.Unless(tiles.ForAll(row => row.Tile.Drawn.Contains(row.Tile.Area) && Viewports.Fits(row.Tile.Drawn, picture))
                 && tiles.Sum(static row => (long)row.Tile.Area.Width * row.Tile.Area.Height) == (long)picture.Width * picture.Height,
@@ -61,24 +57,18 @@ file sealed class TiledFrame(Size picture, Seq<(PictureTile Tile, IRenderedFrame
     }
 }
 
-[Description("Files of the frames of a shot by number, each with every size it was saved at. Effects that read other frames than the one they draw take them from here")]
-public sealed record FrameSequence([property: Description("Frames a second")] double Rate, HashMap<int, Seq<FilePath>> Files) {
-    [Description("How many frames the shot has, counted from 0. An effect that reads one of them without a file then fails by its number. Unset, it takes that frame as one past the end, as for a look at a film half rendered")]
+public sealed record FrameSequence(double Rate, HashMap<int, Seq<FilePath>> Files) {
     public Option<int> Frames { get; init; }
 }
 
-[Description("A finished picture with the model and the camera it shows")]
 public sealed record RenderedView(IRenderedFrame Frame, RhinoDoc Document, CameraView Camera) {
     public Option<NodaTime.Duration> Time { get; init; }
     public Option<CameraView> PreviousCamera { get; init; }
     public Option<Rectangle> Window { get; init; }
-    [Description("The state of the model it was rendered from")]
     public Option<DocumentStamp> Stamp { get; init; }
 
-    [Description("Reads the shot the picture is a frame of")]
     public IO<Option<FrameSequence>> Shot { get; init; } = IO.pure(Option<FrameSequence>.None);
 
-    [Description("Hears why an effect was left out where the picture is graded without it, in place of the log")]
     public Option<Func<Error, IO<Unit>>> Noted { get; init; }
 
     internal static IO<RenderedView> Of(RhinoDoc doc, RenderJob job, RenderSession session)
@@ -87,7 +77,6 @@ public sealed record RenderedView(IRenderedFrame Frame, RhinoDoc Document, Camer
            select new RenderedView(session.Frame, doc, camera) { Time = job.Time, PreviousCamera = previous, Window = Some(session.DataWindow) };
 }
 
-[Description("A window of Rhino's renderer, filled by whoever renders into it")]
 public sealed class RenderFrame : IRenderedFrame {
     private readonly IO<Option<RenderWindow>> _window;
     private readonly Option<(RhinoDoc Document, CameraView Camera)> _owner;
@@ -164,7 +153,6 @@ public sealed class RenderFrame : IRenderedFrame {
                          from read in Filled(window, new(channel), area, pixels.Span)
                          select pixels);
 
-    [Description("Reads a channel into memory the caller makes, handed what fills it: four samples a pixel, or as many as the channel holds")]
     public IO<T> Read<T>(RenderWindow.StandardChannels channel, Rectangle region, Func<Action<Span<float>>, T> build)
         => Use(window => RenderRegion.Within(window.Size(), region).Bind(area => Try.lift(() => build(pixels =>
             ignore(Filled(window, new(channel), area, pixels.AsSpan2D(area.Height, pixels.Length / area.Height)).ThrowIfFail()))).Run()));
@@ -200,7 +188,6 @@ public sealed class RenderFrame : IRenderedFrame {
     public IO<Unit> Write(RenderChannel.Custom channel, Rectangle region, ReadOnlyMemory2D<byte> pixels)
         => Use(window => RenderChannel.Pixels(channel, ChannelSource(window, channel.Id), region, pixels));
 
-    [Description("One channel of a region after the post effects of these stages, every stage unless stated, have run over the window")]
     public unsafe IO<Memory2D<byte>> Run(Rectangle region, Guid showing, RenderChannel output, Option<Seq<PostEffectType>> stages = default, bool gamma = true,
         PostEffectExecuteContexts context = PostEffectExecuteContexts.ProductionRendering, PostEffectHistograms histograms = default, bool rendering = false) {
         rhino_effect_run stated = new() {
@@ -220,7 +207,6 @@ public sealed class RenderFrame : IRenderedFrame {
 
     // --- [FILES]
 
-    [Description("Writes the window as Rhino does: with its channels and effects where the extension is .rimage, else as the picture it shows")]
     public unsafe IO<Unit> Write(FilePath path, bool alpha = false, Option<Guid> renderer = default) {
         rhino_render_file file = path.Extension == Some(FrameFile.Extension)
             ? new() { frame_buffer = true } : new() { renderer = Conversions.Unset(renderer), saves_alpha = alpha };

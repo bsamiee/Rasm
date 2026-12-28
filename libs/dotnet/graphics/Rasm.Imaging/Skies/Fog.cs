@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
@@ -26,30 +25,28 @@ public closed record Fog : IEffect<Fog> {
     }
 
     public sealed record Depth(
-        [property: Description("Deviation of the density around its mean, by the billows")] [property: Range(0d, double.PositiveInfinity)] [property: Usual(0d, 1d)] float Variation = 0f, int Seed = 0) : Fog, IDomains<Depth> {
+        [property: Range(0d, double.PositiveInfinity)][property: Usual(0d, 1d)] float Variation = 0f, int Seed = 0) : Fog, IDomains<Depth> {
         public static Seq<DomainRule<Depth>> Domains { get; } = [
             DomainRule.Of(static (Depth state) => state.Density.Value, static _ => Scale.Free.Within(0d, 20d) with { Usual = Some((0d, 3d)) }),
         ];
 
         [Range(0d, 20d)] public Varying<float> Density { get; init; } = 1f;
-        [Description("Distance where fog begins")] public UnitsNet.Length Start { get; init; }
-        [Description("Distance beyond the start where five percent of contrast remains at unit density")]
+        public UnitsNet.Length Start { get; init; }
         [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)]
         public UnitsNet.Length Visibility { get; init; } = UnitsNet.Length.FromMeters(300);
-        [Description("Rise above the camera that reduces density by a factor of e. Below the camera it is even")]
         [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)]
         public Option<UnitsNet.Length> ScaleHeight { get; init; }
-        [Description("Direction toward the sun in world space")]
         public Vector3 Sun { get; init; } = Vector3.UnitZ;
         [Range(0d, double.PositiveInfinity)] public float SunGlow { get; init; }
         [Range(-0.99d, 0.99d)] public float Forward { get; init; } = 0.76f;
         internal double AttenuationLength => Visibility.Meters.ToDouble() / double.Log(20d);
-        [Description("Distance past which fog stops")] public Option<UnitsNet.Length> Cutoff { get; init; }
-        [Description("Billows, which stay in the world as the camera moves. Their scales count in widths, across the ground and then upward")]
+        public Option<UnitsNet.Length> Cutoff { get; init; }
         public NoiseSource Noise { get; init; } = NoiseSource.Default with { ScaleZ = NoiseSource.Default.ScaleX, Octaves = new Octaves { Detail = 4f, Roughness = 0.2f } };
-        [Description("Distance from one billow to the next")] [Range(1e-3d, double.PositiveInfinity)] [Usual(1d, 200d)]
+        [Range(1e-3d, double.PositiveInfinity)]
+        [Usual(1d, 200d)]
         public UnitsNet.Length Width { get; init; } = UnitsNet.Length.FromMeters(30);
-        [Description("Places along a ray where the billows are read")] [Range(1, 64)] [Usual(6d, 16d)]
+        [Range(1, 64)]
+        [Usual(6d, 16d)]
         public int Samples { get; init; } = 12;
         public ColorRamp Colors { get; init; } = Ramps.Solid(new Veil().Color);
         public EffectClock Clock { get; init; } = EffectClock.Default;
@@ -82,7 +79,6 @@ public closed record Fog : IEffect<Fog> {
             ? depth.Density.Needs + new EffectNeeds { Guides = [PlaneRole.Depth], Time = depth.Variation is not 0f && depth.Noise.Animated && depth.Clock.Needs.Time }
             : EffectNeeds.None;
 
-    [Description("Fog lies along the ray of each pixel, so a window reads its own pixels, those its density follows and those whose light it gathers")]
     public Option<EffectReach> Reach(EffectContext context)
         => from gathered in context.Diffusing(Diffusion)
            from reach in this is Depth depth && !Clear

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using LanguageExt.ClassInstances;
 using Rasm.Drafting;
@@ -118,7 +117,6 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
         => IO.lift(TitleBlock.Validated(toSeq(Sources.Filter(static source => source.Key.IsSome).Keys), convention.Revisions, entries))
             .Bind(block => Kept(doc, page, block, toSeq(entries.Keys))).OnMainThread;
 
-    [Description("The title block of a sheet on its page, in text that follows the page: its values are written there, and what Title or Write changes later shows in it. A field of the block without a value shows what the page holds, and one without a source here keeps the text of the block")]
     public IO<Unit> Draw(RhinoDoc doc, RhinoPageView page, Sheet sheet, TitleBlock block, MarkStyle style, Option<TitleBlockForm> form = default)
         => (from written in Kept(doc, page, block, toSeq(block.Values.Keys))
             from fields in IO.lift(toSeq(Sources.AsIterable()).Traverse(entry => entry.Value.Text(Some(sheet)).Map(text => text.Map(held => (entry.Key, held)))).As())

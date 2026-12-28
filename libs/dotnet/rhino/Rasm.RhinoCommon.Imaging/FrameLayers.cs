@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
@@ -30,29 +29,20 @@ public enum FrameLayerKind {
     Matte,
 }
 
-[Description("One layer made of a channel of a frame, read a part at a time")]
 public sealed record FrameLayer(RenderChannel.Standard Source, FrameLayerKind Kind, ExrLayer<PixelReader> Layer) {
-    [Description("Its colors in another encoding. Numbers stay as they are")]
     public PixelReader Converted(ColorEncoding encoding) => Layer.Pixels.Content is PixelContent.Colors ? Layer.Pixels.Converted(encoding) : Layer.Pixels;
 }
 
-[Description("Which channels of a frame become layers beside its picture, and how a file names and states them")]
 public sealed record FrameLayers {
-    [Description("Channels to take, by default those the render asked for, with those effects read and line work")]
     public Option<Seq<RenderChannel>> Channels { get; init; }
     public ChannelNaming Naming { get; init; } = new("rgba", static role => RenderGuide.For(role).Map(static guide => guide.Key).IfNone(role.ToString), "position", "inverse-depth", Matrix4x4.Identity, Matrix4x4.Identity);
-    [Description("Normals along the axes of the camera in place of those of the model")]
     public bool ViewSpace { get; init; }
-    [Description("Adds where each pixel lies in the model")]
     public bool Position { get; init; }
-    [Description("Channels of numbers that also give a mask for each object or material they hold")]
     public Seq<RenderWindow.StandardChannels> Mattes { get; init; } = [RenderWindow.StandardChannels.ObjectIds, RenderWindow.StandardChannels.MaterialIds];
-    [Description("Gamut of a frame that states none of its own")]
     public Gamut Working { get; init; } = Gamut.StandardRgb;
 
     // --- [READING]
 
-    [Description("The layers of the part of a frame its window shows, each as large as that part")]
     public IO<Seq<FrameLayer>> Read(RenderedView view)
         => from source in IO.lift(() => view.Frame.Source)
            from held in source.Channels

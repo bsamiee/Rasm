@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Metal;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -28,14 +27,11 @@ public sealed partial class RulerSide {
     internal rhino_ruler_flags Flags { get; }
 }
 
-[Description("Where the ticks of a ruler lie")]
 public sealed record RulerFacing {
     private RulerFacing(rhino_ruler_flags flags, Plane plane) => (Flags, Plane) = (flags, plane);
 
-    [Description("Across the track as the eye sees it")]
     public static RulerFacing View { get; } = new(rhino_ruler_flags.none, Plane.WorldXY);
 
-    [Description("Across the track, in the plane it bends in")]
     public static RulerFacing Normal { get; } = new(rhino_ruler_flags.faces_normal, Plane.WorldXY);
 
     public static RulerFacing In(Plane plane) => new(rhino_ruler_flags.faces_plane, plane);
@@ -43,11 +39,9 @@ public sealed record RulerFacing {
     internal rhino_ruler_flags Flags { get; }
     internal Plane Plane { get; }
 
-    [Description("Lines over a strip of a stated plane in place of ticks. The strip is measured from the track, the width of the lines in points, and they show within a reach of the pointer in points")]
     public Option<(Interval Across, double MinorWidth, double MajorReach, double MinorReach)> Grid { get; init; }
 }
 
-[Description("One place a label may take, in points from where it belongs, y up. Of the places that are free, the one with the least cost is taken")]
 public sealed record LabelPlace(Vector2d Offset) {
     private static readonly Seq<double> s_rings = [11d, 20d, 32d, 48d, 68d, 92d, 122d, 156d, 196d];
 
@@ -77,17 +71,13 @@ public sealed record WidgetMaterial(bool Lit) {
     public Fraction Gloss { get; init; }
 }
 
-[Description("Where a magnifier over the model looks from")]
 public sealed record InsetCamera {
     private InsetCamera() { }
 
-    [Description("With the camera of its viewport")]
     public static InsetCamera Live { get; } = new();
 
-    [Description("With the camera of its viewport, zoomed out until the edge is in sight. Below the least zoom nothing is drawn")]
     public static InsetCamera Fitted(ScalarPoint edge, Scalar minimum) => new() { Fit = Some((edge, minimum)) };
 
-    [Description("Straight at the plane, where the zoom is points to a unit of the model")]
     public static InsetCamera Planar(Plane plane) => new() { Oriented = Some(plane) };
 
     internal Option<Plane> Oriented { get; init; }
@@ -204,7 +194,6 @@ public closed record Primitive {
 
         internal Curve? CurveAt(ScalarScope scope) => CurveThrough(PointsAt(scope));
 
-        [Description("A line through evenly spaced values, as a small chart draws them. The value 0 lies at the start of the second span and 1 at its end")]
         public static Path Of(Seq<double> values, (Scalar From, Scalar To) across, (Scalar From, Scalar To) along)
             => values switch {
                 [] => new(),
@@ -240,7 +229,6 @@ public closed record Primitive {
         public RulerSide Side { get; init; } = RulerSide.Left;
     }
 
-    [Description("A box, plane, ellipsoid or cylinder that reaches from -1 to 1 along each axis before its transform")]
     public sealed record Shape : Primitive {
         private Shape(rhino_shape_kind kind, Transform unit, rhino_shape_flags flags = rhino_shape_flags.none) => (Kind, Unit, Flags) = (kind, unit, flags);
 
@@ -250,7 +238,6 @@ public closed record Primitive {
 
         public static Shape Box(Transform unit) => new(rhino_shape_kind.box, unit);
 
-        [Description("A plane, with an arrow along its normal, against it or both")]
         public static Shape Plane(Transform unit, bool forward = false, bool backward = false)
             => new(rhino_shape_kind.plane, unit, (forward ? rhino_shape_flags.normal_forward : rhino_shape_flags.none) | (backward ? rhino_shape_flags.normal_backward : rhino_shape_flags.none));
 
@@ -261,25 +248,18 @@ public closed record Primitive {
         public bool IsSolid => Kind is not rhino_shape_kind.plane;
         public bool IsCurved => Kind is rhino_shape_kind.ellipsoid or rhino_shape_kind.cylinder;
 
-        [Description("Part of an ellipsoid or cylinder that is drawn, in radians around its axis and up from its middle")]
         public Option<(Interval Around, Interval Up)> Sweep { get; init; }
         public (int Latitudes, int Longitudes) Lines { get; init; } = (5, 5);
 
-        [Description("Draws one of every so many lines of a sweep stronger, and none at 0")]
         public (int Latitudes, int Longitudes) Stronger { get; init; }
     }
 
-    [Description("Text at a place of the model. Where labels would cover each other, the one with the higher priority and then the nearer one stays, and the other takes its next place or goes")]
     public sealed record Label(Readout Readout, ScalarPoint At) : Primitive {
         public Seq<LabelPlace> Places { get; init; } = LabelPlace.On;
-        [Description("Curve the letters bend along")]
         public Option<Track> Track { get; init; }
-        [Description("Direction the text turns with")]
         public Option<Vector3d> Along { get; init; }
         public int Priority { get; init; }
-        [Description("Cost past which the label is left out, that of its place and of the lines it would cover together")]
         public double Most { get; init; } = double.PositiveInfinity;
-        [Description("Draws a line to where the label belongs")]
         public bool Leads { get; init; }
     }
 
@@ -297,11 +277,9 @@ public closed record Primitive {
             public Seq<Guid> Objects { get; init; }
             public Seq<GeometryBase> PreviewGeometry { get; init; }
             public bool Selection { get; init; }
-            [Description("Further objects and geometry in a display mode or a color of their own")]
             public Seq<(Seq<Guid> Objects, Seq<GeometryBase> PreviewGeometry, Option<Guid> Mode, Option<ColorBinding> Ink)> Layers { get; init; }
             public Seq<Plane> Sections { get; init; }
             public Option<DisplayImage.Pixels> Annotations { get; init; }
-            [Description("How the scale line is written: a length, a number or a number in steps, in units of the document by default")]
             public ReadoutFormat Format { get; init; } = Scale.Length.Notation;
         }
 

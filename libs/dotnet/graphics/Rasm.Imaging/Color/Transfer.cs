@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
@@ -98,7 +97,6 @@ public closed partial record Transfer : IConvertible<string> {
         }
     }
 
-    [Description("A curve whose equal steps of code multiply the light, as cameras record it and grades hold it. Each stands under one name")]
     public sealed record Log : Transfer {
         private Log(Preset<shading_transfer> named) => (Key, Stated) = (named.Key.Replace('_', '-'), named.Value);
 
@@ -107,10 +105,8 @@ public closed partial record Transfer : IConvertible<string> {
         internal static Log Log100 { get; } = Decades("log100", "Logarithm over a range of 100 to 1", 0.5f);
         internal static Log Log100Sqrt { get; } = Decades("log100_sqrt", "Logarithm over a range of 316 to 1", 0.4f);
 
-        [Description("Curves of cameras and of grading, with their titles and who publishes them")]
         public static Seq<Preset<Log>> Presets { get; } = TransferPresets.All.Map(static preset => preset.Map(_ => new Log(preset))).Strict();
 
-        [Description("The name people pick a curve by and files hold")]
         internal string Key { get; }
         internal shading_transfer Stated { get; }
         public LogCurve Curve => LogCurve.Of(Stated.logarithm);
@@ -196,7 +192,6 @@ public closed partial record Transfer : IConvertible<string> {
             Log or Pq => new ColorTransform.Transfer(this, Inverted: decode),
         };
 
-    [Description("The signal as a kernel of the caller's own reads it, HLG over the luminance of these primaries")]
     public shading_transfer Parameters(Gamut working) {
         shading_dynamic_range range = new() { white = (float)Luminance.White, peak = (float)Luminance.Peak };
         return this switch {

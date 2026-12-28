@@ -54,7 +54,6 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
 
     internal Guid Session { get; } = Guid.CreateVersion7();
     public int Page { get; init; }
-    [Description("View a picked look goes to, unset for the document")]
     public Option<Guid> Target { get; init; }
     internal ComparisonPage Comparison => new(Session, Page);
 
@@ -116,7 +115,6 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
             Current = workspace.ShowingModel,
         }.Cons(LooksFor(workspace, Target, ComparisonPage.Of(workspace.Looks.Stacks, Page), culture).Map(band => band with { Current = band.Current && !workspace.ShowingModel }));
 
-    [Description("Looks a person chooses from for a view, or without one for the document. A chosen view with a grade of its own is the one, but over the sheet of every view. The grade of the document comes first where a view can follow it, and one that is no saved look has a band too")]
     internal static Seq<TestBand> LooksFor(Workspace workspace, Option<Guid> view, Seq<Look.Stack> looks, CultureInfo culture) {
         EffectChain document = workspace.Grade.Stack;
         Option<QueuedRender> target = view.Bind(id => workspace.Queue.Entries.Find(entry => entry.Id == id)) || workspace.Own.Filter(_ => !workspace.ShowsSheet);
@@ -259,7 +257,6 @@ internal static class ComparisonStrip {
 
     // --- [BANDS]
 
-    [Description("Grade of the band a person points at in the picture or among its buttons, or else of the one that is worn")]
     internal static Option<EffectChain> Pointed(Workspace workspace, TestStrip strip, Option<Key> hovered) {
         Key scope = Scope(strip.Comparison);
         Seq<TestBand> bands = strip.Bands(workspace).Strict();

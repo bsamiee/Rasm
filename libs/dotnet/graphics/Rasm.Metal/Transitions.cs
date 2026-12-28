@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Shading;
@@ -16,15 +15,14 @@ namespace Rasm.Metal;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum TransitionReading {
-    [Description("The finished picture")] Picture,
-    [Description("Share of the transition at which each place starts to change, how fast that share rises to the right and down in one meter, and the number of the piece the place belongs to, 0 for none. Dust, light or sound can follow it")] Arrival,
+    Picture,
+    Arrival,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Transitions {
     extension(Transition transition) {
-        [Description("Time for the front to cross this frame at its stated speed, including the time it takes to open each place")]
         public NodaTime.Duration Duration(PixelExtent extent) => NodaTime.Duration.FromSeconds(Seconds(transition.Record(0f).scene, extent));
 
         private effect_transition Record(TransitionMoment moment) {
@@ -41,12 +39,10 @@ public static class Transitions {
             : scene.timing.seconds;
 
     extension(Picture first) {
-        [Description("This picture as it changes into a second one. Both are linear light, premultiplied")]
         public Fin<Picture> Into(Picture second, PixelExtent extent, Transition transition, TransitionMoment moment, TransitionReading reading = TransitionReading.Picture)
             => first.Stated(second, extent, transition, moment, [reading is TransitionReading.Arrival ? effect_transition_role.arrival : effect_transition_role.picture])
                 .Map(work => work.Plan.Run(extent, Some(work.Version), new KernelOutput.Picture(extent)).Picture());
 
-        [Description("A breaking pane and its convex parts after the last strike. Measure the parts together with any readings of the picture")]
         public Fin<(Picture Picture, Reading<Seq<ShardPart>> Shards)> ShatteredInto(Picture second, PixelExtent extent, Transition transition, TransitionMoment moment)
             => from pane in Fault.Unless(transition.Geometry.Exists(static geometry => geometry is TransitionShatter), ImagingReason.Unsupported, transition.Geometry)
                from work in first.Stated(second, extent, transition, moment, [effect_transition_role.picture, effect_transition_role.shards, effect_transition_role.poses])

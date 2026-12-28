@@ -18,7 +18,6 @@ namespace Rasm.Skia.Controls.Forms;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Changes to the sections and rows of every form below a view, each taking what the form made and returning it changed")]
 public sealed record FormStyle : Monoid<FormStyle> {
     public static FormStyle Empty { get; } = new();
 
@@ -28,7 +27,6 @@ public sealed record FormStyle : Monoid<FormStyle> {
     public FormStyle Combine(FormStyle rhs) => new() { Sections = Sections + rhs.Sections, Rows = Rows + rhs.Rows };
 }
 
-[Description("Editor of every field a record states, or of the groups given in their place")]
 public sealed record Form<TState>(Snapshot<TState> State) : View.Component where TState : notnull {
     private readonly Option<Seq<Group<TState>>> _groups;
 
@@ -36,13 +34,9 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
 
     public Seq<Group<TState>> Groups { get => _groups.IfNone(Group.Derived<TState>); init => _groups = Some(value); }
     public Arrangement Arrangement { get; init; } = new Arrangement.Form();
-    [Description("Words the rows answer. The form offers its own field for them where it is searchable")]
     public Search Filter { get; init; } = Search.Everything;
-    [Description("How lists and choices lay out what a search finds, in place of their own arrangement")]
     public Option<Arrangement> Results { get; init; }
-    [Description("Whether the form shows a search field. Unstated, it shows one over the groups it derived from a record of several")]
     public Option<bool> Searchable { get; init; }
-    [Description("Forms naming one key line their labels up in one column, which a person can resize")]
     public Option<Key> SharedColumns { get; init; }
     internal HashSet<Type> Within { get; init; } = [typeof(TState)];
 
@@ -119,7 +113,6 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
             };
     }
 
-    [Description("Runs the first choice or item that answers the filter, in the order a person sees them")]
     internal Option<IO<Unit>> First(BuildContext context) {
         Seq<Field<TState>> pinned = PinnedFields(Groups.Filter(Shown), context.Layout.Bind(static held => held.Value).Map(static held => held.Pinned).IfNone([]));
         return new FirstResult<TState>(this, Filter, context.Format.Culture).Of(pinned.Map(static Row<TState> (field) => field) + Groups.Map(static Row<TState> (group) => group));

@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.ComponentModel;
 using System.Globalization;
 
 namespace Rasm.Drafting.Naming;
@@ -11,10 +10,8 @@ public sealed record NameRefusal(Option<NameField> Field, string Found, Drafting
 }
 
 public sealed record NameField(string Key, string Characters, int MinWidth = 1, Option<int> MaxWidth = default, bool Required = true) {
-    [Description("Least number the field takes, which makes it the sequence a series counts by")]
     public Option<int> FirstNumber { get; init; }
 
-    [Description("Codes a value opens with and what they mean, in the order names sort. Any value goes where there are none")]
     public Seq<(string Code, string Meaning)> Codes { get; init; }
 
     public Option<Clause> Source { get; init; }

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using Darkroom.Output.Formats;
@@ -23,12 +22,10 @@ namespace Darkroom.Output.Proofs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("The paper of a proof. Without a size it is the smallest of the region that shows the print at its full size")]
 internal sealed record ProofPaper(Option<SheetSize> Size = default) : INamedValues<ProofPaper> {
     public static Seq<(string Name, ProofPaper Value)> NamedValues { get; }
         = [("Fitted", new ProofPaper()), .. SheetSize.Published.Map(static size => (size.Name, new ProofPaper(Some(size))))];
 
-    [Description("The sheet for a print of these sides and the scale it is printed at, which is below one where no sheet is large enough")]
     internal Fin<(Sheet Sheet, DrawingScale Scale)> Holding((UnitsNet.Length Width, UnitsNet.Length Height) print, UnitsNet.Length margin) {
         DraftingConvention practice = Size.Map(static size => DraftingConvention.Of(size) with { Sizes = [size] })
             .IfNone(static () => FrameRatio.Metric(LocalText.Culture) ? DraftingConvention.Iso : DraftingConvention.Ncs);
@@ -46,7 +43,6 @@ internal static class ProofSheet {
     private static readonly UnitsNet.Length s_text = UnitsNet.Length.FromMillimeters(2.5m);
     private static readonly UnitsNet.Length s_foot = UnitsNet.Length.FromMillimeters(12);
 
-    [Description("A PDF page with the print at the size it is made for, over its name and how it was made. It is printed at actual size")]
     internal static IO<Unit> Written(RenderedView print, EffectChain stack, Stream stream, Option<PrintResolution> stated, Seq<string> caption, ProofPaper paper) {
         Size pixels = print.Window.Map(static window => window.Size).IfNone(print.Camera.Pixels);
         return (from resolution in stated.Match(Some: IO.pure, None: () => OutputTarget.Resolution(print.Document))
@@ -70,7 +66,6 @@ internal static class ProofSheet {
                 select written).Bracket();
     }
 
-    [Description("The sides a picture prints at. One that states no density prints at that of a proof")]
     private static (UnitsNet.Length Width, UnitsNet.Length Height) Printed(PrintResolution resolution, Size pixels)
         => resolution.Paper(pixels).IfNone(() => (UnitsNet.Length.FromInches(pixels.Width / Density), UnitsNet.Length.FromInches(pixels.Height / Density)));
 

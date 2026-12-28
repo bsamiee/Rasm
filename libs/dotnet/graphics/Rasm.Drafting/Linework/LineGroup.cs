@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using Rasm.Drafting.Materials;
 using Rasm.Drafting.Sheets;
 using UnitsNet;
@@ -145,7 +144,6 @@ public sealed record LineGroup {
     public Seq<StrokeStyle> StandardStrokes()
         => (toSeq(LineType.Items).Map(type => new StrokeStyle(type, Narrow)) + toSeq(LineRole.Items).Map(Stroke).Filter(static style => !style.IsContinuous)).Distinct();
 
-    [Description("Weights that thin with the distance behind the cut: medium from the first distance, narrow from twice it, fine and screened from four times it")]
     public static Seq<(UnitsNet.Length Beyond, LineWeight Weight, Ratio Screening)> Receding(UnitsNet.Length first, Option<Ratio> farthest = default) => [
         (UnitsNet.Length.Zero, LineWeight.Wide, Ratio.FromPercent(100)),
         (first, LineWeight.Medium, Ratio.FromPercent(100)),

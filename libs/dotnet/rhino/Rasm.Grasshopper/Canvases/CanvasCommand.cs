@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Eto.Drawing;
 using Eto.Forms;
 using Grasshopper2.Doc;
@@ -41,7 +40,6 @@ public sealed record CanvasCommand {
 
     public static CanvasCommand Run(Nomen nomen, Func<Canvas, SelectionResult, IO<Unit>> body) => new(nomen, new CanvasAction.Picked(body));
 
-    [Description("Runs the edits as one undo step named after the command")]
     public static CanvasCommand Edit(Nomen nomen, params Seq<DocumentEdit> edits)
         => Run(nomen, canvas => canvas.Document.Edit(nomen.Name, edits).Map(unit)) with { Enabled = static canvas => canvas.Document is not null };
 
@@ -79,7 +77,6 @@ public sealed record CanvasCommand {
 
     // --- [GROUPS]
 
-    [Description("What a command inside a group takes from the group: its conditions, and its place unless it states one")]
     internal CanvasCommand Under(CanvasCommand parent)
         => this with {
             Menu = Menu || (Context.IsNone && parent.Menu),

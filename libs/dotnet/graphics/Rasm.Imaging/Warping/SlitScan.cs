@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Video;
 
@@ -18,5 +17,4 @@ public sealed partial record SlitScan : IEffect<SlitScan> {
             .Map(frame => Some<EffectResult>(context.Encoded(context.Generated(frame))));
 }
 
-[Description("A slit across this picture adds a strip to those of the frames before it")]
 public sealed record SlitFrame(SlitScan Settings, Picture Picture) : StreamFrame(Picture);

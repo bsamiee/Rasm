@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Media;
@@ -15,9 +14,7 @@ public sealed record TextPaint : Monoid<TextPaint> {
     public static TextPaint Empty { get; } = new();
 
     public Option<ColorValue> Background { get; init; }
-    [Description("Shadows of the letters. A spread without an offset is a halo")]
     public Option<Seq<Shadow>> Shadows { get; init; }
-    [Description("Draws the letters as their outline alone")]
     public Option<Stroke> Outline { get; init; }
     public HashMap<ushort, ColorValue> Palette { get; init; }
 

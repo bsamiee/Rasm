@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Linq.Expressions;
 using System.Numerics;
@@ -26,9 +25,7 @@ public sealed record GradingRgbm(float Red, float Green, float Blue, float Maste
             member, _ => scale, static channel => channel.Red, static channel => channel.Green, static channel => channel.Blue, static channel => channel.Master));
 }
 
-[Description("Primary grade as OpenColorIO states it, with the controls each kind of signal has")]
 public closed record GradingPrimary : IEffect<GradingPrimary> {
-    [Description("Scene light, in stops")]
     public sealed record Linear : GradingPrimary, IDomains<Linear> {
         public static Seq<DomainRule<Linear>> Domains { get; } = GradingRgbm.Within<Linear>(Scale.Free.Within(-10d, 10d), static state => state.Exposure)
             + GradingRgbm.Within<Linear>(Scale.Free.Within(-1d, 1d) with { Usual = Some((-0.2d, 0.2d)) }, static state => state.Offset, static state => state.Lift)
@@ -36,12 +33,11 @@ public closed record GradingPrimary : IEffect<GradingPrimary> {
 
         public GradingRgbm Exposure { get; init; } = GradingRgbm.Zero;
         public GradingRgbm Offset { get; init; } = GradingRgbm.Zero;
-        [Description("Light added to black, which fades out toward 1")] public GradingRgbm Lift { get; init; } = GradingRgbm.Zero;
+        public GradingRgbm Lift { get; init; } = GradingRgbm.Zero;
         public GradingRgbm Contrast { get; init; } = GradingRgbm.Unit;
-        [Description("Stops from middle gray where contrast turns")][Range(-7f, 7f)] public float Pivot { get; init; }
+        [Range(-7f, 7f)] public float Pivot { get; init; }
     }
 
-    [Description("A logarithmic signal, where brightness counts in printer points")]
     public sealed record Log : GradingPrimary, IDomains<Log> {
         public static Seq<DomainRule<Log>> Domains { get; } = GradingRgbm.Within<Log>(Scale.Free.Within(-100d, 100d), static state => state.Brightness)
             + GradingRgbm.Within<Log>(Scale.Free.Within(LowerBound, 4d), static state => state.Contrast, static state => state.Gamma);
@@ -52,10 +48,9 @@ public closed record GradingPrimary : IEffect<GradingPrimary> {
         public float Pivot { get; init; } = -0.2f;
         public float PivotBlack { get; init; }
         public float PivotWhite { get; init; } = 1f;
-        [Description("Signal the controls act on")] public LutInput Input { get; init; } = LutInput.Log.Default;
+        public LutInput Input { get; init; } = LutInput.Log.Default;
     }
 
-    [Description("The signal of a display, by lift, gamma and gain")]
     public sealed record Video : GradingPrimary, IDomains<Video> {
         public static Seq<DomainRule<Video>> Domains { get; } = GradingRgbm.Within<Video>(Scale.Free.Within(-1d, 1d) with { Usual = Some((-0.2d, 0.2d)) }, static state => state.Lift, static state => state.Offset)
             + GradingRgbm.Within<Video>(Scale.Free.Within(LowerBound, 4d) with { Usual = Some((0.5d, 1.5d)) }, static state => state.Gamma, static state => state.Gain);
@@ -66,7 +61,7 @@ public closed record GradingPrimary : IEffect<GradingPrimary> {
         public GradingRgbm Offset { get; init; } = GradingRgbm.Zero;
         public float PivotBlack { get; init; }
         public float PivotWhite { get; init; } = 1f;
-        [Description("Signal the controls act on")] public LutInput Input { get; init; } = LutInput.Encoded.Default;
+        public LutInput Input { get; init; } = LutInput.Encoded.Default;
     }
 
     private const float LowerBound = 0.01f;
@@ -75,11 +70,10 @@ public closed record GradingPrimary : IEffect<GradingPrimary> {
 
     [Range(0f, 4f)] public float Saturation { get; init; } = 1f;
     [Range(-1f, 1f)] public float Vibrance { get; init; }
-    [Description("Share of the hue a power on each channel keeps")][Range(0f, 1f)] public float PreserveHue { get; init; }
+    [Range(0f, 1f)] public float PreserveHue { get; init; }
     public float ClampBlack { get; init; } = float.NegativeInfinity;
     public float ClampWhite { get; init; } = float.PositiveInfinity;
 
-    [Description("The grade on a signal of its own kind, one matrix where it only scales and offsets")]
     public Option<ColorTransform> Graded(Gamut working) {
         return this switch {
             Linear { Exposure.Sum: var stops } linear => Corrected(
@@ -141,21 +135,19 @@ public sealed record ColorWheels(GradingRgbm Global, GradingRgbm Shadows, Gradin
     public static Seq<DomainRule<ColorWheels>> Domains { get; } = GradingRgbm.Within<ColorWheels>(Scale.Free.Within(0d, 4d) with { Usual = Some((0.5d, 1.5d)) },
         static state => state.Global, static state => state.Shadows, static state => state.Midtones, static state => state.Highlights);
 
-    [Description("Light where the shadows have faded into the midtones")]
-    [Unit(RatioUnit.DecimalFraction)] [Range(0f, 1f)] public float ShadowsEnd { get; init; } = 0.333f;
-    [Description("Light where the highlights begin")]
-    [Unit(RatioUnit.DecimalFraction)] [Range(0f, 1f)] public float HighlightsStart { get; init; } = 0.55f;
-    [Unit(RatioUnit.DecimalFraction)] [Range(0f, 1f)] public float HighlightsWidth { get; init; } = 0.45f;
-    [Range(0f, 4f)] [Usual(0d, 2d)] public float ShadowSaturation { get; init; } = 1f;
-    [Range(0f, 4f)] [Usual(0d, 2d)] public float MidtoneSaturation { get; init; } = 1f;
-    [Range(0f, 4f)] [Usual(0d, 2d)] public float HighlightSaturation { get; init; } = 1f;
+    [Unit(RatioUnit.DecimalFraction)][Range(0f, 1f)] public float ShadowsEnd { get; init; } = 0.333f;
+    [Unit(RatioUnit.DecimalFraction)][Range(0f, 1f)] public float HighlightsStart { get; init; } = 0.55f;
+    [Unit(RatioUnit.DecimalFraction)][Range(0f, 1f)] public float HighlightsWidth { get; init; } = 0.45f;
+    [Range(0f, 4f)][Usual(0d, 2d)] public float ShadowSaturation { get; init; } = 1f;
+    [Range(0f, 4f)][Usual(0d, 2d)] public float MidtoneSaturation { get; init; } = 1f;
+    [Range(0f, 4f)][Usual(0d, 2d)] public float HighlightSaturation { get; init; } = 1f;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => this is { ShadowSaturation: 1f, MidtoneSaturation: 1f, HighlightSaturation: 1f } && Seq(Global, Shadows, Midtones, Highlights).ForAll(static wheel => wheel.Product() == Vector3.One)
             ? Option<EffectResult>.None : EffectResult.Graded(input, new ColorTransform.Wheels(this, context.Working));
 }
 
-public sealed record SceneExposure([property: Range(-SceneExposure.Reach, SceneExposure.Reach)] [property: Usual(-4d, 4d)] float Stops = 0f) : IEffect<SceneExposure> {
+public sealed record SceneExposure([property: Range(-SceneExposure.Reach, SceneExposure.Reach)][property: Usual(-4d, 4d)] float Stops = 0f) : IEffect<SceneExposure> {
     private const float Reach = 10f;
 
     public static SceneExposure Default { get; } = new();

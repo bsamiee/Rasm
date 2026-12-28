@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Darkroom.Looks;
 using Darkroom.Pictures;
@@ -28,7 +27,6 @@ internal static class QueueCommands {
     private sealed record Menu(QueuedRender Draft, ViewList Queue, RunReading Run) {
         public Option<Func<RhinoDoc, IO<Unit>>> Act { get; init; }
 
-        [Description("Camera of the draft as it is framed")]
         public Option<CameraView> Camera { get; init; }
         public Option<System.Drawing.Size> Pixels => ViewSettings.PixelsOf(Draft.Size, Camera);
     }
@@ -78,7 +76,6 @@ internal static class QueueCommands {
                                .Map(_ => queue with { Entries = next.Queue.Entries, Starts = next.Queue.Starts, Priority = next.Queue.Priority })))).As()
                    >> Refreshed(doc, next.Draft)));
 
-    [Description("A value typed as text. One that cannot be read is refused with an example of how to write it")]
     private static Property<Menu, string> Typed<T>(Property<Menu, Option<T>> member, IPattern<T> pattern, T example) where T : notnull
         => member.Mapped(held => Conversions.Unset(held.Map(pattern.Format)),
             text => Conversions.Present(text).Traverse(typed => pattern.Parse(typed) is { Success: true } parsed ? Fin.Succ(parsed.Value)

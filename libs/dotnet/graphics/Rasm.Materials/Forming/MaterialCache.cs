@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using Rasm.Imaging;
@@ -13,18 +12,11 @@ namespace Rasm.Materials.Forming;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("""
-    Formed maps as files of one folder, each named by a number for all that decides it. What this process or an earlier one formed is read, so a job that was stopped goes on with what is missing.
-    A design, a picture or a library that changed takes another number, and its maps form again
-    """)]
 public sealed record MaterialCache(string Folder) {
-    [Description("As its files are written. Uncompressed ones are read where they are looked at, others whole")]
     public MaterialExr Format { get; init; } = new() { Compression = ExrCompression.Uncompressed };
 
-    [Description("Share of the free room of the disk its files take at most, the oldest going first. Omit to keep every one. Maps in use can be read until they are let go")]
     public Option<double> Share { get; init; }
 
-    [Description("Tile of a design, all stored properties where none is named. One with walls, strokes or surroundings of its own is refused, as only its caller has a number for them")]
     public IO<MaterialMaps> Maps(
         MaterialLibrary library, MaterialDesign design, MaterialDomain.Tile tile, Seq<MaterialProperty> properties = default, float memory = 0f, WorkPace? pace = null, Option<IProgress<double>> progress = default)
         => from bare in IO.lift(Fault.Unless(tile.Instance is { Walls.IsEmpty: true, Strokes.IsEmpty: true } && tile.Surroundings == new MaterialSurroundings(), MaterialReason.Invalid, nameof(MaterialDomain.Surroundings)))
@@ -49,7 +41,6 @@ public sealed record MaterialCache(string Folder) {
                 static _ => IO.pure(Option<MaterialMaps>.None))
             : IO.pure(Option<MaterialMaps>.None);
 
-    [Description("Maps under a number of the caller's, else formed now into a stream, as MaterialRaster.Archive writes them")]
     public IO<MaterialMaps> Maps(UInt128 key, Func<Stream, IO<Unit>> form)
         => from file in IO.lift(() => FileOf(key))
            from held in Find(file)

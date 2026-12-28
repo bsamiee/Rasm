@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -88,7 +87,6 @@ internal static class PanelLayout {
         => new Disclosure(new Heading(caption) { Role = TypeRole.Heading, Along = PhysicalAxis.Horizontal, Summary = summary, Actions = actions },
             () => new View.Flex(PhysicalAxis.Vertical, rows) { Gap = gap ?? new StyleLength(0f) }.Stretched(PhysicalAxis.Horizontal)) { Divided = true };
 
-    [Description("Two parts of a page under a heading, beside each other where they fit, over actions that stay in sight")]
     internal static View Columns(Option<View> heading, View first, View second, Seq<View> actions, PhysicalAxis axis) {
         Sizing half = Sizing.Fill with { Min = new StyleLength { Controls = 7f } };
         View narrow = Column([.. heading.ToSeq(), first, second], Sizing.Fill);
@@ -119,7 +117,6 @@ internal static class PanelLayout {
     internal static Seq<View> Settings<T>(T held, Seq<Property<T>> settings, Key owner, Messages words, QuantityFormat format,
         Option<Func<string, Func<T, Fin<T>>, IO<Unit>>> write) where T : notnull => Settings(held, settings.Map(static setting => Row.Of(setting)), owner, words, format, write);
 
-    [Description("One line for each setting of a value, named by the words. Without a write they can only be read")]
     internal static Seq<View> Settings<T>(T held, Seq<Field<T>> settings, Key owner, Messages words, QuantityFormat format,
         Option<Func<string, Func<T, Fin<T>>, IO<Unit>>> write) where T : notnull {
         Snapshot<T> state = new(Seq(held), (setting, edit) => write.Filter(_ => edit.Phase == EditPhase.Commit || edit.Phase == EditPhase.Step)

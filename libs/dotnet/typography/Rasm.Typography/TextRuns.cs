@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Text;
 using HarfBuzzSharp;
@@ -12,10 +11,9 @@ namespace Rasm.Typography;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record TextRun(string Text, [property: Description("Whole style of the run, or none for that of the paragraph")] Option<TextStyle> TextStyle = default) {
+public sealed record TextRun(string Text, Option<TextStyle> TextStyle = default) {
     public Option<CultureInfo> Language { get; init; }
 
-    [Description("Number shared by the runs of one link or chip, which a point and a box then answer as one")]
     public Option<int> Group { get; init; }
 
     public static implicit operator TextRun(string text) => new(text);

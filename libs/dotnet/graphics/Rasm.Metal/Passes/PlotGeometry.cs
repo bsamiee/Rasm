@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Rasm.Imaging;
@@ -10,7 +9,6 @@ namespace Rasm.Metal.Passes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Visible parts of a set of lines. Each line has one path and one indirect draw count. Its runs stop at gaps")]
 public sealed class ReducedLines {
     private readonly PlotDrawing _drawing;
     private readonly chart_buckets _buckets;
@@ -28,7 +26,6 @@ public sealed class ReducedLines {
         (Buckets, Joints, Distances, Counts, Runs, Paths) = (run.Rows(), run.Rows(1), run.Rows(2), run.Rows(3), run.Rows(4), paths);
     }
 
-    [Description("Fill to another line, or to a level in the units of the vertical axis. The color follows the value beneath each pixel")]
     public Picture Band(Picture target, int upper, PlotResponse color, Option<int> lower = default, double level = 0d, float opacity = 1f) {
         PlotTable table = new(_drawing.Across, _drawing.Up, [], [color]);
         return _drawing.Inked(target, table, nameof(Planners.chart_band_plan), new chart_band {
@@ -42,7 +39,6 @@ public sealed class ReducedLines {
 
 public static class PlotGeometry {
     extension(PlotDrawing drawing) {
-        [Description("Reduce columns in increasing horizontal order to a pixel's worth of samples at a time. A stream holds the distances of the same lines through a pan")]
         public ReducedLines Reduced(Seq<PlotColumns> lines, float pixel = 1f, Option<object> stream = default, Option<KernelRows> ribbons = default) {
             PlotTable table = new(drawing.Across, drawing.Up, lines);
             chart_buckets buckets = ChartGeometry.chart_buckets_over(drawing.Frame, pixel, InternalMetalTypes.chart_most_buckets, drawing.Across.Origin);
@@ -63,7 +59,6 @@ public static class PlotGeometry {
                 => KernelOutput.Rows.Of<T>(checked((int)(ChartGeometry.chart_series_size(buckets, settings.count, role) / (nuint)Unsafe.SizeOf<T>())));
         }
 
-        [Description("Streak values, arrow positions and a ribbon for each trail, all from the same field. Life, tail and time are seconds, pace is pixels per second")]
         public (Picture Streaks, KernelRows Arrows, KernelRows Joints, KernelRows Distances, KernelRows Paths, KernelRows Trails, KernelRows Paints) Flow(
             Picture vectors, PixelExtent texels, Vector2 corner, Vector2 step, Vector2 axes, float reference, float length, float grain, float spacing, int steps,
             PlotResponse color, Vector2 life, float tail, float pace, float time, int stations, uint seed = 0, bool unoriented = false, float phase = 0f, float ripple = 0f, float contrast = 1f,

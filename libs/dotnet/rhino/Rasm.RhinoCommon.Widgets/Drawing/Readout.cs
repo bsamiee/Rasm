@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Rasm.Editing;
@@ -31,7 +30,6 @@ internal closed record ReadoutRun {
     internal Option<CultureInfo> Language { get; init; }
 }
 
-[Description("Words and live numbers in one text. Numbers take the units and the language of the document, and words the plug-in's own table, where a sentence stands with {0}, {1} for its values")]
 public sealed record Readout {
     private static readonly ReadoutFormat s_length = Scale.Length.Notation;
     private static readonly ReadoutFormat s_angle = new Notation.Angle();
@@ -42,7 +40,6 @@ public sealed record Readout {
 
     internal Seq<ReadoutRun> Runs { get; }
 
-    [Description("Values a person types into, first to last")]
     public Seq<Bound> Fields => toSeq(Runs.OfType<ReadoutRun.Field>().Select(static run => run.Of));
 
     // --- [CONTENT]
@@ -51,11 +48,9 @@ public sealed record Readout {
 
     public static Readout Of(Scalar value, ReadoutFormat format) => new(new ReadoutRun.Value(value, format));
 
-    [Description("A value a person types into after a click on it, or after the key while the pointer is on its part")]
     public static Readout Field(Bound of, ReadoutFormat? format = null, char? accelerator = null)
         => new(new ReadoutRun.Field(of, format ?? of.Rows.ToOption().Bind(static rows => rows.Head).Map(static row => row.Format).IfNone(ReadoutFormat.Plain)) { Accelerator = Optional(accelerator) });
 
-    [Description("How far the drag that is under way has moved the values it holds")]
     public static Readout Displacement { get; } = new(new ReadoutRun.Displacement());
 
     public static Readout Length(Scalar value, Option<int> places = default)
@@ -80,16 +75,12 @@ public sealed record Readout {
 
     public Readout Weighted(Font.FontWeight weight) => Each(run => run with { Weight = weight });
 
-    [Description("Written in the stroke color of the style in place of its ink")]
     public Readout Accented(Scalar accent) => Each(run => run with { Accent = accent });
 
-    [Description("Underlined as a value that was refused")]
     public Readout Refused(Scalar refused) => Each(run => run with { Refused = refused });
 
-    [Description("Writes the numbers in the digits and units of a language in place of that of the document, as to give one width in two")]
     public Readout In(CultureInfo language) => Each(run => run with { Language = Some(language) });
 
-    [Description("Changes the numbers alone, as to write them larger than the words around them")]
     public Readout Numbers(Func<Readout, Readout> change) => new(Runs.Bind(run => run is ReadoutRun.Text ? Seq(run) : change(new Readout(run)).Runs).Strict());
 
     // --- [LAYOUT]
@@ -319,7 +310,6 @@ public ref struct ReadoutText {
         };
 }
 
-[Description("How a number is written: as a quantity, as one of several names, or in steps of its own")]
 public closed record ReadoutFormat {
     internal sealed record Measured(Notation Notation) : ReadoutFormat;
     internal sealed record Split(Seq<(double Radix, string Separator, int Padding)> Pieces) : ReadoutFormat;
@@ -329,13 +319,10 @@ public closed record ReadoutFormat {
 
     public static implicit operator ReadoutFormat(Notation notation) => new Measured(notation);
 
-    [Description("Hours, minutes and seconds of a number of seconds")]
     public static ReadoutFormat Clock { get; } = Of((NodaTime.NodaConstants.MinutesPerHour, ":", None), (NodaTime.NodaConstants.SecondsPerMinute, ":", None));
 
-    [Description("Names in place of the whole numbers from 0 on")]
     public static ReadoutFormat Of(Seq<string> names) => new Named(names);
 
-    [Description("Parts of a whole number from the largest to the smallest. Each part after the first states how many of it make one of the part before, what stands between them, and its least number of digits")]
     public static ReadoutFormat Of(params Seq<(double Radix, string Separator, Option<int> Digits)> pieces)
         => new Split(pieces.Map(static piece => Fault.Unless(piece.Radix is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, piece.Radix)
             .Map(_ => (piece.Radix, piece.Separator, int.Max(0, piece.Digits.IfNone(() => (int)double.Ceiling(double.Log10(piece.Radix)))))).ThrowIfFail()).Strict());

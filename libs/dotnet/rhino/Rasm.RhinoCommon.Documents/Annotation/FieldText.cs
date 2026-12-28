@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -57,7 +56,6 @@ public sealed partial record FieldText {
 
     // --- [WRITING]
 
-    [Description("Text with its fields as Rhino reads them. A field that finds nothing shows #### on the page, or a text of your own, where an empty one leaves it blank")]
     public static Fin<FieldText> Of(Expression<Func<FormattableString>> text, Option<string> missing = default)
         => from written in text.Body is MethodCallExpression { Arguments: [ConstantExpression { Value: string format }, var values] } && !Padding.IsMatch(format)
                ? Fin.Succ((Format: format, Holes: values is NewArrayExpression array ? toSeq(array.Expressions) : Seq<Expression>()))

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Index.Strtree;
 using Rasm.Editing;
@@ -39,7 +38,6 @@ public sealed class SpatialIndex<T> where T : notnull {
 
     public Seq<T> Query(SKRect region) => QueryEntries(region).Map(static entry => entry.Item);
 
-    [Description("Items that touch the region, with their box and their place in the order they were given")]
     public Seq<(SKRect Bounds, T Item, int Order)> QueryEntries(SKRect region)
         => Figure.Placeable(region) ? Within(BoxOf(region)).Map(static entry => (entry.Bounds, entry.Item, entry.Order)) : [];
 

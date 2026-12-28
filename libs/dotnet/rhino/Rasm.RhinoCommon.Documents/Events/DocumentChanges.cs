@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Events;
@@ -237,7 +236,6 @@ public sealed class DocumentMark {
 
     public IO<DocumentStamp> Stamp => _marks.ValueIO.Map(static mark => mark.Current);
 
-    [Description("Raised when the document no longer matches the last stamp, and when another baseline is set")]
     public HostEvent<DocumentChanges> Changed
         => HostEvent.Of(_marks).Distinct(static _ => unit, static mark => (mark.Baseline, mark.Current)).Choose(static mark => Some(mark.Changes));
 

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Properties;
@@ -14,37 +13,27 @@ namespace Rasm.Imaging.Print;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Pictures that lead rows, strokes and dots")]
 public sealed record FormLead {
-    [Description("Directions to follow, as Printing.Form measures them. Those of the picture itself without them")]
     public Option<Picture> Form { get; init; }
 
-    [Description("Near side of every outline in red and its far side in green, both on a drawn line. Nothing passes")]
     public Option<Picture> Outlines { get; init; }
 
-    [Description("Vectors that carry what the frame before held, how they read, and the seconds since that frame. Without them every frame is laid anew")]
     public Option<(Picture Vectors, shading_motion_field Field, float Seconds)> Motion { get; init; }
 }
 
-[Description("What rows, strokes and dots follow. Drawn strokes lead, then the surface, then the normal map, and the picture itself leads everywhere else")]
 public sealed record FormGuides : IDomains<FormGuides> {
     public static Seq<DomainRule<FormGuides>> Domains { get; } = [
         DomainRule.Of(static (FormGuides state) => state.Normals, static _ => EffectFiles.Picture),
     ];
 
-    [Description("Strokes drawn along the form. One that went farther leads farther around it")]
     public Seq<LiquifyStroke> Strokes { get; init; }
 
-    [Description("Follows how the surfaces in the view bend")]
     public bool Surface { get; init; }
 
-    [Description("Normal map of what the whole picture shows")]
     public Option<string> Normals { get; init; }
 
-    [Description("Ends rows and strokes where one surface stands in front of another and where one thing meets the next, so none runs from a sleeve onto the coat behind it")]
     public bool Outlines { get; init; }
 
-    [Description("Keeps rows, strokes and dots on what moves in a shot, in place of laying every frame anew")]
     public bool Carried { get; init; }
 
     internal EffectNeeds Needs
@@ -63,7 +52,6 @@ public sealed record FormGuides : IDomains<FormGuides> {
             Motion = read.Motion,
         });
 
-    [Description("What leads the marks of a drawing over a picture. Directions are averaged over the pixels stated, and left to the drawing where the picture alone shows them")]
     internal Fin<FormLead> Led(Picture seen, ColorEncoding encoding, float smoothing, EffectContext context)
         => Read(seen, encoding, smoothing, context).Map(read => new FormLead {
             Form = Strokes.IsEmpty && !Surface && Normals.IsNone ? None : Some(context.Generated(read.Form)), Outlines = read.Form.Outlines, Motion = read.Motion,

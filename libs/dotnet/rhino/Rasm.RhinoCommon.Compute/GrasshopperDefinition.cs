@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -63,16 +62,12 @@ public sealed record DefinitionInput(
                     numbers.ForAll(number => bounds.Least.ForAll(least => number >= least) && bounds.Most.ForAll(most => number <= most)), RhinoReason.OutOfRange, (Name, numbers, bounds)))));
 }
 
-[Description("Units and tolerances a definition is solved in")]
 public sealed record SolveContext(UnitSystem Units, Tolerances Tolerances) {
-    [Description("The server keeps the solution and answers an equal request with it")]
     public bool CacheSolve { get; init; }
 
-    [Description("How many definitions deep this one is solved, as Hops counts them")]
     public int RecursionLevel { get; init; }
 }
 
-[Description("A Grasshopper definition as a server read it, with the inputs it takes and the outputs it gives")]
 public sealed record GrasshopperDefinition {
     private readonly SolveWire _source;
     private readonly Option<string> _cacheKey;
@@ -81,28 +76,23 @@ public sealed record GrasshopperDefinition {
 
     public Option<string> Description { get; private init; }
 
-    [Description("PNG as base64, for a definition of a single component")]
     public Option<string> Icon { get; private init; }
 
     public Seq<DefinitionInput> Inputs { get; private init; }
 
     public Seq<(string Name, string ParamType)> Outputs { get; private init; }
 
-    [Description("Whether its server takes and gives values as an archive of Grasshopper")]
     public bool TakesArchives { get; private init; }
 
     public Seq<string> Warnings { get; private init; }
 
-    [Description("What was wrong when it loaded, a missing plug-in among it")]
     public Seq<string> Errors { get; private init; }
 
     // --- [READING]
 
-    [Description("Reads the bytes of a .gh or .ghx file")]
     public static ComputeCall<GrasshopperDefinition> Read(ReadOnlyMemory<byte> file, Option<string> fileName = default)
         => Read(new SolveWire(Algo: Convert.ToBase64String(file.Span), FileName: fileName.ValueUnsafe()));
 
-    [Description("Reads a definition the server finds itself, at a URL or a path of its own")]
     public static ComputeCall<GrasshopperDefinition> Read(string pointer, Option<string> fileName = default) => Read(new SolveWire(Pointer: pointer, FileName: fileName.ValueUnsafe()));
 
     private static ComputeCall<GrasshopperDefinition> Read(SolveWire source)
@@ -121,7 +111,6 @@ public sealed record GrasshopperDefinition {
 
     // --- [SOLVING]
 
-    [Description("Names every missing, unknown and unfit input before anything is sent")]
     public ComputeCall<DefinitionResult> Solve(SolveContext context, params Seq<(string Name, GrasshopperTree Values)> inputs)
         => Solve(context, inputs.Fold(0, static (release, input) => int.Max(release, input.Values.Release)), version => (
                 Conversions.Unique(inputs, static input => input.Name, StringComparer.Ordinal),
@@ -131,7 +120,6 @@ public sealed record GrasshopperDefinition {
                     .Bind(port => port.Wire(input.Values, version))))
             .Apply(static (_, _, trees) => new SolveWire(Values: [.. trees])).As());
 
-    [Description("Takes and gives values as an archive of Grasshopper, which keeps what JSON has no form for. No bytes solve with the values stored in the definition")]
     public ComputeCall<DefinitionResult> Solve(SolveContext context, ReadOnlyMemory<byte> archive)
         => Solve(context, 0, _ => Fault.Unless(TakesArchives, RhinoReason.Unsupported, _source.FileName)
             .Map(_ => new SolveWire(DataFormat: ValueFormat.Archive, Archive: archive.IsEmpty ? null : new ArchiveWire(Convert.ToBase64String(archive.Span)))));
@@ -181,9 +169,8 @@ public sealed record DefinitionResult(
     Map<string, GrasshopperTree> Outputs,
     Option<ReadOnlyMemory<byte>> Archive,
     Seq<string> Warnings,
-    [property: Description("What components reported. A result with errors is the subject of the failure, so its other outputs can still be read")] Seq<string> Errors,
-    [property: Description("Time the server spent on each step it names, such as decode, solve and encode")] Map<string, NodaTime.Duration> Timings) {
-    [Description("Every value of an output in order. Outputs holds them in their branches")]
+    Seq<string> Errors,
+    Map<string, NodaTime.Duration> Timings) {
     public Fin<Seq<T>> Output<T>(string name) where T : notnull => Outputs.Find(name).ToFin(Fault.Of(RhinoReason.Missing, name)).Bind(static tree => tree.Values<T>());
 
     public override string ToString() => string.Join(' ', Errors);

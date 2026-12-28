@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Rasm.RhinoCommon.Bindings;
@@ -35,7 +34,6 @@ public enum RichTextRunKind {
     ListItemEnd = 16,
 }
 
-[Description("Text above and below a fraction. An empty bottom raises the run and an empty top lowers it")]
 public sealed record StackedText(string Top, string Bottom, Option<Rune> Separator = default);
 
 public sealed record RichTextRun(

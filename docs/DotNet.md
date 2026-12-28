@@ -111,7 +111,7 @@ Nix and NuGet ownership:
 - `MacOSHost.props` states `wasm-tools-net11` from Microsoft's daily feed for the preview SDK's `Microsoft.NET.Runtime.MonoTargets.Sdk.net11` import
 - Metal apps run on CoreCLR
 - Forge's ClangSharp patches bind `flag_enum` as `[Flags]` and escape keyword enum members
-- `ClangSharp.Rewrites.sed` corrects what the generator writes: C bodies it translates wrong, constants of unnamed enums as `int`, functions of a set without `LibraryPath`, descriptions from the header
+- `ClangSharp.Rewrites.sed` corrects what the generator writes: C bodies it translates wrong, constants of unnamed enums as `int`, functions of a set without `LibraryPath`, annotations of the header
 - Attributes meant for Swift expand to nothing for the generator, which refuses each it does not know. Add another beside `swift_name` in `ClangSharp.targets`
 - Each binding set writes `<Set>.inputs` from the resolved path of each tool, its arguments, interface headers and digest entry
 - Generators read `<Set>.inputs`, and a change to it regenerates the set

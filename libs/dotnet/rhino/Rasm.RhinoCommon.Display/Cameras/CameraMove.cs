@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Eto.Forms;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Settings;
@@ -15,7 +14,6 @@ namespace Rasm.RhinoCommon.Display.Cameras;
 
 public enum CameraLoop { Once, Repeat, PingPong }
 
-[Description("Moves the cameras of views along a track, which each view makes from where it stands. A person can take a view at any moment")]
 public sealed record CameraMove(ViewportSet Targets, Func<CameraView, Fin<CameraTrack>> Track) {
     public required TimeProvider Clock { get; init; }
 
@@ -27,21 +25,16 @@ public sealed record CameraMove(ViewportSet Targets, Func<CameraView, Fin<Camera
 
     public Option<double> FrameRate { get; init; }
 
-    [Description("Way back to the track once a person lets go of a view. The time of the move waits for them. Without one they keep the view, and the move ends in it")]
     public Option<TimingCurve> Rejoin { get; init; }
 
-    [Description("Time a view has to rest before it counts as let go")]
     public NodaTime.Duration Settling { get; init; } = NodaTime.Duration.FromMilliseconds(250);
 
-    [Description("Gives each view its first camera back at the end, unless a person has the view then")]
     public bool Returns { get; init; }
 
     public Option<Redraw> Drawing { get; init; }
 
-    [Description("Supplies the frames, in place of the display's or those of the rate. It is handed the tick to call with the time, which answers whether another is wanted")]
     public Option<Func<Func<NodaTime.Duration, bool>, IO<Unit>>> Frames { get; init; }
 
-    [Description("Runs after each change with the time reached on the first view's track")]
     public Func<NodaTime.Duration, IO<Unit>>? Shown { get; init; }
 
     public IO<MotionHandle> Drive(RhinoDoc document)

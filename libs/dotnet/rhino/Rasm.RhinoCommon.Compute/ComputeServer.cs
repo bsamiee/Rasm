@@ -1,7 +1,6 @@
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.IO.Compression;
 using System.Net;
@@ -69,7 +68,6 @@ public sealed record ComputeRequirements {
     public Seq<string> GrasshopperPlugIns { get; init; }
 }
 
-[Description("A Rhino.Compute server, what it can do and the calls it runs. Each fact is read from the server when it is run")]
 public sealed class ComputeServer(Uri endpoint) {
     private sealed record Answer(JsonElement Json, Option<string> Timing);
 
@@ -92,24 +90,20 @@ public sealed class ComputeServer(Uri endpoint) {
 
     public Option<string> ApiKey { get; init; }
 
-    [Description("Sends every request. Its Timeout holds for each one, and the default waits without a limit and traces as System.Net.Http")]
     public HttpClient Client { get; init; } = s_client;
 
-    [Description("Compresses a body of at least this many bytes once the server has said that it reads gzip")]
     public Option<int> CompressAbove { get; init; }
 
-    [Description("Requests sent at once in a batch. Unless stated, as many as the server has Rhino processes ready when the batch starts")]
     public Option<int> Requests { get; init; }
 
     // --- [RUNNING]
 
     public IO<T> Run<T>(ComputeCall<T> call) where T : notnull => Run(Seq(call)).Bind(static answers => IO.lift(answers[0]));
 
-    [Description("Answers in the order of the calls, each with its own failure. It fails as a whole only when a delivery fails or the run is stopped")]
     public IO<Seq<Fin<T>>> Run<T>(
         Seq<ComputeCall<T>> calls,
-        [Description("Calls of one function sent together. The server refuses a request as a whole, so a refused one is divided until the call at fault stands alone")] int callsPerRequest = 1,
-        [Description("Runs once for each call as soon as it is answered, for several calls at once")] Func<int, Fin<T>, IO<Unit>>? answered = null) where T : notnull {
+        int callsPerRequest = 1,
+        Func<int, Fin<T>, IO<Unit>>? answered = null) where T : notnull {
         Seq<ComputeCall<T>> asked = calls.Strict();
         return from valid in IO.lift(Fault.Unless(callsPerRequest > 0, RhinoReason.OutOfRange, callsPerRequest))
                let units = toSeq(asked.Map(static (call, index) => (Index: index, call.Asked))
@@ -197,7 +191,6 @@ public sealed class ComputeServer(Uri endpoint) {
 
     // --- [FACTS]
 
-    [Description("Answered without starting Rhino, as are KeyAccepted, ActiveChildren and IdleSpan")]
     public IO<bool> Healthy => Exchanged(HttpMethod.Get, "healthcheck").Map(static reply => reply.Accepted);
 
     public IO<bool> KeyAccepted
@@ -213,12 +206,10 @@ public sealed class ComputeServer(Uri endpoint) {
 
     public IO<NodaTime.Instant> Time => Get<DateTimeOffset>("servertime").Map(static time => NodaTime.Instant.FromDateTimeOffset(time));
 
-    [Description("Plug-ins that do not come with Rhino, each with its version")]
     public IO<Map<string, string>> RhinoPlugIns => PlugIns("plugins/rhino/installed");
 
     public IO<Map<string, string>> GrasshopperPlugIns => PlugIns("plugins/gh/installed");
 
-    [Description("Languages of scripts the server runs, each with whether it has started. A server with scripting turned off fails with its reason")]
     public IO<HashMap<ScriptLanguage, bool>> Scripting
         => Get<LanguagesReply>("script/languages").Bind(held => IO.lift(held switch {
             { Enabled: false, DisabledReason: var reason } => Fault.Of(RhinoReason.Unsupported, Endpoint, inner: Conversions.Present(reason).Map(static text => Error.New(text))),
@@ -227,10 +218,8 @@ public sealed class ComputeServer(Uri endpoint) {
                 .Choose(static language => ScriptLanguage.TryGet(language.Name, out ScriptLanguage? known) ? Some((known, language.Started)) : None))),
         }));
 
-    [Description("Whether the server has the function or route of a call. An older Rhino lacks what a newer one added")]
     public IO<bool> Answers<T>(ComputeCall<T> call) where T : notnull => Exchanged(HttpMethod.Get, call.Asked.Path).Map(static reply => reply.Status is not HttpStatusCode.NotFound);
 
-    [Description("Fails with everything the server lacks, and reads only the facts that are asked for")]
     public IO<Unit> Meets(ComputeRequirements wanted) {
         return Calls.Each(Seq(
                 Checked((wanted.RhinoMinimum || wanted.RhinoMaximum || wanted.ComputeMinimum).IsSome, Version, held => [
@@ -252,14 +241,12 @@ public sealed class ComputeServer(Uri endpoint) {
 
     // --- [MANAGEMENT]
 
-    [Description("Starts or stops the Rhino processes of the server, all of them or the one at a port, and answers the ports it touched with how many are ready")]
     public IO<(Seq<int> Shutdown, Seq<int> Spawned, Option<int> Active)> Children(ChildPoolAction action, Option<int> port = default)
         => IO.lift(Fault.Unless(port.IsNone || action != ChildPoolAction.Fill, RhinoReason.Unsupported, (action, port)))
             .Bind(_ => Exchanged(HttpMethod.Post, action.Key + port.Map(static held => string.Create(CultureInfo.InvariantCulture, $"?port={held}")).IfNone("")))
             .Bind(static reply => IO.lift(reply.Answer<PoolReply>()))
             .Map(static held => (toSeq(held.Shutdown ?? []), toSeq(held.Spawned ?? []), Optional(held.Active)));
 
-    [Description("Drops the solutions and downloads the server keeps, and answers how many")]
     public IO<long> PurgeCache => Exchanged(HttpMethod.Post, "cache/purge").Bind(static reply => IO.lift(reply.Answer<PurgeReply>())).Map(static held => held.Purged);
 
     // --- [TRANSPORT]

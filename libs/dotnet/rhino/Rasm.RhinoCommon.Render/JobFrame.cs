@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -10,11 +9,9 @@ namespace Rasm.RhinoCommon.Render;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("One picture of a shot: its number, its moment, the camera it is taken through and what it changes in the settings of the job")]
 public sealed record JobFrame(Option<SequenceNumber> Number = default, Option<NodaTime.Duration> Time = default) {
     public Seq<Step<RenderSettings>> Settings { get; init; }
 
-    [Description("What the render of this picture alone changes, after the staged steps of the job")]
     public Seq<Step<RenderSettings>> Staged { get; init; }
     public Option<CameraView> Camera { get; init; }
 
@@ -54,7 +51,6 @@ public sealed record StagedFile(Seq<NamePart> Parts, FileExtension Extension, Fu
     public static StagedFile Encoded(FileExtension extension, Func<Stream, IO<Unit>> encode, Seq<NamePart> parts = default)
         => new(parts, extension, path => FilePublication.Write(path, encode, FileWriteMode.CreateNew));
 
-    [Description("Writes files together or not at all, under the names an output gives them in a document")]
     public static IO<Seq<(OutputName Name, FilePath Path)>> Publish(RhinoDoc doc, FileOutput output, params Seq<StagedFile> files)
         => output.Address(doc).Bind(place => Publish(output, place, files, scopeParts: true)).Map(static published => published.Files);
 

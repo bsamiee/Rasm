@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Values;
@@ -10,64 +9,48 @@ namespace Rasm.Materials.Designs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Stage, field, part or list entry that has a name, a preset or a source. The stage itself stands at the empty place")]
 public sealed record MaterialEntry(string Place, Option<string> Name, Option<string> Base, Option<string> Source);
 
-[Description("Points a control or curve answers with, and what it reads")]
 internal sealed record StepCurve(Key Driver, Seq<(double At, Seq<double> Value)> Knots, ResponseBlend Blend, ResponseMeasure Measure, bool InUse);
 
-[Description("Numbers a control holds and every field it can follow. Divided where its lanes follow apart from one another")]
 internal sealed record StepNumbers(MaterialPlace Place, Seq<double> Lanes, Seq<StepCurve> Curves, bool Divided);
 
-[Description("One stage or field of a design, as the design holds it")]
 public sealed unsafe class MaterialStep {
     private readonly MaterialDesign.Held _design;
     private readonly material_node* _node;
     private readonly Lazy<bool> _earlier;
 
-    [Description("Where it stands, as formed[1].with[0] or fields.heat")]
     public string Place { get; }
 
     internal MaterialRecord Stage { get; }
 
-    [Description("What it is, as Fired clay")]
     public string Kind => Stage.Title;
 
     public Seq<MaterialEntry> Entries { get; }
 
-    [Description("Places inside the record its author set, as kiln.heat. The rest comes from presets")]
     public Seq<string> Stated { get; }
 
-    [Description("Made the surface it starts from, or the first field it reads")]
     public Option<MaterialStep> Before { get; }
 
-    [Description("Made the surface or field a join adds")]
     public Option<MaterialStep> Second { get; }
 
     public Option<string> Name { get; }
 
-    [Description("What a person reads of the preset it stands on")]
     public Option<string> Preset => Entry("").Bind(static entry => entry.Base).Bind(Stage.Preset).Map(static preset => preset.Title);
 
-    [Description("Chain of the design it is a stage of, none where it stands in a list by itself")]
     public Option<string> Chain => Place.Split('.') is ["chains", var chain, ..] ? Some(chain) : None;
 
-    [Description("What edits and controls call it: its name, else its place")]
     public string Key => Name.IfNone(Place);
 
-    [Description("What a person reads")]
     public string Title => Name.IfNone(Kind);
 
-    [Description("Whether the presets give another value today for a control its author never set")]
     internal bool IsEarlier => _earlier.Value;
 
     internal MaterialListing Listing => _design.Library.Listing;
     internal Seq<MaterialStep> Fields => _design.Fields;
 
-    [Description("Stages whose surface it can read by their number: those that form before a stage, and every one for a field, which stands beside them")]
     internal Seq<MaterialStep> Earlier => Stage.Role == Some(MaterialRole.Field) ? _design.Steps : field;
 
-    [Description("Surfaces a stage takes, the one it starts from first")]
     internal static Seq<(Func<string, StageList> List, string Title, Func<MaterialStep, Option<MaterialStep>> Source)> Inputs { get; } = [
         (StageList.On, "Starts from", static step => step.Before),
         (StageList.With, "Joined with", static step => step.Second),
@@ -93,7 +76,6 @@ public sealed unsafe class MaterialStep {
 
     // --- [RECORDS]
 
-    [Description("The record at a path, or of the stage itself at an empty one, where it is of the type asked for. Its lists can be read while the design is held")]
     public Option<TRecord> Record<TRecord>(string path = "") where TRecord : unmanaged => Record<TRecord>(path, _node->record);
 
     private Option<TRecord> Record<TRecord>(string path, void* record) where TRecord : unmanaged
@@ -102,21 +84,17 @@ public sealed unsafe class MaterialStep {
             _ => Placed(path).Filter(place => Listing.Inside(place.Parameter).Exists(MaterialPath.Names<TRecord>)).Bind(place => Address((nint)record, place)),
         }).Map(static at => *(TRecord*)at));
 
-    [Description("Name, preset and source of what stands at a path")]
     public Option<MaterialEntry> Entry(string path) {
         string place = Numbered(path);
         return Entries.Find(entry => string.Equals(entry.Place, place, StringComparison.Ordinal));
     }
 
-    [Description("Entries a list or an array of parts holds now")]
     public int Count(string path) => Placed(path).Map(Count).IfNone(0);
 
     private int Count(MaterialPlace list) => _design.Retained(() => Entered((nint)_node->record, list)).IfNone(0);
 
-    [Description("Name of every entry of a list, in order")]
     internal Seq<Option<string>> Names(string list) => toSeq(Range(0, Count(list))).Map(number => Entry(string.Create(CultureInfo.InvariantCulture, $"{list}[{number}]")).Bind(static entry => entry.Name)).Strict();
 
-    [Description("Numbers of one control in every entry of a list, in order")]
     internal Seq<double> Each(string list, string member)
         => _design.Retained(() => (from rows in Placed(list)
                                    from inner in Listing.Inside(rows.Parameter)
@@ -127,31 +105,24 @@ public sealed unsafe class MaterialStep {
 
     // --- [PLACES]
 
-    [Description("Every place inside the stage, through the entries its lists have")]
     private Seq<MaterialPlace> Held => Listing.Places(Stage, None, static (record, _) => record.Parameters, Count);
 
-    [Description("Paths of the numbers that draw how its pieces lie and differ. Another number there is another load of the same")]
     public Seq<string> Draws => Paths(static member => member is MaterialParameter.Number { Seed: true });
 
-    [Description("Paths of the years that it or what grew on it has stood")]
     public Seq<string> Ages => Paths(static member => member is MaterialParameter.Number { Unit: parameter_unit.year, Name: nameof(material_growing_years.age) or nameof(material_fading.years) });
 
     private Seq<string> Paths(Func<MaterialParameter, bool> asked)
         => Listing.Places(Stage).Filter(place => asked(place.Parameter) && place.Around.ForAll(static outer => outer.Entry.IsNone)).Map(static place => place.Path).Strict();
 
-    [Description("Every place that holds a name of a lot, a kind or a joint")]
     internal Seq<string> Words => Held.Filter(static place => place.Parameter is MaterialParameter.Word).Map(static place => place.Path);
 
-    [Description("The record of the stage at the empty path, and every part and list entry inside it")]
     internal Seq<(string Path, MaterialRecord Record)> Records
         => (Path: "", Record: Stage).Cons(Held.Filter(static place => !place.IsList).Choose(place => Listing.Inside(place.Parameter).Map(record => (place.Path, Record: record)))).Strict();
 
-    [Description("Every place a person sets in a record of the stage, through the entries its lists have. A drawing is one place")]
     internal Seq<MaterialPlace> Places(MaterialRecord record, Option<MaterialPlace> within = default)
         => Listing.Places(record, within, (inner, held) => Members(inner, MaterialLibrary.Text(held.Map(static place => place.Path))),
             place => Listing.Inside(place.Parameter).IsNone ? place.Parameter.Count.IfNone(0) : MaterialRows.Drawn(this, place).IsSome ? 0 : Count(place));
 
-    [Description("Members of a record inside the stage that a person sets: none an operation fills, none that only counts a list, and of those that share memory the one its choice names")]
     internal Seq<MaterialParameter> Members(MaterialRecord record, string within)
         => record.Parameters.Filter(parameter => parameter is { Supplied: false, Counts.IsNone: true } and not MaterialParameter.Word { Name: "name" }
             && parameter.When.ForAll(when => Case(MaterialPath.Joined(within, when.Path)) == Some(when.Case)));
@@ -163,10 +134,8 @@ public sealed unsafe class MaterialStep {
            from named in choice.Cases.Find(held => held.Value == (long)value)
            select named.Name;
 
-    [Description("Path with every entry by its number, as lots[2].share for lots.red.share")]
     internal string Numbered(string path) => Aliases.Fold(path, static (held, entry) => MaterialPath.Moved(held, entry.Alias, entry.Place));
 
-    [Description("Path with every entry by its name where it has one, as lots.red.share for lots[2].share")]
     internal string Called(string path) => Aliases.Rev().Fold(path, static (held, entry) => MaterialPath.Moved(held, entry.Place, entry.Alias));
 
     private Seq<(string Place, string Alias)> Aliases
@@ -174,7 +143,6 @@ public sealed unsafe class MaterialStep {
                                           from list in Some(entry.Place.LastIndexOf('[')).Filter(static at => at > 0)
                                           select (entry.Place, Alias: $"{entry.Place[..list]}.{name}"));
 
-    [Description("What a person reads of all that holds a place, from the stage inward")]
     internal Seq<string> Section(MaterialPlace place)
         => Title.Cons(place.Around.Rev().Map(outer => outer.Entry.Bind(_ => Entry(outer.Path)).Bind(static entry => entry.Name).IfNone(outer.Parameter.Title))).Strict();
 
@@ -182,20 +150,16 @@ public sealed unsafe class MaterialStep {
 
     // --- [CONTROLS]
 
-    [Description("Numbers of a control in the unit of its record, none where something else stands at the path")]
     public Option<Seq<double>> Lanes(string path) => Numbers(path).Map(static held => held.Lanes);
 
-    [Description("Numbers the presets of the stage give there")]
     public Option<Seq<double>> Standard(string path)
         => _node->standard is null ? None : _design.Retained(() => Placed(path).Bind(place => Read((nint)_node->standard, place)));
 
-    [Description("Whether its author set what stands at a path, or anything inside it")]
     public bool States(string path) {
         string held = Numbered(path);
         return Stated.Exists(place => MaterialPath.Within(place, held) || MaterialPath.Within(held, place));
     }
 
-    [Description("Who set the number at a path, none where no number stands there")]
     internal Option<MaterialOrigin> Origin(string path)
         => Lanes(path).Map(lanes => (States(path), Standard(path)) switch {
             (true, _) or (_, { IsNone: true }) => MaterialOrigin.Author,
@@ -203,13 +167,8 @@ public sealed unsafe class MaterialStep {
             _ => MaterialOrigin.Earlier,
         });
 
-    [Description("The record the presets of the stage give at a path")]
     internal Option<TRecord> Usual<TRecord>(string path) where TRecord : unmanaged => Record<TRecord>(path, _node->standard);
 
-    [Description("""
-        The edit that moves a control a part of its usual range, to see where it acts, and the times such a move goes into that range.
-        One that follows a field moves at every point of its curve
-        """)]
     internal Option<(MaterialEdit Edit, double Times)> Moved(string path, double part) {
         return from numbers in Numbers(path)
                from parameter in numbers.Place.Parameter is MaterialParameter.Valued valued ? Some(valued) : None
@@ -241,7 +200,6 @@ public sealed unsafe class MaterialStep {
                                   let over = Overlaid(place)
                                   select new StepNumbers(place, lanes, Answers(over, lanes.Count), over.Exists(held => held.Control.lanes < lanes.Count)));
 
-    [Description("Points of a response, or of a guide with the field it reads and the area it is prepared over")]
     internal Option<(StepCurve Curve, Seq<double> Extent)> Response(string path)
         => _design.Retained(() => from place in Placed(path)
                                   from at in Address((nint)_node->record, place)
@@ -261,10 +219,8 @@ public sealed unsafe class MaterialStep {
 
     // --- [FOLLOWING]
 
-    [Description("Paths of the controls that follow a field")]
     public Seq<string> Following(string field) => Reads.Filter(read => string.Equals(read.Field, field, StringComparison.Ordinal)).Map(static read => read.Path).Distinct().Strict();
 
-    [Description("Every control that takes its value from a field, with the field")]
     internal Seq<(string Path, string Field)> Reads
         => _design.Retained(() => (Controls.Filter(static held => held.InUse).Choose(held => from path in Path(held.Control)
                                                                                              from source in Counted(_design.Fields, held.Control.field)
@@ -274,12 +230,10 @@ public sealed unsafe class MaterialStep {
                     || Lanes(path).Bind(static lanes => lanes.Head).Bind(number => Counted(_design.Fields, (uint)number)).Map(static source => source.Key))
                     .Map(source => (Path: path, Field: source)))).Strict());
 
-    [Description("Every place that reads the surface of a stage by its number, with that stage")]
     internal Seq<(string Path, string Field)> Surfaces
         => Held.Filter(static place => place is { IsList: false, Parameter: MaterialParameter.Surface }).Map(static place => place.Path)
             .Choose(path => Lanes(path).Bind(static lanes => lanes.Head).Bind(number => Counted(Earlier, (uint)number)).Map(stage => (Path: path, Field: stage.Key))).Strict();
 
-    [Description("Paths of the controls that follow one of these fields, or keep it to follow again")]
     internal Seq<string> Keeping(Func<string, bool> fields)
         => _design.Retained(() => Controls.Filter(held => Counted(_design.Fields, held.Control.field).Exists(step => fields(step.Key))).Choose(held => Path(held.Control)).Distinct().Strict());
 
@@ -298,14 +252,12 @@ public sealed unsafe class MaterialStep {
         };
     }
 
-    [Description("What the fields over a control say for the lanes asked for. A field that drives a whole vector answers for one of its lanes too")]
     private Seq<StepCurve> Answers(Seq<(field_control Control, bool InUse, int First)> over, int lanes)
         => over.Filter(held => held.First <= 0 && held.First + held.Control.lanes >= lanes && (held.Control.lanes == lanes || lanes is 1))
             .Map(held => Curve(
                 Driver(held.Control.field, held.Control.lanes > lanes && held.Control.lane is FieldLane.Each ? (FieldLane)(-held.First) : held.Control.lane, held.Control.reach),
                 held.Control.response, -held.First, lanes, held.InUse)).Strict();
 
-    [Description("Fields over the lanes a place names, with the first lane they drive counted from the first it names")]
     private Seq<(field_control Control, bool InUse, int First)> Overlaid(MaterialPlace place) {
         Seq<MaterialPlace> lists = place.Around.Filter(static outer => outer.Parameter is MaterialParameter.Rows).Strict();
         (uint list, uint row) = lists switch { [] => (0u, 0u), [var outer] => ((uint)outer.Offset + 1u, (uint)outer.Entry.IfNone(0)), _ => (uint.MaxValue, 0u) };
@@ -332,7 +284,6 @@ public sealed unsafe class MaterialStep {
             (MaterialParameter.Valued or MaterialParameter.Part or MaterialParameter.Picture or MaterialParameter.Guide or MaterialParameter.Response, _) => Some(start + place.Offset),
         });
 
-    [Description("Start of the record or list entry the offset of a place is counted from")]
     private Option<nint> Start(nint record, MaterialPlace place)
         => place.Within.Match(
             Some: outer => outer.Parameter is MaterialParameter.Rows ? Start(record, outer).Bind(start => Row(start, outer)) : Start(record, outer),

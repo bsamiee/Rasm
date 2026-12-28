@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Text;
 using Rasm.Editing;
@@ -53,11 +52,9 @@ internal sealed partial class ScriptWord {
 
     internal static Fin<LocalizeStringPair> OptionName(string english, params Seq<string> said) => Paired(isValue: false, english, [english, .. said]);
 
-    [Description("The word a macro writes for the property, with the translation its caption has in a panel")]
     internal static Fin<LocalizeStringPair> OptionName<TState>(Property<TState> property) where TState : notnull
         => Paired(isValue: false, Named(property), property.Name, Named(property));
 
-    [Description("The word of a choice, with the translation of what it is called in a panel")]
     internal static Fin<LocalizeStringPair> OptionValue(string english, params Seq<string> said) => Paired(isValue: true, english, [english, .. said]);
 
     internal static string Option<TState>(Property<TState> property) where TState : notnull
@@ -66,7 +63,6 @@ internal sealed partial class ScriptWord {
     internal static Fin<string> Token(string word)
         => Fault.Unless(word.Length > 0 && string.Equals(Stripped(word), word, StringComparison.Ordinal), RhinoReason.Unqualified, word).Map(_ => word);
 
-    [Description("A translation the command line cannot take leaves the English word")]
     private static Fin<LocalizeStringPair> Paired(bool isValue, string english, params Seq<string> said)
         => HostUtils.RunningInRhino
             ? said.Choose(LocalText.Translated).Add(english)
@@ -173,7 +169,6 @@ public sealed record MacroStep {
     internal Option<string> Option { get; }
     internal ScriptValue Value { get; }
 
-    [Description("The value of a property as it was given, which finds its choice where two share a word")]
     internal Option<object> Given { get; private init; }
 
     private MacroStep(Option<string> option, ScriptValue value) => (Option, Value) = (option, value);

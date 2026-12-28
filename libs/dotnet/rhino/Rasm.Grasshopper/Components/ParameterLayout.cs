@@ -76,7 +76,6 @@ internal sealed class ParameterLayout {
 
     // --- [RESTORATION]
 
-    [System.ComponentModel.Description("The archive of a component, with each parameter whose type the plug-in no longer has read as a generic one. Its name and wires stand ready for the input that takes its place, and one that was dropped along with its type leaves the others alone. The archive of a newer plug-in stays as it is, so Grasshopper keeps a component with types this one lacks whole, as a placeholder")]
     internal static IReader Readable(IReader archive, Assembly plugin) {
         return archive is GrasshopperIO.DataBase.Node stored && Unknown(stored) is { IsEmpty: false }
             && !(stored.HasItem(s_version) && stored.Version(s_version) > plugin.GetName().Version) ? Generic(stored) : archive;
@@ -202,7 +201,6 @@ internal sealed class ParameterLayout {
             .Iter(typed => typed.OverrideAccess(port.Access, expire: false));
     }
 
-    [System.ComponentModel.Description("Gives a parameter from a file the values and the range this version of the plug-in creates it with, in place of those it was stored with. A choice goes on naming its option where the options moved")]
     private static Unit Renewed(Port port, IParameter parameter)
         => Created(port).Match(
             Succ: created => {

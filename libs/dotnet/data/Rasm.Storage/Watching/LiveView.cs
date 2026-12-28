@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Threading.Channels;
 using Rasm.Traversals;
 
@@ -15,7 +14,6 @@ public enum LiveState {
 
 public sealed record LiveReading<T>(T Value, LiveState State = LiveState.Live, Option<Error> Cause = default);
 
-[Description("A reading of a store that is read again after each change, also the changes of other machines. It keeps the last value while the store is away")]
 public sealed class LiveView<T> : IAsyncDisposable {
     private sealed record Snapshot(LiveReading<T> Shown, LiveState Connection = LiveState.Live, Option<Error> Cause = default, long Generation = 0, long Applied = 0) {
         internal Snapshot Apply(long generation, long ticket, Fin<T> outcome)
@@ -60,7 +58,6 @@ public sealed class LiveView<T> : IAsyncDisposable {
 
     public Source<LiveReading<T>> Changed => new(SourceT.liftIO<IO, Source<LiveReading<T>>>(Subscribe()).Bind(static source => source.runSource));
 
-    [Description("Listens from now on, where the changes of a source begin once it is read")]
     public IO<Source<LiveReading<T>>> Subscribe()
         => IO.liftVAsync(env => {
             lock (_gate)
@@ -71,7 +68,6 @@ public sealed class LiveView<T> : IAsyncDisposable {
 
     public IO<LiveReading<T>> Refresh() => Within(Reload);
 
-    [Description("Runs the writes the current value asks for as one, then reads again")]
     public IO<Unit> Apply(Func<T, Fin<Operation<Unit>>> change)
         => Within(
             from current in Read

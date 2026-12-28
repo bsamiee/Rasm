@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
@@ -17,9 +16,7 @@ namespace Rasm.Skia.Controls.Fields;
 
 public sealed record ShareEditor(Bound<Shares> Value) : View.Component {
     public Func<int, TrackSegment> Face { get; init; } = static index => new TrackSegment(Grips.Keyed(index), (index + 1).ToString(CultureInfo.InvariantCulture), 0f);
-    [Description("Views beside each row of the list")]
     public Func<int, Seq<View>> Details { get; init; } = static _ => [];
-    [Description("Whole pieces the shares are dealt out in, as packs of brick. Each share then shows its count in place of its percent")]
     public Option<int> Units { get; init; }
     public bool Lists { get; init; } = true;
 

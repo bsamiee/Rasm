@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Globalization;
@@ -33,11 +32,9 @@ public enum RegionOutput {
     Enlarged = (int)rhino_render_region_output.enlarged,
 }
 
-[Description("What draws a picture: a renderer by its plug-in, or one this plug-in brings. The one a person chose in Rhino where nothing is named")]
 public readonly union Renderer(Guid, RenderEngine) {
     public static Renderer Current => default;
 
-    [Description("The renderer a person renders with, by its plug-in")]
     public static Preference<Guid> Chosen { get; } = Preference.Of(
         IO.lift(static () => Utilities.DefaultRenderPlugInId),
         static id => Calls.Accepted(() => Utilities.SetDefaultRenderPlugIn(id)),
@@ -74,14 +71,11 @@ internal sealed record RenderSource(RhinoDoc Document, Option<CameraView> Camera
     internal IO<T> WithCamera<T>(Func<CameraView, IO<T>> body) => Camera.Match(Some: IO.pure, None: () => RenderView.Rendering(Document)).Bind(body);
 }
 
-[Description("A material shown in one picture, in place of one of the model or of all of them. The model keeps its own")]
-public sealed record MaterialOverride([property: Description("Makes the material, and releases it with the scope")] Func<RhinoDoc, IO<RenderMaterial>> Made) {
+public sealed record MaterialOverride(Func<RhinoDoc, IO<RenderMaterial>> Made) {
     public MaterialOverride(RenderMaterial material) : this(_ => IO.pure(material)) { }
 
-    [Description("The material whose place it takes. That of every object without one")]
     public Option<Guid> Replaces { get; init; }
 
-    [Description("Shades a new material. Colors stated in linear light are brought to the gamma of the model")]
     public static MaterialOverride Shaded(Action<Material> shade, bool linear = false)
         => new(doc =>
             from gamma in iff(linear, Lights.PreProcessGamma(doc), IO.pure(1f)).As()
@@ -100,7 +94,6 @@ public sealed record MaterialOverride([property: Description("Makes the material
             (material.PhysicallyBased.BaseColor, material.PhysicallyBased.Roughness) = (new Color4f(albedo, albedo, albedo, 1f), roughness);
         }, linear: true);
 
-    [Description("Shows the materials in every render of the model while something runs. One that names what it replaces goes before one that does not")]
     public static IO<T> Within<T>(RhinoDoc doc, Seq<MaterialOverride> overrides, IO<T> body)
         => (from product in IO.lift(static () => Session.Product)
             from shown in overrides.MapM(row => row.Made(doc).Map(material => (row.Replaces, Material: material)))
@@ -123,7 +116,6 @@ public sealed record MaterialOverride([property: Description("Makes the material
             select value).Bracket();
 }
 
-[Description("One picture: which view, which part of it, how large and by which renderer. What is left out follows the render settings of the model, which stay as they are")]
 public sealed unsafe record RenderJob {
     private sealed record Placement(RenderView View, Func<CameraView, Fin<CameraView>> Placed) {
         internal Option<CameraView> Camera { get; init; }
@@ -222,10 +214,8 @@ public sealed unsafe record RenderJob {
     public Renderer Renderer { get; init; }
     public Option<RenderView> View { get; init; }
 
-    [Description("The part of the view to render. The whole view without one")]
     public Option<RenderRegion> Region { get; init; }
 
-    [Description("Where a region goes. As a picture of the stated size where one is stated, else into a window at the pixels it has in the viewport")]
     public RegionOutput Output {
         get => _output.IfNone(Size.Exists(static size => size.Pixels.IsSome) ? RegionOutput.Enlarged : RegionOutput.Window);
         init => _output = Some(value);
@@ -234,20 +224,16 @@ public sealed unsafe record RenderJob {
     public Option<RenderSize> Size { get; init; }
     public Option<CameraView> Camera { get; init; }
 
-    [Description("A border rendered around the picture, as a share of its size on each side")]
     [Range(0d, 1d)] public double Overscan { get; init; }
 
-    [Description("Renders the picture in parts, for one larger than memory")]
     public Option<PictureTiles> Tiles { get; init; }
     public Seq<MaterialOverride> Materials { get; init; }
     public Seq<Step<RenderSettings>> Settings { get; init; }
 
-    [Description("What the render alone changes after the other settings, as a sky drawn for its hour. A look at the size, the camera or the settings leaves it out")]
     public Seq<Step<RenderSettings>> Staged { get; init; }
     public RunMode Mode { get; init; } = RunMode.Scripted;
     public bool Preview { get; init; }
 
-    [Description("Closes the render window once the picture is taken")]
     public bool Closes {
         get => _closes.IfNone(Renderer is RenderEngine && !(Region.IsSome && Output is RegionOutput.Viewport));
         init => _closes = Some(value);
@@ -325,7 +311,6 @@ public sealed unsafe record RenderJob {
             from result in read(extent, edited)
             select result).Bracket().OnMainThread;
 
-    [Description("The camera the picture is taken through, cut to its region and widened by its border, with the viewport it is drawn in")]
     public IO<(CameraView Camera, ViewportTarget Viewport)> Opening(RhinoDoc doc)
         => Inspect(doc, (_, settings) => Placing(doc, settings).Bind(placement => IO.lift(
             placement.Camera.Map(camera => (Camera: camera, Viewport: placement.View.Target)).ToFin(Fault.Of(RhinoReason.Missing, placement.View)))));
@@ -334,7 +319,6 @@ public sealed unsafe record RenderJob {
 
     public static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_running).Signal();
 
-    [Description("Every job that runs, with the render it has open. Between two tiles, and while a job begins, there is none")]
     public static IO<Seq<(RhinoDoc Document, RenderJob Job, Option<RenderSession> Session)>> Running
         => s_running.ValueIO.Bind(static running => running.AsIterable().ChooseM(static row => row.Value.Current.Map(session =>
             Optional(RhinoDoc.FromRuntimeSerialNumber(row.Key)).Map(document => (document, row.Value.Job, session)))));

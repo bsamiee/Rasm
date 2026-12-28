@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -15,13 +14,11 @@ namespace Rasm.Imaging.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("The bytes of an EXR file behind a chunk table that leads only to chunks the file holds. Readers on any thread share them")]
 internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
     private const int ExactFloats = 1 << 24;
     private static readonly ReaderOptions s_options = new(new ReaderLimits(maximumReadRequestByteCount: System.Array.MaxLength,
         maximumCompressedBlockByteCount: System.Array.MaxLength, maximumUncompressedBlockByteCount: System.Array.MaxLength, maximumMaterializedByteCount: long.MaxValue));
 
-    [Description("Reads headers alone. It hands over an empty chunk table, as one entry that leads nowhere fails a whole file, and notes where the table ends")]
     private sealed class Survey(ExrBytes bytes) : IExactDataSource {
         internal ExrReader Reader => field ??= ExrReader.OpenSource(this, s_options);
         internal long End { get; private set; }
@@ -67,7 +64,6 @@ internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
     public bool HasKnownLength => false;
     public long Length => _bytes switch { FileStream file => RandomAccess.GetLength(file.SafeFileHandle), ReadOnlyMemory<byte> data => data.Length };
 
-    [Description("Unstated, as a file still being written outgrows it")]
     public bool TryGetLength(out long length) {
         length = 0L;
         return false;
@@ -121,7 +117,6 @@ internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
         return start;
     }
 
-    [Description("Steps from chunk to chunk to fill what a table leaves out, which is all of it until a writer is done")]
     private void Walk(ExrReader reader, ReadOnlySpan<byte> start, Span<long> table, long length) {
         const int Multipart = 1 << 12;
         Dictionary<(int Part, int Column, int Row, int LevelX, int LevelY), int> places = [];
@@ -154,7 +149,6 @@ internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
 
     // --- [DECODING]
 
-    [Description("The samples of one block in the order a chunk stores them. Of a DWA block it fills the wanted channels alone")]
     internal Fin<Unit> Decode(ExrReader reader, BlockInfo block, Func<Channel, bool> wanted, Memory<byte> samples)
         => (block.IsMissing, reader.GetHeader(block.PartIndex)) switch {
             (true, _) => Fault.Of(ImagingReason.Missing, block.Region),
@@ -162,7 +156,6 @@ internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
             _ => Try.lift(() => reader.DecodeBlock(block.PartIndex, block.BlockIndex, samples.Span)).Run().Bind(Succeeded),
         };
 
-    [Description("One block as a file of its own, for a decoder that takes files alone")]
     private Fin<MemoryStream> Single(Header header, BlockInfo block) {
         byte[] lead = new byte[block.ChunkHeaderByteCount];
         _ = Fill(block.FileOffset, lead);

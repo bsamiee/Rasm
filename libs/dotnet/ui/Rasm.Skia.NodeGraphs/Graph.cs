@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using QuikGraph;
@@ -23,53 +22,40 @@ public sealed partial class ParallelWires {
     public static readonly ParallelWires Allowed = new();
 }
 
-[Description("What wires a graph may hold")]
 public sealed record GraphSchema {
     public bool Acyclic { get; init; }
     public bool SelfLoops { get; init; }
 
-    [Description("Whether several wires join the same two nodes")]
     public ParallelWires Parallel { get; init; } = ParallelWires.DistinctPorts;
 
-    [Description("Whether a wire runs from an output to an input. The error it gives is what a person reads and hears")]
     public Func<Port, Port, Fin<Unit>> Accepts { get; init; } = static (output, input) => Fault.Unless(output.Type == input.Type, GraphReason.Mismatch, input.Title);
 }
 
-[Description("Where wires meet a node. Wires join ports of one type, unless the schema of the graph says otherwise")]
 public sealed record Port(Key Key, Key Type) {
     public Option<string> Name { get; init; }
 
-    [Description("What it belongs to among the inputs of its node, as a list of them shows it")]
     public Option<string> Section { get; init; }
 
     public Option<string> Help { get; init; }
 
-    [Description("Whether its node always takes something here. A wire that ends here goes to another node or gives way to another wire, and is never just taken off")]
     public bool Required { get; init; }
 
-    [Description("Whether wires both start and end here")]
     public bool Bidirectional { get; init; }
 
-    [Description("How many wires it holds. Unless stated, an input holds one and an output any number. A port that holds one gives it up for the next")]
     public Option<int> Limit { get; init; }
 
-    [Description("Where on the edge of the node it is. Ports at the middle of one side are spread along that")]
     public Option<UnitPoint> Side { get; init; }
 
     internal string Title => Name.IfNone(Key.Identifier);
 }
 
-[Description("Names a port by its node and its own key")]
 public sealed record PortKey(Key Node, Key Port) {
-    [Description("The same as one key, which a selection holds")]
     public Key Identity => Key.Composed(Node, Port);
 }
 
 public sealed record Wire(PortKey From, PortKey To) {
-    [Description("Keeps it the same wire while its ends move, and tells wires between the same ports apart")]
     public Option<Key> Id { get; init; }
 
-    [Description("Places it goes through on its way")]
     public Seq<Vector2> Waypoints { get; init; }
 
     public Option<string> Label { get; init; }
@@ -82,9 +68,7 @@ public sealed record Wire(PortKey From, PortKey To) {
     public Key Identity => Id.IfNone(() => Key.Composed(From.Node, From.Port, To.Node, To.Port));
 }
 
-[Description("Holds nodes together under a title, and stands for them once it is collapsed")]
 public sealed record NodeFrame(Key Key, string Title, Seq<Key> Nodes) {
-    [Description("Its box, in place of one around its nodes")]
     public Option<SKRect> Bounds { get; init; }
 }
 
@@ -92,13 +76,10 @@ public sealed record GraphNode(Key Key, string Title) {
     public Seq<Port> Inputs { get; init; }
     public Seq<Port> Outputs { get; init; }
 
-    [Description("Its extent, in place of a row for its title and one for each pair of ports")]
     public Option<Vector2> Size { get; init; }
 
-    [Description("The layer it takes in a layered layout")]
     public Option<int> Rank { get; init; }
 
-    [Description("What it is one of, by which whoever keeps the graph makes the thing a new node stands for")]
     public Option<Key> Kind { get; init; }
 
     public Option<Icon> Icon { get; init; }
@@ -121,10 +102,6 @@ internal sealed record Slot(GraphNode Node, Port Port, bool Output, int Index) {
     internal string Title => $"{Node.Title} {Port.Title}";
 }
 
-[Description("""
-    Nodes, the wires between their ports, and how a person arranged them. An edit gives another graph or the reason it refuses.
-    Values of another kind are edited as one through the Snapshot of their editor: In reads the graph from the value, and writes back what Since finds changed
-    """)]
 public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
     private sealed class Lookup(Graph graph) {
         internal ILookup<Key, GraphNode> Nodes { get; } = graph.Nodes.ToLookup(static node => node.Key);
@@ -154,17 +131,14 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
     public GraphSchema Schema { get; init; } = new();
     public Seq<NodeFrame> Frames { get; init; }
 
-    [Description("Corners of the nodes a person placed. The layout places the others and leaves these alone")]
     public HashMap<Key, Vector2> Placed { get; init; }
 
-    [Description("Nodes shown by their title alone, and frames shown in place of their nodes")]
     public HashSet<Key> Collapsed { get; init; }
 
     private Lookup Held => s_lookups.GetValue(this, static graph => new Lookup(graph));
 
     // --- [TOPOLOGY]
 
-    [Description("Which nodes feed which, for the graph algorithms of QuikGraph")]
     public IBidirectionalGraph<Key, SEquatableEdge<Key>> Topology => Held.Topology.Value;
 
     public bool IsAcyclic => Held.Acyclic.Value;
@@ -185,7 +159,6 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
 
     public Seq<Wire> ConnectedTo(Key node) => toSeq(Held.WiresByNode[node]).Strict();
 
-    [Description("Nodes and wires it has and an earlier graph did not, and those it has no more. A wire with an end that moved is among both")]
     public (Seq<GraphNode> Added, Seq<GraphNode> Removed, Seq<Wire> Connected, Seq<Wire> Disconnected) Since(Graph earlier) {
         return (Nodes.Filter(node => earlier.FindNode(node.Key).IsNone).Strict(), earlier.Nodes.Filter(node => FindNode(node.Key).IsNone).Strict(),
             Wires.Filter(wire => !Joins(earlier, wire)).Strict(), earlier.Wires.Filter(wire => !Joins(this, wire)).Strict());
@@ -193,7 +166,6 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
         static bool Joins(Graph graph, Wire wire) => graph.FindWire(wire.Identity).Exists(held => held.From == wire.From && held.To == wire.To);
     }
 
-    [Description("The key itself where nothing has it, else one like it with a number")]
     public Key Unused(Key key)
         => Enumerable.InfiniteSequence(2u, 1u).Select(number => key is Key.Named { Name: var name }
                 ? new Key.Named($"{name} {number}") : new Key.Ordinal(number).Under(key))
@@ -203,10 +175,8 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
 
     internal Option<Slot> SlotAt(Key identity) => Nodes.Bind(static node => node.Slots).Find(slot => slot.Key.Identity == identity);
 
-    [Description("Whether a wire can be taken off with nothing in its place")]
     internal bool IsLoose(Wire wire) => FindPort(wire.To).ForAll(static port => !port.Required);
 
-    [Description("Whether a node has ports for the wire or port it is to go on")]
     internal bool Fits(GraphNode node, Option<Key> at) {
         return at.Bind(FindWire).Map(wire => FindPort(wire.From).Exists(Takes) && FindPort(wire.To).Exists(Gives))
             .IfNone(() => at.Bind(SlotAt).ForAll(slot => (slot.Emits && Takes(slot.Port)) || (slot.Receives && Gives(slot.Port))));
@@ -220,7 +190,6 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
 
     // --- [WIRES]
 
-    [Description("Adds a wire, or puts it in place of another")]
     public Fin<Graph> Connected(Wire wire, Option<Key> replacing = default) {
         Graph kept = replacing.Map(id => Without(id)).IfNone(this);
         Wire joined = Schema.Parallel == ParallelWires.Allowed && wire.Id.IsNone ? wire with { Id = Some(kept.Unused(wire.Identity)).Filter(id => id != wire.Identity) } : wire;
@@ -243,11 +212,9 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
                select next;
     }
 
-    [Description("Joins two ports, whichever of them a wire can start from")]
     public Fin<Graph> Connected(PortKey one, PortKey other)
         => Connected(FindSlot(one).Exists(static slot => slot.Emits) && FindSlot(other).ForAll(static slot => slot.Receives) ? new Wire(one, other) : new Wire(other, one));
 
-    [Description("Takes the end of a wire that fits to another port")]
     public Fin<Graph> Rewired(Key wire, PortKey to)
         => from held in FindWire(wire).ToFin(Fault.Of(GraphReason.Missing, wire.Identifier))
            from slot in FindSlot(to).ToFin(Fault.Of(GraphReason.Missing, to.Port.Identifier))
@@ -256,7 +223,6 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
 
     // --- [NODES]
 
-    [Description("Adds a node. At a wire it goes between the two ends and into the frame both are in, at a port it is joined to that, and at a node it goes on it, below whatever was there first")]
     public Fin<Graph> Added(GraphNode node, Option<Key> at = default) {
         Graph grown = this with { Nodes = Nodes.Add(node) };
         return Fault.Unless(FindNode(node.Key).IsNone, GraphReason.Repeated, node.Title).Bind(_ => (at.Bind(FindWire).Map(Between)
@@ -275,11 +241,9 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
         => node.Slots.FoldWhile(Fin.Fail<Graph>(Fault.Of(GraphReason.Mismatch, node.Title)),
             (found, slot) => found | Connected(port, slot.Key), static step => step.State.IsFail);
 
-    [Description("Shows another input on a node")]
     public Graph With(Key node, Port input)
         => FindPort(new PortKey(node, input.Key)).IsSome ? this : this with { Nodes = Nodes.Map(held => held.Key == node ? held with { Inputs = held.Inputs.Add(input) } : held).Strict() };
 
-    [Description("Drops nodes with their wires, wires, and frames, which leave their nodes")]
     public Graph Without(params Seq<Key> keys) {
         HashSet<Key> gone = toHashSet(keys);
         return this with {
@@ -293,16 +257,13 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
 
     // --- [ARRANGING]
 
-    [Description("Puts a frame around nodes, taking them out of the frames they were in")]
     public Graph Framed(NodeFrame frame) => this with { Frames = Unframed(toHashSet(frame.Nodes)).Filter(held => held.Key != frame.Key).Strict().Add(frame) };
 
     private Seq<NodeFrame> Unframed(HashSet<Key> nodes)
         => Frames.Map(frame => frame with { Nodes = frame.Nodes.Filter(node => !nodes.Contains(node)).Strict() })
             .Filter(static frame => !frame.Nodes.IsEmpty || frame.Bounds.IsSome);
 
-    [Description("Collapses nodes and frames, or shows them whole")]
     public Graph Folded(bool collapsed, params Seq<Key> keys) => this with { Collapsed = collapsed ? Collapsed.Union(keys) : Collapsed.Except(keys) };
 
-    [Description("Hands nodes a person placed back to the layout")]
     public Graph Released(params Seq<Key> nodes) => this with { Placed = Placed.RemoveRange(nodes) };
 }

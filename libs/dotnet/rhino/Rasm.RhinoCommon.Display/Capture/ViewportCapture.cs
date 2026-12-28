@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Numerics;
@@ -39,11 +38,9 @@ public enum OverlayFeatures {
     SectionBoundary = (int)rhino_overlay_features_flags.section_boundary,
 }
 
-[Description("What a viewport shows of its document: the state of the model, the objects visible in that view and the planes that cut it")]
 public sealed record ViewportScene(uint Document, Guid Viewport, DocumentStamp Model, HashSet<Guid> Objects, HashMap<Guid, uint> Clipping) {
     public static IO<ViewportScene> Of(RhinoDoc doc, ViewportTarget target) => DocumentStamp.Of(doc).Bind(model => Shown(doc, target, model));
 
-    [Description("Fails once the viewport shows something else. The mark follows the model from before the scene was read, and spares reading all of it again")]
     public IO<Unit> Unchanged(RhinoDoc doc, DocumentMark mark)
         => mark.Stamp.Bind(model => Shown(doc, Viewport, model))
             .Bind(shown => IO.lift(Fault.Unless(shown == this, RhinoReason.Mismatched, (Document, Viewport))));
@@ -61,57 +58,43 @@ public sealed record ViewportScene(uint Document, Guid Viewport, DocumentStamp M
         }));
 }
 
-[Description("Views as pictures: as they are shown, or from cameras, in a mode and at a size of their own. It goes to a picture file or a film, and on a Mac to a reader of its layers")]
 public sealed record ViewportCapture(ViewportSet Views) {
     private static readonly NodaTime.Duration s_pause = NodaTime.Duration.FromMilliseconds(50);
 
-    [Description("Each view is taken from every camera in turn, at the camera's size")]
     public Seq<CameraView> Cameras { get; init; }
 
     public Option<Size> Pixels { get; init; }
 
-    [Description("Dots per inch written to a picture file, which give it its size on paper")]
     public Option<double> Density { get; init; }
 
-    [Description("Mode of the picture. A renderer runs on its own pipeline and leaves the view in its current mode")]
     public Option<Guid> Mode { get; init; }
 
-    [Description("Draws an edited mode with any camera. Outside native capture the draft is registered in memory only until the picture is taken. An owner names the plug-in whose mode is edited")]
     public Option<(DisplayModeDefinition Definition, Option<Guid> Owner)> Style { get; init; }
 
-    [Description("Edits of the mode's attributes for this picture alone")]
     public Seq<Step<DisplayPipelineAttributes>> Steps { get; init; }
 
-    [Description("Leaves out what lies behind the model, so the picture is clear there")]
     public bool Transparent { get; init; }
 
-    [Description("Draws lines, points and text wider in a picture larger than the view, and finer in a smaller one")]
     public bool ScaleScreenItems { get; init; } = true;
 
-    [Description("Passes of a renderer, its own number without one")]
     public Option<int> Samples { get; init; }
 
-    [Description("What plug-ins draw over the model. A renderer's picture always has it")]
     public bool IncludesPlugInDrawing { get; init; } = true;
 
     public PictureTiles Tiles { get; init; } = new(4_096);
 
-    [Description("What the viewport must still show, read once and given to each capture that has to agree with the others, in another mode or from another camera")]
     public Option<ViewportScene> Scene { get; init; }
 
     // --- [READING]
 
-    [Description("One view from one camera, drawn in one piece")]
     [SupportedOSPlatform("macos")]
     public IO<T> Whole<T>(RhinoDoc doc, Func<ViewTile, IO<T>> read)
         => (this with { Tiles = new PictureTiles(int.MaxValue) }).Read(doc, read).Bind(parts => IO.lift(Fault.Unless(parts.Count is 1, RhinoReason.Mismatched, parts.Count).Map(_ => parts[0])));
 
-    [Description("Reads each picture tile by tile, in rows from the top. Rhino answers its other documents between two tiles and while a renderer works on one, and an edit of what the viewport shows ends the capture")]
     [SupportedOSPlatform("macos")]
     public IO<Seq<T>> Read<T>(RhinoDoc doc, Func<ViewTile, IO<T>> read)
         => Viewports.Resolve(doc, Views).Map(static rows => rows.Map(static row => row.Id).Strict()).Bind(views => views.MapM(view => Drawn(doc, view, read))).Map(static parts => parts.Flatten().Strict()).Bracket();
 
-    [Description("Lines of the model from a camera of its own, alone or laid over a picture of the camera's size in RGBA. A viewport gives them its own layers and clipping")]
     [SupportedOSPlatform("macos")]
     public static IO<T> Lines<T>(RhinoDoc doc, CameraView camera, Guid mode, OverlayFeatures features, Func<PixelView, T> read,
         Option<ReadOnlyMemory2D<byte>> over = default, Option<Guid> viewport = default)
@@ -231,7 +214,6 @@ public sealed record ViewportCapture(ViewportSet Views) {
                 select bitmap, Samples))).Bracket().OnMainThread;
 }
 
-[Description("A part of a view as it is captured. Each layer lies where the part does in the whole picture")]
 [SupportedOSPlatform("macos")]
 public sealed class ViewTile {
     private readonly PictureTile _part;
@@ -251,11 +233,9 @@ public sealed class ViewTile {
 
     // --- [LAYERS]
 
-    [Description("The view as a person sees it. The gamma turned light into the codes read, and none is known once Rhino's post effects changed them")]
     public IO<T> Picture<T>(Func<PixelView, (Option<double> Gamma, Option<int> Samples), T> read)
         => Rendered(rhino_view_layer.picture, image => Kept(image, picture => read(picture, (Conversions.Present(!image.post_processed, image.gamma), Taken(image)))));
 
-    [Description("Light the view sends to the camera, linear, multiplied by its alpha and not cut at 1, from a shaded mode and from a renderer alike")]
     public IO<T> Light<T>(Func<ReadOnlySpan2D<Vector4>, Option<int>, T> read)
         => Rendered<T>(rhino_view_layer.light, image => image.pixels.format is rhino_pixel_format.rgba32f
             ? Kept(image, light => read(MemoryMarshal.Cast<byte, Vector4>(light.Bytes)
@@ -267,7 +247,6 @@ public sealed class ViewTile {
     public IO<T> Lines<T>(OverlayFeatures features, Func<PixelView, T> read)
         => Drawn(_request with { layer = rhino_view_layer.lines, features = (rhino_overlay_features_flags)features }, image => Kept(image, read));
 
-    [Description("How far each surface lies in front of the camera, along the direction it looks. Infinite where nothing was hit")]
     public unsafe IO<T> Depth<T>(LengthUnit unit, Func<ReadOnlySpan2D<float>, T> read)
         => Drawn<T>(_request with { layer = rhino_view_layer.depth }, image => image.distances is null
             ? Fault.Of(RhinoReason.Missing, Area)

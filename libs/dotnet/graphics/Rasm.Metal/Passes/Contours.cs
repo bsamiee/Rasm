@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -18,7 +17,6 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Contours {
-    [Description("Most a line swells, in widths of its own")]
     private const float MostSwell = 8f;
 
     internal static Fin<PlannedOperation> Stated(Outlines outlines, Picture input, PixelExtent size, Func<Picture, Fin<IMTLTexture>> textures) {
@@ -36,12 +34,10 @@ internal static class Contours {
                ]);
     }
 
-    [Description("How far the lines of a sheet read around a pixel. What their guides hold does not change it")]
     internal static Fin<EffectReach> Reach(Outlines outlines, PixelExtent whole)
         => Stated(outlines with { Lines = outlines.Lines.Map(static line => line with { Sources = line.Sources.Map(static source => (source.Marks is ContourMarks.Identity ? new ContourMarks.Mask(0.5f) : source.Marks, source.Guide)) }) },
             new Picture.Frame(), whole, static guide => Fault.Of(ImagingReason.Unsupported, guide.GetType())).Bind(operation => operation.Reach(whole, typeof(Outlines)));
 
-    [Description("A line whose numbers follow pictures of a part, which lie in the whole")]
     private static ContourLine Within(ContourLine line, PixelExtent whole, Rectangle part)
         => line with {
             Width = line.Width.Within(whole, part),
@@ -51,7 +47,6 @@ internal static class Contours {
             Breaks = line.Breaks.Within(whole, part),
         };
 
-    [Description("Most pixels a line that follows fields is wide or strays, which bounds what a part of a picture reads")]
     private static float Widest(ContourLine line)
         => float.Max(line.Wobble.Magnitude, float.Min(MostSwell, line.Shares.Fold(line.Unevenness.IsSome ? MostSwell : 1f, static (held, share) => held * share.Magnitude)
             * line.Taper.Map(static place => place.Share).Max(line.Taper.IsEmpty ? 1f : 0f)) * line.Width.Magnitude);
@@ -93,10 +88,8 @@ internal static class Contours {
 
     // --- [LINES]
 
-    [Description("A line nothing follows, for a sheet that shows its paper alone")]
     private static Seq<FieldChain> Bare => [new(MemoryMarshal.AsBytes<imaging_contour_line>([default]).ToArray(), default, [])];
 
-    [Description("The record of a line, with the chain its numbers follow")]
     private static Fin<FieldChain> Followed(ContourLine line) {
         float width = line.World.Exists(static across => across == UnitsNet.Length.Zero) ? 0f
             : line.Shares.Filter(static share => !share.IsVarying).Fold(line.Width.Value, static (held, share) => held * share.Value);
@@ -111,7 +104,6 @@ internal static class Contours {
             .Lowered(MemoryMarshal.AsBytes([stated]).ToArray());
     }
 
-    [Description("Fields both widths of a line follow: its picture, further shares, the depth of the mark and noise along the line, multiplied where there are several")]
     private static FieldGraph Widened(ContourLine line, imaging_contour_line stated) {
         Seq<Field> shares = [
             .. (line.Width with { Value = 1f }).Cons(line.Shares).Choose(static share => share.Followed),

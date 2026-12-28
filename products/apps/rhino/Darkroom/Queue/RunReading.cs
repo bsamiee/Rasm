@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Darkroom.Looks;
 using Darkroom.Output.Delivery;
@@ -66,7 +65,6 @@ internal sealed record RunReading(Option<ViewRun> Work, Seq<RenderFinding> Findi
 
     public bool CanRetry(Guid entry) => JobOf(entry).Exists(job => job.Unfinished || (job.Job.State is JobState.Finished && !HasKept(entry)));
 
-    [Description("The views to render again: those that failed or were cancelled, and those whose pictures are gone")]
     internal Seq<QueuedRender> Failed => Entries.Filter(entry => CanRetry(entry.Id)).Strict();
 
     public bool CanMove(Guid entry) => JobOf(entry).Exists(static job => !job.Job.Ended && !job.Active);
@@ -82,7 +80,6 @@ internal sealed record RunReading(Option<ViewRun> Work, Seq<RenderFinding> Findi
                 (_, false) => new Progress.Waiting(),
             }));
 
-    [Description("How long a view takes, by the last time it rendered with these settings. Its grade makes no difference")]
     public Option<NodaTime.Duration> Time(QueuedRender entry)
         => JobOf(entry.Id).Filter(job => job.Renders(entry with { Look = job.Entry.Look, Grade = job.Entry.Grade })).Bind(static job => job.Time);
 

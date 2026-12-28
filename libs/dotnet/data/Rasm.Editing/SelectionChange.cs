@@ -1,10 +1,8 @@
-using System.ComponentModel;
 
 namespace Rasm.Editing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("How what a person picks joins what is selected")]
 [SmartEnum]
 public sealed partial class SelectionChange {
     public static readonly SelectionChange Replace = new();
@@ -12,7 +10,6 @@ public sealed partial class SelectionChange {
     public static readonly SelectionChange Exclude = new();
     public static readonly SelectionChange Toggle = new();
 
-    [Description("What stays selected keeps its order, and what comes in follows it")]
     public Seq<T> Applied<T>(Seq<T> held, Seq<T> picked)
         => Switch(
             (Held: held, Picked: picked),

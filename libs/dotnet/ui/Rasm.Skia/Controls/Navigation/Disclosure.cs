@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -74,7 +73,6 @@ public sealed record Disclosure(Heading Header, Func<View> Content) : View.Compo
     }
 }
 
-[Description("Sections below one another. A selection of one keeps one open at a time")]
 public sealed record Accordion(Seq<Destination> Destinations, Bound<Selection> Open) : View.Component {
     public bool Collapsible { get; init; } = true;
     public ElementStyle HeaderStyle { get; init; } = StyleRole.Header;

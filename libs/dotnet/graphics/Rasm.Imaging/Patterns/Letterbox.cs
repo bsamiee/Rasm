@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
@@ -23,13 +22,10 @@ public sealed record Letterbox(ShapeStyle Style, int Seed = 0) : IEffect<Letterb
         },
     };
 
-    [Description("Width over height of the window, the frame's own when none")]
     public Option<Factor> Aspect { get; init; }
 
-    [Description("Margin between the frame's edges and the window")]
     public Option<ShortSideLength> Inset { get; init; }
 
-    [Description("Corner radius of the window, up to its shorter half")]
     public Option<ShortSideLength> Radius { get; init; }
 
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -102,7 +101,6 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
 
     private static double Faded(Vector3d falloff, double meters) => falloff * new Vector3d(1d, meters, meters * meters);
 
-    [Description("Lights that shine in a model, each as a rig states it around a subject. One the camera holds stays out")]
     public static IO<Seq<RigLight>> Standing(RhinoDoc doc, RigTarget target, RigBasis basis)
         => from located in Located(doc, target, basis)
            from lights in Objects.Lights.Read(doc)

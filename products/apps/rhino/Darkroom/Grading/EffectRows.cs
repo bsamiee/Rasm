@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Darkroom.Filmstrips;
 using Darkroom.Grading.Masks;
@@ -86,7 +85,6 @@ internal static class EffectRows {
         => Row.Of(setting).Sampled(Conversions.Present<(int, Func<Workspace, Option<ItemPicture>>)>(workspace.Picture.Frame.IsSome, (ProofSteps, static stepped =>
             Patch(stepped, stepped.Stack, fine: false, stepped.View.Spot))));
 
-    [Description("An effect the sliders above the list stand for is a row while it is open, so the first of a kind can be given a place of its own")]
     private static bool Listed(Workspace workspace, Effect effect) => !workspace.Stack.IsBase(effect) || workspace.View.Open.Exists(id => id == effect.Id);
 
     internal static Seq<Effect> Visible(Workspace workspace) => workspace.Stack.Effects.Filter(effect => Listed(workspace, effect)).Rev();

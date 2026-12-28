@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Drafting;
@@ -66,7 +65,6 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
     public static Option<RowSpec<HatchPattern>> Standard(SectionMaterial material, StyleMetrics style)
         => material.Poche(style).Fill.Bind(fill => Standard(Name(material, style.Scale), fill));
 
-    [Description("A tint as a solid pattern and lines as a hatch. A figure that spans a layer is no pattern")]
     public static Option<RowSpec<HatchPattern>> Standard(string name, HatchFill fill)
         => fill switch {
             HatchFill.Tinted => Some(Filled(name, [], trueSize: false)),

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection.Metadata;
 using System.Runtime.Versioning;
@@ -52,11 +51,9 @@ public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersio
 
     // --- [LIFETIME]
 
-    [Description("Raised when Rhino closes, and again when its process ends")]
     public static HostEvent<Unit> Ending { get; } = new(nameof(Ending), static deliver => ApplicationEvents.Closing.Subscribe(deliver)
         >> IO.lift(() => HostUtils.RegisterStaticIDisposable(new ProcessEnd(deliver))));
 
-    [Description("Fails as canceled when nobody is there to answer")]
     public static IO<Unit> Interactive => IO.lift(static () => RhinoApp.IsRunningUnattended ? Fin.Fail<Unit>(Errors.Cancelled) : unit);
 
     public static IO<Unit> WhenInitialized(IO<Unit> work)
@@ -67,7 +64,6 @@ public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersio
 
     // --- [HOT_RELOAD]
 
-    [Description("Runs each time .NET replaces code in the running Rhino, as `dotnet watch` and editors do, until the session ends. A later update of the same name takes its place")]
     public static IO<Unit> OnHotReload(string name, IO<Unit> update)
         => (IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(name), RhinoReason.Invalid, nameof(OnHotReload)))
             >> Scopes.Released(() => s_reloads.SwapKey(name, current => current.Filter(held => !ReferenceEquals(held, update))))
@@ -94,7 +90,6 @@ public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersio
     public static IO<Unit> Quit
         => (IO.lift(PlugIn.FlushSettingsSavedQueue) >> IO.lift(static () => RhinoApp.Exit(allowCancel: false))).OnMainThread;
 
-    [Description("Quits Rhino, which asks about unsaved changes, and opens it again with the changed packages once this process has let go of its files. The files open now open again unless others are stated")]
     public static IO<Unit> Restart(RhinoStart start)
         => (from open in IO.lift(() => start.Models.IsEmpty
                 ? Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: false)).Choose(static doc => doc.SavedFile).Strict()

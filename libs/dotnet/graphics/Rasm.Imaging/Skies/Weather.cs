@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.IO.Hashing;
@@ -17,7 +16,6 @@ namespace Rasm.Imaging.Skies;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed partial record WeatherWind {
-    [Description("The wind a native record states")]
     public static WeatherWind Of(shading_weather_wind stated)
         => new() {
             VelocityX = UnitsNet.Speed.FromMetersPerSecond(stated.velocity.X), VelocityY = UnitsNet.Speed.FromMetersPerSecond(stated.velocity.Y), VelocityZ = UnitsNet.Speed.FromMetersPerSecond(stated.velocity.Z),
@@ -25,14 +23,12 @@ public sealed partial record WeatherWind {
             GustLife = NodaTime.Duration.FromSeconds(stated.gust_life), Seed = stated.seed,
         };
 
-    [Description("The wind as a native record states it")]
     public shading_weather_wind Parameters()
         => new() {
             velocity = new Vector3((float)VelocityX.MetersPerSecond, (float)VelocityY.MetersPerSecond, (float)VelocityZ.MetersPerSecond), roughness = (float)Roughness.Meters,
             gustiness = Gustiness, gust_length = (float)GustLength.Meters, gust_life = (float)GustLife.TotalSeconds, seed = Seed,
         };
 
-    [Description("Mean velocity at a height above the ground in meters a second along the axes of the world, as smoke, sparks and a flag take it there")]
     public Vector3 Velocity(UnitsNet.Length height) {
         Vector3 blown = ShadingTypes.shading_weather_wind_at(Parameters(), (float)height.Meters);
         return new Vector3(blown.X, -blown.Z, blown.Y);
@@ -40,7 +36,6 @@ public sealed partial record WeatherWind {
 }
 
 public sealed partial record WeatherSpell {
-    [Description("The spell a native record states")]
     public static WeatherSpell Of(shading_weather_spell stated)
         => new() {
             Wind = WeatherWind.Of(stated.wind),
@@ -54,13 +49,11 @@ public sealed partial record WeatherSpell {
 }
 
 public sealed partial record WeatherPrecipitation {
-    [Description("What falls as a native record states it")]
     public shading_weather_precipitation Parameters()
         => new() { rate = (float)Rate.MillimetersPerHour, frozen = Frozen, temperature = (float)Temperature.Kelvins, mist = (float)Mist.InverseMeters, seed = Seed };
 }
 
 public sealed partial record WeatherStorm {
-    [Description("Direction in the world its rain and snow come from at a time since it began, by the wind of the spell that blows then. It is that of their water on average, two meters above the ground")]
     public Vector3 FallsFrom(NodaTime.Duration time)
         => Spells.Fold((Begun: NodaTime.Duration.Zero, Spell: Option<WeatherSpell>.None), (held, spell) => held.Begun <= NodaTime.Duration.Max(time, NodaTime.Duration.Zero) ? (held.Begun + spell.Seconds, Some(spell)) : held)
             .Spell.Map(static spell => ShadingTypes.shading_weather_slant(spell.Wind.Parameters(), spell.Fall.Parameters(), height: 2f).slant)
@@ -69,7 +62,6 @@ public sealed partial record WeatherStorm {
     internal SceneSight Sight(NodaTime.Duration time) => new(new Vector4(FallsFrom(time), 0f));
 }
 
-[Description("Rain, sleet or snow of a storm between the camera and a scene in meters. Its wind runs along x, y and z, y up and z against the second axis of the world")]
 public sealed record Weather : IEffect<Weather> {
     private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
 
@@ -79,28 +71,21 @@ public sealed record Weather : IEffect<Weather> {
     public static Weather Blizzard { get; } = new() { Storm = WeatherStorm.Blizzard, Look = Precipitation.DrivenSnow };
     public static Weather WinterNight { get; } = new() { Storm = WeatherStorm.WinterNight, Look = Precipitation.Snow };
 
-    [Description("Spells of weather one after another, each with its wind and what falls. The last goes on for good. One storm drives rain, a wet pane and wet ground alike")]
     public WeatherStorm Storm { get; init; } = WeatherStorm.Shower;
 
-    [Description("How drops and flakes are drawn, beside what the storm says of their count, width and speed")]
     public Precipitation Look { get; init; } = Precipitation.Rain;
 
-    [Description("Ice share on the sheet of a growing crystal, for the nearest flakes")]
     public Option<KernelVolume> Crystal { get; init; }
 
-    [Description("Moment of the storm at which the picture starts")]
     [Range(0d, double.PositiveInfinity)]
     [Usual(0d, 3600d)]
     public NodaTime.Duration Start { get; init; } = NodaTime.Duration.FromSeconds(300);
 
-    [Description("Lamps and suns that light the drops, beside what the picture shows")]
     [MaxLength(64)]
     public Seq<EffectLamp> Lamps { get; init; }
 
-    [Description("Way in meters the camera travels each second in the world. Snow streams toward a moving car")]
     public Vector3 Travel { get; init; }
 
-    [Description("Keeps the air under a roof or a tree of the scene clear of what falls")]
     public bool Sheltered { get; init; } = true;
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
@@ -109,7 +94,6 @@ public sealed record Weather : IEffect<Weather> {
 
     public Seq<SceneSight> Sights(EffectContext context) => Sheltered ? [Storm.Sight(Start + Clock.At(context).Time)] : [];
 
-    [Description("A drop shows the scene of the whole picture, so a window reads its own pixels alone")]
     public Option<EffectReach> Reach(EffectContext context)
         => context.Reads.Bind(reads => Falling(new Picture.Frame(), context, Some((Input: (Picture)new Picture.Frame(), Context: context))).Bind(falling => reads(falling)).ToOption());
 
@@ -123,17 +107,15 @@ public sealed record Weather : IEffect<Weather> {
         });
 }
 
-[Description("What a storm lets fall between a camera and the scene. Linear Rec.709")]
-public sealed record WeatherView(Weather Settings, Camera Camera, [property: Description("Seconds since the storm began")] double Time) : PictureGenerator {
-    [Description("Light around the scene past the edges of the picture")] public Option<(KernelVolume Radiance, shading_light_environment Environment)> Surroundings { get; init; }
+public sealed record WeatherView(Weather Settings, Camera Camera, double Time) : PictureGenerator {
+    public Option<(KernelVolume Radiance, shading_light_environment Environment)> Surroundings { get; init; }
     public Option<Picture> Scene { get; init; }
     public Option<Picture> Depth { get; init; }
-    [Description("Larger picture this one is a part of, with the place of its first pixel there. Rain then falls alike on both sides of a border")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
-    [Description("Light of that larger picture at any size. Without it drops show this part alone")] public Option<Picture> Whole { get; init; }
-    [Description("Meters to the first thing that stands in the way of the fall, with the camera that looks along it")] public Option<(Camera Camera, Picture Depth)> Shelter { get; init; }
+    public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    public Option<Picture> Whole { get; init; }
+    public Option<(Camera Camera, Picture Depth)> Shelter { get; init; }
 }
 
-[Description("The picture seen through a pane that rain strikes, breath fogs and a hand wipes. Drops grow, run down and join from frame to frame")]
 public sealed record WetPane : IEffect<WetPane> {
     private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
 
@@ -143,22 +125,17 @@ public sealed record WetPane : IEffect<WetPane> {
     public static WetPane Fogged { get; } = new() { Storm = new WeatherStorm { Spells = [WeatherSpell.Clearing] }, Pane = Drops.Fogged };
     public static WetPane Waxed { get; } = new() { Pane = Drops.Waxed };
 
-    [Description("Weather that strikes the pane")]
     public WeatherStorm Storm { get; init; } = WeatherStorm.Shower;
 
-    [Description("Size and face of the pane, how its glass holds water, and the drops on it at the start")]
     public Drops Pane { get; init; } = Drops.Rain;
 
-    [Description("Strokes of a hand, a wiper or a breath, in meters from the upper left corner of the pane")]
     [MaxLength(64)]
     public Seq<DropsStroke> Strokes { get; init; }
 
-    [Description("Moment of the storm at which the picture starts")]
     [Range(0d, double.PositiveInfinity)]
     [Usual(0d, 3600d)]
     public NodaTime.Duration Start { get; init; } = NodaTime.Duration.FromSeconds(300);
 
-    [Description("Longest time the drops move at once. A frame that lasts longer moves them several times, and 0 lets them stand")]
     [Range(0d, 0.1d)]
     [Usual(0.008d, 0.05d)]
     public NodaTime.Duration Step { get; init; } = NodaTime.Duration.FromSeconds(0.05d);
@@ -169,7 +146,6 @@ public sealed record WetPane : IEffect<WetPane> {
 
     public EffectNeeds Needs => Clock.Needs with { Shot = Runs };
 
-    [Description("A drop shows the scene of the whole picture, so a window reads its own pixels and those beside them")]
     public Option<EffectReach> Reach(EffectContext context)
         => context.Reach(new PaneFrame(this, new Picture.Frame()) { Whole = Some<Picture>(new Picture.Frame()) });
 
@@ -185,7 +161,6 @@ public sealed record WetPane : IEffect<WetPane> {
                Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)),
            }).Converted(s_light, context.Encoding));
 
-    [Description("The pane at the frame drawn. The steps that lead to it are stated by their numbers and the settings of their moments, so none waits for the picture of an earlier frame")]
     private Fin<PaneFrame> Streamed(double rate, EffectContext context) {
         int steps = int.Max(int.CreateSaturating(double.Ceiling(double.Abs(Clock.Pace) / rate / Step.TotalSeconds)), 1);
         double pace = steps * rate;
@@ -208,9 +183,8 @@ public sealed record WetPane : IEffect<WetPane> {
     }
 }
 
-[Description("A picture seen through a wet pane, in linear Rec.709. Its drops go on from the picture before. One drawn on the way to another moves them and shows nothing")]
 public sealed record PaneFrame(WetPane Settings, Picture Picture) : StreamFrame(Picture) {
-    [Description("Larger picture this one is a part of, with the place of its first pixel there. The pane covers all of it")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
-    [Description("Scene behind the whole pane at any size, for a part of a larger picture. Without it drops show that part alone")] public Option<Picture> Whole { get; init; }
-    [Description("Water on the pane, drawn as it is in place of the drops of a storm: height in millimeters, slope to the right and down, and micrometers of fog")] public Option<Picture> Form { get; init; }
+    public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    public Option<Picture> Whole { get; init; }
+    public Option<Picture> Form { get; init; }
 }

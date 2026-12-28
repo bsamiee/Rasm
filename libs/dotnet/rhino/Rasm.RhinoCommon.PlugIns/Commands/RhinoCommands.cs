@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Microsoft.VisualStudio.Threading;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Events;
@@ -89,7 +88,6 @@ public static class RhinoCommands {
             .Bind(_ => Guarded(() => RhinoApp.RunMenuScript(text), text))
             .Bind(accepted => Fault.Unless(accepted, RhinoReason.Declined, text))).OnMainThread;
 
-    [Description("Runs a macro and answers with the result of its last command. One that still waits, for a person or for the command it was started from, is Unfinished")]
     internal static IO<Result> Completed(RhinoDoc doc, Macro macro, Option<string> display, bool echo)
         => IO.lift(() => macro.Text).Bind(text => Serialized(OpenDocument(doc).Bind(open => Completed(open, macro, text, display, echo))));
 

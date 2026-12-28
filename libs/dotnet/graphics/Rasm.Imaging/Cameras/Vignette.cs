@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
@@ -18,14 +17,13 @@ namespace Rasm.Imaging.Cameras;
 
 public closed record Vignette : IEffect<Vignette> {
     public sealed record Natural : Vignette {
-        [Description("Scale on the squared slope of a ray, with 1 for the calibrated lens")]
         [Range(0d, double.PositiveInfinity)][Usual(0d, 2d)] public float SlopeScale { get; init; } = 1f;
     }
 
     public sealed record Outline(
         [property: Range(0f, 2f)][property: Usual(0.2d, 1.4d)] float Width = 0.8f,
         [property: Range(0f, 2f)][property: Usual(0.2d, 1.4d)] float Height = 0.8f,
-        [property: Description("Corner radius as a share of the shorter half-extent")][property: Range(0f, 1f)] float Roundness = 1f) : Vignette, IDomains<Outline> {
+        [property: Range(0f, 1f)] float Roundness = 1f) : Vignette, IDomains<Outline> {
         public static Seq<DomainRule<Outline>> Domains { get; } = [
             DomainRule.Of(static (Outline state) => state.Roundness,
                 static state => state.Elliptical ? Scale.Percent.Within(state.Roundness, state.Roundness) : Scale.Percent),
@@ -46,7 +44,6 @@ public closed record Vignette : IEffect<Vignette> {
     }
 
     public static Vignette Default { get; } = new Natural();
-    [Description("Share of highlight detail protected from the vignette")]
     [Range(0d, 1d)] public float Highlights { get; init; }
 
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);

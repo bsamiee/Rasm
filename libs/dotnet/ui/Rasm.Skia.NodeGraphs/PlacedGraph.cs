@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Values;
@@ -10,19 +9,15 @@ namespace Rasm.Skia.NodeGraphs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Where a port is, and the way a wire leaves it")]
 public sealed record PlacedPort(PortKey Key, Port Port, Vector2 At, Vector2 Outward) {
     public bool Receives { get; init; }
     public bool Emits { get; init; }
 
-    [Description("The node it is on, or the collapsed frame in place of it")]
     public Key Owner { get => field ?? Key.Node; init; }
 }
 
-[Description("Box and ports of a node or a frame. A frame has ports while it is collapsed, those of its nodes that wires outside can reach")]
 public sealed record PlacedBox<T>(T Value, SKRect Box, Seq<PlacedPort> Ports) where T : notnull;
 
-[Description("A graph with a place for every node and a way for every wire, all in units of the plane")]
 public sealed class PlacedGraph {
     private readonly HashMap<Key, PlacedBox<GraphNode>> _nodes;
     private readonly HashMap<PortKey, PlacedPort> _ports;
@@ -34,20 +29,16 @@ public sealed class PlacedGraph {
 
     public Graph Graph { get; }
 
-    [Description("Corner of every node, those inside a collapsed frame too")]
     public HashMap<Key, Vector2> Positions { get; }
 
-    [Description("Nodes in sight, in the order of the graph")]
     public Seq<PlacedBox<GraphNode>> Nodes { get; }
 
     public Seq<PlacedBox<NodeFrame>> Frames { get; }
 
-    [Description("Ways of the wires in sight, or why one could not be drawn")]
     public HashMap<Key, Fin<WireRoute>> Wires { get; }
 
     public Option<SKRect> Bounds { get; }
 
-    [Description("Nodes a person placed over one another")]
     public Seq<(Key First, Key Second)> Overlaps { get; }
 
     internal PlacedGraph(Graph graph, GraphLayout layout, Vector2 facing, CancellationToken token) {
@@ -118,7 +109,6 @@ public sealed class PlacedGraph {
 
     // --- [READS]
 
-    [Description("A node in sight. One inside a collapsed frame is not")]
     public Option<PlacedBox<GraphNode>> FindNode(Key key) => _nodes.Find(key);
 
     public Option<PlacedPort> FindPort(PortKey key) => _ports.Find(key);
@@ -127,7 +117,6 @@ public sealed class PlacedGraph {
 
     public Seq<Key> NodesIn(SKRect region) => _nodeIndex.Query(region);
 
-    [Description("Wires that reach into a region, and those of its nodes that could not be drawn")]
     public Seq<Key> WiresIn(SKRect region) {
         Seq<PlacedPort> ports = NodesIn(region).Choose(_nodes.Find).Bind(static node => node.Ports)
             + Frames.Filter(frame => frame.Box.IntersectsWithInclusive(region)).Bind(static frame => frame.Ports);
@@ -147,7 +136,6 @@ public sealed class PlacedGraph {
                  orderby distance
                  select key).Head;
 
-    [Description("The way of a wire the graph may not hold yet. Given a pointer, it ends there")]
     public Fin<WireRoute> Route(Wire wire, Option<Vector2> pointer = default, CancellationToken token = default)
         => _router.Route([wire], pointer, token)[wire.Identity];
 
@@ -155,14 +143,12 @@ public sealed class PlacedGraph {
 
     // --- [ARRANGING]
 
-    [Description("Places for nodes with one edge, or their middles, on a line")]
     public HashMap<Key, Vector2> Aligned(Seq<Key> nodes, PhysicalAxis axis, Fraction at) {
         Seq<PlacedBox<GraphNode>> targets = nodes.Choose(_nodes.Find).Strict();
         return GraphBounds.Enclosing(targets.Map(static target => target.Box)).Map(common => toHashMap(targets.Map(target => (target.Value.Key,
             axis.With(target.Box.Location, axis.Of(common.Location) + (float)at * (axis.Of(common.Size) - axis.Of(target.Box.Size))))))).IfNone([]);
     }
 
-    [Description("Places for nodes with equal gaps between the first and the last")]
     public HashMap<Key, Vector2> Distributed(Seq<Key> nodes, PhysicalAxis axis) {
         Seq<PlacedBox<GraphNode>> targets = toSeq(nodes.Choose(_nodes.Find).OrderBy(target => axis.Of(target.Box.Location))).Strict();
         float start = targets.Head.Map(first => axis.Of(first.Box.Location)).IfNone(0f);
@@ -171,7 +157,6 @@ public sealed class PlacedGraph {
             (target, at) => (target.Value.Key, axis.With(target.Box.Location, at))));
     }
 
-    [Description("Places for all nodes with a gap between any two, the nearest there are. Held ones stay")]
     public HashMap<Key, Vector2> Separated(Vector2 gap, HashSet<Key> held = default, CancellationToken token = default)
         => GraphBounds.Separate(Nodes.Map(node => (node.Value.Key, node.Box, held.Contains(node.Value.Key), Option<PhysicalAxis>.None)), gap, token);
 }

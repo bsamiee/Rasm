@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
@@ -13,25 +12,25 @@ namespace Rasm.Imaging.Warping;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record RadialWarp([property: Description("Swelling of the middle above 0, pinching below")][property: Range(-1f, 1f)] float Swell = 0f)
+public sealed record RadialWarp([property: Range(-1f, 1f)] float Swell = 0f)
     : IEffect<RadialWarp> {
-    [Description("Middle as a share of the picture")][Usual(0d, 1d)] public Vector2 Center { get; init; } = new(0.5f);
-    [Description("Distance from the middle at which turn and swell end")] public ShortSideLength Radius { get; init; } = ShortSideLength.Create(0.5f);
+    [Usual(0d, 1d)] public Vector2 Center { get; init; } = new(0.5f);
+    public ShortSideLength Radius { get; init; } = ShortSideLength.Create(0.5f);
 
-    [Description("Shares of across and down that turn and swell leave alone. One of them whole gives a cylinder in place of a ball")][Usual(0d, 1d)] public Vector2 Held { get; init; }
-    [Description("Turn at the middle")][Usual(-double.Tau, double.Tau)] public Angle Turn { get; init; } = Angle.Zero;
+    [Usual(0d, 1d)] public Vector2 Held { get; init; }
+    [Usual(-double.Tau, double.Tau)] public Angle Turn { get; init; } = Angle.Zero;
 
-    [Description("How far out the turn holds before it dies away, 0 for the same turn up to the radius")][Range(0f, 100f)] public float Falloff { get; init; } = 1f;
-    [Description("Arms the turn is gathered into, 0 for none")][Range(0, 1000)] public int Arms { get; init; }
+    [Range(0f, 100f)] public float Falloff { get; init; } = 1f;
+    [Range(0, 1000)] public int Arms { get; init; }
     public Angle ArmAngle { get; init; } = Angle.Zero;
-    [Description("Mirror lines through the middle, 0 for none")][Range(0, 1000)] [Usual(0d, 24d)] public int Mirrors { get; init; }
+    [Range(0, 1000)][Usual(0d, 24d)] public int Mirrors { get; init; }
     public Angle MirrorAngle { get; init; } = Angle.FromDegrees(90);
-    [Description("Doublings of size about the middle")][Range(-24f, 24f)] [Usual(-3d, 3d)] public float Zoom { get; init; }
-    [Description("Added to the power of the distance from the middle, and to how often the picture goes around it")][Range(-8f, 8f)] [Usual(-1d, 3d)] public float Power { get; init; }
-    [Description("Turn wound for each factor e of distance")][Range(-100d, 100d)] [Usual(-double.Pi, double.Pi)] public Angle Spiral { get; init; } = Angle.Zero;
-    [Description("Halvings of size from the picture to the copy of itself within it, 0 for none")][Range(0f, 24f)] [Usual(0d, 6d)] public float Repeat { get; init; }
+    [Range(-24f, 24f)][Usual(-3d, 3d)] public float Zoom { get; init; }
+    [Range(-8f, 8f)][Usual(-1d, 3d)] public float Power { get; init; }
+    [Range(-100d, 100d)][Usual(-double.Pi, double.Pi)] public Angle Spiral { get; init; } = Angle.Zero;
+    [Range(0f, 24f)][Usual(0d, 6d)] public float Repeat { get; init; }
     public PolarUnrolling Unrolling { get; init; }
-    [Description("Angle over which the two edges of a wound picture meet")] public Angle Feather { get; init; } = Angle.FromDegrees(12);
+    public Angle Feather { get; init; } = Angle.FromDegrees(12);
     public Sampler Sampler { get; init; } = Sampler.Default;
 
     public static RadialWarp Default { get; } = new() { Turn = Angle.FromDegrees(60) };
@@ -41,7 +40,6 @@ public sealed record RadialWarp([property: Description("Swelling of the middle a
     public static RadialWarp Kaleidoscope { get; } = new() { Mirrors = 3 };
     public static RadialWarp PolarCoordinates { get; } = new() { Unrolling = PolarUnrolling.Disc };
     public static RadialWarp PolarToRectangular { get; } = new() { Unrolling = PolarUnrolling.Strip };
-    [Description("The picture within itself, each copy an eighth as large and joined to the next by a spiral")]
     public static RadialWarp Droste { get; } = new() { Repeat = 3f, Spiral = Angle.FromRadians(3d * double.Log(2d) / double.Tau) };
 
     public bool Idle
@@ -63,12 +61,11 @@ public sealed record RadialWarp([property: Description("Swelling of the middle a
 
 public sealed record WaveWarp([property: Range(1, 64)] int Count = 5, [property: Usual(0d, 2d)] float MinAmplitude = 1f / 7f, [property: Usual(0d, 2d)] float MaxAmplitude = 1f, [property: Usual(-2d, 2d)] float Rate = 0f, int Seed = 0)
     : IEffect<WaveWarp> {
-    [Description("Middle of the waves as a share of the picture")][Usual(0d, 1d)] public Vector2 Center { get; init; } = new(0.5f);
-    [Description("Exponential decay per short side from the center of the waves")][Range(0f, float.MaxValue)] public float Decay { get; init; }
+    [Usual(0d, 1d)] public Vector2 Center { get; init; } = new(0.5f);
+    [Range(0f, float.MaxValue)] public float Decay { get; init; }
 
-    [Description("Turn of the movement in waves that run in rings, 0 along the spoke and 90 degrees around it. None runs straight waves")]
     public Option<Angle> Ring { get; init; }
-    [Description("Radius within which rings move the picture")][Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public ShortSideLength Radius { get; init; } = ShortSideLength.Create(0.5f);
+    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public ShortSideLength Radius { get; init; } = ShortSideLength.Create(0.5f);
     public WaveProfile Profile { get; init; } = WaveProfile.Sine;
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public ShortSideLength MinWavelength { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(10d));
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public ShortSideLength MaxWavelength { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(120d));
@@ -100,19 +97,18 @@ public sealed record WaveWarp([property: Range(1, 64)] int Count = 5, [property:
         }, context.Seeded(Seed))) { Sampler = Sampler }.In(context);
 }
 
-public sealed record Ripple([property: Description("When the water is touched, counted from the start of the shot and below 0 for a ring that runs already")] NodaTime.Duration At) {
-    [Description("Place of the touch as a share of the picture")][Usual(0d, 1d)] public Vector2 Center { get; init; } = new(0.5f);
-    [Description("Short sides a crest pushes the picture outward, below 0 inward")][Range(-1f, 1f)] [Usual(-0.05d, 0.05d)] public float Amplitude { get; init; } = 0.012f;
-    [Description("Distance from crest to crest")]
+public sealed record Ripple(NodaTime.Duration At) {
+    [Usual(0d, 1d)] public Vector2 Center { get; init; } = new(0.5f);
+    [Range(-1f, 1f)][Usual(-0.05d, 0.05d)] public float Amplitude { get; init; } = 0.012f;
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)]
     [Usual(0.01d, 0.2d)]
     public ShortSideLength Wavelength { get; init; } = ShortSideLength.Create(0.05f);
-    [Description("Short sides the front travels in a second")][Range(0f, 1e5f)] [Usual(0d, 2d)] public float Speed { get; init; } = 0.35f;
-    [Description("Exponential decay per short side behind the front")][Range(0f, 1e5f)] [Usual(0d, 20d)] public float Decay { get; init; } = 6f;
+    [Range(0f, 1e5f)][Usual(0d, 2d)] public float Speed { get; init; } = 0.35f;
+    [Range(0f, 1e5f)][Usual(0d, 20d)] public float Decay { get; init; } = 6f;
 }
 
 public sealed record RippleWarp : IEffect<RippleWarp> {
-    [Description("Touches of still water, each sending out a ring")] public Seq<Ripple> Touches { get; init; }
+    public Seq<Ripple> Touches { get; init; }
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.MinValue };
     public Sampler Sampler { get; init; } = Sampler.Default;
 
@@ -139,7 +135,7 @@ public sealed record RippleWarp : IEffect<RippleWarp> {
 }
 
 public sealed record PoleWarp : IEffect<PoleWarp> {
-    [Description("Places that draw the picture in, push it away or turn it around them, all at once")] public Seq<WarpPole> Poles { get; init; }
+    public Seq<WarpPole> Poles { get; init; }
     public Sampler Sampler { get; init; } = Sampler.Default;
 
     public static PoleWarp Default { get; } = new() { Poles = [new() { Strength = 0.05f, Center = new(0.32f, 0.5f) }, new() { Strength = -0.05f, Center = new(0.68f, 0.5f) }] };
@@ -155,17 +151,15 @@ public sealed record PoleWarp : IEffect<PoleWarp> {
 }
 
 public sealed record LatticeWarp(
-    [property: Description("Points in a row")][property: Range(2, 256)] [property: Usual(2d, 12d)] int Columns,
-    [property: Description("Points from corner to corner, row by row, each the place of the picture it shows as shares")] Seq<Vector2> Points) : IEffect<LatticeWarp> {
+    [property: Range(2, 256)][property: Usual(2d, 12d)] int Columns,
+    Seq<Vector2> Points) : IEffect<LatticeWarp> {
     public Sampler Sampler { get; init; } = new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp);
 
     public static LatticeWarp Default { get; } = Even(4, 4).Moved(5, new(-0.06f, 0.04f)).Moved(10, new(0.06f, 0.04f));
 
-    [Description("Points that lie evenly and leave the picture as it is, to be moved by hand")]
     public static LatticeWarp Even(int columns, int rows)
         => new(columns, [.. from row in Enumerable.Range(0, rows) from column in Enumerable.Range(0, columns) select new Vector2(column / (columns - 1f), row / (rows - 1f))]);
 
-    [Description("One point elsewhere, by its number from the top left and a way in shares of the picture. The picture under it goes the other way")]
     public LatticeWarp Moved(int point, Vector2 way) => this with { Points = Points.Map((held, index) => index == point ? held + way : held).Strict() };
 
     public bool Idle => Columns > 1 && Points == Even(Columns, Points.Count / Columns).Points;
@@ -180,7 +174,7 @@ public sealed record LatticeWarp(
 public sealed record Turbulence(int Seed = 0) : IEffect<Turbulence> {
     public NoiseSource Noise { get; init; } = new(Perlin.Default, ShortSideLength.Create(0.05f), ShortSideLength.Create(0.022f)) { DriftY = 0.35f, Evolution = 0.35f };
 
-    [Description("Horizontal and vertical displacement in short sides")][Usual(0d, 0.05d)] public Vector2 Amount { get; init; } = new(0.008f, 0.007f);
+    [Usual(0d, 0.05d)] public Vector2 Amount { get; init; } = new(0.008f, 0.007f);
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.MinValue };
 
     public Sampler Sampler { get; init; } = new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp);
@@ -227,13 +221,12 @@ public sealed partial record LiquifyStroke {
     internal bool Idle => (float)Radius is 0f || (this is { Pressure: 0f, Travel: { X: 0f, Y: 0f }, Restored: 0f, Frozen: 0f } && Turn == Angle.Zero);
 }
 
-[Description("Moves that strokes of a brush lay over a picture, in short sides right and down. The picture itself tells its size alone")]
 public sealed record Brushwork(Seq<LiquifyStroke> Strokes) : ImageFilter {
-    [Description("Whole picture the strokes were laid on, where this is a part of it")] public Option<PixelExtent> Canvas { get; init; }
+    public Option<PixelExtent> Canvas { get; init; }
 }
 
 public sealed record Liquify : IEffect<Liquify> {
-    [Description("Strokes in the order they were drawn")] public Seq<LiquifyStroke> Strokes { get; init; }
+    public Seq<LiquifyStroke> Strokes { get; init; }
     public Sampler Sampler { get; init; } = new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp);
 
     public static Liquify Default { get; } = new() { Strokes = [new LiquifyStroke { Travel = new Vector2(0.06f, 0f) }] };

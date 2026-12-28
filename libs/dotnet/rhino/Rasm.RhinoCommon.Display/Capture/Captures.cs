@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Imaging;
 using Rasm.Editing;
@@ -16,7 +15,6 @@ namespace Rasm.RhinoCommon.Display.Capture;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What goes to a file or a reader of pictures: views as they are shown, pages true to scale, a recording, or a picture made by the caller")]
 public readonly union CaptureSource(ViewportCapture, PageCapture, VideoRecording, IO<Bitmap>) {
     internal IO<Seq<PrintedPage>> Pages(RhinoDoc doc)
         => this switch {
@@ -33,14 +31,11 @@ public readonly union CaptureSource(ViewportCapture, PageCapture, VideoRecording
         };
 }
 
-[Description("How a file is written, chosen by its extension: a PDF, SVG, PNG, JPEG, TIFF, BMP or MP4")]
 public sealed record CaptureFormat(FileExtension Extension) {
-    [Description("Keeps the layers of the model in a PDF, for a reader to turn on and off")]
     public bool Layers { get; init; }
 
     public VideoSettings Video { get; init; } = new();
 
-    [Description("Writes a picture, with its dots per inch where it has some, to a file of any extension")]
     public Option<Func<Bitmap, Option<double>, Stream, IO<Unit>>> Encode { get; init; }
 }
 
@@ -55,7 +50,6 @@ public static class Captures {
 
     // --- [SAVING]
 
-    [Description("Writes one file, in place of one that is there. Its extension says as what: views and pages as pictures, pages as a PDF or SVG, and views, pictures or a recording as a film")]
     public static IO<Unit> Save(RhinoDoc doc, FilePath file, params Seq<CaptureSource> sources)
         => (from extension in IO.lift(file.Extension.ToFin(Fault.Of(RhinoReason.Unsupported, file)))
             from files in Files(doc, new CaptureFormat(extension), sources)
@@ -63,7 +57,6 @@ public static class Captures {
             from written in FilePublication.Together(Seq((Target: file, Source: files[0])), FileWriteMode.Overwrite)
             select written).Bracket();
 
-    [Description("Writes a file for each picture or SVG page, or one PDF or film of all, named by one rule. None is there unless all are")]
     public static IO<Seq<(OutputName Name, FilePath Path)>> Save(RhinoDoc doc, CaptureFormat format, FileOutput output, params Seq<CaptureSource> sources)
         => (from files in Files(doc, format, sources)
             from names in IO.lift(output.Names(format.Extension, files.Count))
@@ -71,18 +64,15 @@ public static class Captures {
             from published in FilePublication.Together(rows.Map(static row => row.Path).Zip(files), output.Mode)
             select rows).Bracket();
 
-    [Description("Writes each file to a stream of its own, opened by its place in the order and closed after it")]
     public static IO<Unit> Save(RhinoDoc doc, CaptureFormat format, Func<int, IO<Stream>> open, params Seq<CaptureSource> sources)
         => Files(doc, format, sources).Bind(files => files.Map((file, index) => open(index).Using(stream => Copied(file, format.Extension, stream))).IterM(identity)).Bracket();
 
-    [Description("The files as sources for a publication of the caller's own. They are captured as they are written, in the scope they were asked for")]
     public static IO<Seq<BlobSource>> Files(RhinoDoc doc, CaptureFormat format, params Seq<CaptureSource> sources)
         => format.Encode.Match(
             Some: encode => Encoded(doc, sources, encode),
             None: () => s_formats.TryGetValue(format.Extension.Name, out Func<RhinoDoc, CaptureFormat, Seq<CaptureSource>, IO<Seq<BlobSource>>>? files)
                 ? files(doc, format, sources) : IO.fail<Seq<BlobSource>>(Fault.Of(RhinoReason.Unsupported, format.Extension)));
 
-    [Description("Reads the pictures in turn, each released once it is read")]
     public static IO<Seq<T>> Each<T>(RhinoDoc doc, CaptureSource source, Func<Bitmap, Option<double>, IO<T>> body)
         => source.Shots(doc).Bind(shots => shots.MapM(shot => shot.Bind(taken => body(taken.Bitmap, taken.Density)).Bracket())).Bracket();
 

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
@@ -10,25 +9,20 @@ namespace Rasm.Imaging.Warping;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PoseDuration(ushort Object, [property: Range(1, 6)] int Frames) {
-    [Description("Model object whose number the frame gives, in place of the stated one")]
     public Option<Guid> Owner { get; init; }
 }
 
 public sealed record PoseHold : IEffect<PoseHold> {
     public static PoseHold Default { get; } = new();
 
-    [Description("Objects from back to front and how many frames each drawing lasts")]
     public Seq<PoseDuration> Poses { get; init; }
 
     public PlaneRole Objects { get; init; } = PlaneRole.ObjectId;
 
-    [Description("Motion of the camera alone, without that of the subjects")]
     public Option<PlaneRole> Camera { get; init; }
 
-    [Description("How to read the camera vectors. A zero span means pixels back one frame")]
     public shading_motion_field Vectors { get; init; }
 
-    [Description("Clean plate in scene light for ground a moving object hides")]
     public Option<PlaneRole> Plate { get; init; }
 
     public bool Idle => Poses.ForAll(static pose => pose.Frames is 1);

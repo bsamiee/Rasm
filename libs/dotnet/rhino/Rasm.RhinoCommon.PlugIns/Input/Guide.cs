@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Bindings;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
@@ -30,7 +29,6 @@ public enum GuidePermits {
 
 public enum ElevatorMode { Off, FromPlane, Vertical }
 
-[Description("Where a point may land and what draws it there, for a prompt as for a handle")]
 public sealed record Guide {
     private static readonly Seq<(GuidePermits Permit, Action<GetPoint, bool> Set)> s_permits = [
         (GuidePermits.ObjectSnap, static (getter, on) => getter.PermitObjectSnap(on)),
@@ -48,7 +46,6 @@ public sealed record Guide {
 
     public Option<GuideConstraint> Constraint { get; init; }
 
-    [Description("Aids the person can use, and the marks drawn where a point snaps to a curve")]
     public GuidePermits Permits { get; init; } = GuidePermits.Standard;
 
     public ElevatorMode Elevator { get; init; } = ElevatorMode.Off;
@@ -131,7 +128,6 @@ public sealed record Guide {
         };
 }
 
-[Description("What a point stays on. A plane also lets it rise along its normal where the guide has an elevator")]
 public readonly union GuideConstraint(Line, Arc, Circle, Plane, Sphere, Cylinder, GuideGeometry, ViewPlane) {
     internal Option<Plane> Frame(Point3d at)
         => (this switch {
@@ -189,7 +185,6 @@ public readonly union GuideConstraint(Line, Arc, Circle, Plane, Sphere, Cylinder
         };
 }
 
-[Description("A curve, surface, polysurface, mesh or SubD a point stays on, or keeps a distance from")]
 public sealed record GuideGeometry(GeometryBase Geometry) {
     public bool PicksOffGeometry { get; init; }
     public Option<int> WireDensity { get; init; }
@@ -197,7 +192,6 @@ public sealed record GuideGeometry(GeometryBase Geometry) {
     public double Offset { get; init; }
 }
 
-[Description("A plane the view under the pointer decides")]
 public sealed record ViewPlane {
     internal rhino_constraint_kind Kind { get; }
     public Option<Plane> Crossed { get; }
@@ -205,13 +199,10 @@ public sealed record ViewPlane {
 
     private ViewPlane(rhino_constraint_kind kind, Option<Plane> crossed = default, bool throughBase = false) => (Kind, Crossed, ThroughBase) = (kind, crossed, throughBase);
 
-    [Description("Through the target of the view, facing it")]
     public static ViewPlane Target { get; } = new(rhino_constraint_kind.target_plane);
 
-    [Description("The construction plane, at the height of the base point where there is one")]
     public static ViewPlane Construction(bool throughBase = true) => new(rhino_constraint_kind.construction_plane, throughBase: throughBase);
 
-    [Description("Where a plane crosses the construction plane laid through its origin")]
     public static ViewPlane Crossing(Plane plane) => new(rhino_constraint_kind.virtual_plane, plane);
 }
 
@@ -227,7 +218,6 @@ public enum InferenceKinds {
     Constraint = (int)rhino_inference_flags.constraint,
 }
 
-[Description("The grid of a view and whether a person snaps to it")]
 public sealed record DraftingAids(ModelAidSettingsState Settings, ConstructionPlane Grid) {
     public static DraftingAids Current(RhinoViewport viewport) => new(ModelAidSettings.GetCurrentState(), viewport.GetConstructionPlane());
 
@@ -243,11 +233,9 @@ public sealed record DraftingAids(ModelAidSettingsState Settings, ConstructionPl
             && movement.ZAxis.IsParallelTo(Grid.Plane.ZAxis) is not 0, (Grid.Plane, Grid.SnapSpacing));
 }
 
-[Description("An object, or a part of one, named without holding it")]
 public sealed record ObjectReference(Guid ObjectId, Option<ComponentIndex> Component = default) {
     public Option<uint> Document { get; init; }
 
-    [Description("The object as it stood, which any change to it replaces")]
     public Option<uint> RuntimeSerial { get; init; }
 
     public static ObjectReference Of(ObjRef reference)

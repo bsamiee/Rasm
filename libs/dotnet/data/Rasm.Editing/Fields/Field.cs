@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing.Properties;
 
 namespace Rasm.Editing.Fields;
@@ -21,7 +20,6 @@ public abstract record Field<TState> : Row<TState> where TState : notnull {
 
     public abstract override Field<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope);
 
-    [Description("The same field with the value it has in another state as its default")]
     public abstract Field<TState> Defaulted(Func<TState, TState> rest);
 
     internal abstract override Field<TState> Beneath<TRow>(Func<TRow, Option<TRow>> change);
@@ -76,13 +74,10 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
     public Func<TState, T, Item<T>> Face { get; init; } = Item.Named;
     public Option<Func<T, Key>> Identity { get; init; } = Item<T>.Identifier;
 
-    [Description("States what a list reads of every item, in place of making each face to read it there")]
     public Option<Func<TState, T, IndexEntry>> Indexed { get; init; }
 
-    [Description("How well each item answers a search made elsewhere. Matched items come first, best first, whatever words were typed")]
     public Option<Func<TState, T, Option<SearchMatch>>> Matched { get; init; }
 
-    [Description("Opens what a fact speaks of, once a person presses it")]
     public Option<Func<TState, T, SearchFact, IO<Unit>>> Followed { get; init; }
 
     public Option<Field<TState>> Selected { get; init; }
@@ -93,7 +88,6 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
     public Option<Func<TState, T, Edit<string>, IO<Unit>>> Renamed { get; init; }
     public Option<Func<TState, HashSet<Key>, IO<Unit>>> Viewed { get; init; }
 
-    [Description("Follows items a person carries out of the list, and answers whether they can land where the pointer is. Step comes as it moves, Commit where they are let go, Cancel when they are not")]
     public Option<Func<TState, Seq<T>, Func<EditPhase, IO<bool>>>> Carried { get; init; }
 
     public bool Ordered { get; init; } = true;

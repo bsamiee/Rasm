@@ -122,7 +122,6 @@ public static class ParameterValue {
                 || (parameter is AbstractParameter { ExpressionEnabled: true, ExpressionText: var expression } && !string.IsNullOrWhiteSpace(expression))
                 || parameter is IDeclaredParameter { HasActiveModifiers: true };
 
-        [System.ComponentModel.Description("Whether a cluster stands a parameter without presets for this one, such as the generic or the curve parameter. Grasshopper fails to make or open a cluster where the inner parameter has some")]
         internal bool LosesPresetsInCluster
             => Optional(parameter.Document).Exists(document =>
                 WireGraph.Ends(document, parameter.Inputs).Exists(source => source is Listen { ClusterInput: true } && Presetless(document, source.Outputs))

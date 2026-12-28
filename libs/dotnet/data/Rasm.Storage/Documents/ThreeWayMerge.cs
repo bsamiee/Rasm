@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
@@ -10,7 +9,6 @@ namespace Rasm.Storage.Documents;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Both changes in one value. Where they conflict it keeps the local side, and each conflict states all three")]
 public sealed record MergeOutcome<T>(T Value, Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)> Conflicts);
 
 public sealed record ThreeWayMerge<T>(JsonTypeInfo<T> Info) {

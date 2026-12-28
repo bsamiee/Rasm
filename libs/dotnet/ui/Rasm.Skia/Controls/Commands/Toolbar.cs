@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
@@ -36,7 +35,6 @@ public sealed partial class GroupPresentation {
     public static readonly GroupPresentation Split = new();
 }
 
-[Description("How the toolbars below a view use their room, stated by a theme, a panel or one toolbar")]
 public sealed record ToolbarStyle : Monoid<ToolbarStyle> {
     public static ToolbarStyle Empty { get; } = new();
 
@@ -65,9 +63,7 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
 
     public PhysicalAxis Axis { get; init; } = PhysicalAxis.Vertical;
     public Func<TState, Key, Option<string>> Badges { get; init; } = static (_, _) => None;
-    [Description("Rows that never move to the overflow menu")]
     public HashSet<Key> Pinned { get; init; }
-    [Description("Rows drawn as the ones in use, which stay out of the overflow menu too")]
     public HashSet<Key> Chosen { get; init; }
     public bool LivePreview { get; init; }
 

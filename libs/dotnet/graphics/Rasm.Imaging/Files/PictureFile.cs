@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.IO.Compression;
 using System.IO.Hashing;
@@ -18,14 +17,11 @@ namespace Rasm.Imaging.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A picture file on disk, or the bytes of one under the name they go by")]
 public sealed record ImageLocation(string Name, Option<ReadOnlyMemory<byte>> Data = default) {
-    [Description("Which picture of a file that stacks several, from 0")]
     public int Page { get; init; }
 
     public ImageLocation(string name, ReadOnlyMemory<byte> data) : this(name, Some(data)) { }
 
-    [Description("Names what this holds now, read this way")]
     internal UInt128 Digest(ImageReading reading)
         => new XxHash128().Text(Name).Integer(Page).Flag(reading.Values).Flag(reading.Partial)
             .Optional(reading.Layer, static (digest, layer) => digest.Text(layer))
@@ -36,20 +32,15 @@ public sealed record ImageLocation(string Name, Option<ReadOnlyMemory<byte>> Dat
     public static implicit operator ImageLocation(string path) => new(path);
 }
 
-[Description("How the pixels of a file are taken")]
 public sealed record ImageReading {
-    [Description("Layer, ink or plane to take in place of the whole picture")]
     public Option<string> Layer { get; init; }
 
-    [Description("Takes samples as the numbers they are, with no color profile and no gain map applied")]
     public bool Values { get; init; }
 
-    [Description("Takes what a damaged or unfinished file holds, each frame naming its damage, in place of failing")]
     public bool Partial { get; init; }
 }
 
 public sealed record EmbeddedGainMap(PixelFrame Samples, Color.Views.GainMap Settings, bool UsesBaseColorSpace, Option<Gamut> AlternateGamut) {
-    [Description("Apply the map to the stored base or a window of it, in linear light of the working gamut the file names")]
     public Fin<Picture> Decode(PixelFrame basis, float displayHeadroom)
         => from encoding in basis.Content.Encoding.ToFin(Fault.Of(ImagingReason.Unsupported, basis.Content))
            from gamut in (UsesBaseColorSpace ? Some(encoding.Gamut) : AlternateGamut).ToFin(Fault.Of(ImagingReason.Missing, nameof(AlternateGamut)))
@@ -57,20 +48,15 @@ public sealed record EmbeddedGainMap(PixelFrame Samples, Color.Views.GainMap Set
            select shown;
 }
 
-[Description("An open picture file. Its header is read, and its pixels are as regions of a stream are asked for")]
 public sealed record OpenedImage(FileMetadata Metadata, IO<Seq<string>> Layers, Func<ImageReading, IO<PixelReader>> Pixels) {
     public IO<int> Pages { get; init; } = IO.pure(1);
 
-    [Description("Stored base picture before the gain map is applied, usually the standard rendition")]
     public Option<IO<PixelReader>> Standard { get; init; }
 
-    [Description("Normalized samples and settings of the embedded gain map, read on demand")]
     public IO<Option<EmbeddedGainMap>> GainMap { get; init; } = IO.pure(Option<EmbeddedGainMap>.None);
 
-    [Description("The layers the picture was made from, where a TIFF or a PSD keeps them")]
     public IO<Option<PictureFile.Document>> Document { get; init; } = IO.pure(Option<PictureFile.Document>.None);
 
-    [Description("An image whose file holds one picture, with the layers it was made from where there are any")]
     internal static OpenedImage Of(FileMetadata metadata, Func<ImageReading, IO<PixelReader>> pixels, Option<IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>>> layers = default) {
         IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>> held = layers.IfNone(IO.pure(Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>.None));
         return new(metadata, held.Map(static found => found.ToSeq().Bind(static row => row.Layers).Bind(static layer => layer.Names()).Strict()), reading => reading.Layer.Match(
@@ -81,7 +67,6 @@ public sealed record OpenedImage(FileMetadata Metadata, IO<Seq<string>> Layers, 
         };
     }
 
-    [Description("This picture as another kind of file, by the extension of its name. Losses of that file says what it cannot keep")]
     public IO<PictureFile> Converted(string path, OutputDepth depth, ImageReading? reading = null)
         => from pixels in Pixels(reading ?? new())
            from file in IO.lift(PictureFile.Of(pixels, path, depth))
@@ -106,7 +91,6 @@ public closed record PictureFile {
         public Point DisplayOrigin { get; init; }
         public Option<ExrTiles> Tiles { get; init; }
 
-        [Description("Opens a file whose planes, tiles or levels a caller chooses itself. Partial takes what a damaged or unfinished one holds")]
         public static IO<T> Open<T>(ImageLocation file, Func<ExrSource, IO<T>> read, bool partial = false)
             => Opened(file, input => input.Family is ImageFamily.Exr
                 ? ExrSource.Opened(input.Bytes, file.Name, partial).Bind(read) : IO.fail<T>(Fault.Of(ImagingReason.UnknownFormat, file.Name)));
@@ -114,28 +98,21 @@ public closed record PictureFile {
         public IO<Unit> Write(FileMetadata metadata, Stream stream, Func<Func<int, PixelReader, IO<Unit>>, IO<Unit>> produce) => ExrOutput.Write(this, metadata, stream, produce);
     }
 
-    [Description("One picture in a file of any format. Losses names what the format cannot keep of it")]
     public sealed record Raster(PixelReader Pixels, ImageFormat Format, OutputDepth Depth) : PictureFile {
         private readonly Option<bool> _alpha;
 
         public new ImageFormat Format { get; init; } = Format;
 
-        [Description("Keeps transparency. Without it the picture lies over black")]
         public bool Alpha { get => _alpha.IfNone(() => Pixels.Facts.HasFlag(ImageFacts.Alpha)); init => _alpha = value; }
 
-        [Description("Quality of a lossy format, one of ImageFormat.Qualities")]
         public int Quality { get; init; } = ImageFormat.Quality;
 
-        [Description("How a JPEG stores color")]
         public JpegColor Color { get; init; } = JpegColor.Ycbcr420;
 
-        [Description("Stores a run of equal pixels once in a Targa")]
         public bool RunLength { get; init; } = true;
     }
 
-    [Description("A picture for standard displays in a lossy format, with a map that expands it to the light it was made from")]
     public sealed record GainMap(PixelReader Pixels, ImageFormat Container) : PictureFile {
-        [Description("What a standard display shows. Omit to tone map the light")]
         public Option<PixelReader> Standard { get; init; }
 
         public int Quality { get; init; } = ImageFormat.Quality;
@@ -148,14 +125,12 @@ public closed record PictureFile {
     public sealed record Document : PictureFile {
         public OutputDepth Depth { get; }
         public new Seq<DocumentLayer> Layers { get; }
-        [Description("What the visible layers show together")]
         public PixelReader Merged { get; }
 
         public static Seq<OutputDepth> Depths { get; } = ImageFormat.Tiff.Depths.Filter(Documents.Keys.ContainsKey).Strict();
 
         internal Document(OutputDepth depth, Seq<DocumentLayer> layers, PixelReader merged) => (Depth, Layers, Merged) = (depth, layers, merged);
 
-        [Description("Layers of a TIFF or a PSD with the merged picture")]
         public static IO<Document> Read(ImageLocation file)
             => Open(file, image => image.Document.Bind(found => IO.lift(found.ToFin(Fault.Of(ImagingReason.Missing, file.Name))))
                 .Bind(static held => held.Merged.Cut().Map(merged => new Document(held.Depth, held.Layers, merged))));
@@ -186,7 +161,6 @@ public closed record PictureFile {
         Exr or Raster or Separations or Document or Dng => None,
     };
 
-    [Description("What the picture and its metadata hold that this file cannot keep")]
     public ImageFacts Losses(FileMetadata metadata) {
         (ImageFormat format, OutputDepth depth, Seq<(PixelReader Pixels, ImageFacts Dropped)> planes) = Stored;
         bool unbounded = this is GainMap || depth.Levels.IsNone || (format.Lossy && depth != OutputDepth.UInt8);
@@ -217,14 +191,11 @@ public closed record PictureFile {
     [SupportedOSPlatformGuard("macos26.0")]
     private static bool HasImageIO => s_imageIO.Value.IsSome;
 
-    [Description("Extensions of the files this system reads")]
     public static FrozenSet<string> Extensions { get; } = (RasterFiles.Extensions + toSeq(ImageFormat.Items).Map(static format => format.Extension)
         + s_imageIO.Value.IfNone([])).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    [Description("Opens a file on its header alone. Its pixels are read, a region at a time, from the streams it gives until the body ends")]
     public static IO<T> Open<T>(ImageLocation file, Func<OpenedImage, IO<T>> read) => Opened(file, input => Image(input).Bind(read));
 
-    [Description("The file as a picture, opened for each drawing that needs its pixels and read a band at a time. A file written since fails the drawing, and is asked for again")]
     public static IO<Picture> Deferred(ImageLocation file, ImageReading? reading = null) {
         ImageReading asked = reading ?? new();
         return from content in Open(file, image => image.Pixels(asked).Map(static pixels => pixels.Content))
@@ -233,7 +204,6 @@ public closed record PictureFile {
                    IO.lift(() => Fault.Unless(file.Digest(asked) == key, ImagingReason.Mismatch, file.Name)).Bind(_ => Streamed(file, asked))));
     }
 
-    [Description("Pixels of a file that stays open for as long as the scope they are asked for in")]
     internal static IO<PixelReader> Streamed(ImageLocation file, ImageReading reading) => Named(file, Entered(file).Bind(Image).Bind(image => image.Pixels(reading)));
 
     public static IO<PixelFrame> Read(ImageLocation file, Option<string> layer = default, bool values = false, Option<Rectangle> region = default, bool partial = false)
@@ -258,7 +228,6 @@ public closed record PictureFile {
                 | @catch(Unidentified, _ => Camera(input.Bytes, input.File.Name, RasterFiles.Developed(input.Bytes, input.File.Name))),
         };
 
-    [Description("A picture for ImageIO, which develops what a camera recorded and knows more formats, where the system has it")]
     [SupportedOSPlatform("linux")]
     [SupportedOSPlatform("macos")]
     [SupportedOSPlatform("windows")]
@@ -296,7 +265,6 @@ public closed record PictureFile {
 
     private static bool Unidentified(Error error) => error.HasException<Egami.UnsupportedFormatException>();
 
-    [Description("Whether no reader here takes a file, or not this kind of it")]
     internal static bool Unread(Error error) => Unidentified(error) || error.HasException<NotSupportedException>();
 
     internal static bool Thrown(Error error) => error.IsExceptional && !error.HasException<OperationCanceledException>();
@@ -304,7 +272,6 @@ public closed record PictureFile {
     private static IO<FileStream> Reading(string path)
         => use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.Asynchronous));
 
-    [Description("A reader of the file with a position of its own")]
     internal static Stream Reader(ImageBytes bytes)
         => bytes switch {
             FileStream file => new FileStream(new SafeFileHandle(file.SafeFileHandle.DangerousGetHandle(), ownsHandle: false), FileAccess.Read, bufferSize: 1 << 16),

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Arches.Placement;
 using Rasm.Geometry.Curves;
@@ -94,7 +93,6 @@ internal static class GuideDrawing {
 
     private static Widget TracedProfile(Arch arch, WidgetStyle style) => Trace(Path(arch.At(arch.Shape.Profile.Line.Sampled())), style);
 
-    [Description("The plane one half of an arch is drawn in, and the place a share of the span has there. The other half lies in the same plane turned over, so both are drawn alike")]
     private static (PartFrame Frame, Func<Complex, Point3d> At) Half(Arch arch, double side)
         => (new PartFrame.Model(new Rhino.Geometry.Plane(arch.Facing.Origin, side * arch.Facing.XAxis, arch.Facing.YAxis)), at => new Point3d(at.Real * arch.Length, at.Imaginary * arch.Length, 0d));
 

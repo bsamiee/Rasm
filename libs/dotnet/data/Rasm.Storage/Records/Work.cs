@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using NodaTime;
 using Rasm.Storage.Serialization;
@@ -57,7 +56,7 @@ public sealed record Dedupe(string Key, Option<NodaTime.Duration> For = default)
 
 public sealed record WorkOutcome(
     WorkStatus Status,
-    [property: Description("Time until the work is due again. A negative one keeps it ahead of work of its priority that came later")] NodaTime.Duration Delay = default,
+    NodaTime.Duration Delay = default,
     Option<string> Detail = default) {
     public static WorkOutcome Complete { get; } = new(WorkStatus.Completed);
 
@@ -116,7 +115,6 @@ public sealed record WorkerOptions(NodaTime.Duration LeaseDuration, NodaTime.Dur
 
     public Option<int> MaxActive { get; init; }
 
-    [Description("Ends once no work waits and no worker holds any, so work a dead worker held is done first")]
     public bool StopWhenIdle { get; init; }
 
     public Option<int> MaxLeases { get; init; }
@@ -167,7 +165,6 @@ public sealed class LeaseScope<TData, TCheckpoint> {
 
     public IO<LeaseTransition> Checkpoint(TCheckpoint state, bool renew = true) => Applied(Lease.Checkpoint(state, Extension(renew)), identity);
 
-    [Description("Commits what the work writes together with its checkpoint, and runs none of it once the lease is gone")]
     public IO<TResult> Checkpoint<TResult>(Func<Store, IO<(TCheckpoint State, TResult Result)>> work, bool renew = true)
         => Applied(Operation.Transaction(scoped => scoped.Run(Work.Apply(Lease.Queue, Lease.Id, Lease.Token, new LeaseUpdate())).Bind(held => held.Outcome is LeaseOutcome.Applied
                 ? (from done in work(scoped)

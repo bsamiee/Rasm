@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using QuikGraph;
 using QuikGraph.Algorithms;
@@ -21,7 +20,6 @@ public sealed record UnfoldedMesh(Mesh Source, Mesh Flat, Seq<Plane> Frames, Seq
 
     public override Seq<GeometryBase> Geometry => [Flat];
 
-    [Description("Lays a piece that stands square to the surface at a place flat on the sheet there. It turns and moves whole, so its size is that of the sheet's unit")]
     public Fin<Transform> Onto(Point3d at)
         => Conversions.Required(Source.ClosestMeshPoint(at, 0d), subject: at).Map(found => {
             Plane frame = Frames[found.FaceIndex];

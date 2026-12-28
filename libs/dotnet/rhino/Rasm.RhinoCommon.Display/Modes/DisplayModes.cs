@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Microsoft.VisualStudio.Threading;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Settings;
@@ -24,14 +23,11 @@ public sealed record DisplayModeInfo(Guid Id, string Name, string EnglishName) {
     public bool HostsRenderer { get; init; }
 }
 
-[Description("A display mode of a plug-in's own: a mode it starts from, and what is different in it. Its identity keeps it one mode under another name")]
 public sealed record DisplayModeDefinition(string Name, Guid Base) {
     public Option<Guid> Identity { get; init; }
 
-    [Description("Starts from the base as it stands in Rhino now, with what a person changed in it, and not from what Rhino ships")]
     public bool AsRegistered { get; init; }
 
-    [Description("Names, or identities as text, of modes an earlier version had. Views, objects and models that still use one get this mode")]
     public Seq<string> Replaces { get; init; }
 
     public bool InMenu { get; init; } = true;
@@ -39,7 +35,6 @@ public sealed record DisplayModeDefinition(string Name, Guid Base) {
     public Option<bool> SupportsShadeCommand { get; init; }
     public ViewportStyle Style { get; init; } = new();
 
-    [Description("Values of Rhino's display mode file that no field of the style stands for")]
     public HashMap<ModeKey, string> Rows { get; init; }
 
     public Seq<Step<DisplayModeDescription>> Steps { get; init; }
@@ -90,11 +85,9 @@ public static class DisplayModes {
     internal static IO<T> Serialized<T>(IO<T> body)
         => use(IO.liftAsync(environment => s_registry.EnterAsync(environment.Token))).Bind(_ => body.OnMainThread).Bracket();
 
-    [Description("Keeps the modes of the running plug-in registered as declared, now and after each signal. A next version leaves what a person changed, and a mode no longer declared goes once nobody changed it")]
     public static IO<Unit> Declared(IO<Seq<DisplayModeDefinition>> modes, params Seq<HostEvent<Unit>> refreshed)
         => ModeRegistry.Current.Bind(registry => registry.Declare(modes, refreshed)).OnMainThread;
 
-    [Description("Registers one mode for a plug-in, or brings it to this version and leaves what a person changed in it")]
     public static IO<Guid> Ensure(Guid owner, DisplayModeDefinition mode) => Serialized(ModeRegistry.For(owner).Bind(registry => registry.Ensure(mode)));
 
     public static IO<Seq<DisplayModeInfo>> Ensured(Guid owner) => Serialized(ModeRegistry.For(owner).Bind(static registry => registry.Ensured));
@@ -104,7 +97,6 @@ public static class DisplayModes {
 
     // --- [READS]
 
-    [Description("Everything a mode looks like, as it stands in Rhino now or as Rhino ships it")]
     public static IO<ViewportStyle> Style(Guid mode, bool builtIn = false) => ModeStore.With(mode, builtIn, ViewportStyle.Read);
 
     public static IO<HashMap<ModeKey, string>> Rows(Guid mode, bool builtIn = false) => ModeStore.With(mode, builtIn, ModeStore.Rows).Map(static table => table.Rows);
@@ -121,7 +113,6 @@ public static class DisplayModes {
 
     // --- [EDITS]
 
-    [Description("Changes modes that exist. What the style leaves out stays, and only what differs is written")]
     public static IO<Unit> Edit(Seq<Guid> modes, ViewportStyle style, HashMap<ModeKey, string> rows = default, Seq<Step<DisplayModeDescription>> steps = default)
         => Serialized(Commit(modes.Distinct().Map(id => ModeStore.Edit(id, style, rows, steps)))).Map(static _ => unit);
 
@@ -144,7 +135,6 @@ public static class DisplayModes {
 
     public static IO<T> With<T>(Guid mode, Func<DisplayModeDescription, IO<T>> body) => use(Calls.Of(() => DisplayModeDescription.GetDisplayMode(mode))).Bind(body).Bracket().OnMainThread;
 
-    [Description("Opens a mode as it would look, with nothing registered. For an owner it keeps what a person changed in the mode that plug-in has registered")]
     public static IO<T> Preview<T>(DisplayModeDefinition mode, Func<DisplayModeDescription, IO<T>> body, Option<Guid> owner = default)
         => owner.Match(
             Some: id => ModeRegistry.For(id).Bind(registry => registry.Preview(mode, body)),
@@ -158,7 +148,6 @@ public static class DisplayModes {
 
     // --- [VIEWPORTS]
 
-    [Description("The mode of a viewport, to read, write, follow or hold. Writing one makes the display pipelines anew where Rhino would draw on with old ones: before and after a mode with technical lines, Concept, or a mode built on that")]
     public static Preference<Guid> Of(RhinoDoc doc, ViewportTarget target)
         => Viewports.Member(doc, target, static viewport => use(Calls.Of(() => viewport.DisplayMode)).Map(static mode => mode.Id).Bracket(), Select);
 
@@ -201,7 +190,6 @@ public static class DisplayModes {
 
     // --- [STEPS]
 
-    [Description("Lights of any kind for a mode's own rig. Those fixed to the camera that shine one way need no step, as ViewportStyle states them")]
     public static Step<DisplayModeDescription> LightRig(Seq<Light> lights)
         => Step.Write<DisplayModeDescription>(draft => lights.Map((light, index) => Conversions.Present(light.Id).IsSome
                 ? IO.pure(light)

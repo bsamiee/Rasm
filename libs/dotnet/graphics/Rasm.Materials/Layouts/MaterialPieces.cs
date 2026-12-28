@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Text;
@@ -17,9 +16,7 @@ namespace Rasm.Materials.Layouts;
 
 // --- [WALLS]
 
-[Description("Kind, lot or joint of a layout, with the number its name stands for")]
 public sealed record LayoutEntry(uint Number, Option<string> Name) {
-    [Description("The kind or lot a design calls by this name, for a drawing that names what no wall has listed")]
     public static unsafe LayoutEntry Of(string name) {
         byte[] letters = Encoding.UTF8.GetBytes(name);
         fixed (byte* first = letters)
@@ -27,21 +24,16 @@ public sealed record LayoutEntry(uint Number, Option<string> Name) {
     }
 }
 
-[Description("Place of a unit: along its course, course from the level line up, and leaf into the wall. A voussoir has leaf -1")]
 public readonly record struct LayoutPlace(int Along, int Course, int Leaf = 0,
-    [property: Description("Number of the zone and the copy it was laid in, as a listed piece states it, to be handed on whole. 0 for the wall around, and a panel counts its places afresh")] uint Zone = 0u);
+    uint Zone = 0u);
 
-[Description("Draw of one unit, which decides its lot, its color, its wear and the pack it came out of")]
 public sealed record LayoutDraw(
-    [property: Description("Place of that unit on its wall")] LayoutPlace Place,
-    [property: Description("Object it was drawn for")] uint Object);
+    LayoutPlace Place,
+    uint Object);
 
-[Description("Unit a wall keeps, or takes from another place")]
 public sealed record LayoutChoice(LayoutPlace Place) {
-    [Description("Draw of the unit that lies here. Omit to leave the place its own")]
     public Option<LayoutDraw> Drawn { get; init; }
 
-    [Description("Lot it comes from, as a listed piece names it. Omit to leave it to the draw")]
     public Option<LayoutEntry> Lot { get; init; }
 
     internal material_unit_choice Parameters(uint wall) {
@@ -53,51 +45,35 @@ public sealed record LayoutChoice(LayoutPlace Place) {
     }
 }
 
-[Description("Ring of voussoirs on a soffit. What is omitted follows the units of the wall")]
 public sealed record LayoutRing {
-    [Description("Thickness at the crown. Omit for that of its courses")]
     public Option<UnitsNet.Length> Crown { get; init; }
 
-    [Description("Courses of the wall it is deep where no thickness is given, so that the back of a flat arch lies on a bed joint. Omit for the length of a unit with its joint")]
     public Option<int> Courses { get; init; }
 
-    [Description("Thickness at the springing. Omit for that at the crown")]
     public Option<UnitsNet.Length> Springing { get; init; }
 
-    [Description("Width of a voussoir with its joint, halfway through the ring. Omit for the height of a unit")]
     public Option<UnitsNet.Length> Width { get; init; }
 
-    [Description("Omit for the odd count nearest to the width, so that a key stands at the crown")]
     public Option<int> Voussoirs { get; init; }
 
-    [Description("Headers it is deep where it is bonded: voussoirs with a stretcher at the soffit take turns with those that have a header there. Omit for one brick through")]
     public Option<int> Headers { get; init; }
 
-    [Description("Kind its voussoirs are, as a glaze or a kiln finds it")]
     public Option<LayoutEntry> Kind { get; init; }
 
-    [Description("Kind its key is, where an odd count leaves one. Omit for that of the others")]
     public Option<LayoutEntry> Key { get; init; }
 
-    [Description("Kind its first and last voussoir are. Omit for that of the others")]
     public Option<LayoutEntry> Springers { get; init; }
 
-    [Description("Kind every second voussoir is, counted from the left foot. Omit for that of the others")]
     public Option<LayoutEntry> Alternate { get; init; }
 
-    [Description("Joint between its voussoirs, by its place among the joints of the bond, from 1. Omit for that of the wall")]
     public Option<int> Joint { get; init; }
 
-    [Description("Fill the ring with the mortar of the wall")]
     public bool Mortar { get; init; }
 
-    [Description("Share of the soffit from each foot with level beds")]
     public float Level { get; init; }
 
-    [Description("Distance each voussoir stands proud of the previous one, as the rise of one tread")]
     public Option<UnitsNet.Length> Corbel { get; init; }
 
-    [Description("Gores of a dome, with one brick of the band at the start of each. Omit for plain rings")]
     public Option<int> Gores { get; init; }
     public Option<LayoutEntry> Band { get; init; }
 
@@ -117,53 +93,39 @@ public sealed record LayoutRing {
     }
 }
 
-[Description("What stands inside a soffit in place of the wall as it runs on")]
 public closed record LayoutFilling {
-    [Description("Opening, with the height of its jambs below the springing. Any height opens a soffit that closes")]
     public sealed record Opening(UnitsNet.Length Jamb) : LayoutFilling;
 
-    [Description("Courses of the wall laid afresh from the first corner of a soffit that closes and turned by the angle, as brick tumbled in to a rake")]
     public sealed record Panel(UnitsNet.Angle Turn) : LayoutFilling;
 }
 
-[Description("Copies of a zone in rows, as from window to window and from storey to storey, the first where the soffit lies")]
 public sealed record LayoutCopies(
-    [property: Description("Copies beside each other")] int Columns,
-    [property: Description("Rows above each other")] int Rows,
-    [property: Description("Distance from one to the next beside it")] UnitsNet.Length Along,
-    [property: Description("Distance from one to the next above it")] UnitsNet.Length Up);
+    int Columns,
+    int Rows,
+    UnitsNet.Length Along,
+    UnitsNet.Length Up);
 
-[Description("Line that ends a zone at a point on the wall in meters. The normal faces away from the part kept")]
 public sealed record LayoutLimit(Complex Point, Complex Normal);
 
-[Description("Opening under an arch, a ring inlaid in the wall, or a panel. The units around it are cut to the back of its last ring")]
 public sealed record LayoutZone(
-    [property: Description("Curve of the soffit on the wall, in meters with y up. An open one runs from the left springing to the right")] ArcChain Soffit,
-    [property: Description("Rings on the soffit, from the inside out")] params Seq<LayoutRing> Rings) {
-    [Description("Depth below the middle of its springing line that every bed aims at, as in a flat arch: 0.866 of the span for skewbacks of 60 degrees. Omit for beds square to the soffit")]
+    ArcChain Soffit,
+    params Seq<LayoutRing> Rings) {
     public Option<UnitsNet.Length> Aim { get; init; }
 
-    [Description("Distance from midspan along the chord to the target of the beds, positive toward its end")]
     public Option<UnitsNet.Length> AimAlong { get; init; }
 
-    [Description("Panel radius along the courses when positive, across them when negative. Omit for a flat face")]
     public Option<UnitsNet.Length> Vault { get; init; }
 
-    [Description("Lots replacing those of whole units with their centers inside the zone, without cutting them")]
     public Seq<LayoutShare> Lots { get; init; }
 
-    [Description("Name its units are drawn and chosen by, so that they stay as they are when other zones come or go. Two zones of one name count as one, those of the design included. Omit for its place among them")]
     public Option<LayoutEntry> Name { get; init; }
 
-    [Description("Omit for one alone")]
     public Option<LayoutCopies> Copies { get; init; }
 
-    [Description("Omit to let the wall run on inside the soffit")]
     public Option<LayoutFilling> Inside { get; init; }
 
     public Seq<LayoutLimit> Limits { get; init; }
 
-    [Description("The zone where another plane has it: its origin there, and its axes as long as a meter of it. A plane seen from behind mirrors it. Copies keep to the axes of the wall")]
     public Fin<LayoutZone> Placed(Complex origin, Complex x, Complex y) {
         (double scale, bool mirrored) = (Complex.Abs(x), x.Cross(y) < 0d);
         return (mirrored ? Soffit.Mirrored(Complex.Zero, Complex.One) : Soffit).Bind(line => line.Placed(origin, x)).Map(line => this with {
@@ -183,7 +145,6 @@ public sealed record LayoutZone(
         Option<UnitsNet.Length> Sized(Option<UnitsNet.Length> length) => length.Map(held => held * scale);
     }
 
-    [Description("One number for all of it, to tell whether a wall needs forming again")]
     public UInt128 Digest {
         get {
             return ContentKeys.Of(nameof(LayoutZone), hash => Sized(Sized(Sized(hash, Aim), AimAlong), Vault).Optional(Name, Named)
@@ -242,20 +203,16 @@ public sealed record LayoutZone(
     }
 }
 
-[Description("Corner where two walls meet. A quoin is one brick on both faces where the two ends state the same number")]
 public sealed record LayoutCorner(uint Number,
-    [property: Description("Angle between the two walls. Omit for a square corner")] Option<UnitsNet.Angle> Angle = default);
+    Option<UnitsNet.Angle> Angle = default);
 
-[Description("A plumb or level line the courses are set out from, in meters on the wall")]
 public sealed record LayoutLine(MaterialAxis Axis, float Place, MaterialLanding Landing = default) {
     public MaterialRowCut Cut { get; init; }
     public Option<int> CutPieces { get; init; }
     public bool Returns { get; init; }
 
-    [Description("Entry of the movement joint in the bond, counted from one. Omit to carry the bond across the line where the wall continues")]
     public Option<int> Joint { get; init; }
 
-    [Description("Smallest unit this line parts at a fold. Omit to part every tile")]
     public Option<UnitsNet.Length> Least { get; init; }
 
     internal material_wall_line Parameters => new() {
@@ -264,15 +221,11 @@ public sealed record LayoutLine(MaterialAxis Axis, float Place, MaterialLanding 
     };
 }
 
-[Description("End of the rows of a wall")]
 public sealed record LayoutEnd {
-    [Description("Omit where the wall stops")]
     public Option<LayoutCorner> Corner { get; init; }
 
-    [Description("Ending of the bond its rows take there, as squint. Omit for the units they lay first and last")]
     public Option<LayoutEntry> Ending { get; init; }
 
-    [Description("Begins each course there as the next one of its height and kind: at both ends of the second of two walls that meet, at one end alone for reversed bond")]
     public bool Returns { get; init; }
 
     internal material_wall_end Parameters => new() {
@@ -281,39 +234,24 @@ public sealed record LayoutEnd {
     };
 }
 
-[Description("""
-    What belongs to one wall and not to the design: where its rows start and end, and the units it keeps. Points are in meters, y up and z into the wall.
-    A bake, a preview and a drawing that take the same wall lay the same units
-    """)]
 public sealed record LayoutWall {
     public Seq<LayoutLine> Lines { get; init; }
 
-    [Description("Depth at the face of the wall in meters")]
     public float Face { get; init; }
 
-    [Description("Lower left corner at its face")]
     public Vector3 Low { get; init; }
 
-    [Description("Upper right corner at its back. An axis where the two corners are equal runs on")]
     public Vector3 High { get; init; }
 
-    [Description("""
-        Outline of each of its faces with the openings in it, in meters on the wall. Omit for the whole box.
-        Faces that meet at a corner stand side by side as the bond runs on, and overlap by what a unit shows on both. It is cut at each face and ordered once.
-        In a bake, outlines that overlap are one face
-        """)]
     public Seq<ArcPolygon> Outlines { get; init; }
 
-    [Description("Openings of this wall with an arch over them, and rings laid into it, beside those of the design")]
     public Seq<LayoutZone> Zones { get; init; }
 
     public LayoutEnd Left { get; init; } = new();
     public LayoutEnd Right { get; init; } = new();
 
-    [Description("Fewest pieces a cut is shared over, as three alike in the middle of a pier. Omit for as few as the narrowest piece allows")]
     public Option<int> CutPieces { get; init; }
 
-    [Description("Number of the object the draws of the units start from")]
     public uint Object { get; init; }
 
     public Seq<LayoutChoice> Choices { get; init; }
@@ -348,33 +286,23 @@ public sealed record LayoutWall {
 
 // --- [REQUESTS]
 
-[Description("Face to list, as a box in meters: x runs right along the wall, y up, and z into it from its face")]
 public sealed record LayoutFace(Vector3 Low, Vector3 High) {
-    [Description("Direction the face looks out: along x for a return, along y for a sill or a head")]
     public Vector3 Facing { get; init; } = -Vector3.UnitZ;
 }
 
-[Description("Faces on which to list the bricks, tiles or stones a design lays. None for the whole face of the wall, or for one repeat of the design where no wall is given")]
 public sealed record LayoutRequest(params Seq<LayoutFace> Faces) {
-    [Description("The wall, as the bake or scene that shows it takes it")]
     public MaterialInstance Instance { get; init; } = new();
 
-    [Description("Stage of the design that lays them, counted from 1. Omit for the one whose units the finished surface shows")]
     public Option<int> Stage { get; init; }
 
-    [Description("Sides of the tile whose bake lays the units, which closes their joints over it. Omit for units laid at their own spacing")]
     public Option<(UnitsNet.Length Width, UnitsNet.Length Height)> Tile { get; init; }
 
-    [Description("Largest share by which that bake may change a spacing, as its domain states")]
     public float Stretch { get; init; } = 1f;
 
-    [Description("As set out, or as fired and laid with shrinkage, shifts, turns and wandering edges. Joint widths follow the gaps and the order stays the same")]
     public MaterialUnitState State { get; init; }
 
-    [Description("Width a saw cut takes where several parts come out of one unit")]
     public UnitsNet.Length Saw { get; init; } = UnitsNet.Length.Zero;
 
-    [Description("Where joints on adjoining surfaces meet the first face. Measure up the wall on the left and right, along it at the foot and head")]
     public Seq<(MaterialWallEdge Edge, UnitsNet.Length Place)> Beyond { get; init; }
 
     internal unsafe material_unit_request Parameters(PinnedMemory pins) => new() {
@@ -392,74 +320,52 @@ public sealed record LayoutRequest(params Seq<LayoutFace> Faces) {
 
 // --- [ANSWERS]
 
-[Description("One copy of a zone on the face of a wall")]
 public sealed record LaidZone(
-    [property: Description("Number its units state in their place")] uint Number,
-    [property: Description("Its place among the zones of the design and then those of the wall, from 0")] int Index,
-    [property: Description("Copies of it before this one, along the wall and then up it")] int Copy,
+    uint Number,
+    int Index,
+    int Copy,
     Option<LayoutEntry> Name);
 
-[Description("""
-    One brick, tile or stone on one face, or one part a cut left of it. Lengths are in meters.
-    On the wall itself x runs right and y up. On a return the first axis runs into the wall, on a sill or a head the second does
-    """)]
 public sealed record MaterialPiece {
-    [Description("Shared by every part and every face of one unit. Units given one and the same draw share it too, and differ by their place")]
     public required uint Element { get; init; }
 
-    [Description("Number of the part where a cut divided the unit, 0 for the first")]
     public required int Part { get; init; }
 
-    [Description("Index of the face in the request")]
     public required int Face { get; init; }
 
     public required LayoutPlace Place { get; init; }
 
-    [Description("None for the wall around the zones")]
     public Option<LaidZone> Zone { get; init; }
 
     public Option<LayoutEntry> Kind { get; init; }
     public Option<LayoutEntry> Lot { get; init; }
 
-    [Description("Place of the unit within its batch, as from the bottom of a kiln at -0.5 to its top at 0.5")]
     public double Standing { get; init; }
 
-    [Description("Middle of the whole unit it came from")]
     public required Complex Middle { get; init; }
 
-    [Description("Direction of the length of that unit, the longer side of a voussoir")]
     public required Complex Along { get; init; }
 
-    [Description("Sides of that unit. Its depth is 0 where the design states none")]
     public required (double Length, double Height, double Depth) Size { get; init; }
 
-    [Description("Meters each side extends outward at the back from its place at the face, negative where it draws in. Left to right follows Along, foot to head a quarter turn counterclockwise")]
     public (double Left, double Right, double Foot, double Head) Splay { get; init; }
 
-    [Description("Meters from the wall origin into the face to the start of this piece")]
     public double Inset { get; init; }
 
-    [Description("Further length and height in meters hidden under the courses above")]
     public (double Length, double Height) Covered { get; init; }
 
-    [Description("Distance it reaches in from its face, less than the unit where it was split behind it")]
     public double Depth { get; init; }
 
-    [Description("Sides of the unit it is sawn from, as the yard sells it. None for one bought in its own size")]
     public Option<(double Length, double Height, double Depth)> Stock { get; init; }
 
-    [Description("Distance its face stands out from the wall, below 0 where it is set back")]
     public double Projection { get; init; }
 
-    [Description("Outline on the face with the holes in it. A side a saw made is marked as cut")]
     public required ArcPolygon Outline { get; init; }
 
-    [Description("False where a drawing shapes the unit. The outline is then a rectangle of its size")]
     public bool IsTraced { get; init; } = true;
 
     public bool IsCut => Outline.Shell.Cons(Outline.Holes).Exists(static ring => ring.Exists(static side => side.IsCut));
 
-    [Description("Width and height the whole unit takes on its face, however it is turned")]
     public Complex Extent {
         get {
             (double along, double up) = (double.Abs(Along.Real), double.Abs(Along.Imaginary));
@@ -467,7 +373,6 @@ public sealed record MaterialPiece {
         }
     }
 
-    [Description("Distance of a box with these two corners from the unit, 0 where they touch")]
     internal double Apart(Complex first, Complex second) {
         (Complex between, Complex reach) = ((first + second) / 2d - Middle, (second - first) / 2d);
         return double.Hypot(
@@ -476,33 +381,24 @@ public sealed record MaterialPiece {
     }
 }
 
-[Description("""
-    Middle of the joint between two pieces, in meters on their face. Lines meet where joints cross, and a bed ends where the piece above or below it does.
-    None stands at an edge of the wall. Across the border of one repeat the second piece stands a repeat further on, so one piece can be on both sides
-    """)]
-public sealed record LayoutJoint(MaterialPiece First, MaterialPiece Second, CircularArc Line, [property: Description("0 where the two pieces touch")] double Width) {
-    [Description("As bed or perpend. None where the design names none")]
+public sealed record LayoutJoint(MaterialPiece First, MaterialPiece Second, CircularArc Line, double Width) {
     public Option<LayoutEntry> Kind { get; init; }
 }
 
-[Description("Units of one kind and lot on the faces. One seen on several faces counts once")]
 public sealed record LaidUnits(Option<LayoutEntry> Kind, Option<LayoutEntry> Lot,
-    [property: Description("Units no edge or opening cuts")] int Whole,
-    [property: Description("Parts that edges and openings cut")] int Cut,
-    [property: Description("Area on every face, joints and holes left out")] UnitsNet.Area Area);
+    int Whole,
+    int Cut,
+    UnitsNet.Area Area);
 
-[Description("Whole units to buy of one lot and size, breakage left out. A king closer takes a whole brick. Other cut parts share a unit where they fit with a saw cut between them")]
 public sealed record BoughtUnits(Option<LayoutEntry> Lot,
-    [property: Description("Kind bought as itself, for its size or a molded face, as a bullnose. None for the plain unit that the other kinds are sawn from")] Option<LayoutEntry> Kind,
-    [property: Description("Sides, the longest first")] (UnitsNet.Length First, UnitsNet.Length Second, UnitsNet.Length Third) Size,
+    Option<LayoutEntry> Kind,
+    (UnitsNet.Length First, UnitsNet.Length Second, UnitsNet.Length Third) Size,
     int Count);
 
-[Description("What a wall takes: the units laid on it, and those to buy for them")]
 public sealed record MaterialOrder(Seq<LaidUnits> Laid, Seq<BoughtUnits> Bought,
-    [property: Description("Kept or exchanged units whose place lies on none of the faces")] int Unplaced) {
+    int Unplaced) {
     public static IO<MaterialOrder> Of(MaterialDesign design, LayoutRequest request) => IO.lift(() => LayoutReading.Units(design, request, LayoutRoom.Order).Map(static read => read.Order));
 
-    [Description("Counts laid and requested, in mix order. Kinds with their own lots are counted separately and all other kinds share the remaining lots")]
     public static Fin<Seq<(int Laid, int Asked)>> Held(Seq<MaterialOrder> orders, Seq<LayoutShare> mix) {
         Seq<uint> kinds = mix.Map(static row => row.Kind.Map(static kind => kind.Number).IfNone(0u)).Strict();
         Seq<LaidUnits> units = orders.Bind(static order => order.Laid).Strict();
@@ -521,10 +417,6 @@ public sealed record MaterialOrder(Seq<LaidUnits> Laid, Seq<BoughtUnits> Bought,
         }
     }
 
-    [Description("""
-        Weights to draw the lots of one wall by, relative to the shares of the design. Each kind with a mix of its own draws from that mix alone.
-        Off is the most units a lot is away from its count in its mix. A unit that keeps its lot counts toward it
-        """)]
     public static IO<(Seq<LayoutLot> Lots, int Off)> Weighed(MaterialDesign design, Seq<LayoutRequest> faces, Seq<LayoutShare> mix, int rounds = 40) {
         return IO.lift(() => Drawn(mix.Map(static lot => new LayoutLot(lot.Lot, 1d) { Kind = lot.Kind }).Strict(), None, rounds));
 
@@ -539,69 +431,52 @@ public sealed record MaterialOrder(Seq<LaidUnits> Laid, Seq<BoughtUnits> Bought,
     }
 }
 
-[Description("Every piece of a layout on some faces, with the order for them. Both come from one reading, so a drawing and an order agree")]
 public sealed record MaterialPieces(Seq<MaterialPiece> Pieces, MaterialOrder Order) {
-    [Description("Each copy of each zone, in the order they are laid")]
     public Seq<LaidZone> Zones { get; init; }
 
-    [Description("Each joint between two pieces, once")]
     public Seq<LayoutJoint> Joints { get; init; }
 
-    [Description("Width and height after which the units come round again, none along a side where they never do")]
     public (Option<UnitsNet.Length> Width, Option<UnitsNet.Length> Height) Repeat { get; init; }
 
     internal LayoutRoom Room { get; init; }
 
-    [Description("Lists the pieces without compiling the design. The last answer sets the room for this one, so a wall that is dragged is read in one call")]
     public static IO<MaterialPieces> Of(MaterialDesign design, LayoutRequest request, MaterialPieces? last = null)
         => IO.lift(() => LayoutReading.Units(design, request, last?.Room.Widened ?? LayoutRoom.Usual));
 
-    [Description("Piece nearest a point in meters, so a point in a joint gives the unit beside it")]
     public Option<MaterialPiece> At(Complex point) => Optional(Pieces.MinBy(piece => piece.Apart(point, point)));
 
-    [Description("Pieces that a box with these two corners touches")]
     public Seq<MaterialPiece> Between(Complex first, Complex second) => Pieces.Filter(piece => piece.Apart(first, second) is 0d).Strict();
 
-    [Description("Pieces of one face as closed curves, in meters. The space between two of them is a joint")]
     public VectorPath Drawing(int face = 0) => new(Pieces.Filter(piece => piece.Face == face).Bind(static piece => VectorPath.Of(piece.Outline).Subpaths).Strict());
 
-    [Description("Sides of the pieces of one face that no saw made, as open paths in meters. A joint lies between two of them. Around a piece nobody cut the path ends where it began")]
     public Seq<Seq<ArcVertex>> Edges(int face = 0)
         => Pieces.Filter(piece => piece.Face == face).Bind(static piece => piece.Outline.Shell.Cons(piece.Outline.Holes)).Bind(static ring => toSeq(Enumerable.Range(0, ring.Count)).Find(at => ring[at].IsCut).Match(
             Some: at => (ring.Skip(at + 1) + ring.Take(at + 1)).Fold((Ended: Seq<Seq<ArcVertex>>(), Open: Seq<ArcVertex>()), static (held, vertex) => vertex.IsCut
                 ? (held.Ended.Add(held.Open.Add(vertex)), []) : (held.Ended, held.Open.Add(vertex))).Ended.Filter(static path => path.Count > 1),
             None: () => [ring.Add(ring[0])])).Strict();
 
-    [Description("Joints of one face as the lines through their middles, in meters, a bed as one line past the perpends that meet it. A drawing at a small scale and a hatch show a joint so. The tolerance is how far parts of one line may lie from it")]
     public Seq<Seq<ArcVertex>> Middles(int face = 0, double tolerance = 2e-4)
         => CircularArc.Joined(Joints.Filter(joint => joint.First.Face == face).Map(static joint => joint.Line), tolerance).Map(static line => Seq(new ArcVertex(line.Start, line.Bulge), new ArcVertex(line.End))).Strict();
 }
 
-[Description("One way to start the rows of a wall, with the cuts it makes on the first face and the units it takes on all of them. A wall takes it by its two landings")]
 public sealed record LayoutStart(
-    [property: Description("What stands on the plumb line")] MaterialLanding Along,
-    [property: Description("What lies on the level line")] MaterialLanding Up) {
-    [Description("Least length left at each end of a course, and least height at the foot and the head")]
+    MaterialLanding Along,
+    MaterialLanding Up) {
     public required (UnitsNet.Length Left, UnitsNet.Length Right, UnitsNet.Length Foot, UnitsNet.Length Head) Ends { get; init; }
 
-    [Description("Greatest distance from an adjoining joint to the nearest joint on this edge. Zero when all meet or none was given, absent when none ends here")]
     public (Option<UnitsNet.Length> Left, Option<UnitsNet.Length> Right, Option<UnitsNet.Length> Foot, Option<UnitsNet.Length> Head) Strayed { get; init; }
 
-    [Description("Least length and height among the cut parts, openings included. None where nothing is cut")]
     public Option<(UnitsNet.Length Length, UnitsNet.Length Height)> Narrowest { get; init; }
 
     public required int Cut { get; init; }
 
-    [Description("Whole units to buy")]
     public required int Bought { get; init; }
 
-    [Description("Every way the rows of a wall can start. The request has to name one")]
     public static IO<Seq<LayoutStart>> Of(MaterialDesign design, LayoutRequest request) => IO.lift(() => LayoutReading.Starts(design, request));
 }
 
 // --- [ROOM]
 
-[Description("Rows a reading has storage for. None for units asks for the order alone")]
 internal readonly record struct LayoutRoom(int Units, int Corners, int Joints, int Zones, int Tallies, int Orders) {
     internal static LayoutRoom Order { get; } = new(0, 0, 0, 0, 64, 64);
 

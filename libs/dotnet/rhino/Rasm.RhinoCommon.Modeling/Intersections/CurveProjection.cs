@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Modeling.Drawings;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Units;
@@ -10,11 +9,9 @@ namespace Rasm.RhinoCommon.Modeling.Intersections;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ProjectedCurves(params Seq<Curve> Values) : Shapes<Curve>(Values) {
-    [Description("Position of the target each curve lies on")]
     public Seq<int> Targets { get; init; }
 }
 
-[Description("Lays curves or points on a plane, or on any number of meshes, surfaces and solids together. Without a direction each goes to its nearest place")]
 public sealed record CurveProjection(Operand Onto) : IOperation<Seq<Curve>, ProjectedCurves> {
     public Option<Vector3d> Along { get; init; }
 

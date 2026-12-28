@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Text.Json;
@@ -58,7 +57,6 @@ file sealed class LengthUnitJson : JsonConverter<LengthUnit> {
     }
 }
 
-[Description("A published sheet by its name, and one of an office by its name and sides")]
 file sealed class SheetSizeJson : JsonConverter<SheetSize> {
     public override SheetSize Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         => (reader.TokenType is JsonTokenType.String ? Published(reader.GetString())

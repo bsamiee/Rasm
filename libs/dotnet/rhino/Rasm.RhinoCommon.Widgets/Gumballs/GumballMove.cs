@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Widgets.Interactions;
@@ -12,16 +11,11 @@ namespace Rasm.RhinoCommon.Widgets.Gumballs;
 
 public enum GumballGripDirections { ControlPolygon, Tangents, Extrapolated }
 
-[Description("""
-    Directions a control point can be dragged along beside the axes of the gumball: across a surface, or along each edge of a SubD vertex, and out along the normal.
-    A direction that is not to be had is unset
-    """)]
 public sealed record GumballDirections {
     private GumballDirections(Vector3d normal, Seq<Vector3d> along, bool compass) => (Normal, Along, IsCompass) = (normal, along, compass);
 
     public Vector3d Normal { get; }
 
-    [Description("East, west, north and south of a surface, or one for each edge")]
     public Seq<Vector3d> Along { get; }
 
     public Seq<uint> EdgeIds { get; private init; }
@@ -105,14 +99,11 @@ public enum GumballEdits {
     Split = (int)rhino_gumball_edit_flags.split,
 }
 
-[Description("What a drag of the gumball did, while it goes on as at its end")]
 public sealed record GumballMove(Transform Moved, GumballFrame Frame, GumballMode Mode) {
     private const int Normal = 4;
 
-    [Description("Which of the directions was dragged, by its place in Along, and the normal after the last of them")]
     public Option<int> Direction { get; init; }
 
-    [Description("A command the person typed in place of a drag")]
     public Option<string> Command { get; init; }
 
     public bool Relocating { get; init; }
@@ -127,12 +118,10 @@ public sealed record GumballMove(Transform Moved, GumballFrame Frame, GumballMod
     public GumballEdits Edits { get; init; }
     public Option<Vector3d> Along { get; init; }
 
-    [Description("How far the gumball went in the model, in its units, unless it turned or scaled")]
     public Option<Vector3d> Displacement { get; init; }
 
     public Option<Angle> Turn { get; init; }
 
-    [Description("How much a scaling stretched along each axis of the frame")]
     public Option<Vector3d> Factors { get; init; }
 
     public Option<Transform> ObjectTransform => Conversions.Present(!Relocating && Action is GumballAction.Translate or GumballAction.Rotate or GumballAction.Scale, Moved);
@@ -144,14 +133,12 @@ public sealed record GumballMove(Transform Moved, GumballFrame Frame, GumballMod
             _ => Transform.PlaneToPlane(Baseline.Plane, plane) * Delta * Transform.PlaneToPlane(plane, Baseline.Plane),
         };
 
-    [Description("The same move for each frame about its own origin, as when several objects turn each in place")]
     public Seq<(ObjectReference Subject, Transform Moved)> Transforms(Seq<GumballRequest> frames)
         => ObjectTransform.ToSeq().Bind(_ => frames.Bind(held => {
             Transform moved = DeltaAt(held.Frame.Plane) * Prior;
             return held.Subjects.Map(subject => (subject, moved));
         }));
 
-    [Description("The transform a gumball's own rules give for going from one frame to another")]
     public static unsafe IO<Transform> Between(GumballFrame from, GumballFrame to, GumballScaleMode mode)
         => IO.lift(() => Native.Available ? Native.Value<Transform>(mode, transform => {
             rhino_gumball_frame first = GumballFrames.Lowered(from);
@@ -166,7 +153,6 @@ public sealed record GumballMove(Transform Moved, GumballFrame Frame, GumballMod
         _ => None,
     };
 
-    [Description("With the action and the measure a drag of this kind has between two frames")]
     internal GumballMove Measured() {
         Plane start = Baseline.Plane;
         return Mode switch {

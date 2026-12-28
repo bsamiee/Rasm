@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 
 namespace Rasm.Editing.Values;
@@ -57,7 +56,6 @@ public readonly record struct UnitRect(UnitPoint Low, UnitPoint High) : IInterpo
         return new(UnitPoint.Clamped(start), UnitPoint.Clamped(start + extent));
     }
 
-    [Description("Moves a corner or the middle of an edge and keeps the one across from it, at a proportion of width to height where one is given. The center moves the whole")]
     public UnitRect Moved(UnitPoint anchor, UnitPoint to, Option<Factor> aspect = default)
         => anchor == UnitPoint.Center ? Centered(to)
             : (aspect.ToSeq() is [var ratio] ? Proportioned(anchor.Vector, to.Vector, (float)ratio) : Stretched(anchor.Vector, to.Vector)) switch {
@@ -87,7 +85,6 @@ public readonly record struct UnitRect(UnitPoint Low, UnitPoint High) : IInterpo
         return new(UnitPoint.Clamped((Vector2.One - extent) / 2f), UnitPoint.Clamped((Vector2.One + extent) / 2f));
     }
 
-    [Description("Drags a corner to a pointer and keeps the one across from it, given as the anchor. At a proportion of pixels it is the largest that fits the box between them. A drag that leaves less than a pixel changes nothing")]
     public UnitRect Resized(UnitPoint anchor, UnitPoint pointer, Vector2 pixels, Option<Factor> proportion = default) {
         Vector2 direction = new(anchor.X == Low.X ? 1f : -1f, anchor.Y == Low.Y ? 1f : -1f);
         Vector2 requested = (pointer.Vector - anchor.Vector) * direction;

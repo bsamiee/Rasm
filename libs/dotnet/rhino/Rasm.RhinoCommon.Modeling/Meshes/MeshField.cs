@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Geometry;
@@ -64,7 +63,6 @@ public sealed record MeshField {
                 return Validated(mesh, space, toSeq(values));
             })));
 
-    [Description("The area nearest each vertex, in square units of the model. Over all vertices it adds up to the area of the mesh, a quad taken as two triangles")]
     public static IO<MeshField> Areas(Mesh mesh, MeshVertexSpace space)
         => Operations.Detached(Seq(mesh), held =>
             from body in IO.lift(() => Body(held[0]))
@@ -72,7 +70,6 @@ public sealed record MeshField {
             from field in IO.lift(() => Validated(mesh, space, Summed(held[0], space, body.Triangles.Span, parts.Span)))
             select field);
 
-    [Description("Triangle positions in model units relative to the bounding box center, with the vertex numbers Rhino uses")]
     public static MeshBody Body(Mesh mesh) {
         Point3d middle = mesh.GetBoundingBox(accurate: false).Center;
         return new(mesh.Vertices.ToPoint3dArray().Select(point => point - middle).Select(static at => new Vector3((float)at.X, (float)at.Y, (float)at.Z)).ToArray(),

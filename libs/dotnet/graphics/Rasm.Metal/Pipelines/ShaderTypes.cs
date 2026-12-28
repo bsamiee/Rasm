@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -47,7 +46,7 @@ public static partial class ShaderTypes {
     }
 
     extension(Gamut gamut) {
-        [Description("What its light is weighed by")] internal imaging_light_weights Weights => new() { rgb = gamut.Luminance };
+        internal imaging_light_weights Weights => new() { rgb = gamut.Luminance };
     }
 
     internal static shading_blend_mode Code(this BlendingMode item)
@@ -223,7 +222,6 @@ public static partial class ShaderTypes {
         => source.Clusters.Fold(new effect_population_scatter { elements = source.Elements.Parameters(bind) },
             (held, clusters) => held with { clusters = clusters.Places.Parameters(bind), cluster = clusters.Shape.Parameters() });
 
-    [Description("A glitch with the fields its blocks follow, each read at the middle of a block in pixels")]
     internal static Fin<FieldChain> Followed(this DamagedSignal source, PixelExtent extent) {
         ReadOnlyMemory<byte> record = MemoryMarshal.AsBytes<imaging_glitch>([new() { glitch = source.Parameters() }]).ToArray();
         return Populations.Followed(new FieldGraph { Extent = new Vector2(extent.Width, extent.Height), Time = (float)source.Blocks.Time }, source.Blocks,

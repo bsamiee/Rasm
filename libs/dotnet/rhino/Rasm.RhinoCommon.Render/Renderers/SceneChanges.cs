@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Render.Materials;
@@ -10,16 +9,13 @@ namespace Rasm.RhinoCommon.Render.Renderers;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What changed since the last changes were taken, by the ids Rhino gives. A row without a value names what is gone")]
 public sealed record SceneChanges {
     public static SceneChanges None { get; } = new();
     public Option<CameraView> View { get; init; }
     public Option<LinearWorkflow> Workflow { get; init; }
 
-    [Description("Instances a person is dragging")]
     public HashMap<uint, Transform> Transforms { get; init; }
 
-    [Description("Lights a person is dragging")]
     public HashMap<Guid, Light> DynamicLights { get; init; }
     public Option<RenderSettings> Settings { get; init; }
     public HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> Environments { get; init; }
@@ -27,7 +23,6 @@ public sealed record SceneChanges {
     public Option<Light> Sun { get; init; }
     public HashMap<Guid, Option<(Light Light, Option<uint> MaterialId)>> Lights { get; init; }
 
-    [Description("Materials of instances that keep their mesh and place")]
     public HashMap<uint, uint> Materials { get; init; }
     public HashMap<Guid, Option<SceneMesh>> Meshes { get; init; }
     public HashMap<uint, Option<SceneInstance>> Instances { get; init; }
@@ -39,7 +34,6 @@ public sealed record SceneChanges {
 
     public bool IsEmpty => this == None;
 
-    [Description("Whether light reaches the scene another way, so what a denoiser gathered no longer holds")]
     public bool Relights
         => Workflow.IsSome || Settings.IsSome || Skylight.IsSome || Sun.IsSome || Ground.IsSome || Display.IsSome
         || !DynamicLights.IsEmpty || !Environments.IsEmpty || !Lights.IsEmpty || !ClippingPlanes.IsEmpty;
@@ -80,7 +74,6 @@ public sealed record SceneMesh(Mesh Mesh, Seq<TexturePlacement> Mappings, Transf
 public sealed record SceneInstance(Guid MeshId, uint MaterialId, Transform Transform, Guid ObjectId, int Layer) {
     public Option<Guid> ParentId { get; init; }
 
-    [Description("The same for every mesh of one object, which comes apart where its faces wear different materials")]
     public (Seq<Guid> Path, Guid Member) Whole { get; init; }
     public Option<ObjectAttributes> Attributes { get; init; }
     public Seq<Rhino.Render.ChangeQueue.MeshInstance.AncestryRecord> Ancestry { get; init; }
@@ -90,12 +83,10 @@ public sealed record SceneEnvironment(Guid Id, uint RenderHash);
 
 public sealed record SceneGround(
     bool Enabled, double Altitude, bool IsShadowOnly, bool ShowUnderside, Option<uint> MaterialId, Vector2d TextureScale, Vector2d TextureOffset, double TextureRotation) {
-    [Description("Takes points of the model to repeats of the texture, which Rhino scales and turns about the origin before it moves it. A scale of nothing counts as one")]
     public Transform Laid
         => Transform.Diagonal(1d / Span(TextureScale.X), 1d / Span(TextureScale.Y), 1d) * Transform.Rotation(-double.DegreesToRadians(TextureRotation), Point3d.Origin)
             * Transform.Translation(-TextureOffset.X, -TextureOffset.Y, 0d);
 
-    [Description("Whether a camera sees its surface, from above, or from below where its underside shows")]
     public bool Shows(Point3d eye, Vector3d back, bool parallel) => Enabled && !IsShadowOnly && (ShowUnderside || (parallel ? back.Z : eye.Z - Altitude) > 0d);
 
     private static double Span(double scale) => scale > 0d ? scale : 1d;
@@ -117,9 +108,7 @@ public sealed record SceneClip(Plane Plane, Option<double> Depth, ClipParticipat
         };
 }
 
-[Description("Where an instance stands, and where its present geometry stood in the pass before. Without that it has no past")]
 public sealed record InstanceMotion(Transform Now, Option<Transform> Before) {
-    [Description("Takes a point of the instance to where it was in the pass before, in units of the model")]
     public Option<Transform> Back => Now.TryGetInverse(out Transform inverse) ? Before.Map(before => before * inverse) : None;
 }
 

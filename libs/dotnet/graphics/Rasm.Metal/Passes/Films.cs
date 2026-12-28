@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Shading;
@@ -14,7 +13,6 @@ namespace Rasm.Metal.Passes;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record MarkRows(imaging_film_marks[] Marks, imaging_film_event[] Events, imaging_film_point[] Points) {
-    [Description("Rows of a wear whose drawings follow so many others")]
     internal static MarkRows Of(FilmWear wear, int drawings = 0)
         => new(
             [.. wear.Marks.Zip(wear.Marks.Scan(0u, static (first, marks) => first + (uint)marks.Points.Count)).Map(static row => row.First.Parameters(row.Second, (uint)row.First.Points.Count))
@@ -48,7 +46,6 @@ internal static class Films {
 
     // --- [FRAMES]
 
-    [Description("Where the frame that shows lies on its strip")]
     private static imaging_film_frame Placed(FilmGauge gauge, FilmRun run, Option<FilmStop> stop, int first, imaging_film_stage_kind stage) {
         double stood = stop.Map(held => FilmTypes.imaging_film_stood(held.Parameters(), run.Time.TotalSeconds)).IfNone(0d);
         imaging_film_frame shown = FilmTypes.imaging_film_frame_shown(gauge.Parameters(), (uint)run.Extent.Width, (uint)run.Extent.Height, run.Time.TotalSeconds - stood);
@@ -57,13 +54,11 @@ internal static class Films {
 
     // --- [WORN_PICTURES]
 
-    [Description("A finished picture as worn film shows it: light that leaked in, then age and dirt, then the gate")]
     internal static PlannedOperation Stated(FilmWearFilter worn, Picture input)
         => PlannedOperation.Of(nameof(Planners.imaging_film_wear_plan), pins => Wearing(pins, worn), imaging_film_wear_role.shown, [
             (imaging_film_wear_role.picture, input), (imaging_film_wear_role.drawings, Drawings(worn.Run)), (imaging_film_wear_role.guide, worn.Run.Guide),
         ]).Asking(beside: [imaging_film_wear_role.drawings]);
 
-    [Description("What the plan places by the frame that shows. The gate has crept on where film sticks in it")]
     private static unsafe imaging_film_wearing Wearing(PinnedMemory pins, FilmWearFilter worn) {
         (WornFilm film, FilmRun run) = (worn.Film, worn.Run);
         imaging_film_frame placed = Placed(film.Gauge, run, film.Stop, film.First, film.Negative ? imaging_film_stage_kind.camera : imaging_film_stage_kind.print);
@@ -75,14 +70,12 @@ internal static class Films {
         };
     }
 
-    [Description("Age and dirt of a strip, none for a clean one. A plan places them")]
     private static unsafe imaging_film_damage* Damaged(PinnedMemory pins, FilmWear wear)
         => pins.Of(Some(wear.Damage).Filter(_ => wear.Wears).Map(static held => held.Parameters(default, 0u, 0u, Vector3.Zero, pictured: 0u)));
 
     private static unsafe imaging_light_leak* Leaked(PinnedMemory pins, Seq<LightLeak> leaks, Gamut working)
         => pins.Of<imaging_light_leak>(leaks.Map(leak => leak.Parameters(default, working)).ToArray());
 
-    [Description("The pictures marks take, with the smaller copies a mark far off reads")]
     private static PictureCopies Drawings(FilmRun run) => new(run.Drawings) { Layered = true, Mipmapped = true };
 
     // --- [PHOTOGRAPHS]
@@ -131,7 +124,6 @@ internal static class Films {
         };
     }
 
-    [Description("A strip and the gate it runs through. The plan places both")]
     private static unsafe (imaging_film_strip Strip, imaging_film_passage Passage) Stated(PinnedMemory pins, FilmWear wear, Vector3 grain, uint reel, int drawings) {
         imaging_film_wear rows = MarkRows.Of(wear, drawings).Pinned(pins);
         return (

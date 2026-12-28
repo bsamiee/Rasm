@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Units;
@@ -67,7 +66,6 @@ public sealed record MeshSelection(ComponentIndex Next, Seq<int> Chosen = defaul
 
 public enum QuadSplit { Default, ShortDiagonal, LongDiagonal, MinimumArea, MaximumArea, MinimumNormalAngle, MaximumNormalAngle }
 
-[Description("What only a mesh has. Every other change is a GeometryEdit")]
 public closed record MeshEdit : GeometryEdit {
 
     // --- [CLEANING]
@@ -92,13 +90,11 @@ public closed record MeshEdit : GeometryEdit {
 
     // --- [SEAMS]
 
-    [Description("Joins the vertices along edges flatter than the angle, or along the edges named")]
     public sealed record Weld(double Angle = double.Pi) : MeshEdit {
         public Seq<int> Edges { get; init; }
         public bool KeepSurfaceParameters { get; init; }
     }
 
-    [Description("Parts the vertices along edges sharper than the angle, or along the edges or at the vertices named")]
     public sealed record Unweld(double Angle = 0d) : MeshEdit {
         public Seq<ComponentIndex> Parts { get; init; }
         public bool ModifyNormals { get; init; } = true;
@@ -144,7 +140,6 @@ public closed record MeshEdit : GeometryEdit {
                 select joined).Bracket();
     }
 
-    [Description("Three vertices, a vertex and an edge, or two edges")]
     public sealed record Patch(params Seq<ComponentIndex> Components) : MeshEdit;
 
     // --- [FACES]

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Modeling.Surfaces;
@@ -9,10 +8,8 @@ namespace Rasm.RhinoCommon.Modeling.Solids;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Makes a solid a hollow one with walls, or draws the outline of faces again inside them")]
 public closed record Shell : IOperation<Brep, Shapes<Brep>> {
     public sealed record Hollow(Seq<int> OpenFaces, [property: Range(0d, double.MaxValue, MinimumIsExclusive = true)] double Thickness) : Shell {
-        [Description("Thickness of a wall that differs, by the outer face it stands behind. A wall that cannot take it keeps the common one and is named refused")]
         public Map<int, double> Thicknesses { get; init; }
 
         internal IO<(Seq<Brep> Pieces, Seq<(Seq<int> At, Error Error)> Refused)> Walled(Conditions conditions, Brep brep, Seq<Brep> pieces)
@@ -58,7 +55,6 @@ public closed record Shell : IOperation<Brep, Shapes<Brep>> {
 
     public IO<Shapes<Brep>> Attempt(Conditions conditions, Brep brep) => Operations.Abandonable(Seq(brep), held => Made(conditions, held[0]).Map(Settled));
 
-    [Description("A piece with open or crowded edges counts as refused")]
     private static TShapes Settled<TShapes>(TShapes made) where TShapes : Shapes
         => made.Findings.IsEmpty ? made : made with { Findings = [], Refused = made.Refused.Add((Seq(0), Fault.Of(RhinoReason.Declined, made.Findings))) };
 

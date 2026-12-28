@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 
@@ -21,7 +20,6 @@ public static class Sequences {
     }
 
     extension(string name) {
-        [Description("The name itself where nothing has it, else one with the first number from 2 on that is free. A copy can be numbered after the name of what it copies")]
         public string Unused(Func<string, bool> taken, string? numbered = null)
             => Enumerable.InfiniteSequence(2, 1).Select(number => string.Create(CultureInfo.InvariantCulture, $"{numbered ?? name} {number}")).Prepend(name).First(free => !taken(free));
     }

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Numerics.Tensors;
 using CommunityToolkit.HighPerformance.Buffers;
@@ -10,7 +9,6 @@ namespace Rasm.Imaging.Analysis;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Bins of light even in stops, above even bins that run up from black to where the stops start")]
 public sealed record HistogramScale {
     public const int Planes = 4;
 
@@ -18,10 +16,8 @@ public sealed record HistogramScale {
 
     public int Bins { get; }
 
-    [Description("How many of the bins lie below the stops")]
     public int Below { get; }
 
-    [Description("Stops the others cover, over middle gray or over white")]
     public LevelRange Stops { get; }
 
     public float BinsPerStop { get; }
@@ -42,13 +38,11 @@ public sealed record HistogramScale {
 
     private float Light(double stops) => (float)(_reference * double.Exp2(stops));
 
-    [Description("Even bins from black to white, then so many to each stop above it")]
     [MethodShape]
     public static Fin<HistogramScale> Highlights(int binsPerStop, int topStop)
         => Fault.Unless(binsPerStop >= 1 && topStop >= 0 && binsPerStop * ((long)topStop + 1) + 1 <= System.Array.MaxLength, ImagingReason.Range, (binsPerStop, topStop))
             .Map(_ => new HistogramScale(binsPerStop * (topStop + 1) + 1, binsPerStop, new LevelRange(0f, topStop + 1f / binsPerStop), binsPerStop, 1f));
 
-    [Description("Bins between two stops over middle gray")]
     [MethodShape]
     public static Fin<HistogramScale> Exposure(int bins, LevelRange stops)
         => Fault.Unless(
@@ -56,7 +50,6 @@ public sealed record HistogramScale {
                 ImagingReason.Range, (bins, stops))
             .Map(_ => new HistogramScale(bins, 0, stops, bins / (stops.High - stops.Low), Metering.MiddleGray));
 
-    [Description("Share of the counts in one bin and in those before it, none for a plane without a count")]
     public static Option<double> Cumulative(ReadOnlySpan<uint> plane, int bin) {
         using SpanOwner<double> bins = SpanOwner<double>.Allocate(plane.Length);
         TensorPrimitives.ConvertTruncating(plane, bins.Span);
@@ -68,7 +61,6 @@ public sealed record HistogramScale {
 }
 
 public closed record VideoScope {
-    [Description("Places across the picture and levels up, a plane each for red, green, blue and light")]
     public sealed record Waveform(PixelExtent Plot) : VideoScope(Plot, planes: 4);
 
     public sealed record Vectorscope : VideoScope {

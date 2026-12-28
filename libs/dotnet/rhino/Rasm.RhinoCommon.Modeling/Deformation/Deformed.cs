@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Units;
 using Rhino;
@@ -8,7 +7,6 @@ namespace Rasm.RhinoCommon.Modeling.Deformation;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Deformed(Morph Morph) : GeometryEdit {
-    [Description("Whether a piece bends with the space or keeps its shape and is only placed")]
     public PieceFit Pieces { get; init; }
 
     internal override bool SelfContained => false;
@@ -34,7 +32,6 @@ public sealed record Transformed(Transform By) : GeometryEdit {
            select (new Transformed(new Transform(factor)), conditions with { Tolerances = scaled });
 }
 
-[Description("Smooths a curve, a surface or a mesh, of which the vertices named")]
 public sealed record Smoothed(double Factor) : GeometryEdit {
     public (bool X, bool Y, bool Z) Axes { get; init; } = (true, true, true);
 

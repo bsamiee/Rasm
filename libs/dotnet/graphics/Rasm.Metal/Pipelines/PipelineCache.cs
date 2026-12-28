@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
-using System.ComponentModel;
 using System.IO.Hashing;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -70,7 +69,6 @@ internal readonly record struct ProgramKey(Assembly Library, string Entry, Seq<(
     internal static ProgramKey Of(KernelRecord record) => new(record.Library, record.Function, record.Constants);
 }
 
-[Description("A pipeline that draws into a pass, over what the pass holds where its color has a factor to blend by")]
 internal readonly record struct RenderKey(PassAttachments Pass, string Vertex, ProgramKey Fragment, Option<MTLBlendFactor> Blend = default);
 
 internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
@@ -140,7 +138,6 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
             return Optional(device.CreateDepthStencilState(descriptor)).ToFin(Fault.Of(MetalReason.Refused, key));
         });
 
-    [Description("What was made before, or is made now where its caller can wait for that")]
     private static Fin<Lifetime<T>> Cached<TKey, T>(IScopedCache<TKey, T> cache, TKey key, Func<TKey, Fin<T>> create, bool compiles = true) where TKey : notnull where T : IDisposable
         => cache.ScopedTryGet(key, out Lifetime<T>? held) ? held
             : compiles ? Try.lift(() => cache.ScopedGetOrAdd(key, static (missing, factory) => new Scoped<T>(factory(missing).ThrowIfFail()), create)).Run()

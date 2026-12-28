@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Linq.Expressions;
@@ -16,9 +15,9 @@ namespace Rasm.Imaging.Filters;
 
 public sealed record ToneEqualization(
     uint Columns, uint Rows,
-    [property: Description("Stops around middle gray the histogram covers")] LevelRange Range,
-    [property: Description("Greatest gain in contrast")] float Limit,
-    [property: Description("Share of the equalized level taken")] float Amount);
+    LevelRange Range,
+    float Limit,
+    float Amount);
 
 public sealed record LocalTone : IEffect<LocalTone>, IDomains<LocalTone> {
     public static LocalTone Default { get; } = new() { Clarity = 0.3f, Texture = 0.2f };
@@ -39,25 +38,16 @@ public sealed record LocalTone : IEffect<LocalTone>, IDomains<LocalTone> {
             .Map(static gain => DomainRule.Of(gain, static _ => Scale.Free.Within(-1d, 8d) with { Usual = Some((-1d, 2d)) })),
     ];
 
-    [Description("Stops added to the shadows. Contrast inside them stays")]
     public float Shadows { get; init; }
-    [Description("Stops added to the highlights. Negative values bring back bright skies")]
     public float Highlights { get; init; }
 
-    [Description("Gain on the finest detail")]
     public float Sharpness { get; init; }
-    [Description("Gain on fine detail such as skin, bark and cloth")]
     public float Texture { get; init; }
-    [Description("Gain on medium forms")]
     public float Clarity { get; init; }
-    [Description("Gain on broad forms")]
     public float Structure { get; init; }
 
-    [Description("Contrast in stops above which a change of light is an edge and stays as it is")]
     [Range(0.25f, 4f)] public float Edge { get; init; } = 1f;
-    [Description("Contrast of grain at middle gray in stops, which gets no gain")]
     [Range(0f, 1f)] public float Noise { get; init; } = 0.02f;
-    [Description("Stops from middle gray to half of the change in shadows or highlights")]
     [Range(0.25f, 8f)] public float Reach { get; init; } = 2f;
 
     Option<EffectReach> IEffect<LocalTone>.Reach(EffectContext context) => context.Reach(Toning(context));
@@ -75,7 +65,6 @@ public sealed record LocalTone : IEffect<LocalTone>, IDomains<LocalTone> {
 }
 
 public sealed record LocalToneFilter(
-    [property: Description("Gains on detail by its width as a share of the short side, narrowest first. A width between two takes a gain between theirs, one past the ends the nearest")]
     Seq<(float Width, float Gain)> Gains, Gamut Working) : ImageFilter {
     public LevelRange Range { get; init; } = new(-9f, 6f);
     public Vector2 Contrast { get; init; } = Vector2.One;
@@ -85,17 +74,13 @@ public sealed record LocalToneFilter(
     public float Edge { get; init; } = 1f;
     public float Noise { get; init; } = 0.02f;
     public float Pivot { get; init; } = Metering.MiddleGray;
-    [Description("Width of the area that shares one tone, as a share of the short side, 0 for each pixel alone")]
     public float Area { get; init; } = 1f / 8f;
     public Option<ToneEqualization> Equalization { get; init; }
     public Option<HazeRemoval> Haze { get; init; }
-    [Description("The picture this one is a part of: its size and the first pixel of the part in it, with a copy of it at any size, which tells how its tiles are equalized and what light its air has")]
     public Option<(PixelExtent Extent, Point Origin, Picture Overview, PixelExtent Size)> Whole { get; init; }
 
-    [Description("Whether equalization or estimation of atmospheric light requires reading the whole picture before drawing a region")]
     public bool SurveysWholePicture => Equalization.IsSome || Haze.Exists(static haze => haze.Air.IsNone);
 
-    [Description("The same tone where an effect draws a part of a picture")]
     internal Fin<LocalToneFilter> In(Picture input, EffectContext context)
         => context.Window.Match(
             Some: held => SurveysWholePicture ? context.Entire(input).Map(whole => this with { Whole = Some((held.Extent, held.Origin, whole.Input, whole.Context.Extent)) })
@@ -106,9 +91,7 @@ public sealed record LocalToneFilter(
 public sealed record HazeRemoval(float Strength, Option<Vector3> Air = default) {
     public float MinimumTransmission { get; init; } = 0.1f;
     public float AirTolerance { get; init; } = 0.25f;
-    [Description("Share of the light that comes from the air, where the picture alone does not have to tell")]
     public Option<Picture> Veil { get; init; }
-    [Description("Width over which like light shares one haze, as a share of the short side, 0 to take a veil as it is. A given veil is taken as it is when empty")]
     public Option<float> VeilWidth { get; init; }
     public float VeilPower { get; init; } = 4f;
     public float Spread { get; init; } = 0.07f;
@@ -118,15 +101,12 @@ public sealed record HazeRemoval(float Strength, Option<Vector3> Air = default) 
 }
 
 public sealed record Equalize(
-    [property: Description("Greatest gain in contrast")][property: Range(1f, 16f)][property: Usual(1d, 6d)] float Limit = 3f,
+    [property: Range(1f, 16f)][property: Usual(1d, 6d)] float Limit = 3f,
     [property: Unit(RatioUnit.DecimalFraction)][property: Range(0f, 1f)] float Amount = 0.5f) : IEffect<Equalize> {
     public static Equalize Default { get; } = new();
 
-    [Description("Side of the tiles that share a histogram")]
     public ShortSideLength Tile { get; init; } = ShortSideLength.Create(1f / 6f);
-    [Description("Stops around middle gray the histogram covers")]
     public LevelRange Stops { get; init; } = new(-9.5f, 4.5f);
-    [Description("Moves areas and leaves their texture and noise as they are. Off, each pixel moves alone")]
     public bool KeepsDetail { get; init; } = true;
 
     public Option<EffectReach> Reach(EffectContext context) => context.Reach(Evening(context));

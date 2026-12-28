@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
@@ -48,7 +47,6 @@ public sealed record SectionCut(Station Station, Seq<SectionProfile> Profiles, S
 
     // --- [PAPER]
 
-    [Description("Draws the section about its station or an anchor. Materials fill closed profiles and leave holes open. Other profiles use the cut pen. Distance behind the cut sets the outline pen. Cloud points are omitted")]
     public IO<DrawingMarks> Marks(
         Conditions conditions, StyleMetrics style, LengthUnit units, Func<SectionProfile, Option<SectionMaterial>> material,
         SectionView view = SectionView.Direct, Option<Point3d> anchor = default) {

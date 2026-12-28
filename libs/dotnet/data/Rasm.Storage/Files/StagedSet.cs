@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using NodaTime;
@@ -28,7 +27,6 @@ public enum StagePhase {
 public sealed record StageState([property: JsonPropertyName("state")] StagePhase Phase, Seq<FileReceipt> Receipts = default,
     Option<Precondition> Condition = default, Option<Revision> PointerRevision = default);
 
-[Description("Files that become visible together. They are written to their staged keys, sealed by digest, and committed. From then on every reader finds them all, and a stop in between is made good by Recover")]
 public sealed record StagedSet(Guid StageId, string StagePrefix, Seq<StageEntry> Entries, StageState State) {
     public static StoreCodec<StagedSet> Codec { get; } = StoreCodec.Json<StagedSet>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
 
@@ -56,13 +54,11 @@ public sealed record StagedSet(Guid StageId, string StagePrefix, Seq<StageEntry>
     public static Operation<Seq<StagedSet>> Recover(string prefix, NodaTime.Duration staleAfter, Option<Precondition> when = default, Option<Guid> stage = default)
         => new StageRequest.Recover(prefix, staleAfter, when, stage).Every;
 
-    [Description("Finishes the set where a stop cut it off, and answers receipts of its files that hold what was written. Fewer than its entries means that some were never written, or have changed since")]
     public IO<Seq<FileReceipt>> Settled(Store store, Option<Precondition> when = default)
         => store.Run(Recover(when)).Bind(recovered => FileReceipt.Standing(store, recovered.IfNone(this).Receipts));
 
     // --- [PUBLICATION]
 
-    [Description("Writes, seals and commits a set. The checkpoint gets it before the first file and again once it is sealed, for Recover after a stop")]
     public static IO<StagedSet> Publish(Store store, Guid stageId, string prefix, Seq<(string Key, BlobSource Source)> files, Option<DigestKind> digest = default,
         Option<Func<StagedSet, IO<Unit>>> checkpoint = default, Option<Precondition> condition = default, Option<StagePointer> pointer = default, Map<string, BlobHeaders> headers = default)
         => from sealedSet in store.Run(Prepare(stageId, prefix, files.Map(static file => (file.Key, file.Key)), pointer))
@@ -86,7 +82,6 @@ public sealed record StagedSet(Guid StageId, string StagePrefix, Seq<StageEntry>
                     .Map(static write => write.Map(static _ => unit))));
     }
 
-    [Description("The set a pointer names, with the revision of the pointer")]
     public static Operation<Option<StagedSet>> Read(string pointerKey)
         => Blob.Read(pointerKey, static (meta, content) => Codec.Read(content).Bind(set => IO.lift(Fault
             .Unless(set.State.Phase is StagePhase.Published, StorageReason.Corrupt, meta.Key)

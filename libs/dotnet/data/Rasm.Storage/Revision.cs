@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Text.Json.Serialization;
 using LanguageExt.Traits.Domain;
 using NodaTime;
@@ -42,7 +41,6 @@ public closed record Precondition {
 
     public sealed record AtVersion(long Version) : Precondition;
 
-    [Description("Condition of a write that keeps this mode, so a new file never takes the place of one that stands")]
     public static Option<Precondition> Of(FileWriteMode mode)
         => mode switch {
             FileWriteMode.CreateNew => Some<Precondition>(new Absent()),
@@ -115,5 +113,4 @@ public closed record Precondition {
         => Fault.Unless(!when.Exists(static condition => condition is Absent), StorageReason.Invalid, when).Bind(_ => Revisioned(when));
 }
 
-[Description("What a write left in the store. Deduplicated says that it stood there before")]
 public sealed record WriteOutcome<T>(T Value, bool Deduplicated = false);

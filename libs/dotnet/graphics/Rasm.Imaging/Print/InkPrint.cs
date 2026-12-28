@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
@@ -12,7 +11,7 @@ namespace Rasm.Imaging.Print;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record InkPrint(
-    [property: Description("Plates in print order with their inks, screens and press units, the paper, the print head and the lamp")] PrintProof Print) : IEffect<InkPrint>, IDomains<InkPrint> {
+    PrintProof Print) : IEffect<InkPrint>, IDomains<InkPrint> {
     public static Seq<DomainRule<InkPrint>> Domains { get; } = [
         DomainRule.Of(static (InkPrint state) => state.Toner, static state => (Copiers.Map(static copier => copier.Value) + state.Toner.ToSeq()).Distinct()),
         DomainRule.Of(static (InkPrint state) => state.Relief, static _ => EffectFiles.Picture),
@@ -29,7 +28,6 @@ public sealed record InkPrint(
     public static InkPrint BlackNewsprint { get; } = new(PrintProof.BlackNewsprint);
     public static InkPrint AlongForm { get; } = Default with { Form = Some(new FormGuides()) };
 
-    [Description("Every print, sheet, screen along a form, scan, copy and photograph the native library names. What is done to a sheet is shown on newsprint")]
     public static Seq<EffectLook<InkPrint>> Looks => [
         .. Shown("print", PrintProof.Presets, static title => title, static print => new(print)),
         .. Shown("sheet", WholeSheet.Presets.Filter(static sheet => sheet.Value != WholeSheet.Flat), static title => $"{title} sheet", static sheet => Default with { Print = Default.Print with { Sheet = sheet } }),
@@ -51,51 +49,36 @@ public sealed record InkPrint(
 
     // --- [SETTINGS]
 
-    [Description("Width of the whole picture on paper, in place of the size it is printed at. Smaller widths enlarge every dot, fiber and crease")]
     [Range(0.0001d, 100d)][Usual(0.05d, 1.2d)] public Option<UnitsNet.Length> Width { get; init; }
 
-    [Description("Gives the sheet the shape of the picture, off to keep its own size")]
     public bool Fitted { get; init; } = true;
 
-    [Description("Image of the surface of the whole sheet, its red channel holding heights in meters")]
     public Option<string> Relief { get; init; }
 
-    [Description("Image printed on the back in the same inks, as it is seen with the sheet turned over. It shows through a thin stock")]
     public Option<string> Back { get; init; }
 
-    [Description("Scanner or photocopier the original passes through before plates are made of it")]
     public Option<ScannedPicture> Original { get; init; }
 
-    [Description("Photocopier whose last copy is the print, its toner on the sheet in place of plates")]
     public Option<ScannedPicture> Toner { get; init; }
 
-    [Description("Scanner, camera or copier the printed sheet goes to")]
     public Option<SheetCapture> Capture { get; init; }
 
-    [Description("Sheets of the run printed before the first one shown. The plates are worn by them, and each sheet has fibers, register and faults of its own")]
     [Range(0, int.MaxValue)] public int Impression { get; init; }
 
-    [Description("Time that prints the next sheet of the run")]
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     // --- [SCREENS]
 
-    [Description("What the rows of every screen run along, in place of straight rows")]
     public Option<FormGuides> Form { get; init; }
 
-    [Description("Image whose dark parts print first in every cell, in place of the drawn mark")]
     public Option<string> ScreenPicture { get; init; }
 
-    [Description("Choose a screen by the object number at each point. Zero keeps the plate's own screen and 1 takes the first other screen")]
     public bool ObjectScreens { get; init; }
 
-    [Description("Image whose red channel gives the ink spent on every plate, from 0 for a full brush to 1 for dry")]
     public Option<string> Dryness { get; init; }
 
-    [Description("Image of shifts that push the rows of a straight screen aside, across in red and down in green, in meters")]
     public Option<string> Bends { get; init; }
 
-    [Description("Image whose four channels print the plates that take artwork, as a varnish, a foil or a die does")]
     public Option<string> Artwork { get; init; }
 
     // --- [PRINTING]

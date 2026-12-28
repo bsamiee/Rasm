@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
@@ -23,7 +22,6 @@ public abstract record NamedState {
 
     public string Name { get; init; }
 
-    [Description("Finds the state under this id even after it was renamed")]
     public Option<Guid> Id { get; init; }
 
     // --- [STATES]
@@ -32,7 +30,6 @@ public abstract record NamedState {
 
     public IO<Unit> Restore(RhinoDoc doc) => Edited(doc, Restored(doc), new Redraw.AllViews(Deferred: true));
 
-    [Description("Shows the state while the body runs and brings the document back after it")]
     public IO<T> Within<T>(RhinoDoc doc, IO<T> body, HoldScope? scope = null)
         => DocumentHold.Run(doc, scope ?? new HoldScope(), Hold(doc), RestoreCore(doc) >> body).OnMainThread;
 
@@ -49,7 +46,6 @@ public abstract record NamedState {
 
     public IO<Unit> Delete(RhinoDoc doc) => Edited(doc, Kind.Rows(doc).Bind(rows => IO.lift(() => Kind.Found(rows, this))).Bind(found => found.DeleteCore(doc)));
 
-    [Description("Lists the objects the state holds, for the kinds that hold objects")]
     public virtual IO<Seq<Guid>> ObjectIds(RhinoDoc doc) => IO.fail<Seq<Guid>>(Fault.Of(RhinoReason.Unsupported, GetType()));
 
     public static IO<Unit> Export(RhinoDoc doc, Seq<NamedState> states, FilePath path)
@@ -109,7 +105,6 @@ public sealed class NamedTable(IEqualityComparer<string> names, Func<RhinoDoc, I
 
     public HostEvent<uint> Marks { get; init; } = DocumentEvents.PropertiesChanged.Marks();
 
-    [Description("Rhino's own undo takes a rename back, so none is added")]
     public bool RecordsRename { get; init; }
 
     public Func<string, bool> Accepts { get; init; } = static _ => true;
@@ -131,7 +126,6 @@ public sealed class NamedTable(IEqualityComparer<string> names, Func<RhinoDoc, I
                 static (marks, table) => marks + table),
             doc => tables.MapM(table => table.Rows(doc)).Map(static found => found.Flatten().Strict()));
 
-    [Description("Pairs what stood before with what stands now: added, renamed or deleted")]
     public static Seq<(Option<NamedState> Before, Option<NamedState> After)> Changes((Seq<NamedState> Before, Seq<NamedState> After) change) {
         return (change.Before.Map(row => (Before: Some(row), After: change.After.Find(next => Same(row, next)))).Filter(static pair => !pair.After.Exists(next => pair.Before.Exists(row => string.Equals(row.Name, next.Name, StringComparison.Ordinal))))
             + change.After.Filter(next => !change.Before.Exists(row => Same(row, next))).Map(static next => (Before: Option<NamedState>.None, After: Some(next)))).Strict();
@@ -151,7 +145,6 @@ public sealed class NamedTable(IEqualityComparer<string> names, Func<RhinoDoc, I
     public IO<Unit> Import(RhinoDoc doc, FilePath path, Option<Seq<string>> names = default)
         => IO.lift(() => Importing.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Import), path)))).Bind(import => NamedState.Edited(doc, import(doc, path, names)));
 
-    [Description("Brings back what the states of this table can change once the body has run")]
     public IO<T> Held<T>(RhinoDoc doc, IO<T> body, HoldScope? scope = null) {
         HoldScope held = scope ?? new HoldScope();
         return DocumentHold.Run(doc, held, Hold(doc, held.Viewports), body).OnMainThread;

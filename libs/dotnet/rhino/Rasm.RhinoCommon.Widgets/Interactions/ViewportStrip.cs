@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -14,12 +13,9 @@ namespace Rasm.RhinoCommon.Widgets.Interactions;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("One row of choices. Each is as wide as its words and its picture need, and a row too long for the room goes on in the next line")]
 public sealed record StripRow(params Seq<StripTile> Tiles) {
-    [Description("Ink of a line over the row")]
     public Option<WidgetStyle> Divider { get; init; }
 
-    [Description("Makes every tile as wide as the widest")]
     public bool Uniform { get; init; }
 
     internal Seq<StripLine> Laid(SolvedTheme theme, double room) {
@@ -66,7 +62,6 @@ public sealed record StripTile(Readout Label) {
     public PartInput Input { get; init; } = new PartInput.Passive();
     public Option<Readout> Help { get; init; }
 
-    [Description("What the foot of the strip says while the tile is lit, the fullest first. The first that fits is written")]
     public Seq<Readout> Captions { get; init; }
     public WidgetStyle Style { get; init; } = WidgetStyle.Empty;
     public Option<Key> Key { get; init; }
@@ -75,11 +70,9 @@ public sealed record StripTile(Readout Label) {
     public Option<double> UnderlineInset { get; init; }
     public Option<WidgetPaint> Highlight { get; init; }
 
-    [Description("Words between choices, which take no more room than their letters")]
     internal bool IsPlain => Key.IsNone && Input is PartInput.Passive;
 }
 
-[Description("A picture beside or above the words of a tile, wherever a row of them comes out shorter, drawn from its middle and the size it is given")]
 public sealed record StripArtwork(Vector2d Size, Func<Vector2d, Vector2d, Seq<Primitive>> Draw) {
     public WidgetStyle Style { get; init; } = WidgetStyle.Empty;
     internal PhysicalAxis Axis { get; init; } = PhysicalAxis.Horizontal;
@@ -101,7 +94,6 @@ public sealed record StripArtwork(Vector2d Size, Func<Vector2d, Vector2d, Seq<Pr
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ViewportStrip {
-    [Description("Rows of choices on a plate beside a place, over a foot that says what is lit. Rows the room has no place for are paged. Clearance is what the plate keeps free around the place, in points")]
     public static Widget Draw(CalloutViewport viewport, SolvedTheme theme, (Point3d Anchor, Point2d Client, Seq<Point3d> Avoid) placement,
         (Seq<Readout> Text, WidgetStyle Style) resting, Vector2d clearance, WidgetStyle style, StateEdit dismiss, Bound<int> scroll, SKRect trigger = default, params Seq<StripRow> rows) {
         Point3d at = placement.Anchor;

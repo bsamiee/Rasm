@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
@@ -14,7 +13,6 @@ namespace Rasm.Imaging.Masks;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[Description("White where a photograph shows its subject, as macOS finds it")]
 [SupportedOSPlatform("macos26.0")]
 public static class ForegroundMask {
     private static readonly ConditionalWeakTable<PixelFrame, PixelFrame> s_masks = [];

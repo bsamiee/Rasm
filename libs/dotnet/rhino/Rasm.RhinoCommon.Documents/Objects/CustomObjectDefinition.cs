@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -21,12 +20,7 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("""
-    One object of those a custom object is made of. Its key names it for as long as the custom object lives, and the first part holds the whole.
-    An edit builds and writes a part only where the numbers that shape it differ, so the others keep their ID, attributes, material and data
-    """)]
 public sealed record ObjectPart(Key Key, Seq<double> Measures, IO<GeometryBase> Geometry) {
-    [Description("Name and data of its own, over the attributes it takes from the custom object")]
     public Option<Func<ObjectAttributes, Fin<Unit>>> Dress { get; init; }
 
     internal bool Matches(ObjectPart other, double tolerance)
@@ -179,7 +173,6 @@ public sealed class CustomObjectDefinition<T>(
 
     public Option<RhinoObject> OwnerOf(RhinoObject member) => OwnersOf(Seq(member)).Head;
 
-    [Description("Owner of each object given, once each, in the order they are met")]
     public Seq<RhinoObject> OwnersOf(Seq<RhinoObject> members) {
         Func<(RhinoDoc Doc, int Group), Seq<(RhinoObject Root, FrozenSet<Guid> Parts)>> held = memoUnsafe(((RhinoDoc Doc, int Group) at) => Roots(at.Doc, at.Group)
             .Choose(root => Stored(root.Geometry).Bind(stored => Multipart(root, stored))
@@ -510,7 +503,6 @@ public sealed class CustomObjectDefinition<T>(
     private IO<Unit> Said(string text, int count = 1)
         => IO.lift(() => RhinoApp.WriteLine(Words.Written(text, ("name", Named(plural: false)), ("names", Named(plural: true)), ("count", count)))).OnMainThread;
 
-    [Description("Groups what an edit copied and puts back parts it deleted alone. In a document under Observe, the undo step of the edit does it as it closes")]
     public IO<Unit> Settled(RhinoDoc doc) => Settled(Pending(doc), doc.RuntimeSerialNumber);
 
     private Option<Copy> Copied(RhinoObject member)

@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.ComponentModel;
 using System.Runtime.Versioning;
 using AVFoundation;
 using CoreGraphics;
@@ -34,7 +33,6 @@ internal static class AppleMovies {
            from first in Decoded(movie, 0, path)
            select Clip.Sequenced(first.Extent, movie.Rate, movie.Count, movie.Metadata, _ => path, index => Decoded(movie, index, path).Map(static frame => (PixelReader)frame));
 
-    [Description("Light levels of a movie, which its container states in the bytes HEIF has for them")]
     private static FileMetadata Stated(CMFormatDescription format) {
         return RasterFiles.Stated(new RasterMetadata {
             CodePoints = Try.lift(() => new ColorCodePoints(
@@ -47,7 +45,6 @@ internal static class AppleMovies {
         byte[] Bytes(NSString key) => (format.GetExtension(key) as NSData)?.ToArray() ?? [];
     }
 
-    [Description("The boxes clli and mdcv of ISO/IEC 14496-12, where luminance counts in whole nits and in ten thousandths of one, and a chromaticity in fifty thousandths")]
     private static HdrMetadata Levels(ReadOnlySpan<byte> content, ReadOnlySpan<byte> display) {
         HdrMetadata levels = content.Length < 2 * sizeof(ushort) ? new() : new() {
             MaxContentLightLevel = BinaryPrimitives.ReadUInt16BigEndian(content), MaxFrameAverageLightLevel = BinaryPrimitives.ReadUInt16BigEndian(content[sizeof(ushort)..]),

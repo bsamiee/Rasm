@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Metal;
@@ -261,7 +260,6 @@ internal static class Surfaces {
         return row;
     }
 
-    [Description("A plane as it lies in a view measured from a place")]
     internal static viewport_plane Placed(ScenePlane plane, (double X, double Y, double Z) origin)
         => new() { origin = Apart(plane.Origin, origin), across = plane.Axes.Across, up = plane.Axes.Up };
 
@@ -316,7 +314,6 @@ internal static class Surfaces {
 
     // --- [ROLES]
 
-    [Description("What a view shows, in the roles every plan over a surface begins with")]
     internal static Seq<(TRole Role, PlannedSource Source)> Seen<TRole>(ViewSurface view) where TRole : unmanaged, Enum
         => Seq((Role: viewport_surface_role.positions, Picture: view.Located ? Some(view.Points) : None), (Role: viewport_surface_role.normals, Picture: view.Normals),
                 (Role: viewport_surface_role.identities, Picture: view.Identities), (Role: viewport_surface_role.depths, Picture: view.Located ? None : Some(view.Points)))

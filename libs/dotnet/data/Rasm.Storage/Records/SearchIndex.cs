@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Text;
 using static LanguageExt.Parsec.Char;
@@ -9,9 +8,9 @@ namespace Rasm.Storage.Records;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum HybridFusion {
-    [Description("Adds the reciprocal of the place on each side, counted from RankConstant")] ReciprocalRank,
-    [Description("Adds the similarity to the score by words over the best of them")] MaxScore,
-    [Description("Adds both scores, each over its range")] MinMax,
+    ReciprocalRank,
+    MaxScore,
+    MinMax,
 }
 
 [TypeShape(InferClosedTypePolymorphism = true)]
@@ -40,7 +39,7 @@ public closed record SearchTerm(System.Range Span) {
 }
 
 public sealed record SearchGrammar(Seq<string> Scopes = default, HashMap<string, string> FieldAliases = default,
-    [property: Description("Words that alone state a column of truth values")] Seq<string> Flags = default) {
+    Seq<string> Flags = default) {
     internal Either<string, SearchTerm> Classified(string input, SearchTerm term)
         => term switch {
             SearchTerm.Words { IsPhrase: false, Text: var text, Span: var span, IsExcluded: var excluded } => (
@@ -196,15 +195,11 @@ public sealed record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTer
     }
 }
 
-[Description("Rows by words, by nearness to a vector, or by both together")]
 public sealed record SearchRequest(Option<SearchQuery> Words = default, Option<ReadOnlyMemory<float>> Nearest = default) {
-    [Description("Compares the vector of every row, where an index answers approximately")]
     public bool Exact { get; init; }
 
-    [Description("Rows each side ranks. Left out, as many as are asked for, and four times as many for words and vectors together")]
     public Option<int> Candidates { get; init; }
 
-    [Description("Share of the vector in a score of both, from 0 to 1")]
     public double VectorWeight { get; init; } = 0.5d;
 
     public HybridFusion Fusion { get; init; }
@@ -241,8 +236,6 @@ public sealed record Hit<T>(T Value, double Score, Seq<(string Field, Seq<System
 public static class SearchIndex {
     internal const string Mark = "\u064B";
 
-    [Description("Letters, digits and marks that keyboards for the Arabic script write in several ways, folded as Lucene does for Persian. "
-        + "Each character of From becomes the one at its place in To, and those beyond its end are left out")]
     public static (string From, string To) Folding { get; } = (
         "\u0622\u0623\u0625\u0671\u0624\u0626\u0649\u064A\u06D2\u0643\u0629\u06C0\u06C1\u06D5\u200C"
             + "\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669\u06F0\u06F1\u06F2\u06F3\u06F4\u06F5\u06F6\u06F7\u06F8\u06F9"

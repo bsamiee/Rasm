@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Buffers;
@@ -123,12 +122,10 @@ public sealed class TextLayout {
     public Map<int, Seq<((int Start, int End) Range, SKRect Box)>> Groups => _groups.Value;
     public SKRect InkBounds => _ink.Value;
 
-    [Description("Lines and all ink that reaches past them")]
     public SKRect Bounds => SKRect.Union(SKRect.Create(Size), InkBounds);
     public float PathOutset => _pathOutset.Value;
     internal Paragraph Paragraph { get; }
 
-    [Description("The same text in lines of another width, with nothing shaped again")]
     public TextLayout At(float width) => Paragraph.At(width);
 
     internal static Option<TextLayout> Matching(string text, Option<TextLayout> layout) => layout.Filter(set => string.Equals(set.Text, text, StringComparison.Ordinal));
@@ -140,7 +137,6 @@ public sealed class TextLayout {
 
     public Unit Draw(SKCanvas canvas, SKPoint at, SKPaint paint) => Draw(canvas, at, _ => paint);
 
-    [Description("Draws each written run in the paint given for its place in the text, an ellipsis for none, and leaves out a run without a paint. An underline takes the paint of its letters unless it has one of its own")]
     public Unit Draw(SKCanvas canvas, SKPoint at, Func<Option<int>, SKPaint?> paint, Func<Option<int>, SKPaint?>? underline = null, SKSurfaceProperties? surface = null)
         => Lettered(surface ?? canvas.Surface?.SurfaceProperties).Iter(letters => {
             Optional(paint(letters.Run)).Iter(ink => {
@@ -175,7 +171,6 @@ public sealed class TextLayout {
 
     // --- [OUTLINES]
 
-    [Description("One path around the letters and their lines, with no seam where letters join, to stroke, clip or cut. Its origin is the top left of the layout")]
     public SKPath Outline() {
         using SKPathBuilder drawn = new();
         using SKPath.OpBuilder union = new();
@@ -200,13 +195,11 @@ public sealed class TextLayout {
         }
     }
 
-    [Description("The outline as the lines and curves a drawing or a machine takes")]
     public VectorPath ToVectorPath() {
         using SKPath outline = Outline();
         return VectorPath.Read(outline.ToSvgPathData()).Path;
     }
 
-    [Description("The letters of the first line turned along a path, from a distance along it")]
     public Option<SKTextBlob> Along(SKPath path, float offset) {
         using SKTextBlobBuilder builder = new();
         using SKPathMeasure measure = new(path);

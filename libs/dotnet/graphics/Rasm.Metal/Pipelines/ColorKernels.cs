@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using CommunityToolkit.HighPerformance;
@@ -143,7 +142,6 @@ internal static class ColorKernels {
         static Seq<ColorStep> Curved(shading_transfer curve, bool inverted) => [ColorStep.Of(imaging_color_step_code.transfer, new imaging_transfer { curve = curve, inverted = inverted.Flag })];
     }
 
-    [Description("Colors of a table of a file as texels, folded into rows where they are more than a texture is wide")]
     private static Picture Tabled<T>(T table, Func<T, ReadOnlySpan<float>> colors) where T : class
         => s_tables.GetOrAdd(table, static (held, read) => {
             int count = read((T)held).Length / 3;
@@ -184,7 +182,6 @@ internal static class ColorKernels {
 
     private static imaging_ink_change Ink(InkChange change) => new() { ink = change.Ink, black = change.Black };
 
-    [Description("Density each channel gains by hue. A turn before and after the stated one closes the curves")]
     private static Picture Families(Seq<(float Center, InkChange Change)> hues) {
         Seq<(float Center, InkChange Change)> ordered = toSeq(hues.OrderBy(static hue => hue.Center)).Strict();
         Seq<(float Center, Vector3 Density)> around = Seq(-1f, 0f, 1f).Bind(turn => ordered.Map(hue => (hue.Center + turn, hue.Change.Ink + new Vector3(hue.Change.Black)))).Strict();

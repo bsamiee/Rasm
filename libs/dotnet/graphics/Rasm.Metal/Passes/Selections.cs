@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging;
@@ -27,7 +26,6 @@ internal static class Selections {
 
     // --- [FOREGROUND]
 
-    [Description("Parts a picture. One of a clip goes on from the edge of the one before, which its stream keeps")]
     internal static PlannedOperation Stated(ForegroundFilter parts, Picture input, Option<(Picture Vectors, shading_motion_field Field)> motion = default, double interval = 0d)
         => PlannedOperation.Of(nameof(Planners.imaging_foreground_plan), parts.Edge.Parameters(interval: (float)interval, motion: motion.Map(static held => held.Field).IfNone(default(shading_motion_field)), origin: default, whole: default, halvings: 0), parts.Part.Map(
             cutout: imaging_foreground_role.cutout, subject: imaging_foreground_role.subject, backdrop: imaging_foreground_role.backdrop, coverage: imaging_foreground_role.coverage,
@@ -48,7 +46,6 @@ internal static class Selections {
                 .Bind(_ => new FieldGraph(field) { Added = (Measured(), 1) }.Lowered(record))).IfNone(() => new FieldChain(record, default, []));
     }
 
-    [Description("Type of the field that measures a color for a mask")]
     private static unsafe nint Measured() => (nint)NativeMethods.imaging_key_type();
 
     private static Field Joined(Option<Field> before, Mask mask, shading_color_alpha canvas) {

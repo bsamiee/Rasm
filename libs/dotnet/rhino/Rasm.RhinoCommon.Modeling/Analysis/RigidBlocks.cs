@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.Geometry.Statics;
 using Rasm.RhinoCommon.Modeling.Intersections;
@@ -15,7 +14,6 @@ public sealed record ThrustSection(Plane Frame, RigidBlockRing Ring) {
     public Vector3d VectorAt(System.Numerics.Complex force) => Frame.XAxis * force.Real + Frame.YAxis * force.Imaginary;
 }
 
-[Description("Blocks that carry each other in one upright plane, with their own weight and what is laid on them, read from the rails of a ring or from solids that touch")]
 public sealed record RigidBlocks([property: Range(0d, double.MaxValue)] double Density) {
     public Seq<(int Block, Point3d At, Vector3d Force)> Loads { get; init; }
 
@@ -35,7 +33,6 @@ public sealed record RigidBlocks([property: Range(0d, double.MaxValue)] double D
             from section in IO.lift(Sectioned(conditions, frame, outlines.Cuts.Map(cut => new Joint(cut.Line.From.ToComplex(frame), cut.Line.To.ToComplex(frame))), masses))
             select section).Bracket());
 
-    [Description("Blocks in the order they stand. Without a section, the upright plane through the middle of the first and the last is taken")]
     public IO<ThrustSection> Run(Conditions conditions, Seq<Brep> blocks, Option<Plane> through = default, Option<Point3d> intradosAtStart = default)
         => Calls.OnGeometry(blocks.Map(static GeometryBase (block) => block), (
             from counted in IO.lift(Counted(blocks.Count, 2))

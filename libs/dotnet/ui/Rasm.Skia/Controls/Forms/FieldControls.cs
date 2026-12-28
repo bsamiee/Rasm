@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -128,7 +127,6 @@ internal sealed record FieldControls {
                 : None;
     }
 
-    [Description("An item that is of a kind, holds a value of it under a key, or fills an optional value of it")]
     private sealed record Fitting<T>(object Item) : IShapeReader<Option<T>> where T : notnull {
         public Option<T> Read<TInner>() where TInner : notnull
             => (Item switch {
@@ -197,7 +195,6 @@ internal sealed record FieldControls {
         }));
     }
 
-    [Description("Takes an item it offers by the key of that item, any other of its own kind within its limits, a color, or text it can read")]
     private static Fin<IO<Unit>> Dropped<T>(Bound<T> bound, DataTransfer transfer) where T : notnull {
         Func<T, Key> identity = Item.Identifier<T>().IfNone(static () => static item => Item.KeyOf(item));
         Seq<T> offered = Choices<T>.Offered(bound);

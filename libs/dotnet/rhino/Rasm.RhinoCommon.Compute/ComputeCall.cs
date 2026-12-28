@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
@@ -64,7 +63,6 @@ internal sealed record Request(string Path, Func<int, bool, Fin<(byte[] Json, in
     internal Request Refused(object subject) => this with { Encode = (_, _) => Fault.Of(RhinoReason.Unsupported, (Path, subject)) };
 }
 
-[Description("One question for a Rhino.Compute server: a function of Rhino, a Grasshopper definition or a script")]
 public sealed record ComputeCall<T> where T : notnull {
     internal ComputeCall(Request asked, Func<JsonElement, Option<string>, Fin<T>> read) => (Asked, Read) = (asked, read);
 
@@ -72,19 +70,14 @@ public sealed record ComputeCall<T> where T : notnull {
 
     internal Func<JsonElement, Option<string>, Fin<T>> Read { get; }
 
-    [Description("Rhino version that geometry is written for in both directions. A server with an older Rhino is not asked")]
     public int RhinoVersion { get => Asked.RhinoVersion; init => Asked = Asked with { RhinoVersion = value }; }
 
-    [Description("What a server must have before it is asked, beside what the call itself shows")]
     public ComputeRequirements Needs { get => Asked.Needs; init => Asked = Asked with { Needs = value }; }
 
-    [Description("Texts, numbers and truths a metered server writes in its usage log beside the request")]
     public Map<string, object> Metadata { get => Asked.Metadata; init => Asked = Asked with { Metadata = value }; }
 
-    [Description("The same call with its whole answer read as another type. A function with out parameters answers a tuple of its result and each of them")]
     public ComputeCall<TOut> As<TOut>() where TOut : notnull => new(Asked, static (answer, _) => ComputeJson.Read<TOut>(answer));
 
-    [Description("Members of the answer, read on the server, so geometry nobody needs is never sent back: one member, or several as new { mass.Volume, mass.Centroid }")]
     public ComputeCall<TOut> Select<TOut>(Expression<Func<T, TOut>> members) where TOut : notnull
         => members.Body switch {
             MemberExpression { Member: PropertyInfo part, Expression: ParameterExpression } =>
@@ -102,18 +95,14 @@ public static class ComputeCall {
 
     // --- [CALLS]
 
-    [Description("The outermost function or property runs on the server, and its arguments are worked out here when the call is sent. Of(() => VolumeMassProperties.Compute(brep).Volume)")]
-    public static ComputeCall<T> Of<T>(Expression<Func<T>> call, [Description("Where a server registered the type, unless under its own name")] Option<string> prefix = default) where T : notnull
+    public static ComputeCall<T> Of<T>(Expression<Func<T>> call, Option<string> prefix = default) where T : notnull
         => Called<T>(call.Body, prefix);
 
-    [Description("A function that changes its object and returns nothing answers the changed object. Of<Mesh>(() => mesh.Flip(true, true, true))")]
     public static ComputeCall<T> Of<T>(Expression<Action> call, Option<string> prefix = default) where T : notnull => Called<T>(call.Body, prefix);
 
-    [Description("A route no type here declares, as a server lists it under /sdk")]
     public static ComputeCall<T> Of<T>(string route, params Seq<object> arguments) where T : notnull
         => new(Sent(route.Trim('/'), typeof(T), () => arguments.Map(static argument => Some(argument))), static (answer, _) => ComputeJson.Read<T>(answer));
 
-    [Description("Stored geometry as an argument of Of, sent as it is, which needs no Rhino here. Of(() => archive.As<Brep>().GetVolume())")]
     public static T As<T>(this RhinoArchive archive) where T : CommonObject => archive.ToObject<T>().ThrowIfFail();
 
     public static IEnumerable<T> As<T>(this IEnumerable<RhinoArchive> archives) where T : CommonObject => archives.Select(static archive => archive.As<T>());
@@ -192,7 +181,6 @@ public static class ComputeCall {
     }
 }
 
-[Description("Functions a plug-in gives the server it is loaded in. A client reaches one with ComputeCall.Of over the same type")]
 public static class ComputeEndpoints {
     public static IO<Seq<(string Prefix, Type Operations)>> Registered
         => IO.lift(static () => Conversions.Rows(HostUtils.GetCustomComputeEndpoints()).Map(static entry => (entry.Item1, entry.Item2)).Strict());

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
@@ -9,7 +8,6 @@ namespace Rasm.Drafting.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A material cut by a section, with its fill from each scale upward. Hatch, cut area, legend and a host's own section style all read it")]
 public sealed record SectionMaterial {
     private SectionMaterial(string name, Seq<(Option<DrawingScale> Above, HatchFill Fill)> fills, Option<Clause> source = default, Option<string> code = default)
         => (Name, Fills, Source, Code) = (name, fills, source, code);
@@ -33,7 +31,6 @@ public sealed record SectionMaterial {
 
     public static Clause CutSource => Publication.Iso128Part50.At("5 to 10");
 
-    [Description("How a cut area is drawn: hatched in a wide outline, unhatched in an extra-wide one, or blackened where the layer is too thin, with the clearance it keeps from another blackened layer")]
     public (Option<HatchFill> Fill, StrokeStyle Outline, UnitsNet.Length Clearance) Poche(StyleMetrics style, Option<UnitsNet.Length> thickness = default) {
         LineWidth pen = style.Lines.Stroke(LineRole.Hatching).Width;
         Option<HatchFill> fill = At(style.Scale, pen);
@@ -42,7 +39,6 @@ public sealed record SectionMaterial {
             : (fill, style.Lines.Stroke(fill.IsSome ? LineRole.HatchedCut : LineRole.Cut), UnitsNet.Length.Zero);
     }
 
-    [Description("The area of a wall or layer cut by the section, from its closed outline in the model and those of the holes in it")]
     public DrawingMarks Cut(Seq<(UnitsNet.Length X, UnitsNet.Length Y)> outline, StyleMetrics style, params Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> holes) {
         Seq<(double Around, double Within)> lines = outline.Cons(holes).Map(HatchFill.Sides).Map(static sides => (
             sides.Sum(static side => Complex.Abs(side.To - side.From)),
@@ -55,7 +51,6 @@ public sealed record SectionMaterial {
         return Filled(fill, edge, outline.Cons(holes).Map(line => line.Map(at => (style.Scale.ToPaper(at.X), style.Scale.ToPaper(at.Y))).Strict()).Strict(), style) with { Key = [Key(style)] };
     }
 
-    [Description("Name of this material with its sample for a legend, as a cut area states it. Without a fill at the scale it shows the finest")]
     public (string Name, DrawingMarks Sample) Key(StyleMetrics style) {
         (Option<HatchFill> fill, StrokeStyle edge, _) = Poche(style);
         return (Name, Filled(fill || Fills.Last.Map(row => row.Fill.At(style.Scale, style.Lines.Stroke(LineRole.Hatching).Width)), edge, [style.Swatch.Outline], style));

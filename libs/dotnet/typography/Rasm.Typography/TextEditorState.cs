@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.ComponentModel;
 using System.Globalization;
 using System.Text;
 using Meziantou.Framework;
@@ -108,7 +107,6 @@ public enum TextGranularity {
     Document,
 }
 
-[Description("Text under edit with its selection, composition and history. Each operation returns the next state, and the same one where it refuses")]
 public sealed record TextEditorState(TextSelection Selection, string SavedText) {
     private enum Change {
         None,
@@ -162,7 +160,6 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
         int At(int offset) => source[..int.Clamp(offset, 0, source.Length)].ReplaceLineEndings(separator).Length;
     }
 
-    [Description("Inserts text over the range, the composition or the selection. With unmark it only ends a composition that already reads so")]
     public TextEditorState Commit(string text, Option<(int Start, int End)> replaced = default, bool unmark = false) {
         string normalized = Normalized(text);
         TextSelection next = Selection.Replaced(new TextSelection(normalized), replaced, marking: false);
@@ -173,7 +170,6 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
             : this;
     }
 
-    [Description("Keeps the composition as one step of the history, or puts back the text before it where it is dropped or does not fit")]
     public TextEditorState FinishComposition(bool commit = true)
         => (IsComposing, commit && Fits(Selection.Text)) switch {
             (false, _) => this,
@@ -182,7 +178,6 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
             (true, true) => Saved(Selection.Unmarked(), Change.None),
         };
 
-    [Description("Deletes the selection, or from the caret to where a move of the same direction and granularity would put it")]
     public TextEditorState Delete(CaretDirection direction, TextGranularity by = TextGranularity.Character, Option<TextLayout> layout = default, float pageHeight = 0f) {
         (int start, int end) = Selection.Range;
         (int target, Change change) = (start < end, direction, by) switch {
@@ -196,7 +191,6 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
 
     // --- [NAVIGATION]
 
-    [Description("Moves the caret, or the end of the selection with extend. Left and Right go by what is drawn where the layout is given, and Up and Down need it to reach a line")]
     public TextEditorState Move(CaretDirection direction, TextGranularity by = TextGranularity.Character, bool extend = false,
         Option<TextLayout> layout = default, float pageHeight = 0f) {
         (int start, int end) = Selection.Range;
@@ -220,7 +214,6 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
 
     public TextEditorState Select(TextSelection selection) => FinishComposition().Navigated(selection);
 
-    [Description("Takes in a value changed elsewhere. Another text starts a new history")]
     public TextEditorState Synced(TextSelection external)
         => string.Equals(external.Text, Selection.Text, StringComparison.Ordinal)
             ? external == Selection ? this : this with { Selection = external, Revision = Revision + 1 }
@@ -228,7 +221,6 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
 
     // --- [HISTORY]
 
-    [Description("Drops a composition, else steps back to before the last edit")]
     public TextEditorState Undo()
         => IsComposing ? FinishComposition(commit: false)
             : Earlier.Last.Map(prior => Advanced(prior) with { Earlier = Earlier.Init, Later = Pushed(Later, Selection) }).IfNone(this);

@@ -111,7 +111,6 @@ internal static class ViewRows {
 
     private static Command<QueuedRender>.Run Act(string key, Func<QueuedRender, IO<Unit>> run) => Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, key), held => run(held));
 
-    [Description("Gives a view a look of its own, or without one the look of the document, as one undo step")]
     internal static IO<Unit> Dressed(Workspace workspace, Guid id, Option<Looks.Look.Stack> look)
         => IO.lift(workspace.Queue.Entries.Find(entry => entry.Id == id).ToFin(Fault.Of(FinishingReason.Missing, id)))
             .Bind(view => Changed(workspace.Document, id, Dressing(view, look), entry => entry.Wearing(look.Map(static held => held.Id))));

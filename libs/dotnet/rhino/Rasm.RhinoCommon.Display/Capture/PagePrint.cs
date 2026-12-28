@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using Rasm.Drafting;
 using Rasm.Drafting.Sheets;
@@ -17,7 +16,6 @@ namespace Rasm.RhinoCommon.Display.Capture;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A paper as a printer takes it: its size, the part the printer reaches, and how much longer than stated it draws")]
 public sealed record PrintPaper {
     public PrintPaper(UnitsNet.Length width, UnitsNet.Length height)
         => (Width, Height, Printable) = (width, height, new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, width, height));
@@ -25,31 +23,26 @@ public sealed record PrintPaper {
     public UnitsNet.Length Width { get; }
     public UnitsNet.Length Height { get; }
 
-    [Description("The printer's own name for the paper")]
     public Option<string> Form { get; init; }
 
     public SheetBounds Printable { get; init; }
 
-    [Description("What a ruler finds on a print over what was stated, 1.002 where a meter comes out 2 mm too long. The print is corrected by it")]
     public (double Across, double Up) Stretch { get; init; } = (1d, 1d);
 
     public static PrintPaper Of(Sheet sheet) => new(sheet.Extent.Width, sheet.Extent.Height);
 }
 
-[Description("What of a layout a print can't draw true")]
 public sealed record PrintPreflight(
-    [property: Description("Objects and details the printer cuts off")] Seq<Guid> Cropped,
-    [property: Description("Details without a scale")] Seq<Guid> Unscaled,
-    [property: Description("Details where a dot covers more of the model than asked for")] Seq<(Guid Detail, UnitsNet.Length Dot)> Coarse,
-    [property: Description("Hatches that follow the paper, and so measure true at one scale only")] Seq<(Guid Detail, DetailHatch Hatch)> PaperHatches,
-    [property: Description("Objects whose section hatch keeps its pen on a reduced print")] Seq<Guid> SectionPens) {
-    [Description("The printer draws the layout as a picture underneath the marks")]
+    Seq<Guid> Cropped,
+    Seq<Guid> Unscaled,
+    Seq<(Guid Detail, UnitsNet.Length Dot)> Coarse,
+    Seq<(Guid Detail, DetailHatch Hatch)> PaperHatches,
+    Seq<Guid> SectionPens) {
     public bool Rasterized { get; init; }
 
     public bool IsTrue => !Rasterized && Cropped.IsEmpty && Unscaled.IsEmpty && Coarse.IsEmpty && PaperHatches.IsEmpty && SectionPens.IsEmpty;
 }
 
-[Description("One sheet from a printer or in a file: its paper, the dots of an inch, and the scale of what is on it")]
 public sealed record PagePrint {
     internal const double PointsPerInch = 72d;
 
@@ -59,10 +52,8 @@ public sealed record PagePrint {
     public double Density { get; }
     public Size Media { get; }
 
-    [Description("Without one a layout keeps its size, and a view is fitted on the paper")]
     public Option<DrawingScale> Scale { get; init; }
 
-    [Description("Size of the page laid in the middle of the paper, the paper's own without one. A layout of another size is refused")]
     public Option<(UnitsNet.Length Width, UnitsNet.Length Height)> Page { get; internal init; }
 
     public static Fin<PagePrint> Validated(
@@ -75,7 +66,6 @@ public sealed record PagePrint {
            from media in Pixels(paper.Width.Inches.ToDouble(), paper.Height.Inches.ToDouble(), density, MidpointRounding.ToEven)
            select new PagePrint(paper, density, media) { Scale = scale, Page = page };
 
-    [Description("The largest scale that keeps an area of a page, then the smallest paper, turned as the page is")]
     public static Option<PagePrint> Fitted(
         (UnitsNet.Length Width, UnitsNet.Length Height) page, SheetBounds area, Seq<PrintPaper> papers, ScaleSeries series, double density)
         => toSeq(papers.Choose(paper => Validated(paper, density, page: page).ToOption())
@@ -83,7 +73,6 @@ public sealed record PagePrint {
             .OrderByDescending(static print => print.Reduced).ThenBy(static print => print.Paper.Width * print.Paper.Height)
             .ThenByDescending(print => print.Paper.Width > print.Paper.Height == page.Width > page.Height)).Head;
 
-    [Description("Pixels a rectangle takes at a density, both in one unit of length")]
     public static Fin<Size> Pixels(double width, double height, double density, MidpointRounding rounding) {
         (double across, double down) = (double.Round(width * density, rounding), double.Round(height * density, rounding));
         return Fault.Unless(density is > 0d and < double.PositiveInfinity && across is > 0d and <= int.MaxValue && down is > 0d and <= int.MaxValue,
@@ -97,12 +86,10 @@ public sealed record PagePrint {
     private (UnitsNet.Length X, UnitsNet.Length Y) Corner
         => Page.Map(page => ((Paper.Width - Reduced.ToPaper(page.Width)) / 2, (Paper.Height - Reduced.ToPaper(page.Height)) / 2)).IfNone((UnitsNet.Length.Zero, UnitsNet.Length.Zero));
 
-    [Description("Where the page lies on the paper")]
     public SheetBounds Extent
         => Page.Map(page => OnPaper(new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, page.Width, page.Height)))
             .IfNone(() => new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, Paper.Width, Paper.Height));
 
-    [Description("Where an area of the page lies on the paper, at the size it is printed")]
     public SheetBounds OnPaper(SheetBounds area) {
         (UnitsNet.Length x, UnitsNet.Length y) = Corner;
         return new(x + Reduced.ToPaper(area.Left), y + Reduced.ToPaper(area.Bottom), x + Reduced.ToPaper(area.Right), y + Reduced.ToPaper(area.Top));
@@ -113,14 +100,12 @@ public sealed record PagePrint {
         return (across + (x + Reduced.ToPaper(place.X) - across) / Paper.Stretch.Across, up + (y + Reduced.ToPaper(place.Y) - up) / Paper.Stretch.Up);
     }
 
-    [Description("Whether the printer reaches all of an area of the page, to half a dot")]
     public bool Keeps(SheetBounds area) {
         ((UnitsNet.Length left, UnitsNet.Length bottom), (UnitsNet.Length right, UnitsNet.Length top)) = (Inked((area.Left, area.Bottom)), Inked((area.Right, area.Top)));
         SheetBounds reached = Paper.Printable.Inset(UnitsNet.Length.FromInches(-0.5d / Density));
         return left >= reached.Left && bottom >= reached.Bottom && right <= reached.Right && top <= reached.Top;
     }
 
-    [Description("How much of the model one dot covers in a detail, or in a view at this scale")]
     public UnitsNet.Length Dot(DrawingScale detail) => detail.Compose(Reduced).ToModel(UnitsNet.Length.FromInches(1d / Density));
 
     internal PointF At((UnitsNet.Length X, UnitsNet.Length Y) place, double perInch) {
@@ -142,7 +127,6 @@ public sealed record PagePrint {
                RhinoReason.Mismatched, (extent, Page)))
            select this with { Page = extent };
 
-    [Description("Finds what this print can't draw true, before any paper is used. Finest is the most of the model one dot may cover")]
     public IO<PrintPreflight> Preflight(RhinoPageView page, Option<UnitsNet.Length> finest = default)
         => (from doc in Calls.Of(() => page.Document)
             from print in On(page)

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
@@ -11,7 +10,6 @@ namespace Rasm.Masonry;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("How far an edge runs from the soffit, square to it, at the crown and at the foot")]
 internal sealed record RingDistance(double Crown, double Foot) {
     public static RingDistance Soffit { get; } = new(0d, 0d);
 
@@ -20,10 +18,8 @@ internal sealed record RingDistance(double Crown, double Foot) {
     public RingDistance Raised(double by) => new(Crown + by, Foot + by);
 }
 
-[Description("A bed from its place on the soffit, the crown for all that fan out from a point")]
 internal sealed record RingBed(double Along, Complex At, Complex Outward, bool Left, bool Crown = false);
 
-[Description("Beds on the soffit and the edges they cross. Stations run from 0 at the left foot through 1 at the crown to 2 at the right foot")]
 internal sealed class RingLines {
     private sealed record Edge(Option<ArcChain> Arcs, Func<double, Complex> At, double End, Seq<double> Breaks, double Left = 1d, double Right = 1d);
 
@@ -153,7 +149,6 @@ internal sealed class RingLines {
     public double Laid(RingDistance distance, double along)
         => Side(along <= 1d).Laid(_aim.IsSome ? RingDistance.Soffit : distance, along <= 1d ? along : 2d - along);
 
-    [Description("Thickness of the stones of an order from foot to foot, and the bed with so much of it before. The last beds under a point fan out from it")]
     public (double Girth, Func<double, RingBed> At) Beds(RingDistance distance) {
         Edge edge = EdgeAt(distance);
         (Complex crown, double apex) = (_profile.Bedding.At(1d), edge.End / 2d);
@@ -184,13 +179,11 @@ internal sealed class RingLines {
 
     public Complex At(RingDistance distance, RingBed bed) => EdgeAt(distance).At(Station(distance, bed));
 
-    [Description("The edge between two of its own stations as sides that follow it to the tolerance")]
     public Seq<ArcVertex> Traced(RingDistance distance, double from, double to, double tolerance) {
         Edge edge = EdgeAt(distance);
         return ArcPolygon.Traced(edge.At, ProfileLine.Broken(from, to, edge.Breaks), tolerance);
     }
 
-    [Description("Where a bed meets an edge, as a station of that edge")]
     public double Station(RingDistance distance, RingBed bed) {
         Edge edge = EdgeAt(distance);
         return bed switch {
@@ -215,7 +208,6 @@ internal sealed class RingLines {
         }
     }
 
-    [Description("Where each face of the crown joint meets the two edges of its stone")]
     public Option<(double Low, double High)> CrownCut(RingDistance low, RingDistance high, RingBed bed, double half) {
         Complex crown = _profile.Bedding.At(1d);
         return _profile.Pointed && _aim.IsNone && half > ArchProfile.Tolerance

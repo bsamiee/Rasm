@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Text.Json.Serialization.Metadata;
 using NodaTime;
 using Rasm.Storage.Serialization;
@@ -8,15 +7,12 @@ namespace Rasm.Storage.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("How far a set of files written one after another has come: where each goes, receipts of those written, and the write a stop cut off")]
 public sealed record PublicationJournal(Seq<FilePath> Paths, Seq<FileReceipt> Written, Option<StagedSet> Pending = default) {
     public static StoreCodec<PublicationJournal> Codec { get; } = StoreCodec.Json<PublicationJournal>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
 
-    [Description("Receipts of every file that can hold what was written, the one cut off included")]
     public Seq<FileReceipt> Receipts => Pending.ToSeq().Bind(static stage => stage.Receipts) + Written;
 }
 
-[Description("Writes the files of a journal. What an earlier run wrote and nobody changed since stays, and the write it left half done is settled first")]
 public sealed class PublicationRun {
     private static readonly NamePart s_purpose = NamePart.Create("publication");
 
@@ -33,7 +29,6 @@ public sealed class PublicationRun {
 
     private string Stage => Path.GetFileNameWithoutExtension(_file.To());
 
-    [Description("Runs one set at a time in a folder. The first journal is planned once the folder is held, so two sets never take one name")]
     public static IO<T> Open<T>(FilePath file, FolderPath folder, FileWriteMode mode, IO<Instant> now, IO<PublicationJournal> first, Func<PublicationRun, IO<T>> body) {
         FolderAddress address = new(folder, Owner: FolderOwner.Caller);
         return FilePublication.Serialized(address, s_purpose,
@@ -46,7 +41,6 @@ public sealed class PublicationRun {
         IO<T> Opened(PublicationRun run) => run.Settled.Bind(_ => body(run));
     }
 
-    [Description("Writes one file of the set and notes its receipt")]
     public IO<FileReceipt> Write(FilePath path, BlobSource source)
         => from key in IO.lift(_folder.RelativeKey(path))
            from held in _journal.ValueIO

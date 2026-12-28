@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Values;
@@ -14,7 +13,6 @@ namespace Rasm.Skia.Motion;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal readonly record struct Tween(SKRect Frame, Fraction Alpha) : IInterpolated<Tween> {
-    [Description("Points two frames differ by from rounding alone, far down a long list")]
     internal const float Rounding = 1f / 16f;
 
     internal Tween(SKRect frame) : this(frame, Fraction.MaxValue) { }
@@ -214,7 +212,6 @@ internal sealed record Tweens {
             => prior.Index.Find(layout.Path).Bind(was => property.Started(Transitions.Find((layout.Path, property)), was, layout, now)).Map(held => ((layout.Path, property), held));
     }
 
-    [Description("How far a scroll moved to keep the rows of a list where a person sees them, and whether the list holds the same rows in the same order")]
     private static Option<(SKPoint Shift, bool Kept)> Carried(PaneTree prior, PaneTree next, LayoutNode layout)
         => from list in layout.View.Case<View.List>()
            from was in prior.Index.Find(layout.Path).Bind(static held => held.View.Case<View.List>())

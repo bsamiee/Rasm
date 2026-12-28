@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Quantities;
@@ -12,7 +11,6 @@ namespace Rasm.Skia.Interactions;
 
 public readonly record struct Grip(Key Key, Vector2 At);
 
-[Description("A change by steps, to an end, or to the number stated")]
 public readonly union Adjustment(Adjustment.Step, Adjustment.End, double) {
     public sealed record Step(int Count, StepSize StepSize);
 
@@ -24,29 +22,22 @@ public sealed record GripEdit<T>(T Value, HashMap<Key, Option<Key>> Renames = de
 }
 
 public sealed record Grips<T>(Func<T, Seq<Grip>> Read, Func<T, Seq<Grip>, KeyModifiers, GripEdit<T>> Moved) where T : notnull {
-    [Description("What a press between the grips does. It gives the value and the grip the drag goes on with, and gets the nearest grip")]
     public Option<Func<T, Vector2, Option<Key>, KeyModifiers, Option<(T Value, Key Key)>>> Placed { get; init; }
 
     public Option<Func<T, Seq<Key>, Option<GripEdit<T>>>> Removed { get; init; }
 
-    [Description("Whether a grip dragged out of the plot is removed")]
     public bool DraggedOut { get; init; }
 
-    [Description("What turning the wheel over a held grip does, by the part of the grip's size it turned")]
     public Option<Func<T, Key, float, Option<T>>> Spread { get; init; }
 
-    [Description("How the number of a grip answers arrow keys, the wheel, assistive technology and typing. The axis of a one-dimensional plane answers without it")]
     public Option<Func<T, Key, Adjustment, Option<T>>> Adjusted { get; init; }
 
-    [Description("A press anywhere takes the nearest grip from where it is")]
     public Grips<T> Grasped()
         => this with { Placed = Some(static (T value, Vector2 _, Option<Key> nearest, KeyModifiers _) => nearest.Map(key => (Value: value, Key: key))) };
 
-    [Description("Shows the grips at other positions than the value holds")]
     public Grips<T> Through(Func<Vector2, Vector2> shown, Func<Vector2, Vector2> held)
         => Landed((_, _, at, _) => held(at)) with { Read = value => Read(value).Map(grip => grip with { At = shown(grip.At) }) };
 
-    [Description("A coarse drag lands on a lattice with this many divisions along each axis")]
     public Grips<T> OnLattice(float along = 20f, float up = 20f) {
         Vector2 divisions = new(along, up);
         return Landed((value, key, to, modifiers) => modifiers.StepSize == StepSize.Coarse
@@ -133,7 +124,6 @@ public static class Grips {
 
     // --- [FORMS]
 
-    [Description("Grips that are read together and placed one at a time. A press between them moves the nearest")]
     public static Grips<T> Of<T>(Func<T, Seq<Grip>> read, Func<T, Grip, KeyModifiers, Option<T>> place) where T : notnull
         => new(read, (value, targets, modifiers) => targets.Fold(value, (held, target) => place(held, target, modifiers).IfNone(held))) {
             Placed = Some((T value, Vector2 at, Option<Key> nearest, KeyModifiers modifiers) =>
@@ -148,7 +138,6 @@ public static class Grips {
     public static Grips<T> Along<T>(PhysicalAxis along, Lens<T, float> value) where T : notnull
         => Fixed(lens(value, Lens<float, Vector2>.New(at => along.With(UnitPoint.Center.Vector, at), at => _ => along.Of(at))));
 
-    [Description("One grip for each item, added by a press between them and removed by dragging out. An order keeps the items sorted, and the grips keep their identity")]
     public static Grips<T> Listed<T, TItem>(Func<T, Seq<TItem>> items, Func<TItem, Vector2> at, Func<TItem, Vector2, Option<TItem>> moved,
         Func<T, Seq<TItem>, Option<T>> rebuilt, Func<T, Vector2, Option<TItem>> made, Option<Comparison<TItem>> order = default) where T : notnull {
         return new(value => Numbered(items(value).Map(at)), (value, targets, _) => {

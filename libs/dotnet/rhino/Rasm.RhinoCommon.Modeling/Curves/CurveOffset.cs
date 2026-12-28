@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using CavalierContours.Polyline;
 using Rasm.Geometry.Curves;
@@ -56,7 +55,6 @@ public sealed record OffsetCurves(params Seq<Curve> Values) : Shapes<Curve>(Valu
 }
 
 public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
-    [Description("A parallel curve with crossings cut away and round joins. Positive distance is to the left. Lines and circular arcs stay exact, other spans are fitted to the model tolerances")]
     public sealed record Trimmed(Plane Plane, double Distance) : CurveOffset {
         public bool BothSides { get; init; }
 

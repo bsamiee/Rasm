@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Units;
@@ -117,7 +116,6 @@ public sealed record HiddenLine(Curve Curve, int Subject, string Name, int Paren
 
     public bool Projecting { get; init; }
 
-    [Description("Signed distances behind the drawing plane in model units, from nearest to farthest. Distances in front are negative. Absent without a drawing plane")]
     public Option<Interval> Behind { get; init; }
 
     public Option<LineKind> Kind

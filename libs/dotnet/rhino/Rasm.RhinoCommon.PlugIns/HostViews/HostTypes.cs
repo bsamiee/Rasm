@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -15,12 +14,10 @@ namespace Rasm.RhinoCommon.PlugIns.HostViews;
 public static class HostTypes {
     private static readonly AtomHashMap<(Type Host, Guid Id), Lazy<Type>> s_identified = AtomHashMap<(Type Host, Guid Id), Lazy<Type>>();
 
-    [Description("Public class Rhino creates by itself and finds by its Guid. Asked again for the same id it answers the same class, and what Rhino creates from then on holds the newest arguments")]
     public static Type Identified<THost>(Guid id, string name, params Seq<object> bound) where THost : class
         => Bound<THost>(s_identified.FindOrAdd((typeof(THost), id), () => new Lazy<Type>(() => Derived<THost>(name,
             new CustomAttributeBuilder(typeof(GuidAttribute).GetConstructors()[0], [id.ToString("D", CultureInfo.InvariantCulture)]), bound))).Value, bound);
 
-    [Description("Public class over a host class. Its constructor takes the parameters left after the bound arguments, which every instance receives first")]
     public static Type Derived<THost>(string name, CustomAttributeBuilder attribute, params Seq<object> bound) where THost : class {
         TypeBuilder type = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName(nameof(HostTypes)), AssemblyBuilderAccess.Run)
             .DefineDynamicModule(nameof(HostTypes))

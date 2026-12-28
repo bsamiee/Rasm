@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -22,25 +21,19 @@ namespace Rasm.RhinoCommon.Materials;
 
 public sealed record DrawnPiece(
     [property: JsonConverter(typeof(OutlineJson))]
-    [property: Description("Its edge with the holes in it, in the axes and units of its drawing. The even-odd rule tells what lies inside")]
     VectorPath Outline,
-    [property: Description("What it is made of, then what a finish looks for, as satinwood and shaded. One word stands for both")] Seq<string> Words);
+    Seq<string> Words);
 
-[Description("Pieces drawn flat, each formed as a unit of its own on the face the drawing lies on, as the woods of a marquetry")]
 public sealed record PieceDrawing(Seq<DrawnPiece> Pieces) {
-    [Description("The file it was read from, none for curves of the model")]
     public Option<string> File { get; init; }
 
-    [Description("How wide all shapes of that file were laid, lines past the pieces included, in the units of the pieces")]
     public double Width { get; init; }
 
     private sealed record Shape(Seq<Curve> Rings, Seq<double> Areas, Option<Rhino.Geometry.Plane> Plane, Seq<string> Words) {
         internal VectorFillRule Rule { get; init; } = VectorFillRule.EvenOdd;
 
-        [Description("Whether nothing under it shows, as under a fill of a file")]
         internal bool Hides { get; init; }
 
-        [Description("Area of its smallest ring around a point it covers")]
         internal Option<double> Around(Point3d at, Rhino.Geometry.Plane plane, double tolerance)
             => Rings.Zip(Areas).Filter(ring => ring.First.IsClosed && ring.First.Contains(at, plane, tolerance) is PointContainment.Inside).Strict() switch {
                 var held => Conversions.Present(Rule switch {
@@ -53,10 +46,6 @@ public sealed record PieceDrawing(Seq<DrawnPiece> Pieces) {
 
     private static readonly Unicolour s_ink = new(ColourSpace.Rgb, 0d, 0d, 0d);
 
-    [Description("""
-        Reads curves and hatches that lie in one plane. Each area their lines part is a piece of the smallest closed shape around it, so a shape inside another cuts its place out of it, and an open curve cuts the pieces it crosses.
-        A piece has the words of its object's name, or of its layer's where the object has none, parted by commas
-        """)]
     public static IO<Placed<PieceDrawing>> Read(RhinoDoc doc, ObjectTarget target)
         => (from tolerances in Tolerances.Read(doc)
             from found in target.In(doc)
@@ -66,10 +55,6 @@ public sealed record PieceDrawing(Seq<DrawnPiece> Pieces) {
             from parted in Parted(tolerances, plane, shapes)
             select parted).Bracket().OnMainThread;
 
-    [Description("""
-        Lays a drawing of a file on a plane at its own size, the lower left corner of all its shapes at the origin of the plane, and parts it as curves of the model are, by the lines that show.
-        A fill hides what is drawn before it. A piece has the words its file calls its shape by, or the layer around it, parted by commas
-        """)]
     public static IO<Placed<PieceDrawing>> Read(RhinoDoc doc, VectorDrawing drawing, Rhino.Geometry.Plane corner)
         => (from tolerances in Tolerances.Read(doc)
             let laid = drawing.Laid.Filter(static row => !row.Path.Subpaths.IsEmpty).Strict()
@@ -99,17 +84,12 @@ public sealed record PieceDrawing(Seq<DrawnPiece> Pieces) {
            from pieces in parted.Planar.Regions.MapM(region => Piece(tolerances, plane, region, shapes))
            select new Placed<PieceDrawing>(plane.Origin, plane.XAxis, plane.YAxis, plane.ZAxis, new PieceDrawing(pieces.Somes().Strict()));
 
-    [Description("The parts of a line that no shape drawn over it hides")]
     private static IO<Seq<Curve>> Showing(Tolerances tolerances, Rhino.Geometry.Plane plane, Curve line, Seq<Shape> above)
         => above.IsEmpty ? IO.pure(Seq(line)) : Scopes.Acquired(new GeometrySplit.By(above.Bind(static shape => shape.Rings).Strict()).Run<Curve>(tolerances, line)).Map(parts => parts.Values
             .Filter(part => !above.Exists(shape => shape.Around(part.PointAtNormalizedLength(0.5d), plane, tolerances.Absolute).IsSome)).Strict());
 
     private static Seq<string> Worded(string name) => toSeq(name.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
 
-    [Description("""
-        Reads curves and hatches that lie in one plane as lines a tool, a cut or a coat follows, at their size and as the active view sees them, from the upper left corner of all of them.
-        A line is as wide as what follows it, and a closed one can be cleared inside
-        """)]
     public static IO<VectorDrawing> Lines(RhinoDoc doc, ObjectTarget target)
         => (from tolerances in Tolerances.Read(doc)
             from found in target.In(doc)

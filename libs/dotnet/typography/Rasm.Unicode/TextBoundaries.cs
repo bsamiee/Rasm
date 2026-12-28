@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Text;
 using Meziantou.Framework;
@@ -10,7 +9,6 @@ namespace Rasm.Unicode;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class TextBoundaries {
-    [Description("Offsets a line can end at, between the words of Thai, Lao, Khmer and Burmese too. Japanese lets a line open with a small kana unless a strictness is given")]
     public static Seq<int> Lines(string text, CultureInfo culture, Option<UnicodeLineBreakStrictness> strictness = default,
         UnicodeWordBreakBehavior withinWords = UnicodeWordBreakBehavior.Normal) {
         List<int> stops = [0];
@@ -21,7 +19,6 @@ public static class TextBoundaries {
         return toSeq(stops).Strict();
     }
 
-    [Description("Offsets between words, spaces and marks, by dictionary in the scripts that write words without spaces")]
     public static Seq<int> Words(string text) {
         List<(int Start, int End, IcuDictionaryBreakEngine? Engine)> pieces = [];
         foreach (System.Range piece in Meziantou.Framework.Unicode.EnumerateWordBoundaries(text)) {
@@ -50,7 +47,6 @@ public static class TextBoundaries {
         }
     }
 
-    [Description("Offsets between what a reader takes for one character")]
     public static Seq<int> Graphemes(ReadOnlySpan<char> text) {
         List<int> stops = [0];
         foreach (System.Range grapheme in Meziantou.Framework.Unicode.EnumerateGraphemeClusters(text))

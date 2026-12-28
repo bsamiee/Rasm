@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Darkroom.Grading;
 using Darkroom.Looks;
@@ -96,7 +95,6 @@ internal static class Wording {
 
     public static Error Reason(CultureInfo culture, string key) => Error.New(Write(culture, key));
 
-    [Description("A refusal of typed text that shows how to write it")]
     public static Error Example(string example, Error reason) => Error.New(Write(LocalText.Culture, "Refusal.Written", ("example", example)), reason);
 
     public static string Refusal(Error error, QuantityFormat format, CultureInfo culture)

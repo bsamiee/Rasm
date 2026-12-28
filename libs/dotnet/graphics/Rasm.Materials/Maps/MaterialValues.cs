@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging.Pixels;
 
@@ -15,7 +14,6 @@ public closed record MapPlacement((WrapMode Across, WrapMode Down) Edges) {
         internal Constant() : base((WrapMode.Clamp, WrapMode.Clamp)) { }
     }
 
-    [Description("Width of a texel of a raster laid like this, where it is known")]
     public Option<UnitsNet.Length> Pitched(PixelExtent extent) => this switch {
         Tile tile => tile.Width.Map(width => width / extent.Width),
         Unwrapped map => map.Pitch,
@@ -52,7 +50,6 @@ public sealed record MaterialValues {
 
     public Seq<MaterialProperty> Properties => material_texel.Properties.Filter(Includes).Strict();
 
-    [Description("Whether a property is known to be the same everywhere, for a derived one through every source of it")]
     public bool Includes(MaterialProperty property) => property.Sources.ForAll(source => source.Floats.All(Lanes.Contains));
 
     internal Seq<(TexelChannel Channel, int Lane, float Value)> Omitted(Seq<MaterialProperty> written)

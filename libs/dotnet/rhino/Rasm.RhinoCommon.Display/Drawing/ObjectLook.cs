@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Bindings;
@@ -29,7 +28,6 @@ public enum WireframeLines {
     TangentSeams = (int)rhino_wireframe_lines.tangent_seams,
 }
 
-[Description("Without an object it takes every one of its kinds")]
 public sealed record ObjectScope(params Seq<Guid> Objects) {
     public ObjectType Geometry { get; init; } = ObjectType.AnyObject;
     public SelectionFilter Selection { get; init; }

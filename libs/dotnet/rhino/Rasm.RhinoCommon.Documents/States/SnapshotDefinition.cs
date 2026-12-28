@@ -23,13 +23,10 @@ internal sealed record SnapshotStorage<TSubject>(
     Func<BinaryArchiveReader, SimpleArrayBinaryArchiveReader, TextLog?, IO<bool>> Holds,
     Option<Func<TSubject, BinaryArchiveReader, BinaryArchiveReader, IO<SnapshotFrames<TSubject>>>> Animate);
 
-[Description("Says how a plug-in reads and writes one value of its own. The codec's Transformed moves a saved value with its object")]
 public sealed record SnapshotRecord<TSubject, TState>(DictionaryCodec<TState> Codec, Func<TSubject, IO<TState>> Read, Func<TSubject, TState, IO<Unit>> Write)
     where TState : notnull {
-    [Description("Blends two saved values while Rhino animates from one snapshot to the next, from 0 to 1")]
     public Option<Func<TState, TState, double, TState>> Between { get; init; }
 
-    [Description("Bounds what an animation between two values draws, so no frame is clipped")]
     public Option<Func<TSubject, TState, TState, BoundingBox>> Bounds { get; init; }
 
     public Option<IEqualityComparer<TState>> Comparer { get; init; }
@@ -83,7 +80,6 @@ public sealed record SnapshotDefinition(Guid Client, string Name, Func<string> C
 
     internal Option<(Func<RhinoObject, bool> Supports, SnapshotStorage<SnapshotObject> Storage)> Objects { get; private init; }
 
-    [Description("Runs once every client has restored its part")]
     public Option<Func<RhinoDoc, IO<Unit>>> Restored { get; init; }
 
     public SnapshotDefinition OfDocument<TState>(SnapshotRecord<RhinoDoc, TState> record) where TState : notnull => this with { Document = Some(record.Storage(None)) };
@@ -91,7 +87,6 @@ public sealed record SnapshotDefinition(Guid Client, string Name, Func<string> C
     public SnapshotDefinition OfObjects<TState>(Func<RhinoObject, bool> supports, SnapshotRecord<SnapshotObject, TState> record) where TState : notnull
         => this with { Objects = Some((supports, record.Storage(Some<Func<SnapshotObject, Transform>>(static subject => subject.Transform)))) };
 
-    [Description("Adds the plug-in's data to every snapshot saved from now on, once per session")]
     public IO<Unit> Register
         => when(IO.lift(() => !s_registered.Value.Contains(Client)),
             IO.lift(static () => Session.Product).Bind(product => Scopes.Transfer(

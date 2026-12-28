@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging;
@@ -10,7 +9,6 @@ namespace Rasm.Metal.Simulation;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Growth {
-    [Description("Branch stations in meters above the foot of the tree, Z up. Parent counts from one, zero at the foot. Crown and stem are diameters")]
     public static Fin<Seq<(Vector3 Position, float Radius, uint Parent)>> Tree(UnitsNet.Length height, UnitsNet.Length crown, UnitsNet.Length stem, UnitsNet.Length clearStem, int seed) {
         float width = (float)crown.Meters;
         float baseHeight = (float)clearStem.Meters;

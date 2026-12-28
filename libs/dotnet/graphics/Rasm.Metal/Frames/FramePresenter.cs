@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using BitFaster.Caching;
@@ -20,7 +19,6 @@ namespace Rasm.Metal.Frames;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Attachments of a render pass, of Metal 3 unless it says otherwise. A picture goes into the first color, and the others keep what they hold")]
 public sealed partial record PassAttachments(
     Seq<MTLPixelFormat> Colors, MTLPixelFormat Depth = MTLPixelFormat.Invalid, MTLPixelFormat Stencil = MTLPixelFormat.Invalid, nuint Samples = 1) {
     private const int MostColors = 8;
@@ -42,41 +40,29 @@ public sealed partial record PassAttachments(
     private static partial nuint SampleCount(nint texture, nint selector);
 }
 
-[Description("Camera a picture was taken with, and how the pass sees the world it stood in, with positions in meters. The picture stands upright this far before the camera, or is worn by the scene whose distances in meters a texture holds. A cell of its grid stays open where its corners lie further apart than the jump")]
 public sealed record PictureView(Matrix4x4 WorldToClip, Camera Camera, Either<UnitsNet.Length, (IMTLTexture Depth, int Columns, int Rows, UnitsNet.Length Jump)> Surface) {
-    [Description("Planes in clip coordinates, each hiding what lies on its positive side")]
     public ReadOnlyMemory<Vector4> Sections { get; init; }
 
-    [Description("Which depths show the picture before what the pass has drawn, such as greater or equal where near is 1")]
     public MTLCompareFunction DepthCompare { get; init; } = MTLCompareFunction.LessEqual;
 
-    [Description("Whether the picture hides what the pass draws behind it later")]
     public bool WritesDepth { get; init; }
 }
 
-[Description("A picture flat between its first and last corner in clip coordinates, or in the world of a camera")]
 public sealed record PresentedPicture(IMTLTexture Texture, Either<(Vector2 First, Vector2 Last), PictureView> Place) {
-    [Description("Corners that cover the whole target")]
     public static (Vector2 First, Vector2 Last) Whole => (new(-1f, 1f), new(1f, -1f));
 
-    [Description("Part of the picture to show")]
     public Option<UnitRect> Crop { get; init; }
 
-    [Description("Line across the picture that shows what lies to its left and hides the rest")]
     public Option<UnitLine> Edge { get; init; }
 
     public float Opacity { get; init; } = 1f;
 
-    [Description("Whether the first row of the texture is the bottom of the picture")]
     public bool BottomUp { get; init; }
 
-    [Description("Whether the picture blends over what the pass holds, by its alpha")]
     public bool Blends { get; init; } = true;
 
-    [Description("Colors of the texture and of the target, where they differ")]
     public Option<(PixelContent Source, PixelContent Destination)> Color { get; init; }
 
-    [Description("Frames shown so far, which moves the dither of a target that stores codes")]
     public uint Frame { get; init; }
 }
 
@@ -100,11 +86,9 @@ public sealed class FramePresenter {
 
     internal FramePresenter(PipelineCache pipelines, TexturePool textures) => (_pipelines, _textures) = (pipelines, textures);
 
-    [Description("Compiles what drawing this picture into such a pass takes, away from the calling thread. The first draw does it by itself, and waits for it")]
     public IO<Unit> Prepare(PassAttachments pass, PresentedPicture picture)
         => IO.liftAsync(environment => Task.Run(() => Prepared(_textures.Device, pass, picture), environment.Token)).Bind(static made => IO.lift(made.Map(static drawing => drawing.Released())));
 
-    [Description("Draws a picture into an open pass, and changes the pipeline, depth and cull state of the pass")]
     public Fin<Unit> Draw(IMTLRenderCommandEncoder encoder, PassAttachments pass, PresentedPicture picture)
         => Prepared(encoder.Device, pass with { Metal4 = false }, picture).Map(drawing => {
             using Lifetime<IMTLRenderPipelineState> pipeline = drawing.Pipeline;
@@ -124,7 +108,6 @@ public sealed class FramePresenter {
             return unit;
         });
 
-    [Description("Draws a picture into an open pass of Metal 4, and keeps what the pass reads until these commands end, as Metal 4 does not")]
     public Fin<Unit> Draw(IMTL4RenderCommandEncoder encoder, GpuCommands commands, PassAttachments pass, PresentedPicture picture)
         => from buffer in Optional(encoder.CommandBuffer).ToFin(Fault.Of(MetalReason.Missing, nameof(IMTL4CommandEncoder.CommandBuffer)))
            from drawing in Prepared(buffer.Device, pass with { Metal4 = true }, picture)

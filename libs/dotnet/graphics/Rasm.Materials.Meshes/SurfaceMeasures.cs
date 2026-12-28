@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -19,7 +18,6 @@ public sealed record SurfaceMeasures(params Seq<MaterialProperty> Properties) {
         MaterialProperty.Convexity, MaterialProperty.Sky, MaterialProperty.Visibility, MaterialProperty.Facing, MaterialProperty.Rain, MaterialProperty.Splash, MaterialProperty.Flow,
     ];
 
-    [Description("Every property a mesh can be asked for")]
     public static Seq<MaterialProperty> All { get; } = toSeq(SurfaceMeasure.Items).Bind(static measure => measure.Properties).Strict();
 
     public Vector3 Up { get; init; } = Vector3.UnitZ;
@@ -31,7 +29,6 @@ public sealed record SurfaceMeasures(params Seq<MaterialProperty> Properties) {
     public MeshThickness Depth { get; init; } = MeshThickness.Default;
     public MeshRain Rain { get; init; } = MeshRain.Default;
 
-    [Description("Width of the smallest thing whose effect counts. Places are measured no farther apart, and closer where a value changes")]
     public UnitsNet.Length Detail { get; init; }
 
     public UInt128 Digest => ContentKeys.Of(nameof(SurfaceMeasures), hash => hash
@@ -41,14 +38,12 @@ public sealed record SurfaceMeasures(params Seq<MaterialProperty> Properties) {
         .Bytes(MemoryMarshal.AsBytes<mesh_thickness>([Depth.Parameters()]))
         .Bytes(MemoryMarshal.AsBytes<mesh_rain>([Rain.Parameters()])));
 
-    [Description("Properties a design reads from an object: those that weather it, and whatever its controls follow. Measure at least these")]
     public static Seq<MaterialProperty> Reads(MaterialDesign design)
         => (s_weathering + design.Fields.Choose(static field => field.Record<material_reading>()).Map(static reading => reading.property)
             .Filter(static property => All.Exists(known => known == property))).Distinct().Strict();
 
     public static bool ReadsNeighbors(MaterialProperty property) => SurfaceMeasure.Items.Any(measure => measure.Among && measure.Properties.Exists(held => held == property));
 
-    [Description("How far a measured value may be off, 0 for one that is exact")]
     public float Error(MaterialProperty property) => property switch {
         MaterialProperty.Sky or MaterialProperty.Visibility => Sky.Error,
         MaterialProperty.Contact or MaterialProperty.ContactHeight => (float)Gap.Meters,
@@ -56,11 +51,9 @@ public sealed record SurfaceMeasures(params Seq<MaterialProperty> Properties) {
         _ => 0f,
     };
 
-    [Description("Rain followed once over a scene, for Over to share between its bodies. None where no property asks for water")]
     public IO<Option<MeshDrainage>> Drained(MeshScene scene)
         => SurfaceMeasure.Water.Properties.Exists(Asks) ? scene.Drainage(Rain with { Up = Up }).Map(static found => Some(found)) : IO.pure(Option<MeshDrainage>.None);
 
-    [Description("Measures one body under a window of its atlas, the whole where none is given, to be laid on what was measured of the rest. A drainage followed once over the scene serves every window and every body")]
     public IO<MeasuredSurface> Over(MeshScene scene, int body, MeshAtlas atlas, Option<Rectangle> window = default, Option<MeshDrainage> drainage = default)
         => from known in IO.lift(Fault.Unless(Properties.ForAll(static property => All.Exists(held => held == property)),
                ImagingReason.Missing, Properties))
@@ -76,10 +69,6 @@ public sealed record SurfaceMeasures(params Seq<MaterialProperty> Properties) {
 
     // --- [FORMING]
 
-    [Description("""
-        One of several bodies as a design forms on it among the others, laid flat by its texture coordinates and upright in the material. What the design reads is measured: the shelter, rain, edges and
-        curves of the body. The measuring can be coarser than the maps, whose size it takes where it is omitted. Its textures last as long as the scope that asks, and a raster keeps them for itself
-        """)]
     public IO<MaterialDomain.Object> Domain(MaterialProgram program, Seq<MeshBody> bodies, int body, PixelExtent extent, Option<PixelExtent> measured = default) {
         PixelExtent size = measured.IfNone(extent);
         SurfaceMeasures asked = this with { Properties = Reads(program.Design).Filter(property => property is not MaterialProperty.Convexity || !program.Radii.IsEmpty).Strict(), Radii = Some(program.Radii) };
@@ -94,7 +83,6 @@ public sealed record SurfaceMeasures(params Seq<MaterialProperty> Properties) {
                select new MaterialDomain.Object(laid) { Turn = Upright, Surroundings = new() { Supplies = supplies } };
     }
 
-    [Description("Turns the way up into that of a material, whose y runs down")]
     private Quaternion Upright => Vector3.Normalize(Up) switch {
         { Y: > 0.99999f } => Quaternion.CreateFromAxisAngle(Vector3.UnitX, float.Pi),
         var up => Quaternion.Normalize(new Quaternion(Vector3.Cross(up, -Vector3.UnitY), 1f - up.Y)),

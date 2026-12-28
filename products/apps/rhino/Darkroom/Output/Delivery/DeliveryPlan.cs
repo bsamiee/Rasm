@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using Darkroom.Looks;
 using Darkroom.Output.Formats;
@@ -41,7 +40,6 @@ internal closed record PlannedFile((NamePart Stem, OutputName Name) Name, FilePa
 
     internal sealed record Auxiliary(OutputExport Export, (NamePart Stem, OutputName Name) Name, FilePath Destination, long EstimatedBytes)
         : PlannedFile(Name, Destination, EstimatedBytes) {
-        [Description("The frame it is made from, for what goes beside a print")]
         public Option<KeptGeneration> Source { get; init; }
         public Option<CameraView> Camera { get; init; }
         public Option<Rectangle> Region { get; init; }
@@ -154,7 +152,6 @@ internal sealed record DeliveryPlan(DeliveryRequest Request, Guid Key, FolderPat
         => file is PlannedFile.Print { Output.UsesGrade: false } ? EffectChain.Empty
             : file.Frame.Bind(frame => Grades.Find(frame.Entry)).IfNone(() => Request.Stack);
 
-    [Description("The picture of a print among the frames delivered with it. One whose look reads a frame nobody has rendered fails by the number of that frame")]
     internal IO<T> Reading<T>(RhinoDoc doc, KeptGeneration kept, Func<RenderedView, IO<T>> read)
         => KeptFrames.Reading(doc, kept, KeptSize.Print, shown => read(View(kept.Entry).Bind(static view => view.Entry.Series).Match(
             Some: series => shown with { Shot = KeptFrames.Shot(series, Files.Choose(static file => file.Frame).Filter(frame => frame.Entry == kept.Entry).Distinct().Strict()).Map(Some) },

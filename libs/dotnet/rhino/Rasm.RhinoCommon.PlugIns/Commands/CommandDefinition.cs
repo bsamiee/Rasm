@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection.Emit;
 using Rasm.Editing;
@@ -43,10 +42,8 @@ public sealed record CommandDefinition {
     public Option<HistoryReplay> History { get; init; }
     public Func<(int LocaleId, bool EmbeddedBrowser, bool SearchLocalHelp), Option<string>> Help { get; init; } = static _ => None;
 
-    [Description("Asked each time before the command runs. Where it fails, the command ends with that reason and one that selects takes nothing")]
     public IO<Unit> Allowed { get; init; } = unitIO;
 
-    [Description("Words the person reads when the command refuses. Rhino's language replaces a sentence the plug-in's own table translates")]
     public Func<RhinoDoc, Error, string> Refusal { get; init; } = static (_, error) => error.Message;
 
     private Func<CommandBody, Command> Host { get; }
@@ -55,7 +52,6 @@ public sealed record CommandDefinition {
 
     // --- [KINDS]
 
-    [Description("Command with settings of its own. Every prompt offers them as options, a macro can set them, and an interactive run starts from what the last one finished with. A cancel or a refusal keeps nothing, and a script starts from the values stated here. A row of a panel keeps its caption, its choices and the rule it shows by")]
     public static CommandDefinition Of<TSettings>(string englishName, TSettings start, Func<CommandRun, Preference<TSettings>, IO<Unit>> body,
         Seq<Property<TSettings>> options = default, Option<Seq<Property<TSettings>>> remembered = default, Func<TSettings, Fin<Unit>>? ready = null, Seq<Row<TSettings>> rows = default)
         where TSettings : notnull {
@@ -63,19 +59,16 @@ public sealed record CommandDefinition {
         return new(englishName, (CommandRun run) => held.Run(run, start, remembered.IfNone(held.Properties), body)) { Options = held };
     }
 
-    [Description("Command that selects what the filter accepts. Rhino asks for the parts of an object only after the filter refused the whole")]
     public static CommandDefinition Selecting(
         string englishName, Func<RhinoObject, bool> filter, Func<RhinoObject, Seq<ComponentIndex>>? parts = null, Action<SelCommand>? configure = null)
         => new(englishName, (CommandBody owner) => Hosted<SelectionHost>(owner, filter, parts ?? (static _ => []))) {
             Configure = Optional(configure).Map<Action<Command>>(static apply => command => apply((SelCommand)command)),
         };
 
-    [Description("Command that moves or copies what the person selects, grips included, by the transform its body answers")]
     public static CommandDefinition Transforming(string englishName, string prompt, Func<CommandRun, TransformObjectList, IO<(Transform Xform, bool Copy)>> body,
         ObjectType filter = ObjectType.AnyObject, bool autoHistory = true, bool resetGripsOnCopy = false)
         => new(englishName, (CommandBody owner) => Hosted<TransformationHost>(owner, prompt, body, filter, autoHistory, resetGripsOnCopy));
 
-    [Description("States the options the command's own prompts offer, so a macro that names another one is refused")]
     public CommandDefinition Offering<TState>(params Seq<Property<TState>> properties) where TState : notnull => Offering(properties.Map(static Row<TState> (property) => Row.Of(property)));
 
     public CommandDefinition Offering<TState>(params Seq<Row<TState>> rows) where TState : notnull => this with { Options = new CommandOptions<TState>(rows, None, None) };
@@ -86,7 +79,6 @@ public sealed record CommandDefinition {
 
     // --- [BUTTONS]
 
-    [Description("Button or menu item that runs the command with these steps. Its tooltip says what the command would refuse")]
     public CommandItem<Macro> Item(params Seq<MacroStep> steps)
         => new(Presentation with { Notes = Presentation.Notes + Options.Refusal(steps).Map(static refusal => refusal.Message).ToSeq() }, Macro.Of(this, steps));
 
@@ -150,7 +142,6 @@ public sealed record CommandDefinition {
 public sealed record CommandRun(RhinoDoc Document, RunMode Mode, Command Command) {
     internal CommandOptions Options { get; init; } = CommandOptions.Empty;
 
-    [Description("Answer to a prompt, or to several one after another, which also offer the command's settings. A script that sets what the command refuses ends there")]
     public IO<T> Ask<T>(Prompt<T> prompt) => Options.Checked(prompt).In(this).Ask(Document);
 
     public IO<TAnswer> Ask<TAnswer>(string text, Request<TAnswer> request) => Ask(Prompt.Of(text, request));
@@ -164,7 +155,6 @@ public sealed record CommandRun(RhinoDoc Document, RunMode Mode, Command Command
     public IO<Unit> Edit<TState>(string prompt, StateSource<TState> source, Func<TState, Seq<Property<TState>>> properties, Seq<Row<TState>> rows = default)
         where TState : notnull => Edit(Document, prompt, source, properties, rows, commit => Commit(commit.Name, source.Write(commit)));
 
-    [Description("Edits a state by options where no command of the plug-in runs, as a page of Rhino's options does in a script")]
     public static IO<Unit> Edit<TState>(RhinoDoc doc, string prompt, StateSource<TState> source, Func<TState, Seq<Property<TState>>> properties, Seq<Row<TState>> rows,
         Func<Commit<TState>, IO<Unit>> write) where TState : notnull {
         IO<TState> read = source.Read.Bind(static targets => IO.lift(Conversions.Required(targets.Head, subject: typeof(TState))));
@@ -188,20 +178,16 @@ internal abstract record CommandOptions {
 
     internal abstract Option<Error> Refusal(Seq<MacroStep> steps);
 
-    [Description("Whether prompts of the run offer settings")]
     internal abstract bool Offers { get; }
 
-    [Description("The settings as options of a prompt, each of which asks again once it is written")]
     internal abstract IO<Seq<PromptRoute<T>>> Offered<T>(IO<T> again);
 
-    [Description("The prompt with an answer taken only while the settings are accepted")]
     internal abstract Prompt<T> Checked<T>(Prompt<T> prompt);
 }
 
 internal sealed record CommandOptions<TState>(Seq<Row<TState>> Rows, Option<TState> Start, Option<Func<TState, Fin<Unit>>> Ready) : CommandOptions where TState : notnull {
     private sealed record Entry(Key Property, LocalizeStringPair Word, Func<Option<TState>, MacroStep, Fin<(Option<TState> State, string Text)>> Enter);
 
-    [Description("The options a macro can set: what the prompt offers for a field, with the words it offers")]
     private sealed record Reader(Option<TState> Start) : FieldReader<TState, Option<Fin<Entry>>> {
         public override Option<Fin<Entry>> Read<T>(Field<TState, T> field)
             => field.Member.Write.IsSome && (field.Member.Shape is StateShape.Value or StateShape.Choice or StateShape.Cases
@@ -332,7 +318,6 @@ internal abstract class DocumentHost(CommandBody body, Func<CommandRun, IO<Unit>
 internal abstract class SelectionHost(CommandBody body, Func<RhinoObject, bool> filter, Func<RhinoObject, Seq<ComponentIndex>> parts) : SelCommand {
     private bool _allowed;
 
-    [Description("Rhino asks for one object after another and never runs the command itself, so its rule is asked once as it begins")]
     internal IO<Unit> Beginning
         => RhinoCommands.Began.Choose(args => args.CommandId == Id ? Optional(args.Document) : None).Within(doc => IO.lift(() => { _allowed = body.Allows(doc); }));
 

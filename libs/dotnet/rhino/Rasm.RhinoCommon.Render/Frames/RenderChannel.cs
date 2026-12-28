@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using CommunityToolkit.HighPerformance;
@@ -96,12 +95,10 @@ public closed record RenderChannel {
            }
            select unit;
 
-    [Description("Memory for a region, four samples a pixel")]
     internal static Fin<Memory2D<float>> Blank(Rectangle region)
         => Fault.Unless((long)region.Width * region.Height <= System.Array.MaxLength / 4, RhinoReason.OutOfRange, region)
             .Map(_ => new Memory2D<float>(GC.AllocateUninitializedArray<float>(4 * region.Width * region.Height), region.Height, 4 * region.Width));
 
-    [Description("One channel stored as a plane, or one plane for each of its components, as four samples a pixel")]
     internal static Fin<Memory2D<float>> Interleaved(int width, Seq<Memory2D<float>> planes)
         => from first in planes.Head.ToFin(Fault.Of(RhinoReason.Missing, planes.Count))
            from valid in Fault.Unless(width > 0 && first.Height > 0 && (long)width * first.Height <= System.Array.MaxLength / 4, RhinoReason.OutOfRange, (width, first.Height))
@@ -128,7 +125,6 @@ public closed record RenderChannel {
         return pixels;
     }
 
-    [Description("A row for each pixel, laid out as four samples. A lone value fills all three colors, and what holds no alpha is opaque")]
     internal static void Widen(ReadOnlySpan2D<float> samples, Span2D<float> pixels) {
         pixels.GetColumn(3).Fill(1f);
         for (int lane = 0; lane < int.Max(3, samples.Width); lane++) samples.GetColumn(int.Min(lane, samples.Width - 1)).CopyTo(pixels.GetColumn(lane));
@@ -208,7 +204,6 @@ public closed record RenderChannel {
     }
 }
 
-[Description("Channels a render fills beside its picture. Without a list, those Rhino picks by itself")]
 public sealed record ChannelRequest(Option<Seq<Guid>> Listed = default) {
     public Seq<Guid> Requested
         => Listed.IfNone(static () => Seq(RenderWindow.StandardChannels.RGBA, RenderWindow.StandardChannels.DistanceFromCamera, RenderWindow.StandardChannels.ObjectIds, RenderWindow.StandardChannels.MaterialIds)
@@ -263,12 +258,9 @@ public sealed record FrameChannels(Seq<Guid> Requested, HashSet<Guid> Available,
     public bool Holds(RenderChannel channel) => Available.Contains(channel.Id);
 }
 
-[Description("Objects or materials one number of a channel stands for")]
 public sealed record RenderOwnerId(RenderWindow.StandardChannels Channel, ushort Id, Seq<Guid> Owners) {
-    [Description("Number a pixel of the channel holds")]
     public static Option<ushort> Decoded(float id) => id is >= 0f and <= ushort.MaxValue && float.IsInteger(id) ? Some((ushort)id) : None;
 
-    [Description("Numbers of these channels as a picture holds them, or as the document gives them now")]
     public static IO<Seq<RenderOwnerId>> Of(Option<Seq<RenderOwnerId>> held, Option<RhinoDoc> document, Seq<RenderWindow.StandardChannels> channels)
         => held.Match(
             Some: rows => IO.pure(rows.Filter(row => channels.Exists(channel => channel == row.Channel)).Strict()),
@@ -280,10 +272,8 @@ public sealed record RenderOwnerId(RenderWindow.StandardChannels Channel, ushort
                 }).OnMainThread,
                 None: static () => IO.pure(Seq<RenderOwnerId>())));
 
-    [Description("Numbers that stand for one object or material alone")]
     public static HashMap<Guid, ushort> Unique(Seq<RenderOwnerId> rows) => toHashMap(rows.Filter(static row => row.Owners.Count is 1).Map(static row => (row.Owners[0], row.Id)));
 
-    [Description("Number Rhino writes for an object or a material")]
     public static ushort Channeled(RhinoDoc doc, Guid owner) => Optional(doc.RenderMaterials.Find(owner)).Map(Channeled).IfNone(() => Channeled(owner));
 
     private static Seq<(ushort Id, Guid Owner)> Numbered(RhinoDoc doc, Seq<RhinoObject> objects, RenderWindow.StandardChannels channel)

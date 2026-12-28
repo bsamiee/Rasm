@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
@@ -16,7 +15,6 @@ public enum CellMeasure {
 
 public enum BarColor { Row = (int)chart_follow.row, Rise = (int)chart_follow.rise, Across = (int)chart_follow.across }
 
-[Description("An outline of unit area, geometric or drawn from a signed distance atlas. Turn is in radians")]
 public sealed record MarkOutline(float Corners = 0f, float Inset = 0f, float Roundness = 0f, float Arm = 0f, float Aspect = 1f, float Turn = 0f) {
     public Option<(Vector4 Tile, float Area)> Atlas { get; init; }
     internal chart_shape Parameters() => new() {
@@ -25,7 +23,6 @@ public sealed record MarkOutline(float Corners = 0f, float Inset = 0f, float Rou
     };
 }
 
-[Description("Counts, sums, extrema and category counts in GPU memory, and the pictures of their measure and mixed colors")]
 public sealed class BinnedRows {
     internal chart_lattice Lattice { get; }
     internal chart_crowding Crowding { get; }
@@ -39,7 +36,6 @@ public sealed class BinnedRows {
     }
 }
 
-[Description("Where numbers fall on the page. A clip transform places the page on a model. With an arc, origin is the center and extent holds the two radii")]
 public sealed record PlotDrawing(PixelExtent Size, PlotScale Across, PlotScale Up) {
     private readonly Option<Vector2> _origin;
     private readonly Option<Vector2> _extent;
@@ -59,7 +55,6 @@ public sealed record PlotDrawing(PixelExtent Size, PlotScale Across, PlotScale U
 
     // --- [CELLS]
 
-    [Description("Bin the rows into rectangular or hexagonal cells. Handover sets the counts at which marks begin and finish giving way to the cell")]
     public BinnedRows Binned(PlotColumns rows, PixelExtent cells, CellMeasure measure = CellMeasure.Count, bool hexagons = false,
         Option<PlotColumn> value = default, Option<PlotResponse> category = default, Vector2 handover = default, float thinning = 0f,
         int first = 0, Vector2 merged = default, float area = 1f) {
@@ -84,7 +79,6 @@ public sealed record PlotDrawing(PixelExtent Size, PlotScale Across, PlotScale U
 
     // --- [INK]
 
-    [Description("Draw the marks in view over a picture, interpolating from the earlier positions, sizes, turns and colors")]
     public Picture Marked(Picture target, PlotColumns rows, Seq<MarkOutline> shapes = default, Option<Picture> atlas = default,
         Option<BinnedRows> bins = default, Vector4 outline = default, float width = 0f, Option<PlotColumns> earlier = default, float progress = 1f) {
         PlotTable table = new(Across, Up, [rows, earlier.IfNone(rows)]);
@@ -96,7 +90,6 @@ public sealed record PlotDrawing(PixelExtent Size, PlotScale Across, PlotScale U
         }, [(chart_ink_role.shapes, outlines), (chart_ink_role.atlas, atlas), (chart_ink_role.bins, PlannedSource.Of(bins.Map(static cells => cells.Bins)))]);
     }
 
-    [Description("Draw each interval with its own color or a color by rise or position. A cushion holds the slope and curvature of each bar")]
     public Picture Barred(Picture target, PlotColumns rows, BarColor follow = BarColor.Row, Vector4 corners = default, Vector2 gap = default, Vector2 least = default,
         Vector4 outline = default, float width = 0f, Option<(float Radius, float Strength, float Falloff)> glow = default, Option<KernelRows> cushions = default,
         Option<Vector3> light = default, float ambient = 1f, Option<PlotColumns> earlier = default, float progress = 1f) {

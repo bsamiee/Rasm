@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Eto.Drawing;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Bindings;
@@ -27,7 +26,6 @@ public sealed partial class CommandPromptLocation {
     public CommandPromptStyle Style { get; }
 }
 
-[Description("The parts around Rhino's views. File menu is Windows' alone")]
 public sealed record ChromeOptions(
     Option<bool> FileMenu = default, bool TitleBar = true, bool StatusBar = true, bool ViewportTitles = true, bool ObjectSnapBar = true, bool SelectionFilterBar = true, bool LayoutShadow = true);
 

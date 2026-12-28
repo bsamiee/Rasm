@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.Storage.Files;
 using Rhino;
@@ -67,7 +66,6 @@ public closed record PlannedDefinition(DefinitionMetadata Metadata) {
 
         public bool SkipNested { get; init; }
 
-        [Description("Stores the path beside the document's own, so both can move together")]
         public bool Relative { get; init; }
 
         internal bool Loads(InstanceDefinition row)

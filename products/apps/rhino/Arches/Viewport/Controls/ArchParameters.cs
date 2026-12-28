@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Linq.Expressions;
@@ -30,7 +29,6 @@ internal sealed partial class RingBack {
     public static readonly RingBack Cover = new(0d, static (width, proud) => [Flat(UnitKind.Cover, width, proud)]);
     public static readonly RingBack Hood = new(0.5, static (width, proud) => [new() { Proud = proud, Kind = UnitKind.Dentil }, Flat(UnitKind.Hood, width, proud) with { Returns = 4d }]);
 
-    [Description("How far it stands out of the wall where nobody said, in headers")]
     public double Proud { get; }
 
     [UseDelegateFromConstructor]
@@ -58,33 +56,25 @@ internal sealed partial class ScreenLay {
     }
 }
 
-internal sealed record RingOrders(int Rings, [property: Description("How far each ring stands back behind the one outside it")] double RingStep, ArchOrder Bearing, Option<ArchOrder> Strip) {
+internal sealed record RingOrders(int Rings, double RingStep, ArchOrder Bearing, Option<ArchOrder> Strip) {
     private static readonly ArchOrder s_strip = new() { Strip = true, Thickness = 0.5, Kind = UnitKind.Strip };
 
-    [Description("Thickness of a header, which the widths of the orders are counted in")]
     internal double Header { get; init; }
 
-    [Description("Headers each ring is deep. From two on long bricks tie it through and no joint runs round it")]
     public int HeadersDeep { get => Bearing.Headers; init => Bearing = Bearing with { Headers = value }; }
 
-    [Description("Leave the wedge to the joints and cut no brick")]
     public bool WholeBricks { get => Bearing.Rough; init => Bearing = Bearing with { Rough = value }; }
 
-    [Description("A plain strip a quarter brick wide along the edge of the opening, as Persian arches have it")]
     public bool EdgeStrip { get => Strip.IsSome; init => Strip = value ? Strip || Some(s_strip) : None; }
 
-    [Description("What lies between the rings and the wall: mortar, flat bricks end to end, or a hood on bricks that stand out")]
     public RingBack Back { get; init => (field, BackWidth, BackProud) = (value, Header / 2d, value.Proud * Header); } = RingBack.Nothing;
 
     public double BackWidth { get; init; }
 
-    [Description("How far the cover or the hood stands out of the wall")]
     public double BackProud { get; init; }
 
-    [Description("How far every second brick along the opening stops short of its edge")]
     public double ToothedEdge { get; init; }
 
-    [Description("Rows of brick ends and holes between one ring and the next, as nested arches have them")]
     public int Chequer { get; init; }
 
     internal Seq<ArchOrder> Laid
@@ -96,11 +86,9 @@ internal sealed record RingOrders(int Rings, [property: Description("How far eac
 
     private static double HeaderOf(ArchRing ring) => Summed(ring.Orders) switch { var (headers, share) => (ring.Crown - (headers - 1) * ring.Joint) / share };
 
-    [Description("Thickness a ring comes to with these orders, its bricks as thick as they are now")]
     internal static double Thickness(ArchRing ring, Seq<ArchOrder> orders)
         => Summed(orders) switch { var (headers, share) => HeaderOf(ring) * share + (headers - 1) * ring.Joint };
 
-    [Description("How far out of the soffit a count of orders reaches: where none would stand, and how much each one adds")]
     internal static (double Offset, double Pace) Reach(ArchRing ring, Func<int, RingOrders> counted) {
         double first = Thickness(ring, counted(1).Laid);
         double pace = Thickness(ring, counted(2).Laid) - first;
@@ -371,7 +359,6 @@ internal static class ArchParameters {
         Help = "Over a pier narrower than the rings beside it, one stone cut to a point carries both arches. Off, a joint stands on the line between them",
     };
 
-    [Description("Width of the opening before a pier. It moves the pier, and all others stay where they are")]
     public static Property<ArchState, double> PierPlace(int bay)
         => Own(Length(new Property<ArchState, double>(new Key.Ordinal((uint)bay).Under(new Key.Named(nameof(PierPlace))), "Opening", state => state.Arch.Stood.At(bay).Map(static held => held.Length)) {
             Write = Some<Func<ArchState, double, Fin<ArchState>>>((state, width) => state.Arch.Stood.At(bay).ToFin(Fault.Of(ArchReason.NoArch, bay))
@@ -478,7 +465,6 @@ internal static class ArchParameters {
                 Ring = state.Arch.Ring.Map(ring => ring with { Orders = Orders(ring, orders), Crown = pulled ? RingOrders.Thickness(ring, orders.Laid) : ring.Crown }),
             }));
 
-    [Description("A count of orders as it is pulled out of a ring, which grows by bricks as thick as it has. A typed count shares out the thickness the ring has")]
     private static Property<ArchState, int> Pulled(Expression<Func<RingOrders, int>> member, Func<RingOrders, int, RingOrders> counted, Func<ArchState, Limit> most) {
         Property<ArchState, int> laid = Laid(member, pulled: true);
         return Beside(Ruled(laid, state => {
@@ -521,7 +507,6 @@ internal static class ArchParameters {
 
     public static Property<ArchState, bool> StripOut { get; } = Beside(Laid(static orders => orders.EdgeStrip, pulled: true), 0.5d);
 
-    [Description("The most of a part of the ring, from what the ring has left to grow by")]
     private static Limit Room(ArchState state, Func<double, double> most) {
         Limit widest = Widest(state, state.Stone.Taper);
         return widest with { At = most(widest.At - state.Ring) };
@@ -583,7 +568,6 @@ internal static class ArchParameters {
     private static Seq<(double Share, double Station)> Levels(ArchState state)
         => state.Arch.Standard.Bind(static bay => bay.Section).Map(static section => section.LevelCourses).IfNone([]);
 
-    [Description("Whole courses that lie level from the foot up. A share typed for them can end within one")]
     public static Property<ArchState, int> CoursesUp { get; } = Beside(Ruled(
         new Property<ArchState, int>(LevelCourses.Key, LevelCourses.Name, static state => state.Arch.Ring.Map(ring =>
             Levels(state).Filter(level => level.Share <= ring.Level + ArchProfile.Tolerance).Count)) {

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Bindings;
@@ -32,12 +31,10 @@ public sealed record RendererDefinition : PlugInDefinition {
     public required RenderEngine Engine { get; init; }
     public Seq<RenderPlugIn.RenderFeature> Features { get; init; } = [RenderPlugIn.RenderFeature.RenderWindow, RenderPlugIn.RenderFeature.RenderInWindow];
 
-    [Description("Files a render is saved as, each written from its window, with its alpha where a person asks for it")]
     public Seq<(IterableNE<FileExtension> Extensions, string Description, Func<RenderWindow, FilePath, bool, IO<Unit>> Write)> SaveTypes { get; init; }
     public Func<Seq<Guid>, Seq<Guid>> ContentTypes { get; init; } = identity;
     public Func<Seq<Guid>, Seq<Guid>> RenderSections { get; init; } = identity;
 
-    [Description("Tabs and panes of the render window")]
     public Seq<RenderWindowView> WindowViews { get; init; }
     public Seq<HostView.Section> SettingsSections { get; init; }
     public Seq<HostView.Section> SunSections { get; init; }

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using MathNet.Numerics;
@@ -9,7 +8,6 @@ namespace Rasm.Imaging.Color.Grading;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What the unit square a curve is drawn in stands for, in the numbers of a style")]
 public sealed record CurveFrame(Vector2 Low, Vector2 High);
 
 [SmartEnum<string>]
@@ -29,7 +27,6 @@ public sealed partial class HueCurveKind {
     private readonly float _slope;
     private readonly float _level;
 
-    [Description("How far the curve climbs over one turn of hue. None for a curve that does not close")]
     public Option<float> Period => _periodic ? Some(_slope) : None;
 
     [UseDelegateFromConstructor]
@@ -62,13 +59,11 @@ public sealed partial class HueCurveKind {
     private Fraction Level(Fraction at, CurveFrame frame) => Fraction.Clamped((_slope * float.Lerp(frame.Low.X, frame.High.X, (float)at) + _level - frame.Low.Y) / (frame.High.Y - frame.Low.Y));
 }
 
-[Description("Curves over each channel, over all three, and over hue, saturation and light, each drawn in a unit square")]
 public sealed record ColorCurves(ResponseCurve Red, ResponseCurve Green, ResponseCurve Blue, ResponseCurve Master) : IEffect<ColorCurves> {
     public static ColorCurves Default { get; } = new(HueCurveKind.LumLum.Neutral, HueCurveKind.LumLum.Neutral, HueCurveKind.LumLum.Neutral, HueCurveKind.LumLum.Neutral);
 
-    [Description("Share of the hue the curves of the channels keep")][Range(0f, 1f)] public float PreserveHue { get; init; }
+    [Range(0f, 1f)] public float PreserveHue { get; init; }
     public HashMap<HueCurveKind, ResponseCurve> Hue { get; init; } = toHashMap(HueCurveKind.Items.Select(static kind => (kind, kind.Neutral)));
-    [Description("Light the curves of the channels run over. All a style holds when unset")]
     public Option<CurveFrame> Frame { get; init; }
     public HashMap<HueCurveKind, CurveFrame> Frames { get; init; }
 
@@ -91,7 +86,6 @@ public sealed record ColorCurves(ResponseCurve Red, ResponseCurve Green, Respons
         }
     }
 
-    [Description("One curve with knots at both ends and in the middle of a range of hue, so a drag there leaves every other hue alone")]
     public Fin<ColorCurves> Pinned(HueCurveKind curve, HueRange around)
         => from pins in Seq(-0.5f, 0f, 0.5f).Traverse(side => Fraction.Validated(Euclid.Modulus(around.Center.X + side * around.Width.X, 1f))).As()
            let tone = Hue.Find(curve).IfNone(() => curve.Neutral)

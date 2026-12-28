@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -94,7 +93,6 @@ public sealed record UnfoldedPlacement() : MaterialPlacement(TextureMappingType.
 
     // --- [RENEWAL]
 
-    [Description("Lays the faces an edit adds to a wall, as the last part of the undo step of that edit. A cut, a split and a union are heard alike. Walls that changed before it began are listed by Stale")]
     public static IO<Unit> Follow(RhinoDoc doc, string label)
         => from followed in Commits.Follow(doc, label, DocumentEvents.ObjectAdded.In(doc).Choose(static change => Optional(change.TheObject)
                    .Filter(static made => !made.IsInstanceDefinitionGeometry && made.HasTextureMapping()).Map(static made => made.Id)),
@@ -105,7 +103,6 @@ public sealed record UnfoldedPlacement() : MaterialPlacement(TextureMappingType.
                .Filter(static found => found.HasTextureMapping()).Map(static found => found.Id).Strict()).OnMainThread.Bind(laid => Checked(doc, laid))).As())
            select unit;
 
-    [Description("Walls whose faces changed since they were laid while nothing followed them, as by a cut in a Rhino without this library. Renew lays their new faces")]
     public static StateReading<Seq<Guid>> Stale(RhinoDoc doc) => new(Held(doc).ValueIO.Map(static held => held.Now), HostEvent.Of(Held(doc)).Signal().Feed);
 
     private static Ref<(Seq<Guid> Found, Seq<Guid> Now)> Held(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(UnfoldedPlacement), static _ => Ref((Found: Seq<Guid>(), Now: Seq<Guid>())));
@@ -130,7 +127,6 @@ public sealed record UnfoldedPlacement() : MaterialPlacement(TextureMappingType.
     private static IO<Seq<TexturePlacement>> Laid(RhinoObject owner)
         => TexturePlacement.Read(owner).Map(static held => held.Filter(static row => row.Mapping.MappingType is TextureMappingType.MeshMappingPrimitive).Strict());
 
-    [Description("Lays the faces these objects have gained since they were laid, in one undo step, and answers how many mappings changed. Faces that stand keep their courses, and a new one goes on from its neighbor")]
     public static IO<int> Renew(RhinoDoc doc, string label, Seq<Guid> objects) {
         return (from units in DocumentUnits.Read(doc)
                 from meshing in Meshing(doc)

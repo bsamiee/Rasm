@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Skia.Input;
@@ -12,7 +11,6 @@ internal static class Keyed {
     internal static HashMap<TKey, TValue> Index<TKey, TValue>(System.Collections.Generic.IEnumerable<(TKey Key, TValue Value)> entries) where TKey : notnull
         => HashMap<TKey, TValue>().TryAddRange(entries);
 
-    [Description("Whether two lists hold the same items, told without a walk where they are one list")]
     internal static bool Same<T>(Seq<T> left, Seq<T> right) => left.AsSpan() == right.AsSpan() || left == right;
 
     internal static Key Address(Seq<Key> path, bool scopeDescendants)

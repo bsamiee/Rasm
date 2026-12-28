@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Numerics;
 using Microsoft.Msagl.Core.Geometry;
 using Microsoft.Msagl.Core.Geometry.Curves;
@@ -22,25 +21,21 @@ namespace Rasm.Skia.NodeGraphs;
 public sealed partial class RouteMode {
     public static readonly RouteMode Cubic = new();
     public static readonly RouteMode Orthogonal = new();
-    [Description("At right angles around the nodes")]
     public static readonly RouteMode ObstacleAvoiding = new();
 }
 
-[Description("The way a wire runs, from port to port")]
 public sealed class WireRoute {
     private const int SamplesPerSpan = 16;
 
     private readonly Seq<Vector2> _walked;
     private readonly LineString _line;
 
-    [Description("Control points of its spans where it is cubic, else its corners")]
     public Seq<Vector2> Points { get; }
 
     public bool IsCubic { get; }
     public float HitWidth { get; }
     public SKRect Bounds { get; }
 
-    [Description("Halfway along, where its label goes")]
     public Vector2 Middle { get; }
 
     internal WireRoute(Seq<Vector2> points, bool isCubic, float hitWidth) {

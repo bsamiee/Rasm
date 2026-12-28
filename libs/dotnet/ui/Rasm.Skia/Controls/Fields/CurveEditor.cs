@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
@@ -23,7 +22,6 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
     public Option<string> AlongName { get; init; }
     public Option<string> UpName { get; init; }
     public Option<EmpiricalDistribution> Distribution { get; init; }
-    [Description("Columns that show the distribution behind the curve")]
     public int Bins { get; init => field = int.Max(1, value); } = 64;
     public Seq<ResponseBlend> Blends { get; init; } = ResponseBlend.Of<double>();
     public PlotPlane.Cartesian Plane { get; init; } = PlotPlane.Cartesian.Unit;

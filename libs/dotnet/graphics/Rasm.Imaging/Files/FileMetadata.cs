@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.ComponentModel;
 using System.Globalization;
 using BitMiracle.LibTiff.Classic;
 using Rasm.Imaging.Color.Views;
@@ -18,13 +17,10 @@ public sealed record FileMetadata(Option<string> Software, Option<DateTimeOffset
 
     public static FileMetadata Empty { get; } = new(None, None, None, Map<string, string>());
 
-    [Description("Luminance of the brightest pixel, each by its brightest channel. A file of PQ or HLG states what its picture holds where this is left out")]
     public Option<UnitsNet.Luminance> Peak { get; init; }
 
-    [Description("Mean luminance of the picture, each pixel by its brightest channel. A file of PQ or HLG states what its picture holds where this is left out")]
     public Option<UnitsNet.Luminance> Average { get; init; }
 
-    [Description("Display the picture was graded on. DisplayDevice.From brings its signal to another display")]
     public Option<DisplayDevice> Mastered { get; init; }
 
     internal Option<ushort> FocalLengthIn35mmFilm { get; init; }
@@ -49,7 +45,6 @@ public sealed record FileMetadata(Option<string> Software, Option<DateTimeOffset
 
     // --- [READING]
 
-    [Description("Focal length in pixels from the 35 mm equivalent in EXIF. Use the full frame, which may be rotated or scaled uniformly. Cropping changes the ratio to its longer side")]
     public Option<float> FocalLength(PixelExtent picture)
         => FocalLengthIn35mmFilm.Filter(static length => length > 0).Map(length => length / 36f * int.Max(picture.Width, picture.Height));
 

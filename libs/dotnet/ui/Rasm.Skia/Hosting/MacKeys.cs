@@ -1,18 +1,15 @@
-using System.ComponentModel;
 using Rasm.Skia.Input;
 
 namespace Rasm.Skia.Hosting;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[Description("What a key event of a Mac means, read from its numbers and text, so code without AppKit reads it by the same table")]
 public static class MacKeys {
     private const ulong Shift = 1ul << 17;
     private const ulong Control = 1ul << 18;
     private const ulong Alternate = 1ul << 19;
     private const ulong Command = 1ul << 20;
 
-    [Description("The key an event struck, from its key code, its modifierFlags, its charactersIgnoringModifiers and its characters(byApplyingModifiers:). The last is asked under Command, where a layout without Latin letters types them")]
     public static Option<(KeyEquivalent Key, KeyModifiers Modifiers)> Stroke(ushort code, ulong flags, string? plain, Func<ulong, string?> applying)
         => (Keypad(code) || Optional((flags & Command) is 0ul ? plain : applying(flags & (Command | Shift))).Bind(static typed => toSeq(typed).Head).Map(Named))
             .Map(key => (key, Modifiers(flags)));

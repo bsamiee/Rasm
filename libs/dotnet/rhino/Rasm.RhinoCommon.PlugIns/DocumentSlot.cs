@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Microsoft.VisualStudio.Threading;
 using Rasm.Traversals;
 using Rhino;
@@ -7,7 +6,6 @@ namespace Rasm.RhinoCommon.PlugIns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("One value for each open document, made on first use. Callers who ask while it is being made wait for it, and one that failed is made again")]
 public sealed record DocumentSlot<T>(Guid Key) where T : notnull {
     private Ref<Option<AsyncLazy<T>>> Cell(RhinoDoc doc) => doc.RuntimeData.GetValue(this, static _ => Ref(Option<AsyncLazy<T>>.None));
 

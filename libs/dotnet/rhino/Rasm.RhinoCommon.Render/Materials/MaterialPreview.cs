@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Events;
@@ -16,9 +15,7 @@ namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Draws an appearance on surfaces of a model without an edit, as a graphics processor can")]
 public interface ISurfacePainter {
-    [Description("Answers the surfaces it can't draw. A mapping lays the appearance on every surface of the object it is listed under")]
     public IO<Seq<ReachedSurface>> Paint(MaterialAppearance appearance, Seq<ReachedSurface> surfaces, HashMap<Guid, TexturePlacement> mappings);
 
     public IO<Unit> Clear { get; }
@@ -197,7 +194,6 @@ public sealed class MaterialPreview {
         return span / 2d;
     }
 
-    [Description("A look hides a whole object. Put its untouched faces and the other members of its block back in the same places")]
     private static IO<Seq<Graphic>> Remaining(Seq<RhinoObject> hidden, Seq<ReachedSurface> shown) {
         HashMap<Seq<Guid>, ReachedSurface> reached = toHashMap(shown.Map(static row => (row.Placed.Path, row)));
         return Instances.Placed(hidden).Bind(pieces => pieces.Filter(static piece => piece.Shows()).Strict().MapM(piece => reached.Find(piece.Path).Match(
@@ -217,7 +213,6 @@ public sealed class MaterialPreview {
     private static Graphic.Held Placed(Transform placement, Seq<Guid> path, Graphic graphic)
         => new Graphic.Held(new DrawState { ModelTransform = Conversions.Present(!placement.IsIdentity, placement), StandsFor = path }, [graphic]);
 
-    [Description("One drawing for each placement, and one for each object where a clipping plane lists what it cuts or spares")]
     private static IO<Seq<Graphic>> Shaded(Seq<ReachedSurface> rows, DisplayMaterial shading, HashMap<Guid, TexturePlacement> laid, bool listed, Option<Relief> relief) {
         (uint Object, Seq<ComponentIndex> Faces, Transform Placement) Key(ReachedSurface row)
             => (row.Placed.Object.RuntimeSerialNumber, row.Faces, relief.IsSome ? row.Placed.Placement : Transform.Identity);

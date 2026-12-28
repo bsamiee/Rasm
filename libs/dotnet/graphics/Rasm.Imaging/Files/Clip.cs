@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.IO.Hashing;
@@ -15,26 +14,21 @@ namespace Rasm.Imaging.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A movie, or numbered pictures beside each other, with a time of its own")]
-public sealed partial record Clip([property: Description("The movie, or any one of the numbered pictures")] string Source) : IDomains<Clip> {
+public sealed partial record Clip(string Source) : IDomains<Clip> {
     internal const double PicturesPerSecond = 24d;
 
     public static Seq<DomainRule<Clip>> Domains { get; } = [
         DomainRule.Of(static (Clip state) => state.Source, static _ => EffectFiles.Picture with { Kinds = EffectFiles.Picture.Kinds.Add(("Movie", Movies)) }),
     ];
 
-    [Description("Time of the clip where the shot starts, and seconds of it that pass for each second of the shot. Below 0 it runs back")]
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    [Description("Pictures a second. Omit for the rate of the movie, or 24 for numbered pictures")]
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public Option<double> Rate { get; init; }
 
-    [Description("What shows before its first picture and past its last")]
     public WrapMode Ending { get; init; } = WrapMode.Clamp;
 
     // --- [TIMES]
 
-    [Description("Picture that shows, seconds from there back to when it began to show, and seconds of the clip that pass in a second. None where nothing shows")]
     internal Option<(int Index, double Since, double Pace)> At(EffectContext context, PictureSequence held) {
         double place = Clock.At(context).Held.TotalSeconds * held.Rate + 1e-6d;
         double count = held.Count.Map(static count => (double)count).IfNone(double.PositiveInfinity);
@@ -51,7 +45,6 @@ public sealed partial record Clip([property: Description("The movie, or any one 
         (int Index, double Since, double Pace) Showing(double at, double pace) => ((int)at, (at - double.Floor(at)) / held.Rate, pace);
     }
 
-    [Description("Motion of the picture that shows toward the one before it, laid over a picture of any shape, and seconds of the clip that pass in a second. None where nothing shows or nothing can move")]
     internal Option<(Picture Vectors, shading_motion_field Field, float Pace)> Motion(EffectContext context, PictureSequence held)
         => held.Count == Some(1) ? None : At(context, held).Map(shown => {
             int other = shown.Index is 0 ? 1 : shown.Index - 1;
@@ -61,7 +54,6 @@ public sealed partial record Clip([property: Description("The movie, or any one 
 
     // --- [READING]
 
-    [Description("What the movie states beside its pictures, its light levels among it, or what the first of numbered pictures does")]
     public IO<FileMetadata> Metadata() => Open(Source).Map(static held => held.Metadata);
 
     [GeneratedRegex(@"^(?<name>.*?)(?<number>\d+)$", RegexOptions.CultureInvariant)]
@@ -69,7 +61,6 @@ public sealed partial record Clip([property: Description("The movie, or any one 
 
     private static Seq<string> Movies => OperatingSystem.IsMacOSVersionAtLeast(26) ? AppleMovies.Extensions : [];
 
-    [Description("Opens the clip in light of the sRGB primaries, unbounded. A picture of it is read once it is drawn")]
     internal static IO<PictureSequence> Open(string path)
         => OperatingSystem.IsMacOSVersionAtLeast(26) && Movies.Exists(extension => extension.Equals(Path.GetExtension(path), StringComparison.OrdinalIgnoreCase))
             ? AppleMovies.Open(path)
@@ -84,7 +75,6 @@ public sealed partial record Clip([property: Description("The movie, or any one 
             opened(index).Bind(pixels => IO.lift(Fault.Unless(pixels.Extent == extent, ImagingReason.Mismatch, (file(index), pixels.Extent, extent))
                 .Map(_ => pixels.Converted(ColorEncoding.LinearSrgb))))))) { Count = count, Metadata = metadata };
 
-    [Description("Files of one numbering from its first number to its last. A number left out shows the picture before it")]
     private static ImmutableArray<string> Numbered(string path) {
         return Numbering.Match(Path.GetFileNameWithoutExtension(path)) is { Success: true } parts && Path.GetDirectoryName(Path.GetFullPath(path)) is { } folder
             ? Filled(toSeq(Directory.EnumerateFiles(folder, $"*{Path.GetExtension(path)}")).Choose(file => Number(file, parts.Groups["name"].Value)).OrderBy(static row => row.Number).ToArray())

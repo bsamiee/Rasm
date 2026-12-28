@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Text.Json;
@@ -32,58 +31,43 @@ public sealed partial class EdgeChannel {
     public PixelMeasure Measure { get; }
 }
 
-[Description("What a line follows in a picture of its own")]
 public closed record ContourMarks {
-    [Description("The picture is the line itself, wherever any of its colors lies above the level")]
     public sealed record Mask(float Level) : ContourMarks;
-    [Description("The picture holds a number for each thing in red, whole or as a fraction, and the line runs where it changes")]
     public sealed record Identity : ContourMarks;
-    [Description("The picture holds normals, and the line runs where they turn by more than the angle")]
     public sealed record Crease(UnitsNet.Angle Turn) : ContourMarks;
-    [Description("The picture holds meters in red, and the line runs where a surface ends in front of another: where the depth bends by more than this share of itself")]
     public sealed record Silhouette(float Bend) : ContourMarks;
 }
 
-[Description("One line of a drawing along every mark it follows. It keeps what it marks from the lines after it, and lies over them")]
 public sealed record ContourLine(
-    [property: Description("Linear light")] Vector4 Color,
-    [property: Description("Pixels across, and the most a width in the scene takes")] VaryingNumber Width,
+    Vector4 Color,
+    VaryingNumber Width,
     params Seq<(ContourMarks Marks, Picture Guide)> Sources) {
-    [Description("Width in the scene at the depth of the mark")]
     public Option<UnitsNet.Length> World { get; init; }
 
-    [Description("Further shares of the width, each whole where its picture is 1, as the strength of an edge or the pressure of a hand")]
     public Seq<VaryingNumber> Shares { get; init; }
 
-    [Description("Share of the width by the depth of the mark, nearest first. It stays as it is before the first and past the last")]
     public Seq<(UnitsNet.Length Depth, float Share)> Taper { get; init; }
 
-    [Description("Noise the line swells and thins by, and the share of the width it takes. Its lengths count in short sides of the picture")]
     public Option<(NoiseSource Noise, HashSeed Seed, float Share)> Unevenness { get; init; }
 
-    [Description("Side of the edge the line lies on, -1 for the nearer surface, 0 for half on each and 1 for the farther one")]
     public VaryingNumber Alignment { get; init; } = new(0f);
 
-    [Description("Pixels the line strays from its edge")]
     public VaryingNumber Wobble { get; init; } = new(0f);
 
-    [Description("Share of the line left as gaps")]
     public VaryingNumber Breaks { get; init; } = new(0f);
 
-    [Description("Pixels from one stray or gap to the next")]
     public float Spacing { get; init; }
 
     public uint Seed { get; init; }
 }
 
-[Description("Lines along the marks of other pictures, the first over the others. They lie on a paper or on a picture in linear light, as large as the filtered one")]
 public sealed record Outlines(params Seq<ContourLine> Lines) : ImageFilter {
-    [Description("Meters to what each place shows, in red. It tells the nearer side of an edge from the farther one, and tapers and widths in the scene need it")] public Option<Picture> Depth { get; init; }
-    [Description("Lens the depth is seen through. Without one it is seen in perspective, and no width can count in the scene")] public Option<LensProjection> Lens { get; init; }
-    [Description("Light under the lines where no picture lies there")] public Vector4 Paper { get; init; }
-    [Description("Picture under the lines")] public Option<Picture> Under { get; init; }
-    [Description("Share of that picture that stays")][Range(0d, 1d)] public float Kept { get; init; } = 1f;
-    [Description("Size of the whole picture and the first pixel of this part in it. The lens is that of the whole")] public Option<(PixelExtent Extent, System.Drawing.Point Origin)> Window { get; init; }
+    public Option<Picture> Depth { get; init; }
+    public Option<LensProjection> Lens { get; init; }
+    public Vector4 Paper { get; init; }
+    public Option<Picture> Under { get; init; }
+    [Range(0d, 1d)] public float Kept { get; init; } = 1f;
+    public Option<(PixelExtent Extent, System.Drawing.Point Origin)> Window { get; init; }
 }
 
 [SmartEnum<string>]
@@ -152,7 +136,6 @@ public sealed record BrightnessKey : IEffect<BrightnessKey> {
 
     public Fraction Threshold { get; init; } = Fraction.Half;
     public Fraction Softness { get; init; } = Fraction.Clamped(0.05f);
-    [Description("Measures the change across this distance instead of the brightness itself")]
     public Option<ShortSideLength> Span { get; init; }
     public bool Inverted { get; init; }
     public bool ShowMatte { get; init; }
@@ -173,7 +156,7 @@ public sealed record BrightnessKey : IEffect<BrightnessKey> {
         => new(Inverted ? Vector4.Zero : Vector4.One, Inverted ? Vector4.One : Vector4.Zero, (float)Threshold, (float)Softness, context.Working);
 }
 
-public sealed record EdgeMatte(ThresholdMatte Matte, [property: Description("Pixels each way over which the slope of light is measured")] float Reach = 1f) : ImageFilter;
+public sealed record EdgeMatte(ThresholdMatte Matte, float Reach = 1f) : ImageFilter;
 
 public sealed record ThresholdMatte(Vector4 Foreground, Vector4 Background, float Threshold, float Softness, Gamut Working) : PositionalOperation;
 
@@ -182,7 +165,6 @@ public sealed record EdgeSource(EdgeChannel Channel, Gamut Working) : Positional
 public sealed record EdgeDetect : IEffect<EdgeDetect> {
     public EdgeOperator Operator { get; init; } = EdgeOperator.Canny;
     public EdgeChannel Source { get; init; } = EdgeChannel.Luma;
-    [Description("Lines drawn along the edges, and none shows how strong each edge is")]
     public Option<EdgeLines> Lines { get; init; } = new EdgeLines { Fill = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d) };
     public Option<ShortSideLength> Softening { get; init; }
     [Range(0d, 1d)]
@@ -261,17 +243,15 @@ public sealed record InkLines : IEffect<InkLines> {
 }
 
 public sealed record CoherentLines(float Width, float Threshold, float Softness, float Coherence, Vector4 Ink, Vector4 Paper, Gamut Working, double Smoothing = 1.5d) : ImageFilter {
-    [Description("Light below which the paper fills with ink, 0 for lines alone")][Range(0d, 65504d)] public float Fill { get; init; }
-    [Description("Directions the lines join along, as Printing.Form measures them. Those of the picture itself without them")] public Option<Picture> Form { get; init; }
+    [Range(0d, 65504d)] public float Fill { get; init; }
+    public Option<Picture> Form { get; init; }
 }
 
 public sealed record EdgeLines([property: Usual(0.02d, 0.5d)] float Threshold = 0.1f) {
     public Unicolour Line { get; init; } = new(ColourSpace.Rgb, 1d, 1d, 1d);
     public Option<Unicolour> Fill { get; init; }
-    [Description("How far image luminance blends the fill toward the line color")]
     [Range(0d, 1d)]
     public float ToneStrength { get; init; }
-    [Description("Gaussian sigma for the fill tone. Leave unset to follow edge softening")]
     public Option<ShortSideLength> ToneSoftening { get; init; }
     [Range(0d, 1d)]
     public float WidthByStrength { get; init; }
@@ -295,7 +275,6 @@ public sealed record EdgeAntialias(
     [property: Range(1, byte.MaxValue)] int Search = 12) : IEffect<EdgeAntialias> {
     public static EdgeAntialias Default { get; } = new();
 
-    [Description("What antialiasing leaves alone")]
     public Option<Coverage> Protection { get; init; }
 
     bool IEffect<EdgeAntialias>.Idle => Protection == Some(Coverage.Whole);

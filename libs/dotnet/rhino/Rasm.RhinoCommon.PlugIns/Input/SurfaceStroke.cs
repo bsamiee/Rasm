@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Rasm.RhinoCommon.Documents.Blocks;
@@ -16,13 +15,8 @@ namespace Rasm.RhinoCommon.PlugIns.Input;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("""
-    Place on a stroke in document units: its middle, the outward normal of the surface there, its whole width, and how firm it is from 0 to 1.
-    Without a normal the stroke lies on no surface, and marks every side within its reach
-    """)]
 [JsonConverter(typeof(StrokePointJson))]
 public readonly record struct StrokePoint(Point3d At, Vector3d Normal, double Width, double Pressure) {
-    [Description("Turns sharply here, as over an arris, in place of curving through")]
     public bool Corner { get; init; }
 
     internal static StrokePoint Between(StrokePoint from, StrokePoint to, double share)
@@ -38,10 +32,6 @@ public readonly record struct StrokePoint(Point3d At, Vector3d Normal, double Wi
     private static Vector3d Unit(Vector3d way) => way.Length is > 0d and var length ? way / length : Vector3d.Zero;
 }
 
-[Description("""
-    Stroke of a brush over the surfaces of a model. Distances from it are measured in space, so it runs over an arris, a seam and the gap to the next object.
-    The id stays through edits, also where several objects hold the same stroke
-    """)]
 public sealed record SurfaceStroke(Guid Id, Seq<StrokePoint> Points) {
     private const double Visible = 1d / 40d;
 
@@ -52,7 +42,6 @@ public sealed record SurfaceStroke(Guid Id, Seq<StrokePoint> Points) {
 
     // --- [CONSTRUCTION]
 
-    [Description("Runs along a curve at one width. Without normals, as for an arris, it marks every face it reaches")]
     public static Fin<SurfaceStroke> Along(Guid id, Curve curve, double width, Tolerances tolerances, Func<Point3d, Option<Vector3d>>? normal = null) {
         using PolylineCurve? run = curve.ToPolyline(tolerances.Absolute, tolerances.Angle, minimumLength: 0d, maximumLength: 0d);
         return Conversions.Required(run, subject: curve.ObjectType).Map(held => {
@@ -66,7 +55,6 @@ public sealed record SurfaceStroke(Guid Id, Seq<StrokePoint> Points) {
 
     // --- [READING]
 
-    [Description("How far a place lies past the edge of the stroke, below 0 within it, and which of its points is nearest")]
     public (double Past, int Index) Nearest(Point3d at)
         => Runs.Map((run, index) => {
             Line line = new(run.From.At, run.To.At);
@@ -75,7 +63,6 @@ public sealed record SurfaceStroke(Guid Id, Seq<StrokePoint> Points) {
             return (Past: near.At.DistanceTo(at) - near.Width / 2d, Index: share > 0.5d ? index + 1 : index);
         }).Fold((Past: double.PositiveInfinity, Index: 0), static (best, next) => next.Past < best.Past ? next : best);
 
-    [Description("The stroke as a strip that lies this far over its surface")]
     public Mesh Strip(double lift = 0d) {
         Mesh strip = new();
         Runs.Iter(run => {
@@ -101,14 +88,12 @@ public sealed record SurfaceStroke(Guid Id, Seq<StrokePoint> Points) {
 
     public SurfaceStroke Widened(double factor) => this with { Points = Points.Map(point => point with { Width = point.Width * factor }).Strict() };
 
-    [Description("What is left where the middle of another stroke of an eraser's width did not pass. The first part keeps the id of the stroke")]
     public Seq<SurfaceStroke> Erased(SurfaceStroke eraser)
         => toSeq(eraser.Dabs.Fold(Runs, static (runs, dab) => runs.Bind(run => Outside(run.From, run.To, dab.At, dab.Width / 2d)).Strict())
                 .Segment(static (run, before, _) => run.From.At != before.To.At))
             .Map((part, index) => new SurfaceStroke(index is 0 ? Id : ContentKeys.Of(nameof(Erased), hash => hash.Id(Id).Number(part[0].From.At.X).Number(part[0].From.At.Y).Number(part[0].From.At.Z)).Id,
                 toSeq(part).Map(static run => run.From).Add(part[^1].To).Strict())).Strict();
 
-    [Description("Round marks close enough together to stand for the whole stroke")]
     private Seq<StrokePoint> Dabs
         => Runs.Bind(static run => {
             int steps = int.Max(1, (int)double.Ceiling(4d * run.From.At.DistanceTo(run.To.At) / double.Max(double.Min(run.From.Width, run.To.Width), double.Epsilon)));
@@ -125,7 +110,6 @@ public sealed record SurfaceStroke(Guid Id, Seq<StrokePoint> Points) {
             : (enters > 0d ? Seq((From: from, To: StrokePoint.Between(from, to, enters))) : []) + (leaves < 1d ? Seq((From: StrokePoint.Between(from, to, leaves), To: to)) : []);
     }
 
-    [Description("One stroke out of two, run together where their ends are nearest")]
     public SurfaceStroke Joined(SurfaceStroke next)
         => (Points, next.Points) switch {
             ([], _) => this with { Points = next.Points },
@@ -138,7 +122,6 @@ public sealed record SurfaceStroke(Guid Id, Seq<StrokePoint> Points) {
             },
         };
 
-    [Description("Leaves out the points nobody would miss at the width of the stroke")]
     public SurfaceStroke Reduced() {
         return Points.Count < 3 ? this : this with { Points = (Points[0].Cons(Kept(0, Points.Count - 1)).Add(Points[^1])).Strict() };
 
@@ -171,21 +154,13 @@ file sealed class StrokePointJson : JsonConverter<StrokePoint> {
     }
 }
 
-[Description("A finished stroke, the objects its middle ran over, the width of the brush as keys left it, and whether the eraser end of a pen drew it")]
 public sealed record BrushStroke(SurfaceStroke Stroke, Seq<PlacedObject> On, UnitsNet.Length Width, bool Erases);
 
-[Description("""
-    A stroke painted over surfaces from press to release, under a ring of the brush's real size. Nothing reaches the document.
-    [ and ] change the width, Shift turns Straight around while it is held, and a pen says how firm the stroke is
-    """)]
 public sealed record StrokeRequest(UnitsNet.Length Width) : Request<BrushStroke> {
-    [Description("Faces the brush lies on, any where none are stated, its color, and what else follows the pointer")]
     public PointRequest Point { get; init; } = new();
 
-    [Description("Draws from the place pressed to the pointer, over any corner between, in place of following the hand")]
     public bool Straight { get; init; }
 
-    [Description("Told each width a key sets, to keep it for the next stroke")]
     public Func<UnitsNet.Length, IO<Unit>> Resized { get; init; } = static _ => unitIO;
 
     public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<BrushStroke, IO<T>> answered)
@@ -202,7 +177,6 @@ public sealed record StrokeRequest(UnitsNet.Length Width) : Request<BrushStroke>
             select answer).Bracket();
 }
 
-[Description("A place the middle of the brush was over, and the face it lay on")]
 internal sealed record BrushPlace(StrokePoint Point, FaceHit Hit);
 
 internal sealed record HeldBrush(double Width, DocumentUnits Units) {
@@ -251,7 +225,6 @@ internal sealed record HeldBrush(double Width, DocumentUnits Units) {
 
     // --- [PATH]
 
-    [Description("Lays what the pen reported since the last move. Each place is where its line of sight meets the face before or the face after")]
     private HeldBrush Passed(PointPick move, FaceHit next)
         => (from last in Laid.Last
             from view in move.View
@@ -264,7 +237,6 @@ internal sealed record HeldBrush(double Width, DocumentUnits Units) {
         => toSeq(Seq(before, after).Choose(face => Intersection.LinePlane(ray, face.Frame, out double at) ? face.Nearest(ray.PointAt(at), Units.Tolerances.Absolute) : None)
             .OrderBy(hit => ray.DistanceTo(hit.At, limitToFiniteSegment: false))).Head;
 
-    [Description("Goes on to a place. The end follows the hand until it is far enough from the place before to be kept")]
     private HeldBrush To(FaceHit hit, double pressure, bool straight) {
         BrushPlace next = new(new StrokePoint(hit.At, hit.Frame.Normal, Width, pressure), hit);
         int anchor = Anchor.IfNone(Laid.Count);
@@ -273,7 +245,6 @@ internal sealed record HeldBrush(double Width, DocumentUnits Units) {
         return this with { Laid = (kept + kept.Last.Bind(last => Arris(last, next)).ToSeq()).Add(next).Strict(), Anchor = Conversions.Present(straight, anchor), Pressure = pressure };
     }
 
-    [Description("Where the shortest way from one face to the next crosses the edge between them, none for faces that share no edge there")]
     private Option<BrushPlace> Arris(BrushPlace from, BrushPlace to) {
         Plane first = new(from.Point.At, from.Point.Normal);
         Plane second = new(to.Point.At, to.Point.Normal);
@@ -292,7 +263,6 @@ internal sealed record HeldBrush(double Width, DocumentUnits Units) {
 
     private HeldBrush Ringed() => this with { Ring = Over.Bind(static move => move.Face).Map(hit => Reached(hit, Width / 2d)).IfNone([]) };
 
-    [Description("What a ball of the brush's size cuts out of every face of the piece near it, so the ring bends over an arris as the stroke does")]
     private static Seq<Polyline> Reached(FaceHit hit, double radius) {
         PlacedObject piece = hit.Piece;
         using GeometryBase? shape = piece.Object.Geometry is Brep or Extrusion or Surface ? piece.Object.DuplicateGeometry() : null;
@@ -304,7 +274,6 @@ internal sealed record HeldBrush(double Width, DocumentUnits Units) {
             .Filter(static cut => !cut.IsEmpty).IfNone(() => Seq(new Polyline(Around(hit.Frame, radius))));
     }
 
-    [Description("Part of the ring on one face. A face turned away from the brush, as the back of a wall, takes none")]
     private static Seq<Polyline> Cut(BrepFace face, Plane brush, double radius) {
         double reach = face.ClosestPoint(brush.Origin, out double u, out double v)
             ? double.Sqrt(double.Max(0d, radius * radius - face.PointAt(u, v).DistanceToSquared(brush.Origin))) : 0d;

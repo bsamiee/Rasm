@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Skia.Styling;
@@ -8,22 +7,14 @@ namespace Rasm.Skia.Layout;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("The area a host gives its panes, in points from its top left corner, with the pixels each point takes")]
 public sealed record Stage(SKRect Bounds, float Scale) {
-    [Description("The docked panel, by the edge of the area it stands at")]
     public Option<(UnitPoint Edge, SKRect Frame)> Panel { get; init; }
-    [Description("The panel stands in another window than the views, so Tab goes round through both")]
     public bool PanelFloats { get; init; }
-    [Description("The views of the application that panes float over")]
     public Seq<StageRegion> Regions { get; init; }
     public Option<Key> ActiveRegion { get; init; }
-    [Description("Where things of the application stand that a pane can be placed beside")]
     public HashMap<Key, SKPoint> Targets { get; init; }
-    [Description("The view below is being turned, moved or zoomed")]
     public bool Moving { get; init; }
-    [Description("The application itself is dragging something, so panes that fade while something is held fade")]
     public bool Holding { get; init; }
-    [Description("The panes have a window of their own. Elsewhere Escape gives the keyboard back to the application at last")]
     public bool Window { get; init; }
     public StagePhase Phase { get; init; } = StagePhase.Active;
 

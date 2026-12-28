@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Darkroom.Output.Formats;
 using Darkroom.Output.Proofs;
 using Darkroom.Pictures;
@@ -255,7 +254,6 @@ internal static class FileRows {
 }
 
 internal static class CompanionRows {
-    [Description("One kind of file beside the pictures: whether it is written, what it is and what shows it")]
     private sealed record Companion(Bound<bool> Toggle, Seq<PlannedFile.Auxiliary> Files, string Suffix, string Detail) {
         internal Option<string> Missing { get; init; }
         internal Option<ItemPicture> Picture { get; init; }

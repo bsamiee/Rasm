@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -33,9 +32,7 @@ namespace Rasm.RhinoCommon.Materials.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Forms designs on the graphics processor of a Mac, lights their pictures as a photographer does and draws a preview at the pixels a view shows")]
 public sealed class MetalDesignForming(TimeProvider clock) : DesignForming {
-    [Description("Time the first picture of a preview may take. It is as coarse as that asks, and gets finer behind the person")]
     public NodaTime.Duration Response { get; init; } = NodaTime.Duration.FromMilliseconds(50);
 
     public override IO<MaterialLibrary> Library(MaterialDesign design) => MetalMaterials.For(design).Map<MaterialLibrary>(static library => library);
@@ -75,7 +72,6 @@ public sealed class MetalDesignForming(TimeProvider clock) : DesignForming {
 }
 
 internal sealed class MaterialPainter : ISurfacePainter {
-    [Description("Surfaces as the pass draws them, whatever design lies on them")]
     private sealed record Laying(Seq<ReachedSurface> Surfaces, HashMap<Guid, TexturePlacement> Mappings, TextureProjection Projection, UnitsNet.Length Width) {
         internal bool Translucent { get; init; }
     }
@@ -233,7 +229,6 @@ internal sealed class MaterialPainter : ISurfacePainter {
                 select unit).As()
             select unit).Bracket();
 
-    [Description("Reads an environment on Rhino's thread, and answers what turns it into light on any other while the scope is open")]
     internal static IO<Func<SceneSurroundings>> Around(RenderEnvironment environment, float gamma)
         => (from color in use(() => environment.SimulateEnvironment(isForDataOnly: true)).Map(static held => new Color4f(held.BackgroundColor))
             from texture in IO.lift(() => Optional(environment.FindChild(environment.TextureChildSlotName) as RenderTexture))

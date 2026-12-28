@@ -25,7 +25,6 @@ internal sealed record Choices<T>(Bound Owner, Seq<(Key Key, T Item)> Rows, Func
     private readonly HashMap<Key, T> _items = Keyed.Index(Rows);
     private readonly HashMap<T, Key> _keys = Keyed.Index(Rows.Map(static row => (row.Item, row.Key)));
 
-    [Description("What the domain of the value lists, else every value its type states")]
     internal static Seq<T> Offered(Bound<T> value) => value.Domain is Domain<T>.Offered { Items: var items } ? items : Stated;
 
     internal static Seq<T> Stated

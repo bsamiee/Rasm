@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 
 namespace Rasm.Skia.Styling;
@@ -16,7 +15,6 @@ public sealed class StyleRole {
 
     private StyleRole(Seq<StyleRole> origins) => Lineage = this.Cons(origins);
 
-    [Description("One role for what is two things at once, a link in bold. This role goes over the other, and the same two always give the same role")]
     public StyleRole Over(StyleRole under) => Is(under) ? this : s_joined.GetOrCreateValue(this).GetValue(under, lower => new((Lineage + lower.Lineage).Distinct().Strict()));
 
     public bool Is(StyleRole role) => Lineage.Exists(ancestor => ReferenceEquals(ancestor, role));

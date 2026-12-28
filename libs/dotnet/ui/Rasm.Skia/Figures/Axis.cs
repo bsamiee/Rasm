@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics.Tensors;
 using CommunityToolkit.HighPerformance.Buffers;
@@ -68,7 +67,6 @@ public closed record Axis : IInterpolated<Axis> {
     public sealed record Continuous : Axis {
         public Scale Scale { get; }
 
-        [Description("A function that places each value after the curve of the scale, and its inverse")]
         public Option<(Func<float, float> Forward, Func<float, float> Inverse)> Mapping { get; init; }
 
         internal Continuous(AxisRange domain, Scale scale) : base(domain) => Scale = scale;
@@ -155,9 +153,7 @@ public closed record Axis : IInterpolated<Axis> {
         public Instant Origin { get; }
         public DateTimeZone Zone { get; }
         public IsoDayOfWeek WeekStart { get; init; } = IsoDayOfWeek.Monday;
-        [Description("Calendar whose months and years are marked and named, which is that of the reader where none is stated")]
         public Option<CalendarSystem> Calendar { get; init; }
-        [Description("Writes a time as what has passed since the origin, in place of its local date and hour")]
         public Option<Notation> Elapsed { get; init; }
 
         private Time(AxisRange domain, Instant origin, DateTimeZone zone) : base(domain) => (Origin, Zone) = (origin, zone);
@@ -174,7 +170,6 @@ public closed record Axis : IInterpolated<Axis> {
 
         public override Option<Axis> WithDomain(AxisRange range) => Validated(range, Origin, Zone).Map(_ => (Axis)(this with { Domain = range })).ToOption();
 
-        [Description("Where a moment stands on the axis")]
         public float At(Instant moment) => (float)(moment - Origin).TotalSeconds;
 
         public Instant Moment(double value) => Origin + NodaTime.Duration.FromSeconds(value);
@@ -210,7 +205,6 @@ public closed record Axis : IInterpolated<Axis> {
     internal const int Pocket = 16;
 
     public AxisRange Domain { get; private protected init; }
-    [Description("Shares of the plain axis that stand at other shares, as stated by Aligned")]
     public Seq<(float Plain, float Share)> Stops { get; private init; }
     public Option<string> Unit { get; init; }
     public Option<string> Name { get; init; }
@@ -248,7 +242,6 @@ public closed record Axis : IInterpolated<Axis> {
 
     // --- [DOMAINS]
 
-    [Description("Shows the usual range of the scale, or its limits, else the extent of the data out to round values of the shown unit")]
     public static Func<DataExtent, Fin<Axis>> Over(Scale scale)
         => extent => ScaleTicks.Domain(scale, extent).Bind(domain => Continuous.Validated(domain, scale)).Map(static axis => (Axis)axis);
 
@@ -269,7 +262,6 @@ public closed record Axis : IInterpolated<Axis> {
 
     public virtual Option<Axis> WithDomain(AxisRange range) => Some(this with { Domain = range });
 
-    [Description("Stands each value at a share of the axis, and what lies between two of them in proportion")]
     public Fin<Axis> Aligned(Seq<(float Value, float Share)> stops) {
         Seq<(float Value, float Share)> knots = toSeq(stops.OrderBy(static stop => stop.Share)).Strict();
         float[] plain = [.. knots.Map(static stop => stop.Value)];
@@ -374,7 +366,6 @@ public closed record Axis : IInterpolated<Axis> {
 
     // --- [TICKS]
 
-    [Description("Ticks with their labelled ones at least this share of the axis apart")]
     public Seq<Tick> Ticks(float least)
         => Stops.IsEmpty ? Marked(least) : Separated(toSeq(Plain.Marked(least).OrderBy(static tick => tick.Value)), least);
 
@@ -432,6 +423,5 @@ public closed record Axis : IInterpolated<Axis> {
 
     private protected virtual Fin<double> Read(string text, float current, QuantityFormat format) => format.Read(Notation.IfNone(static () => Scale.Free.Notation), current, text);
 
-    [Description("Writes a value as precisely as ticks this share of the axis apart need, or as a readout with no share stated")]
     public abstract Func<float, string> Formatter(QuantityFormat format, Option<float> least = default);
 }

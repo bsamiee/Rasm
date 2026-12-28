@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using System.IO.Hashing;
 using System.IO.MemoryMappedFiles;
@@ -112,7 +111,6 @@ internal sealed record LaneSamples(int Lane, Point Corner, Seq<Rectangle> Seen, 
     }
 }
 
-[Description("Samples of one property over a window of a raster. Each lane holds memory of its own where it varies, none where it is even, and can lie in a file that is read where it is looked at")]
 public sealed class PropertyPlane {
     private const int BlockPixels = 1 << 12;
 
@@ -139,7 +137,6 @@ public sealed class PropertyPlane {
             => values.View.Span.GetRowSpan(y - values.Origin.Y).Slice(x - values.Origin.X, block.Width).CopyTo(block.GetRowSpan(0)))[0];
     }
 
-    [Description("Copies samples that can go when the call returns, one, two or four lanes beside each other. The covered range leaves out what texels outside every chart hold")]
     public static Fin<PropertyPlane> Of(MaterialProperty property, PixelExtent extent, Rectangle window, Func<ReadOnlySpan2D<float>> samples, Option<LaneRange> covered = default) {
         (int width, int height) = (samples().Width, samples().Height);
         int stride = width / int.Max(1, window.Width);

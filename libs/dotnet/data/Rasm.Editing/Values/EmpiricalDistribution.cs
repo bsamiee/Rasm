@@ -1,11 +1,9 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 
 namespace Rasm.Editing.Values;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("How values spread, each counted by its weight, as the lengths of bricks by their number or the rain on a wall by the area it reaches")]
 public sealed class EmpiricalDistribution {
     private readonly struct Bound(double sought) : IComparable<double> {
         public int CompareTo(double other) => other <= sought ? 1 : -1;
@@ -18,7 +16,6 @@ public sealed class EmpiricalDistribution {
 
     public double Most => _values[^1];
 
-    [Description("Weight of all its values together")]
     public double Weight { get; }
 
     private EmpiricalDistribution(double[] values, double[] weights) {
@@ -31,7 +28,6 @@ public sealed class EmpiricalDistribution {
 
     public static Fin<EmpiricalDistribution> Of(Seq<double> values) => Of(values.Map(static value => (value, 1d)));
 
-    [Description("A value that is no finite number counts for nothing, as does one without weight")]
     public static Fin<EmpiricalDistribution> Of(IEnumerable<(double Value, double Weight)> samples) {
         (double Value, double Weight)[] held = [.. samples.Where(static sample => double.IsFinite(sample.Value) && sample.Weight is > 0d and < double.PositiveInfinity)];
         return Fault.Unless(held.Length > 0, EditingReason.Missing, nameof(samples))

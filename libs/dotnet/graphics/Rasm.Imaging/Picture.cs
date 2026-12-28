@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Values;
@@ -24,7 +23,6 @@ namespace Rasm.Imaging;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Draws a picture of one size from its settings and the pictures they name")]
 public closed record PictureGenerator;
 
 public closed class Picture : KernelResource {
@@ -52,7 +50,6 @@ public closed class Picture : KernelResource {
     public sealed class Positional(Picture input, PositionalOperation operation) : InputPass(input) {
         public PositionalOperation Operation { get; } = operation;
 
-        [Description("Larger picture this one is a part of, with the place of its first pixel there, from which the operation counts its places. Unset, it counts them in this one alone")]
         public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
     }
 
@@ -63,7 +60,6 @@ public closed class Picture : KernelResource {
     public sealed class Warped(Picture input, Warp warp) : InputPass(input) {
         public Warp Warp { get; } = warp;
 
-        [Description("Plane of the scene the picture holds, which says whether its numbers mix")]
         public Option<PlaneRole> Role { get; init; }
     }
 
@@ -72,24 +68,18 @@ public closed class Picture : KernelResource {
         public PictureGenerator Generator { get; } = generator;
     }
 
-    [Description("A field over a picture of any size, its numbers as they stand and none held between 0 and 1")]
     public sealed class Pattern(PixelExtent extent, Field field) : Picture {
         public PixelExtent Extent { get; } = extent;
         public Field Field { get; } = field;
 
-        [Description("Larger picture this one shows a part of, and that part")]
         public Option<(PixelExtent Extent, UnitRect Part)> Whole { get; init; }
 
-        [Description("Sides of the whole that meet, so that a pattern closes there")]
         public (bool Across, bool Down) Closed { get; init; }
 
-        [Description("Moment its moving fields are read at")]
         public double Seconds { get; init; }
 
-        [Description("Time they are seen moving, over which they are averaged")]
         public double Shutter { get; init; }
 
-        [Description("What its numbers are. Colors of a field are linear Rec.709 light times their alpha")]
         public PixelContent Stated { get; init; } = s_light;
     }
 
@@ -110,18 +100,15 @@ public closed class Picture : KernelResource {
         public uint Seed { get; init; }
     }
 
-    [Description("What masks select over a picture, from 0 to 1 in gray and at its size. A mask without a picture of its own measures this one, and no masks select everything")]
     public sealed class Masked(Picture input, Seq<Mask> masks) : InputPass(input) {
         public Seq<Mask> Masks { get; } = masks;
 
-        [Description("Selection the first mask joins, from 0 to 1 in red")]
         public Option<Picture> Before { get; init; }
     }
 
     public sealed class Measured(Picture input, Measurement measurement) : InputPass(input) {
         public Measurement Measurement { get; } = measurement;
 
-        [Description("Primaries whose light is measured")]
         public Gamut Working => (Measurement.Working || Input.Content.Encoding.Map(static stated => stated.Gamut)).IfNone(Gamut.StandardRgb);
     }
 
@@ -146,7 +133,6 @@ public closed class Picture : KernelResource {
         public KernelRun Run { get; } = run;
         public int Output { get; } = output;
 
-        [Description("What its numbers are. Colors times their alpha where the kernel says nothing")]
         public PixelContent Stated { get; init; } = s_colors;
     }
 
@@ -160,7 +146,6 @@ public closed class Picture : KernelResource {
 
     public static Picture Of(IGpuResource texture, PixelContent content) => new Image(new PixelSource.Held(texture, content));
 
-    [Description("A picture larger than it should stand in memory, read a band at a time once it is drawn. Equal keys hold equal pixels. PictureFile.Deferred makes one of a file")]
     public static Picture Of(PixelReader pixels, UInt128 key) => new Image(new PixelSource.Deferred(key, pixels.Content, IO.pure(pixels)));
 
     public static Picture Of(PixelFrame frame, ColorEncoding working)
@@ -174,7 +159,6 @@ public closed class Picture : KernelResource {
         return new([request], found => found(request).Bind(Fin<T> (value) => value is T held ? held : Fault.Of(ImagingReason.Mismatch, request.Measurement)));
     }
 
-    [Description("Numbers a kernel or an operation looks up, in rows of a width, or in one row without one")]
     public static Fin<Picture> Table(ReadOnlySpan<Vector4> texels, Option<int> width = default) => PixelFrame.Row(texels, new PixelContent.Values(), width).Map(Of);
 
     public PixelContent Content
@@ -230,7 +214,6 @@ public closed class Picture : KernelResource {
     private static PixelContent Uploaded(PixelContent content) => Worked(content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Straight
         ? content.WithAlpha(AlphaConvention.Associated) : content);
 
-    [Description("Content without the headroom a file states, as any step of a picture can move its brightest light")]
     private static PixelContent Worked(PixelContent content) => content is PixelContent.Colors { Headroom: > 1f } colors ? colors with { Headroom = 1f } : content;
 
     // --- [ADJUSTMENTS]
@@ -249,11 +232,9 @@ public closed class Picture : KernelResource {
 
     public Picture Times(Picture light) => BlendingMode.Multiply.Composite(Opaque, light.Opaque, 1f, []).WithAlpha(this);
 
-    [Description("The picture times a start and so much of the red and the green of a picture of numbers")]
     internal Picture Weighed(Picture numbers, float start, float red, float green = 0f)
         => Times(new Transformed(numbers.Opaque, new ColorTransform.Affine(new(red, red, red, 0f, green, green, green, 0f, 0f, 0f, 0f, 0f, start, start, start, 1f))));
 
-    [Description("The picture with so much of the light of another added")]
     public Picture Plus(Picture light, float amount = 1f) => BlendingMode.Normal.Layered(this, light, amount, [], addsLight: true);
 
     public Picture Exposed(float stops) => stops is 0f ? this : new Transformed(this, Exposure(stops));
@@ -282,18 +263,13 @@ public closed class Picture : KernelResource {
                 .IfNone(() => new Warped(this, warp) { Role = role });
 }
 
-[Description("Pictures of one size at a steady rate, each made when it is drawn")]
-public sealed record PictureSequence(PixelExtent Extent, [property: Description("Pictures a second")] double Rate, Func<int, Picture> Picture) {
-    [Description("How many it holds. None where it has no last one")]
+public sealed record PictureSequence(PixelExtent Extent, double Rate, Func<int, Picture> Picture) {
     public Option<int> Count { get; init; }
 
-    [Description("What its file states beside the pictures, the light levels of a movie among it")]
     public FileMetadata Metadata { get; init; } = FileMetadata.Empty;
 
-    [Description("Number of the picture that shows at a time, below 0 before the first")]
     public int At(NodaTime.Duration time) => At(time, Rate);
 
-    [Description("A picture of it by number, cut to the shape of another size and scaled to it")]
     internal Picture Covering(int index, PixelExtent extent) {
         double scale = double.Max((double)extent.Width / Extent.Width, (double)extent.Height / Extent.Height);
         Size kept = new(int.Clamp((int)double.Round(extent.Width / scale, MidpointRounding.ToEven), 1, Extent.Width), int.Clamp((int)double.Round(extent.Height / scale, MidpointRounding.ToEven), 1, Extent.Height));
@@ -304,7 +280,6 @@ public sealed record PictureSequence(PixelExtent Extent, [property: Description(
         return kept == new Size(extent.Width, extent.Height) ? cut : new Picture.Filtered(cut, new ImageFilter.Scale(extent, Resampling.Lanczos));
     }
 
-    [Description("Names a picture without reading it")]
     internal UInt128 Key(int index) {
         return Named(Picture(index)).IfNone((UInt128)(uint)index);
 

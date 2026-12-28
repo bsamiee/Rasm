@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Events;
@@ -41,7 +40,6 @@ public sealed record CommandPresentation(string Name) {
 
     public Option<string> Help { get; init; }
 
-    [Description("Further sentences of the tooltip. Each is translated on its own")]
     public Seq<string> Notes { get; init; }
 
     public Option<IconResource> Icon { get; init; }
@@ -56,7 +54,6 @@ public sealed record CommandPresentation(string Name) {
 
     public string Text => LocalText.Of(Caption).Local;
 
-    [Description("Help and notes on one line, each sentence put into another language by the caller")]
     public Option<string> Tooltip(Func<string, string> translated)
         => (Help.ToSeq() + Notes) switch {
             { IsEmpty: false } sentences => Some(string.Join(" · ", sentences.Map(translated))),
@@ -81,21 +78,17 @@ public sealed record Condition<TSubject>(Func<TSubject, IO<bool>> Holds) {
     public static Condition<TSubject> operator !(Condition<TSubject> condition) => condition with { Holds = subject => condition.Holds(subject).Map(static held => !held) };
 }
 
-[Description("One thing a person can run from a toolbar, a menu, a header or the desktop. It runs its action, opens its groups as a flyout or submenu, or both")]
 public sealed record CommandItem<TAction>(CommandPresentation Presentation) where TAction : notnull {
     public CommandItem(CommandPresentation presentation, TAction action) : this(presentation) => Action = Some(action);
 
     public Option<TAction> Action { get; init; }
 
-    [Description("Item the right click of its button runs. A menu lists it below its own")]
     public Option<CommandItem<TAction>> Alternate { get; init; }
 
     public Seq<Seq<CommandItem<TAction>>> Groups { get; init; }
 
-    [Description("One of its items holds at a time. Menus mark them as radio items, and a button without an action of its own runs the first")]
     public bool Exclusive { get; init; }
 
-    [Description("Toolbar of another file its button opens")]
     public Option<(Guid File, Guid Toolbar)> Link { get; init; }
 
     public FlyoutStyle Flyout {
@@ -111,14 +104,12 @@ public sealed record CommandItem<TAction>(CommandPresentation Presentation) wher
            from marked in Marked.Traverse(rule => rule.Holds(document)).As()
            select (enabled, marked);
 
-    [Description("The same item over another kind of action, as a node of Rhino's Object Manager runs one on the nodes selected")]
     public CommandItem<TOut> Map<TOut>(Func<TAction, TOut> change) where TOut : notnull
         => new(Presentation) {
             Action = Action.Map(change), Alternate = Alternate.Map(press => press.Map(change)), Groups = Groups.Map(group => group.Map(item => item.Map(change)).Strict()).Strict(),
             Exclusive = Exclusive, Link = Link, Flyout = Flyout, Enabled = Enabled, Marked = Marked,
         };
 
-    [Description("What a left and a right click run where a platform is reached")]
     public (Option<CommandItem<TAction>> Left, Option<CommandItem<TAction>> Right) Clicks(Func<HostPlatforms, bool> reached) {
         bool Runs(CommandItem<TAction> press) => reached(Presentation.Platforms) && reached(press.Presentation.Platforms) && press.Action.IsSome;
         Option<CommandItem<TAction>> left = Seq(this).Concat(Exclusive ? Groups.Flatten() : []).Find(Runs);

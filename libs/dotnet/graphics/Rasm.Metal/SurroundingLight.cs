@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
@@ -16,10 +15,6 @@ namespace Rasm.Metal;
 
 public static class SurroundingLight {
     extension(VolumeScene scene) {
-        [Description("Light of the volumes apart from what stands in them, with its slices of distance, so particles and sprites are lit and hidden inside the smoke. One drawing gives it all. The slices of a moving view gather over its frames as it says they are averaged, "
-            + "each from the light drawn in the frame before, and stand alone where it says nothing. A volume that names a grid not given is refused by its number, "
-            + "and a mask by its file. What stands behind them comes back as their hot air bends it. Depths of the scene from the lamps, by the looks of VolumeScene.Sights, cut its shafts. "
-            + "Embers light the smoke around them from the boxes of Volume.Embers, and are drawn in it once this light is their Volumes")]
         public Fin<SurroundingVolumes> Around(Camera camera, NodaTime.Duration time, Option<Picture> depth = default, Option<Picture> behind = default, Option<Accumulation> averaged = default, Option<SurroundingVolumes> before = default,
             HashMap<string, Picture> pictures = default, HashMap<SceneSight, (Camera Camera, Picture Depth)> sights = default, Option<SpriteScene> embers = default,
             params Seq<VolumeGrid> grids) => scene.Given(grids.Count)

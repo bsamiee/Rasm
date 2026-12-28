@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using Rasm.Editing;
 using Rasm.Editing.Values;
@@ -18,7 +17,6 @@ namespace Rasm.RhinoCommon.Display.Cameras;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("The part of its lens a camera shows, at the nearer of the two distances between which it sees")]
 public sealed record FrustumWindow(double Left, double Right, double Bottom, double Top, double Near, double Far) {
     public double Width => Right - Left;
 
@@ -30,7 +28,6 @@ public sealed record FrustumWindow(double Left, double Right, double Bottom, dou
         => Width is > 0d and < double.PositiveInfinity && Height is > 0d and < double.PositiveInfinity
         && RhinoMath.IsValidDouble(Near) && RhinoMath.IsValidDouble(Far) && Far > Near;
 
-    [Description("Half the shorter side, which the field of view of a lens is measured to")]
     public double ShorterHalf => double.Min(Width, Height) / 2d;
 
     internal double CenterX => double.Lerp(Left, Right, 0.5d);
@@ -93,7 +90,6 @@ public sealed record FocalBlur(ViewInfoFocalBlurModes Mode, double Distance, dou
         } : this;
 }
 
-[Description("A camera with the picture it takes: where it stands, what it looks at, its lens, and the window of that lens the picture shows. It stands at the origin of its frame and looks against the Z axis")]
 public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, FrustumWindow Window, Size Pixels, LengthUnit Unit) {
     public Option<FocalBlur> Blur { get; init; }
 
@@ -123,17 +119,14 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
 
     public static IO<CameraView> Read(RhinoDoc doc, NamedViewState view) => view.Read(doc, stored => IO.lift(() => Of(stored, doc)));
 
-    [Description("The camera a view would take to show something. The view stays as it is")]
     public static IO<CameraView> Read(RhinoDoc doc, ViewportTarget target, CameraFit fit)
         => Viewports.With(doc, target, row => CameraFit.Fitted(fit, row).Bind(fitted =>
             IO.lift(() => Of(fitted, row.Viewport.Size, Viewports.Units(doc, Some(row.Viewport)), Some(Viewports.ReadInfo(row.Viewport, FocalBlur.Of)))))).OnMainThread;
 
-    [Description("The cameras of several viewports, without one that has no valid camera")]
     public static IO<Seq<(Guid Viewport, CameraView Camera)>> Read(RhinoDoc doc, ViewportSet viewports)
         => Viewports.Resolve(doc, viewports).Map(rows => rows.Choose(row => Of(row.Viewport, doc).ToOption().Map(camera => (row.Id, camera))).Strict())
             .Bracket().OnMainThread;
 
-    [Description("The camera of a view as a person moves it. None while the view is missing")]
     public static StateReading<Option<(Guid Viewport, CameraView Camera)>> Live(RhinoDoc doc, ViewportTarget target) {
         Atom<Option<(Guid Viewport, CameraView Camera)>> last = Atom(Option<(Guid Viewport, CameraView Camera)>.None);
         IO<Option<(Guid Viewport, CameraView Camera)>> read = (Viewports.With(doc, target, row =>
@@ -151,19 +144,16 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
     public bool SameProjection(CameraView other)
         => SameFraming(other) && Near(Window.Near, other.Window.Near) && Near(Window.Far, other.Window.Far);
 
-    [Description("Shows the same picture, whatever the two distances between which each camera sees")]
     public bool SameFraming(CameraView other)
         => Pixels == other.Pixels && Unit == other.Unit && Blur == other.Blur && Lens.Alike(other.Lens) && Near(Lens.Size, other.Lens.Size)
         && Frame.EpsilonEquals(other.Frame, RhinoMath.ZeroTolerance) && Target.EpsilonEquals(other.Target, RhinoMath.ZeroTolerance)
         && MatchingWindow(other, Near);
 
-    [Description("Shows the same picture at the size of the other")]
     public bool Matches(CameraView other, Tolerances tolerances)
         => other.Conformed(this).ToOption().Exists(view => Aligned(view, tolerances) && Blur == view.Blur && MatchingWindow(view, (left, right) => Lens is CameraLens.Parallel
             ? double.Abs(left - right) <= tolerances.Absolute
             : double.Abs(double.Atan(left) - double.Atan(right)) <= tolerances.Angle));
 
-    [Description("Looks from the same place the same way through the same lens, whatever part of the picture each keeps")]
     public bool StandsWith(CameraView other, Tolerances tolerances)
         => Aligned(other, tolerances) && double.Abs(Lens.Size - other.Lens.Size) <= (Lens is CameraLens.Parallel ? tolerances.Absolute : tolerances.Angle);
 
@@ -202,7 +192,6 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
             from projected in Fault.Unless(pixels is > 0d and < double.PositiveInfinity, RhinoReason.Declined, point)
             select (new Point2d(at.X / Pixels.Width, at.Y / Pixels.Height), pixels));
 
-    [Description("Unit direction on the picture plane of a point receding along level ground at the given camera depth")]
     public Option<Vector3d> Receding(Point3d origin, UnitsNet.Length depth) {
         Vector3d forward = -Frame.ZAxis;
         Vector3d level = new(forward.X, forward.Y, 0d);
@@ -225,7 +214,6 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
 
     // --- [POSES]
 
-    [Description("Placed and turned toward a target, with the side stated up, or the one that is up now")]
     public Fin<CameraView> Aimed(Point3d location, Point3d target, Option<Vector3d> up = default) {
         Vector3d back = location - target;
         Vector3d rise = up.IfNone(Frame.YAxis);
@@ -248,13 +236,11 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
 
     private double TargetSlope => (Target - Frame.Origin) * Frame.YAxis / TargetDepth;
 
-    [Description("Keeps upright lines upright from here on, by shifting the lens where an aim would tilt the camera")]
     public Fin<CameraView> Upright(Vector3d up)
         => Lens is CameraLens.Perspective lens
             ? (this with { Lens = lens with { TwoPoint = true } }).Aimed(Frame.Origin, Target, up)
             : Fault.Of(RhinoReason.Unsupported, Lens);
 
-    [Description("The same camera with another lens. A part cut from the picture stays the same part")]
     public Fin<CameraView> Through(CameraLens lens)
         => from valid in lens.Valid
            let window = Window.Scaled(lens.HalfAt(Window.Near) / Lens.HalfAt(Window.Near))
@@ -273,7 +259,6 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
               from framed in Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame)
               select this with { Frame = frame, Target = target };
 
-    [Description("The way to another camera, by a share from 0 to 1. It turns around what is looked at, and never cuts through it")]
     public Func<double, Fin<CameraView>> Toward(CameraView destination) {
         CameraView end = destination.In(Unit);
         Line offsets = new(Offset, end.Offset);
@@ -306,7 +291,6 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
 
     public double TargetDepth => -Frame.DistanceTo(Target);
 
-    [Description("The picture as a rectangle in the model, at the distance of the target")]
     public Rectangle3d Sheet => SheetAt(TargetDepth);
 
     public Rectangle3d SheetAt(double distance) {
@@ -330,7 +314,6 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
            from valid in lens.Valid
            select this with { Window = window, Lens = lens };
 
-    [Description("The part of this picture another camera at the same place shows")]
     public Option<UnitRect> VisibleWindow(CameraView viewer, Tolerances tolerances) {
         CameraView current = viewer.In(Unit);
         (Interval x, Interval y) = WindowAt(1d);
@@ -353,7 +336,6 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
 
     // --- [FRUSTUM]
 
-    [Description("Edges of the space the camera sees between two distances. From 0 they start at its eye")]
     public Fin<Seq<Line>> Edges(Interval depths) {
         return Corners(depths).Map(static seen => (Ring(seen.Far) + (seen.Near.Count > 1 ? Ring(seen.Near) : [])
             + seen.Far.Map((corner, index) => new Line(seen.Near[seen.Near.Count > 1 ? index : 0], corner))).Strict());
@@ -361,7 +343,6 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
         static Seq<Line> Ring(Seq<Point3d> corners) => corners.Zip(corners.Tail.Add(corners[0]), static (start, end) => new Line(start, end));
     }
 
-    [Description("Outline on a plane of what the camera sees between two distances")]
     public Fin<Seq<Point2d>> Footprint(Plane plane, Interval depths)
         => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane)
             .Bind(_ => Outline(depths, point => plane.ClosestParameter(point, out double x, out double y) ? new Point2d(x, y) : Point2d.Unset));
@@ -404,7 +385,6 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
             };
     }
 
-    [Description("The picture at another size and aspect, around the same center. Its shorter side is kept, or more where a part of it has to stay in")]
     public Fin<CameraView> Sized(Size pixels, Option<UnitRect> kept = default) {
         return from valid in Fault.Unless(pixels is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, pixels)
                from measured in Fault.Unless(Window.IsValid, RhinoReason.Invalid, Window)
@@ -424,7 +404,6 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
 
     public Fin<CameraView> Conformed(CameraView format) => In(format.Unit).Sized(format.Pixels);
 
-    [Description("A part of the picture as a picture of its own, through the same lens")]
     public Fin<CameraView> Cropped(Rectangle area)
         => from valid in Fault.Unless(Viewports.Fits(area, Pixels), RhinoReason.OutOfRange, (area, Pixels))
            let window = area.Size == Pixels ? Window : Subwindow(area)
@@ -501,15 +480,12 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
 
     // --- [VIEWS]
 
-    [Description("Places the camera in each view, at the size of that view")]
     public IO<Seq<Guid>> Write(RhinoDoc doc, ViewportSet viewports, Option<Redraw> redraw = default, bool record = false)
         => Written(doc, viewports, _ => IO.pure(this), redraw, record);
 
-    [Description("Moves the camera of each view from where it stands")]
     public static IO<Seq<Guid>> Edit(RhinoDoc doc, ViewportSet viewports, Func<CameraView, Fin<CameraView>> change, Option<Redraw> redraw = default, bool record = false)
         => Written(doc, viewports, row => Read(doc, row).Bind(shown => IO.lift(change(shown))), redraw, record);
 
-    [Description("Brings something into each view, as one step back for the person")]
     public static IO<Seq<Guid>> Fit(RhinoDoc doc, ViewportSet viewports, CameraFit fit, Redraw redraw)
         => Viewports.Edit(doc, viewports, row => (
             from unlocked in IO.lift(Fault.Unless(!row.ProjectionLocked, RhinoReason.Declined, row.Viewport.Id))
@@ -536,7 +512,6 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
                 .Map(_ => Focused(row.Viewport, Blur));
         });
 
-    [Description("Shows a view through this camera while something runs, and as before once it has ended")]
     public IO<T> Within<T>(RhinoDoc doc, ViewportTarget target, IO<T> body)
         => IO.env.Bind(scope => Viewports.With(doc, target, row => In(Viewports.Units(doc, Some(row.Viewport))).Within(row, body.Scoped(scope))));
 

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Units;
@@ -18,10 +17,8 @@ public interface IAppearanceContent {
 
     public Option<int> MappingChannel { get; }
 
-    [Description("The content it takes its look from. Whatever reaches that content reaches this one too")]
     public Option<Guid> Follows => None;
 
-    [Description("Whether a field holds what a person stated. What a material keeps for itself, such as its formed maps, changes with no edit")]
     public bool States(string field) => true;
 
     public IO<Unit> Prepare();
@@ -42,7 +39,6 @@ public abstract record MaterialAppearance {
 
     public abstract MaterialAppearance Mapped(int channel, Option<UnitsNet.Length> width);
 
-    [Description("The projection of the height map and the appearance on a mesh with those coordinates in channel one. The span on the displacement texture is centered on the surface")]
     public virtual Option<(TextureProjection Projection, MaterialAppearance Appearance)> OnDisplacedMesh() => None;
 
     public virtual Seq<IO<Material>> Simulated(RhinoDoc doc)
@@ -80,7 +76,6 @@ public sealed record StoredMaterial(RenderMaterial Content) : MaterialAppearance
 public sealed record PhysicalMaterial : MaterialAppearance {
     private sealed record Snapshot(Guid Id, uint? Document, LengthUnit Units, ContentSource.Xml Content, PhysicalMaterial Surface);
 
-    [Description("A parameter of the material and the slot whose picture takes its place")]
     private sealed record Parameter(TextureType Role, string Name, Func<PhysicalMaterial, object> Read, Func<PhysicalMaterial, object, PhysicalMaterial> Write);
 
     private const string Multiplier = "emission-multiplier";
@@ -172,7 +167,6 @@ public sealed record PhysicalMaterial : MaterialAppearance {
 
     private HashMap<TextureType, MaterialTexture> Slots => toHashMap(Textures.Map(static map => (map.Role, map)));
 
-    [Description("What a slot shows without a picture, a number alike in each channel. A distance is in meters and an angle in turns. None for a slot that takes a picture alone")]
     public Option<Color4f> Level(TextureType role)
         => s_parameters.Find(row => row.Role == role).Map(row => row.Read(this) switch {
             Color4f color => color,
@@ -238,12 +232,10 @@ public sealed record PhysicalMaterial : MaterialAppearance {
         double Number(string key, double fallback) => Conversions.Present(material.Fields.TryGetValue(key, out double scalar), scalar).IfNone(fallback);
     }
 
-    [Description("What Rhino's simulation of a material holds. The textures are read by their owner, as a simulation knows no projection of theirs")]
     public static PhysicalMaterial Surface(Rhino.DocObjects.PhysicallyBasedMaterial surface, LengthUnit units, double emissionMultiplier, Seq<MaterialTexture> textures)
         => MaterialParameters.Read(surface, UnitsNet.Angle.FromRevolutions(Quantities.Exact(surface.AnisotropicRotation)),
             Quantities.From(surface.SubsurfaceScatteringRadius, units), emissionMultiplier, textures);
 
-    [Description("Writes this into Rhino's simulation of a material, with the maps that are image files, as a content that shows itself this way does")]
     public Fin<Unit> Simulate(Material simulation, RhinoDoc? doc) {
         simulation.ToPhysicallyBased();
         Rhino.DocObjects.PhysicallyBasedMaterial surface = simulation.PhysicallyBased;

@@ -124,7 +124,7 @@ Match field offsets, scalar widths, alignment and array stride across host and d
 - Give a public case a public type and readable properties when callers match it. Keep construction internal when a factory enforces its invariants
 - Name a repeated tuple when it represents one value with its own operations. Preserve tuple element names a host uses to bind an override
 - Keep native functions internal, and native records behind a record with typed units that callers edit
-- Publish a native record where callers hand it to native code of their own, or read many small values in bulk. Its members carry the words of their header as `[Description]`
+- Publish a native record where callers hand it to native code of their own, or read many small values in bulk.
 - Give a flags enum a named zero value, `None`. In Swift, the same bits form an empty option set, written `[]`
 
 ### [03.5]-[RUST]

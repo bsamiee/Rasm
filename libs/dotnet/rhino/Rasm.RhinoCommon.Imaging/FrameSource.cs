@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -88,7 +87,6 @@ public sealed record FrameSample(Unicolour Color, float Stops, Option<UnitsNet.L
             None: () => IO.pure(this));
 }
 
-[Description("A picture held in memory with the channels its effects read, and what the numbers in them stand for")]
 public sealed class FrameSource : IRenderedFrame {
     private FrameSource(PixelFrame light, Seq<(RenderGuide Role, PixelFrame Frame)> guides, Rectangle window, Seq<RenderOwnerId> owners) {
         (Light, Guides, Window, Owners, Planes) = (light, guides, window, owners, toHashMap(guides.Map(static guide => (guide.Role.Plane, guide.Frame))));

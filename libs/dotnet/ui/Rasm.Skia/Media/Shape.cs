@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using Rasm.Skia.Rendering;
@@ -82,7 +81,6 @@ public closed record Shape {
     }
 
     public sealed record Icon(IconGrid Grid, Outlined Outline) : Shape {
-        [Description("Drawn the other way round from right to left")]
         public bool Mirrors { get; init; }
     }
 

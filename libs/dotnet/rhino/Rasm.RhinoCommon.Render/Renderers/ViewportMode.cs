@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -16,7 +15,6 @@ namespace Rasm.RhinoCommon.Render.Renderers;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A display mode a renderer draws viewports in, registered under its id")]
 public sealed record ViewportMode(Guid Id) {
     public bool OpenGl { get; init; }
     public bool FastDraw { get; init; }
@@ -24,7 +22,6 @@ public sealed record ViewportMode(Guid Id) {
     public HudParts Hud { get; init; } = HudParts.All;
     public bool CaptureProgress { get; init; } = true;
 
-    [Description("Whether Rhino still draws the objects, and tells the renderer before and after")]
     public bool DrawsObjects { get; init; }
 }
 

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
@@ -399,10 +398,6 @@ internal sealed record CalloutField(CalloutFootprint Footprint, Box2d Room, doub
     internal Option<Vector2d> Sited(Seq<Vector2d> sites, Option<Vector2d> prior, double hold)
         => Best(Fits(sites, prior, lead: false, hold), static fit => fit, hold).Map(static fit => fit.At);
 
-    [Description("""
-        The places `Best` can choose from, nearest first. Once one has no fault, none that turns farther away or costs more than it by the hold is measured,
-        as an arcade gives thousands of places in every view it is seen in
-        """)]
     internal Seq<Fit> Fits(Seq<Vector2d> sites, Option<Vector2d> prior, bool lead, double hold = 0d)
         => Bounds.Filter(_ => !sites.IsEmpty || Toward.IsSome).Map(bounds => {
             Seq<Vector2d> authored = sites.Map(bounds.Clamp).Distinct();
@@ -463,7 +458,6 @@ internal sealed record CalloutField(CalloutFootprint Footprint, Box2d Room, doub
             => [.. segments.Map(segment => (new Vector2d(segment.From * side, segment.From * axis), new Vector2d((segment.To - segment.From) * side, (segment.To - segment.From) * axis)))];
     }
 
-    [Description("How far segments reach along an axis inside a band across it, and how far those do that end within a limit")]
     private static (double Within, double Farthest) Reach((Vector2d From, Vector2d Along)[] segments, Interval band, double limit) {
         (double within, double farthest) = (0d, 0d);
         foreach ((Vector2d from, Vector2d along) in segments) {

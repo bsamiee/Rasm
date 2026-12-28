@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using Rasm.Editing;
@@ -21,7 +20,6 @@ public sealed record StylePalette(Unicolour Paper, Unicolour Ink) {
     public Option<Unicolour> Accent { get; init; }
 }
 
-[Description("What a display mode looks like, in the sections of Rhino's Display Modes page. A field left out keeps what the mode has")]
 public sealed record ViewportStyle : IDomains<ViewportStyle> {
     private static readonly ViewportStyle s_empty = new();
 
@@ -149,7 +147,6 @@ public sealed record ViewportStyle : IDomains<ViewportStyle> {
 
 // --- [VIEWPORT]
 
-[Description("What stands behind the model where a mode shows the background of the renderer")]
 public enum RendererBackground {
     ByDocument = -1,
     SolidColor = (int)BackgroundStyle.SolidColor,
@@ -165,7 +162,6 @@ public sealed record ViewportBackground {
     public Option<Color> BottomRight { get; init => field = value.Unnamed(); }
     public Option<string> Picture { get; init; }
     public Option<DisplayPipelineAttributes.FrameBufferFillMode> Source { get; init; }
-    [Description("Takes the place of the background the document renders, where the source is the renderer")]
     public Option<RendererBackground> Renderer { get; init; }
 
     private Option<(Color TopLeft, Color BottomLeft, Color TopRight, Color BottomRight)> Corners
@@ -249,14 +245,14 @@ public sealed record ViewportShading {
     public Option<bool> Transparent { get; init; }
     [Display(Name = "X-Ray all wires")] public Option<bool> Xray { get; init; }
     public Option<Color> FadeColor { get; init => field = value.Unnamed(); }
-    [Range(0d, 1d)] [Unit(RatioUnit.DecimalFraction)] public Option<float> Fade { get; init; }
-    [Range(0d, 1d)] [Unit(RatioUnit.DecimalFraction)] public Option<float> Dither { get; init; }
+    [Range(0d, 1d)][Unit(RatioUnit.DecimalFraction)] public Option<float> Fade { get; init; }
+    [Range(0d, 1d)][Unit(RatioUnit.DecimalFraction)] public Option<float> Dither { get; init; }
     public Option<float> HatchStrength { get; init; }
     public Option<float> HatchPixels { get; init; }
     public Option<bool> ParallelLines { get; init; }
     [Range(1, 8)] public Option<byte> ParallelLinePixels { get; init; }
     [Range(1, 20)] public Option<byte> ParallelLineSeparation { get; init; }
-    [Range(-180, 180)] [Unit(AngleUnit.Degree)] public Option<int> ParallelLineRotation { get; init; }
+    [Range(-180, 180)][Unit(AngleUnit.Degree)] public Option<int> ParallelLineRotation { get; init; }
 
     internal ViewportShading Implied()
         => this with { ParallelLines = ParallelLines || Conversions.Present(ParallelLinePixels.IsSome || ParallelLineSeparation.IsSome || ParallelLineRotation.IsSome, value: true) };
@@ -271,7 +267,6 @@ public enum ViewportFaceSource {
     Culled,
 }
 
-[Description("How a side of every surface is shaded. Color is the one color for all objects, and the fields after it are the custom material")]
 public sealed record ViewportFace {
     public Option<ViewportFaceSource> Source { get; init; }
     public Option<Color> Color { get; init => field = value.Unnamed(); }
@@ -279,10 +274,10 @@ public sealed record ViewportFace {
     public Option<Color> Emission { get; init => field = value.Unnamed(); }
     public Option<int> Luminosity { get; init; }
     public Option<bool> DisableLighting { get; init; }
-    [Range(0d, 1d)] [Unit(RatioUnit.DecimalFraction)] public Option<double> Gloss { get; init; }
+    [Range(0d, 1d)][Unit(RatioUnit.DecimalFraction)] public Option<double> Gloss { get; init; }
     public Option<int> ShineIntensity { get; init; }
-    [Range(0d, 1d)] [Unit(RatioUnit.DecimalFraction)] public Option<double> Reflectivity { get; init; }
-    [Range(0d, 1d)] [Unit(RatioUnit.DecimalFraction)] public Option<double> Transparency { get; init; }
+    [Range(0d, 1d)][Unit(RatioUnit.DecimalFraction)] public Option<double> Reflectivity { get; init; }
+    [Range(0d, 1d)][Unit(RatioUnit.DecimalFraction)] public Option<double> Transparency { get; init; }
     [Range(1d, 2.5d)] public Option<double> IndexOfRefraction { get; init; }
     public Option<bool> FlatShaded { get; init; }
     public Option<bool> UseObjectColor { get; init; }
@@ -423,7 +418,6 @@ public sealed record ViewportLineStyle {
         };
 }
 
-[Description("Every line a display mode draws. Isocurves that take their color or width from Directions use those of U and V")]
 public sealed record ViewportLines {
     private static readonly ViewportLineStyle s_empty = new();
 
@@ -482,7 +476,6 @@ public sealed record ViewportLines {
 
 // --- [LIGHT]
 
-[Description("A light of a mode's own, fixed to the camera. Rhino's page lists it under Custom lighting")]
 public sealed record ViewportLight(Vector3d Direction, Color Diffuse) {
     public Color Diffuse { get; init; } = Diffuse.Unnamed();
     public Color Specular { get; init => field = value.Unnamed(); } = Diffuse.Unnamed();
@@ -523,10 +516,10 @@ public sealed record ViewportShadows {
     public Option<Color> Color { get; init => field = value.Unnamed(); }
     [Range(0, SoftestEdge)] public Option<int> SoftEdgeQuality { get; init; }
     [Range(0, 8)] public Option<int> SkylightQuality { get; init; }
-    [Range(0d, 16d)] [Display(Name = "Edge blurring")] public Option<double> Blur { get; init; }
-    [Range(1, 16_384)] [Display(Name = "Shadow size")] public Option<int> ShadowMapSize { get; init; }
-    [Range(0d, 50d)] [Display(Name = "Self shadowing artifacts")] public Option<double> Bias { get; init; }
-    [Range(0, 100)] [Display(Name = "Transparent objects")] public Option<int> TransparencyTolerance { get; init; }
+    [Range(0d, 16d)][Display(Name = "Edge blurring")] public Option<double> Blur { get; init; }
+    [Range(1, 16_384)][Display(Name = "Shadow size")] public Option<int> ShadowMapSize { get; init; }
+    [Range(0d, 50d)][Display(Name = "Self shadowing artifacts")] public Option<double> Bias { get; init; }
+    [Range(0, 100)][Display(Name = "Transparent objects")] public Option<int> TransparencyTolerance { get; init; }
     [Display(Name = "Camera based clipping bubble")] public Option<float> ClippingRadius { get; init; }
     public Option<bool> IgnoreClippingPlanes { get; init; }
 
@@ -554,8 +547,8 @@ public sealed record ViewportGrid {
     public Option<bool> Transparent { get; init; }
     [Range(0, 100)] public Option<int> Transparency { get; init; }
     public Option<bool> Blend { get; init; }
-    [Range(0d, 1d)] [Unit(RatioUnit.DecimalFraction)] public Option<float> Fade { get; init; }
-    [Range(0d, 1d)] [Unit(RatioUnit.DecimalFraction)] public Option<float> CornerRadius { get; init; }
+    [Range(0d, 1d)][Unit(RatioUnit.DecimalFraction)] public Option<float> Fade { get; init; }
+    [Range(0d, 1d)][Unit(RatioUnit.DecimalFraction)] public Option<float> CornerRadius { get; init; }
     public Option<float> BoundaryThickness { get; init; }
     public Option<bool> DrawPlane { get; init; }
     public Option<DisplayPipelineAttributes.GridPlaneVisibilityMode> PlaneVisibility { get; init; }
@@ -653,7 +646,6 @@ public enum PaintingTone {
     Vintage,
 }
 
-[Description("Rhino's Artistic look. A field that opens with a medium belongs to that medium alone, and stating it chooses the medium")]
 public sealed record ViewportPainting {
     public Option<bool> Enabled { get; init; }
     public Option<PaintingMedium> Medium { get; init; }
@@ -681,7 +673,7 @@ public sealed record ViewportPainting {
     [Display(Name = "Band contrast")] public Option<float> Intensity { get; init; }
     [Display(Name = "Softness")] public Option<float> Bleed { get; init; }
     [Display(Name = "Exposure")] public Option<float> ColorAdjust { get; init; }
-    [Range(0d, 1d)] [Display(Name = "Line color alpha")] public Option<float> ColorMag { get; init; }
+    [Range(0d, 1d)][Display(Name = "Line color alpha")] public Option<float> ColorMag { get; init; }
     [Range(0d, 3d)] public Option<float> BurnStrength { get; init; }
     [Range(0d, 2d)] public Option<float> BurnGlow { get; init; }
     [Display(Name = "Detail threshold")] public Option<float> Threshold { get; init; }
@@ -691,9 +683,9 @@ public sealed record ViewportPainting {
     [Range(0.25d, 3d)] public Option<float> Brightness { get; init; }
     [Range(0d, 2d)] public Option<float> ComicHatching { get; init; }
     [Range(0d, 3d)] public Option<float> ComicGrit { get; init; }
-    [Range(0d, 1d)] [Display(Name = "Comic sketchiness")] public Option<float> ComicSketch { get; init; }
-    [Range(0d, 1d)] [Display(Name = "Comic shade hatching")] public Option<float> ComicShade { get; init; }
-    [Range(0d, 1d)] [Display(Name = "Comic sky hatching")] public Option<float> ComicSky { get; init; }
+    [Range(0d, 1d)][Display(Name = "Comic sketchiness")] public Option<float> ComicSketch { get; init; }
+    [Range(0d, 1d)][Display(Name = "Comic shade hatching")] public Option<float> ComicShade { get; init; }
+    [Range(0d, 1d)][Display(Name = "Comic sky hatching")] public Option<float> ComicSky { get; init; }
 
     // --- [MEDIA]
 
@@ -705,27 +697,27 @@ public sealed record ViewportPainting {
     [Range(0d, 2d)] public Option<float> WatercolorTexture { get; init; }
     [Range(0d, 1d)] public Option<float> WatercolorPencilLines { get; init; }
     [Range(0d, 2d)] public Option<float> WatercolorLineStrength { get; init; }
-    [Range(0d, 1d)] [Display(Name = "Watercolor paper grain")] public Option<float> WatercolorPaper { get; init; }
+    [Range(0d, 1d)][Display(Name = "Watercolor paper grain")] public Option<float> WatercolorPaper { get; init; }
     [Range(0d, 3d)] public Option<float> WatercolorSplatter { get; init; }
     [Range(0.25d, 2d)] public Option<float> WatercolorSplatterReach { get; init; }
-    [Range(0d, 2d)] [Display(Name = "Watercolor deckled edge")] public Option<float> WatercolorDeckle { get; init; }
+    [Range(0d, 2d)][Display(Name = "Watercolor deckled edge")] public Option<float> WatercolorDeckle { get; init; }
     [Range(0d, 2d)] public Option<float> WatercolorBackground { get; init; }
     [Range(0d, 1d)] public Option<float> WatercolorLooseness { get; init; }
-    [Range(0.5d, 2.5d)] [Display(Name = "Oil brush size")] public Option<float> OilBrush { get; init; }
-    [Range(0d, 2d)] [Display(Name = "Oil relief")] public Option<float> OilImpasto { get; init; }
-    [Range(0.5d, 4d)] [Display(Name = "Oil bristles")] public Option<float> OilBristle { get; init; }
+    [Range(0.5d, 2.5d)][Display(Name = "Oil brush size")] public Option<float> OilBrush { get; init; }
+    [Range(0d, 2d)][Display(Name = "Oil relief")] public Option<float> OilImpasto { get; init; }
+    [Range(0.5d, 4d)][Display(Name = "Oil bristles")] public Option<float> OilBristle { get; init; }
     [Range(0d, 2d)] public Option<float> OilLooseness { get; init; }
-    [Range(0d, 2d)] [Display(Name = "Oil color richness")] public Option<float> OilRichness { get; init; }
+    [Range(0d, 2d)][Display(Name = "Oil color richness")] public Option<float> OilRichness { get; init; }
     [Range(0d, 2d)] public Option<float> OilDetail { get; init; }
-    [Range(0d, 1d)] [Display(Name = "Oil canvas texture")] public Option<float> OilCanvas { get; init; }
+    [Range(0d, 1d)][Display(Name = "Oil canvas texture")] public Option<float> OilCanvas { get; init; }
     [Range(0d, 2d)] public Option<float> CharcoalHatching { get; init; }
     [Range(0d, 2d)] public Option<float> CharcoalSmudge { get; init; }
-    [Range(0d, 2d)] [Display(Name = "Charcoal line weight")] public Option<float> CharcoalLines { get; init; }
+    [Range(0d, 2d)][Display(Name = "Charcoal line weight")] public Option<float> CharcoalLines { get; init; }
     [Range(0d, 1d)] public Option<float> CharcoalPaper { get; init; }
-    [Range(0d, 2d)] [Display(Name = "Charcoal paper texture")] public Option<float> CharcoalTexture { get; init; }
+    [Range(0d, 2d)][Display(Name = "Charcoal paper texture")] public Option<float> CharcoalTexture { get; init; }
     [Range(0d, 1d)] public Option<float> PastelLooseness { get; init; }
     [Range(0d, 3d)] public Option<float> PastelPaper { get; init; }
-    [Range(0d, 2d)] [Display(Name = "Pastel paper texture")] public Option<float> PastelTexture { get; init; }
+    [Range(0d, 2d)][Display(Name = "Pastel paper texture")] public Option<float> PastelTexture { get; init; }
 
     internal ViewportPainting Implied() {
         Option<PaintingMedium> medium = Medium || ModeSettings.MediumOf(this);

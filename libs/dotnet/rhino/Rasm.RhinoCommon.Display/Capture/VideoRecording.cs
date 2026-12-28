@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.Events;
@@ -12,7 +11,6 @@ namespace Rasm.RhinoCommon.Display.Capture;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A film of a view, or of a part of the screen, for as long as the work given with it runs. The work can read how much is recorded")]
 public sealed record VideoRecording {
     private readonly Option<ViewportTarget> _viewport;
     private readonly Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> _during;
@@ -21,10 +19,8 @@ public sealed record VideoRecording {
 
     public VideoRecording(Rectangle screen, Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> during) => (Region, _during) = (Some(screen), during);
 
-    [Description("Part of the view to record, all of it without one")]
     public Option<Rectangle> Region { get; init; }
 
-    [Description("Takes one frame each time the view is drawn, scaled this way to the size of the film, in place of frames at even times from the screen")]
     public Option<SKSamplingOptions> Drawn { get; init; }
 
     private sealed class Frames(FilePath staged, VideoSettings settings, SKSamplingOptions sampling) : IDisposable {

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
@@ -14,10 +13,10 @@ namespace Rasm.Imaging.Film;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record FilmGrain(
-    [property: Description("Grain against the one measured for the stock")][property: Unit(RatioUnit.DecimalFraction)] [property: Range(0d, 4d)] [property: Usual(0d, 2d)] float Intensity,
-    [property: Description("Stock whose crystals the picture is made of")] FilmStock Stock,
-    [property: Description("Film the picture lies on, which sets how large its crystals are and how often they change")] FilmGauge Gauge,
-    [property: Description("0 gives the three layers one grain, 1 each its own")][property: Range(0d, 1d)] float Chroma,
+    [property: Unit(RatioUnit.DecimalFraction)][property: Range(0d, 4d)][property: Usual(0d, 2d)] float Intensity,
+    FilmStock Stock,
+    FilmGauge Gauge,
+    [property: Range(0d, 1d)] float Chroma,
     int Seed) : IEffect<FilmGrain> {
     public static FilmGrain Default { get; } = new(1f, FilmStock.Vision3_250d, FilmGauge.Super35, 1f, 0);
     public static FilmGrain Super16 { get; } = Default with { Stock = FilmStock.Vision3_500t, Gauge = FilmGauge.Super16 };
@@ -26,11 +25,11 @@ public sealed record FilmGrain(
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    [Description("Share of the grain fast crystals give shadows, medium ones midtones and slow ones highlights")][Unit(RatioUnit.DecimalFraction)] [Range(0d, 4d)] public Vector3 Speeds { get; init; } = Vector3.One;
-    [Description("Size of the crystals against their stock's")][Range(0d, 10d)] [Usual(0.5d, 3d)] public float CrystalSize { get; init; } = 1f;
-    [Description("How the stock was developed, as a longer development forms more of each crystal")] public FilmDevelopment Development { get; init; } = FilmDevelopment.Default;
-    [Description("Grain scan whose normal scores replace drawn crystals")] public Option<string> Scan { get; init; }
-    [Description("Width of the scan on the film")][Range(1e-3d, 0.3d)] public UnitsNet.Length ScanWidth { get; init; } = FilmGauge.Super35.PictureWidth;
+    [Unit(RatioUnit.DecimalFraction)][Range(0d, 4d)] public Vector3 Speeds { get; init; } = Vector3.One;
+    [Range(0d, 10d)][Usual(0.5d, 3d)] public float CrystalSize { get; init; } = 1f;
+    public FilmDevelopment Development { get; init; } = FilmDevelopment.Default;
+    public Option<string> Scan { get; init; }
+    [Range(1e-3d, 0.3d)] public UnitsNet.Length ScanWidth { get; init; } = FilmGauge.Super35.PictureWidth;
 
     public bool Idle => Intensity is 0f || Speeds == Vector3.Zero;
 

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
@@ -12,20 +11,17 @@ namespace Rasm.Imaging.Skies;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Where a bolt runs")]
 public closed record LightningWay {
-    [Description("Down the picture")]
     public sealed record Flat : LightningWay {
         public FieldPlacement Placement { get; init; } = FieldPlacement.Default;
 
-        [Description("Distance between its two ends")]
         public ShortSideLength Length { get; init; } = ShortSideLength.Create(1f);
 
-        [Description("Distance the short side of the picture stands for, against which the width of the bolt and its glow are measured")] [Range(1e-3d, double.PositiveInfinity)] [Usual(0.1d, 5000d)]
+        [Range(1e-3d, double.PositiveInfinity)]
+        [Usual(0.1d, 5000d)]
         public UnitsNet.Length Side { get; init; } = UnitsNet.Length.FromKilometers(1);
     }
 
-    [Description("Through places of the world in their order to the one it strikes, seen by the camera and hidden by what stands before it")]
     public sealed record Through(params Seq<Vector3> Places) : LightningWay;
 }
 
@@ -43,31 +39,34 @@ public sealed record Lightning : IEffect<Lightning> {
 
     public LightningWay Way { get; init; } = new LightningWay.Flat();
 
-    [Description("Width of the bolt, its bends and its forks")]
     public LightningChannel Channel { get; init; } = LightningChannel.CloudToGround;
 
-    [Description("Strokes that follow each other down one channel, and how each fades")]
     public LightningFlash Flash { get; init; } = LightningFlash.Storm;
 
-    [Description("Colors of the gas that glows")]
     public LightningGas Gas { get; init; } = LightningGas.Air;
 
-    [Description("Flashes each second, each a new bolt. 0 holds one at its brightest")] [Range(0d, 100d)] [Usual(0d, 5d)]
+    [Range(0d, 100d)]
+    [Usual(0d, 5d)]
     public float Rate { get; init; } = 0.5f;
 
-    [Description("Brightness of the bolt in stops")] [Range(-32d, 32d)] [Usual(-2d, 10d)]
+    [Range(-32d, 32d)]
+    [Usual(-2d, 10d)]
     public float Radiance { get; init; } = 2.4f;
 
-    [Description("Light at the edge of the bolt in stops relative to its core. None for a bare channel")] [Range(-32d, 4d)] [Usual(-4d, 0d)]
+    [Range(-32d, 4d)]
+    [Usual(-4d, 0d)]
     public Option<float> Glow { get; init; } = -0.3f;
 
-    [Description("Distance over which the air lets 1/e of that light through")] [Range(0d, double.PositiveInfinity)] [Usual(0.01d, 100d)]
+    [Range(0d, double.PositiveInfinity)]
+    [Usual(0.01d, 100d)]
     public UnitsNet.Length Air { get; init; } = UnitsNet.Length.FromMeters(15);
 
-    [Description("Stops of light the whole picture gains at the peak")] [Range(-24d, 24d)] [Usual(0d, 2d)]
+    [Range(-24d, 24d)]
+    [Usual(0d, 2d)]
     public float SceneFlash { get; init; }
 
-    [Description("Time each frame is exposed for, over which strokes are averaged")] [Range(0d, 60d)] [Usual(0d, 0.05d)]
+    [Range(0d, 60d)]
+    [Usual(0d, 0.05d)]
     public NodaTime.Duration Shutter { get; init; } = NodaTime.Duration.FromSeconds(1d / 48d);
 
     public int Seed { get; init; }
@@ -80,7 +79,6 @@ public sealed record Lightning : IEffect<Lightning> {
         => Seen(context).Map(bolt => Some<EffectResult>(
             context.Generated(bolt with { Scene = Some(input.Converted(context.Encoding, s_light)) }).Converted(s_light, context.Encoding)));
 
-    [Description("The bolt a picture shows at its time")]
     public Fin<LightningBolt> Seen(EffectContext context) {
         bool still = Rate is 0f || context.Time.IsNone;
         double flashes = Rate * Clock.At(context).Held.TotalSeconds;
@@ -96,9 +94,8 @@ public sealed record Lightning : IEffect<Lightning> {
     }
 }
 
-[Description("A bolt through places before a camera, over the scene where one is given. Linear Rec.709")]
 public sealed record LightningBolt(Lightning Settings, Camera Camera, Seq<Vector3> Places) : PictureGenerator {
-    [Description("Seconds since this flash began")] public double Elapsed { get; init; }
+    public double Elapsed { get; init; }
     public HashSeed Seed { get; init; }
     public Option<Picture> Scene { get; init; }
     public Option<Picture> Depth { get; init; }

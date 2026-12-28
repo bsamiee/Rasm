@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
@@ -48,10 +47,8 @@ public sealed partial class ImageFormat {
     public Seq<OutputDepth> Depths { get; }
     public ImageFacts Holds { get; }
 
-    [Description("Whether a file is coded at a quality. Such a format also holds a gain map, and light above white with more than 8 bits")]
     public bool Lossy { get; }
 
-    [Description("Qualities a lossy format is coded at")]
     public static Scale Qualities { get; } = Scale.Count.Within(1d, 100d);
 
     public string Extension => $".{Key}";

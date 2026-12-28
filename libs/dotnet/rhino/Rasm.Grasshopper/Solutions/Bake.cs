@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Grasshopper2.Bake;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
@@ -37,13 +36,10 @@ public sealed record BakeResult(Seq<Guid> Objects) {
     public Seq<Guid> Changed { get; init; }
     public Seq<Guid> Removed { get; init; }
 
-    [Description("Objects a designer changed since the last bake, which it left as they are")]
     public Seq<Guid> Edited { get; init; }
 
-    [Description("Objects a designer deleted since the last bake, whose values it did not bake again")]
     public Seq<Guid> Deleted { get; init; }
 
-    [Description("What the target has no place for, such as the start of a texture in a file. Everything else of those parts is baked")]
     public Seq<Error> Losses { get; init; }
 
     internal BakeResult With(BakeResult next)

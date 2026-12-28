@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Linq.Expressions;
@@ -304,7 +303,6 @@ internal static class ViewportStyleEditor {
         return string.Concat(segments.Skip(int.Max(0, segments.Count - most)).Map(static key => key is Key.Named { Name: var name } ? name.Split('.')[^1] : key.Identifier));
     }
 
-    [Description("Settings of a section by one word each. Settings that share a word carry the name of the part they belong to before it")]
     private static Seq<(Field<StyleVariation> Row, string Word)> WordsOf(Seq<Field<StyleVariation>> rows) {
         Seq<(Field<StyleVariation> Row, string Word)> words = rows.Map(static row =>
             (row, row.Property.Name.Split('.') is [_, .., var word] ? word : WordOf([row.Property.Key], most: 1))).Strict();
@@ -360,7 +358,6 @@ internal static class ViewportStyleEditor {
            from done in act(doc, styles, style)
            select done;
 
-    [Description("Edits a style in the prompt through the draft an open panel shows. Enter keeps the style, and a cancel puts back what the panel held")]
     private static IO<Unit> Asked(Workspace workspace, ViewportComparison styles, ViewportStyleChoice choice) {
         RhinoDoc doc = workspace.Document;
         return (from opened in styles.Opened(workspace, choice)

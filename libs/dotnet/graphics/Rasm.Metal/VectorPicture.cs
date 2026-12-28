@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
@@ -29,9 +28,7 @@ namespace Rasm.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A drawing kept traced on the GPU for as long as it shows, which a host blends into passes of its own, changes in place and asks what lies under a pointer. A renderer draws the picture of a view without one")]
 public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
-    [Description("What the picture holds. Its digest is 0 until the whole view is traced. Pending is what changed since the last blend, none where the whole view is due")]
     private sealed record Trace(NativeResource Picture, VectorView Source, VectorDrawing.Shape[] Shapes, int[] Owners) {
         public UInt128 Digest { get; init; }
         public required vector_view Whole { get; init; }
@@ -48,7 +45,6 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
     private Option<Trace> _traced;
     private Seq<(Picture Paint, Option<ColorEncoding> Page, IMTLTexture Texture)> _paints;
 
-    [Description("Sets of views retained for this picture. Zero keeps the two most recent, so hits can use the whole view between a partial redraw and its blend")]
     public uint ViewCapacity { get; init; }
 
     // --- [PICTURES]
@@ -92,10 +88,6 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
 
     // --- [TRACING]
 
-    [Description("""
-        Traces a view, and answers the pixels the next blend draws, over ground the caller lays there again. A view as it was takes no time. Its colors blend in the encoding of the pass.
-        That is the whole view, or partly what looks different since the last blend where nothing but the drawing has changed, and none where that shows no change
-        """)]
     public IO<Option<Rectangle>> Prepare(VectorView view, bool partly = false)
         => from blended in IO.lift(Fault.Unless(view.InkCount > 0 || view.Page == view.Encoding, ImagingReason.Unsupported, view.Encoding))
            from rows in IO.lift(() => VectorRows.Of(view))
@@ -194,11 +186,6 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
 
     // --- [HITS]
 
-    [Description("""
-        Shapes that show at each of these places, in pixels of the whole picture as a pointer gives them, from the topmost down and within their clips and masks. A fill and a stroke of one shape count once.
-        Each comes with its place among VectorDrawing.Shapes, from 1, the pixels to the edge of what shows of it, negative inside, and the unit direction out of it, 0 where that edge lies past the reach.
-        A reach above 0 also finds what lies as many pixels beside a place
-        """)]
     public IO<Seq<Seq<(VectorDrawing.Shape Shape, int Place, float Distance, Vector2 Direction)>>> Hits(Seq<Vector2> places, int most = 1, float reach = 0f)
         => places.IsEmpty ? IO.pure(Seq<Seq<(VectorDrawing.Shape Shape, int Place, float Distance, Vector2 Direction)>>())
             : (from held in IO.lift(Held)
@@ -226,10 +213,8 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
 
     // --- [BLENDING]
 
-    [Description("Blends the pixels last prepared over the first color of an open pass. The pass keeps its pipeline, bindings, viewport, depth state and culling")]
     public Fin<Unit> Blend(IMTLRenderCommandEncoder encoder, GpuCommands commands, PassAttachments pass) => Blend((INativeObject)encoder, commands, pass);
 
-    [Description("Blends the pixels last prepared over the first color of an open pass of Metal 4. The pass keeps its pipeline, bindings, viewport, depth state and culling")]
     public Fin<Unit> Blend(IMTL4RenderCommandEncoder encoder, GpuCommands commands, PassAttachments pass) => Blend((INativeObject)encoder, commands, pass);
 
     private Fin<Unit> Blend(INativeObject encoder, GpuCommands commands, PassAttachments pass) {
@@ -259,7 +244,6 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
     }
 }
 
-[Description("A drawing as the rows native code reads")]
 internal sealed class VectorRows {
     private readonly record struct Space(UnitsNet.Length Unit, double Scale) {
         internal Space Within(Matrix3x2 placement, UnitsNet.Length unit) => new(unit, Scale * double.Sqrt(double.Abs(placement.GetDeterminant())));
@@ -295,15 +279,12 @@ internal sealed class VectorRows {
 
     internal VectorView Source { get; }
 
-    [Description("Shapes in the order they are drawn, without those inside a mask or a pattern")]
     internal List<VectorDrawing.Shape> Shapes { get; } = [];
 
-    [Description("For each node the place of the shape it draws, from 1, by which a hit names it")]
     internal List<int> Owners { get; } = [];
 
     private Vector2 Viewport => Source.Viewport.IfNone(Source.Extent).Point(Vector2.One);
 
-    [Description("Pictures the paints read, each with the one in the colors of the page")]
     internal Seq<(Picture Paint, Picture Stored)> Paints
         => toSeq(_images.Values.Distinct<Picture>(ReferenceEqualityComparer.Instance))
             .Map(paint => (paint, Source.InkCount is 0 ? paint.Converted(paint.Content.Encoding.IfNone(Source.Encoding), _page) : paint)).Strict();
@@ -579,7 +560,6 @@ internal sealed class VectorRows {
         return Placed(image, Matrix3x2.Identity, new vector_paint { kind = vector_paint_kind.image, across = image.Across, down = image.Down });
     }
 
-    [Description("Adds one row, a paint in its frame. A paint pressed flat takes a color where it has one, and is clear otherwise")]
     private uint Placed(VectorPaint paint, Matrix3x2 frame, vector_paint row, Option<Unicolour> flat = default)
         => Matrix3x2.Invert(frame * paint.Transform, out Matrix3x2 inverse) ? Added(_paints, row with { frame = inverse, tint = Straight(paint.Tint) })
             : flat.Map(color => Plain(paint, color)).IfNone(() => Added(_paints, new vector_paint()));

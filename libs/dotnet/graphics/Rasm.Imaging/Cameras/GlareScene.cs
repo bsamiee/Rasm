@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
@@ -17,12 +16,10 @@ namespace Rasm.Imaging.Cameras;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed partial record GlareAir {
-    [Description("Whether anything lies between the scene and the lens")]
     public bool Scatters => Seq(ExtinctionRed, ExtinctionGreen, ExtinctionBlue).Exists(static extinction => extinction > ReciprocalLength.Zero);
 }
 
 public sealed partial record GlareCause {
-    [Description("Whether it takes no light from where it was headed")]
     public bool Dark
         => Kind switch {
             GlareHalo { Share: var share } => share == Vector3.Zero,
@@ -34,7 +31,6 @@ public sealed partial record GlareCause {
         };
 }
 
-[Description("Light that leaves where it was headed and lands around it, in the air, at the blades and on the glass of the lens, in the film and in the eye")]
 public sealed partial record GlareScene : IEffect<GlareScene>, IDomains<GlareScene> {
     public static Seq<DomainRule<GlareScene>> Domains { get; } = [DomainRule.Of(static (GlareScene state) => state.Opening, static _ => EffectFiles.Picture)];
 
@@ -53,7 +49,6 @@ public sealed partial record GlareScene : IEffect<GlareScene>, IDomains<GlareSce
             }),
     };
 
-    [Description("Rain on the front of the lens. The light around each lamp shows in the drops")]
     public static GlareScene WetLens { get; } = new() {
         Glare = Glare.Default with { Restraint = 1, Dirt = 8f },
         Soil = new CoverageSource.Scattered(new Scatter(ShortSideLength.Create(0.11f), ShortSideLength.Create(0.03f)) { Density = 0.75f, Sizes = Distribution.PerLevel(1f, 2) }, Softness: 0.35f),
@@ -64,11 +59,10 @@ public sealed partial record GlareScene : IEffect<GlareScene>, IDomains<GlareSce
         new("starburst", Starburst), new("sparkle", Sparkle), new("wet_lens", WetLens) { Caption = "Wet lens" },
     ];
 
-    [Description("Star a light becomes as it bends around the blades of the opening and what stands in it")] public Option<Diffraction> Star { get; init; }
-    [Description("Picture hung in the opening of the lens, by which light passes, as eyelashes or a cut shape, which its star then shows")] public Option<string> Opening { get; init; }
-    [Description("Where a picture sheds light")] public Coverage From { get; init; } = Coverage.Whole;
-    [Description("Where dirt and drops lie on the front of the lens, which light up by the factor of the glare")] public Coverage Soil { get; init; } = CoverageSource.Soil.Default;
-    [Description("Angle the greater side of the picture spans, by which the air and the eye scatter. That of the camera where none is stated, or 45 degrees")]
+    public Option<Diffraction> Star { get; init; }
+    public Option<string> Opening { get; init; }
+    public Coverage From { get; init; } = Coverage.Whole;
+    public Coverage Soil { get; init; } = CoverageSource.Soil.Default;
     [Range(0d, double.Tau, MinimumIsExclusive = true)]
     public Option<Angle> Field { get; init; }
 
@@ -80,7 +74,6 @@ public sealed partial record GlareScene : IEffect<GlareScene>, IDomains<GlareSce
     public EffectNeeds Needs
         => new EffectNeeds { Images = Star.IsSome ? Opening.ToSeq() : [] } + From.Needs + Soiled.Map(static soil => soil.Needs).IfNone(EffectNeeds.None) + (Glare.Air.Scatters ? new() { OptionalGuides = [PlaneRole.Depth] } : EffectNeeds.None);
 
-    [Description("Light from afar comes from the whole picture at a small size, so a window reads as far as the levels it draws itself and as far as a star lands")]
     public Option<EffectReach> Reach(EffectContext context)
         => from placed in From.Reach(context)
            from soiled in Soiled.Traverse(soil => soil.Reach(context)).As()
@@ -109,13 +102,11 @@ public sealed partial record GlareScene : IEffect<GlareScene>, IDomains<GlareSce
                })));
     }
 
-    [Description("Light a window takes from the whole picture, gathered over its small copy")]
     private Fin<(Picture Light, int Halvings)> Afar(Picture input, EffectContext context, double radian)
         => from whole in context.Entire(input)
            from lit in Lit(whole.Input, whole.Context, radian)
            select ((Picture)new Picture.Filtered(lit.Light, lit.Spread with { Window = Some((context.Canvas, Point.Empty)), Halvings = whole.Halvings, Gathers = true }), whole.Halvings);
 
-    [Description("Light of a picture with its stars, and how it spreads")]
     private Fin<(Picture Light, GlareFilter Spread)> Lit(Picture input, EffectContext context, double radian)
         => from coverage in From.Plane(input, context)
            let light = context.Decoded(input)
@@ -130,25 +121,22 @@ public sealed partial record GlareScene : IEffect<GlareScene>, IDomains<GlareSce
             .Map(Picture (spread) => new Picture.Filtered(light, new ImageFilter.Residual(new Picture.Filtered(light, bright), spread)));
     }
 
-    [Description("Pixels of the whole picture for each radian in its middle")]
     private double Radian(EffectContext context)
         => context.Camera.Bind(static camera => camera.Rectilinear).Filter(_ => Field.IsNone).Map(flat => (double)context.Extent.Height / flat.Window.Size.Y)
             .IfNone(() => int.Max(context.Canvas.Width, context.Canvas.Height) / (double)Field.IfNone(Angle.FromDegrees(45)).Radians);
 }
 
-[Description("A picture whose light leaves where it was headed and spreads, as the air and the causes of a glare scatter it. Radian is the pixels for each radian in its middle")]
 public sealed record GlareFilter(GlareScene Scene, double Radian, Gamut Working) : ImageFilter {
-    [Description("Share of its light each place may spread")] public Option<Picture> From { get; init; }
-    [Description("Meters to each surface, which the air reads")] public Option<Picture> Distance { get; init; }
-    [Description("Dirt on the front of the lens")] public Option<Picture> Soil { get; init; }
-    [Description("Size of the whole picture and the first pixel of this part in it")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
-    [Description("Light from afar, which this filter gathers over a halved copy of the whole picture. A part adds what is near to it")] public Option<Picture> Far { get; init; }
-    [Description("Times the whole picture was halved to that copy")] public int Halvings { get; init; }
-    [Description("Gives the light from afar of such a copy in place of the picture")] public bool Gathers { get; init; }
+    public Option<Picture> From { get; init; }
+    public Option<Picture> Distance { get; init; }
+    public Option<Picture> Soil { get; init; }
+    public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    public Option<Picture> Far { get; init; }
+    public int Halvings { get; init; }
+    public bool Gathers { get; init; }
 }
 
-[Description("Light above a threshold, eased in over a knee. Alpha holds its brightness")]
 public sealed record BrightPass(float Threshold, float Knee) : ImageFilter {
-    [Description("Stops by which clipped white was brighter than the picture holds")] public float Highlights { get; init; }
-    [Description("Share of its light each place may give")] public Option<Picture> From { get; init; }
+    public float Highlights { get; init; }
+    public Option<Picture> From { get; init; }
 }

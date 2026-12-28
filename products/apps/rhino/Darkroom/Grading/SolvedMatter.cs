@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
@@ -20,13 +19,11 @@ namespace Darkroom.Grading;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[Description("Smoke, fire, clouds and seas an effect asks to be solved, by the numbers in its settings. The settings alone name a solve, so a picture, a print and a film show the same frames")]
 internal static class SolvedMatter {
     private sealed class Share(Action<double> said) : IProgress<double> {
         public void Report(double value) => said(value);
     }
 
-    [Description("Where a box goes that nobody has placed: on what shows at the held place, or for clouds ahead of the camera. In meters, with the time of one frame")]
     private sealed record Setting(Option<Vector3> Surface, Vector3 Eye, Vector3 Ahead, NodaTime.Duration Frame) {
         internal static Setting Of(Option<Workspace> room) {
             NodaTime.Duration frame = NodaTime.Duration.FromNanoseconds((long)(1e9d / room.Bind(static held => held.Chosen).Bind(static entry => entry.Series).Map(static series => series.Rate).IfNone(24d)));
@@ -40,9 +37,7 @@ internal static class SolvedMatter {
         }
     }
 
-    [Description("A solve that found no room beside the others its picture asked for, with the way to try it again")]
     private sealed record Refusal(Effect Effect, Seq<Effect> Asked, Error Reason, IO<Unit> Again) {
-        [Description("Whether the same is asked for again. A solve that changed, or one turned off beside it, can have made room")]
         internal bool Holds(Effect effect, Seq<Effect> asked) => Lacks(effect) && Asked.Count == asked.Count && Asked.Zip(asked).ForAll(static pair => Same(pair.First, pair.Second));
 
         internal bool Lacks(Effect effect) => Same(Effect, effect);
@@ -81,20 +76,15 @@ internal static class SolvedMatter {
 
     // --- [SUPPLY]
 
-    [Description("A solve under way moved on by a tenth, ended, failed or found room")]
     internal static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_states).Signal() + HostEvent.Of(s_refused).Signal();
 
-    [Description("An effect that was left out for want of memory has been solved after all, so the pictures are drawn once more")]
     internal static HostEvent<long> Returned { get; } = HostEvent.Of(s_returns);
 
-    [Description("How often that was, which a picture is known by beside its revision")]
     internal static long Returns => s_returns.Value;
 
-    [Description("Tries what found no room once more, when Rhino is looked at again and when a document or a render gives its memory back")]
     internal static IO<Unit> Follow
         => (ApplicationEvents.Fronted + DocumentEvents.Closing.Signal() + (RenderEvents.Finished.Signal() | HostEvent.Empty<Unit>())).Within(static _ => Retried, Delivery.Started);
 
-    [Description("One try at a time, of the solves the last picture went without, stands for every picture that waits. It takes no room from what others solve, and the pictures stay as they are unless one of them finds some")]
     private static IO<Unit> Retried
         => (from first in use(static () => Interlocked.Exchange(ref s_trying, 1) is 0, static first => when(first, IO.lift(static () => ignore(Interlocked.Exchange(ref s_trying, 0)))).As())
             from missed in IO.lift(() => s_refused.Value.Filter(_ => first).Strict())
@@ -105,10 +95,8 @@ internal static class SolvedMatter {
 
     private static IO<Unit> Returning => s_refused.SwapIO(static _ => Seq<Refusal>()).Map(unit) >> s_returns.SwapIO(static returns => returns + 1).Map(unit);
 
-    [Description("Solves what the effects of a chain ask for at the moment of a picture. One that fails is left out, and the picture is drawn without it")]
     internal static IO<EffectContext> Supplied(EffectChain chain, EffectContext context) => Supplied(chain, context, shown: context.Live || context.Rendering);
 
-    [Description("The same for a frame that is only looked at, in whole or in part. It goes without a solve that has found no room, so no edit waits for it to fail again")]
     internal static IO<EffectContext> Shown(EffectChain chain, EffectContext context) => Supplied(chain, context, shown: true);
 
     private static IO<EffectContext> Supplied(EffectChain chain, EffectContext context, bool shown) {
@@ -196,7 +184,6 @@ internal static class SolvedMatter {
         Unit Said(Option<Fin<double>> state) => ignore(s_states.Swap(held => state.Match(Some: next => held.AddOrUpdate(effect, next), None: () => held.Remove(effect))));
     }
 
-    [Description("What a person reads at the effect: how far its solve is, why it was left out, or that its water lies level")]
     internal static Option<(string Text, bool Refused)> Note(Effect effect, QuantityFormat format) {
         return s_states.Value.Find(effect).Map(state => state.Match(
                 Succ: share => (Wording.Write(format.Culture, "Solved.Under", ("percent", (int)double.Round(100d * share, MidpointRounding.ToEven))), false),
@@ -210,7 +197,6 @@ internal static class SolvedMatter {
     private static string Reason(Error error, QuantityFormat format)
         => error.HasReason(MetalReason.OutOfMemory) ? Wording.Write(format.Culture, "Solved.NoRoom") : Wording.Refusal(error, format, format.Culture);
 
-    [Description("Whether another value of a setting asks for another solve, which a row of small pictures would each wait for")]
     internal static bool SolvesAnew(Effect first, Effect second)
         => (first, second) switch {
             (Effect<VolumeScene> { State: var before }, Effect<VolumeScene> { State: var after }) => Flows(before) != Flows(after),
@@ -225,7 +211,6 @@ internal static class SolvedMatter {
 
     private static Seq<SolvedScene.Flow> Flows(VolumeScene scene) => scene.Volumes.Filter(static volume => volume.Density.IsSome).Map(volume => Flow(scene, volume)).Strict();
 
-    [Description("The fire whose embers a scene shows, its first")]
     private static Option<Volume> Burning(VolumeScene scene) => scene.Volumes.Find(static volume => volume.Burning.IsSome);
 
     private static Seq<SolvedScene.Flow> Decks(Sky sky) => sky.Clouds.Choose(deck => deck.Body is CloudVolume body ? Some(Flow(deck, body, Interval(sky.Clock))) : None).Strict();
@@ -236,11 +221,9 @@ internal static class SolvedMatter {
 
     private static float SourceRadius(Vector3 size) => SourceShare * float.Min(size.X, size.Z);
 
-    [Description("Time in which matter so warm has risen through its box and turned over there, the moment a still shows and a film starts at")]
     private static NodaTime.Duration Risen(Vector3 size, float radius, float warmth)
         => NodaTime.Duration.FromSeconds(double.Ceiling(double.Max(4d, 1.5d * size.Y / double.Sqrt(Gravity * warmth / AmbientFluid.Air.Temperature.Kelvins.ToDouble() * radius))));
 
-    [Description("A box about the middle of its floor, y up, closed below alone")]
     private static SimulationDomain Box(Vector3 size)
         => new(size) { Origin = new Vector3(-size.X / 2f, 0f, -size.Z / 2f), Lower = (DomainSide.Open, DomainSide.Closed, DomainSide.Open), Upper = (DomainSide.Open, DomainSide.Open, DomainSide.Open) };
 
@@ -249,7 +232,6 @@ internal static class SolvedMatter {
             Carried = scene.Volumes.Exists(static held => held.Form is VolumeForm.Sprites) ? Burning(scene).Filter(fire => fire.Density == volume.Density).Map(Embers) : None,
         };
 
-    [Description("Char that leaves the bed of a fire on its air, more of it the larger the bed")]
     private static (ParticleDesign Design, uint Capacity) Embers(Volume fire) {
         double rate = double.Clamp(EmberRate * double.Pow(fire.Flame.Width.Meters.ToDouble(), 2d), 1d, 1 << 12);
         Vector3 weight = fire.Inward(new Vector3(0f, 0f, -Gravity));
@@ -284,7 +266,6 @@ internal static class SolvedMatter {
         }, interval);
     }
 
-    [Description("Warm air of several thermals that carries the water of the cloud up. They lie in a spiral that fills the floor, each a little weaker than the one before it")]
     private static SolvedScene.Flow Flow(CloudDeck deck, CloudVolume body, NodaTime.Duration interval) {
         Vector3 size = new((float)body.SizeX.Meters, (float)deck.Depth.Meters, (float)body.SizeZ.Meters);
         float radius = SourceRadius(size);
@@ -306,7 +287,6 @@ internal static class SolvedMatter {
             smoke > 0f ? MatterRates.Alike(pace) : new MatterRates { Temperature = pace });
     }
 
-    [Description("The sea of the wind, the fetch and the depth its effect states. Its foam lies about the eye, by whole rings, so a camera that moves within one asks for no other solve")]
     private static SolvedScene.Water Water(Sea sea, EffectContext context) {
         OceanFoam foam = new();
         float ring = (float)foam.Size.Meters;
@@ -316,7 +296,6 @@ internal static class SolvedMatter {
 
     // --- [SWITCH]
 
-    [Description("Turns the solve of an effect on and off. Turned on, it gets a box where none was placed, one state for each frame of the film, and a start at which its matter has formed")]
     internal static Option<Property<Effect, bool>> Switch(Effect effect, Option<Workspace> room) {
         return effect switch {
             Effect<VolumeScene> { State.Volumes.IsEmpty: false } => Some(Of<VolumeScene>(static scene => scene.Volumes.ForAll(static volume => volume.Density.IsSome || volume.Form is VolumeForm.Sprites), (scene, on) => on

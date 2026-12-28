@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using BitFaster.Caching;
@@ -73,7 +72,6 @@ public sealed partial class ControlKind {
         => shape is StateShape.Record { Members: var members } && members.Count >= least && members.Count <= most && members.ForAll(static member => Measured(member.Shape));
 }
 
-[Description("What this package shows of a row or an item, which hands it on when a choice makes rows of its items")]
 internal sealed record DrawnAppearance : RowAppearance {
     public Option<Option<Icon>> Icon { get; init; }
     public Option<ItemPicture> Picture { get; init; }
@@ -81,14 +79,10 @@ internal sealed record DrawnAppearance : RowAppearance {
     public Option<Shortcut> Keys { get; init; }
     public Option<Arrangement> Arrangement { get; init; }
     public Option<ControlKind> Kind { get; init; }
-    [Description("Draws the value of a field, in place of a control of this package")]
     public Option<Delegate> Drawing { get; init; }
     public Option<(int Count, StateProjection<ItemPicture> Picture)> Samples { get; init; }
-    [Description("What a button of the row shows, in place of its icon and name")]
     public Option<StateProjection<View>> Face { get; init; }
-    [Description("Changes to the row a form makes for this field, after those of the form's own style")]
     public Seq<Func<FieldRow, FieldRow>> Rows { get; init; }
-    [Description("Changes to the list a row of items shows, each taking the list the one before it left")]
     public Seq<StateProjection<Delegate>> Lists { get; init; }
 
     internal static DrawnAppearance Of(Option<RowAppearance> stated)
@@ -102,7 +96,6 @@ internal sealed record DrawnAppearance : RowAppearance {
         };
 }
 
-[Description("What a row draws from its state, followed into the state its row is placed in")]
 internal abstract record StateProjection<TResult> where TResult : notnull {
     private protected StateProjection() { }
 
@@ -173,7 +166,6 @@ public static class Appearances {
     }
 
     extension<TState, T>(Items<TState, T> row) where TState : notnull where T : notnull {
-        [Description("Changes the list the row shows, as the space its tiles cover, what it hands to a drag and what it takes from one")]
         public Items<TState, T> Styled(Func<TState, CollectionView<T>, CollectionView<T>> list)
             => row.Restyled(held => held with { Lists = held.Lists.Add(new StateProjection<TState, Delegate>(state => Some<Delegate>((CollectionView<T> made) => list(state, made)))) });
     }

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Units;
@@ -49,7 +48,6 @@ public sealed record MassMeasure<T> where T : class, IDisposable {
                 : IO.pure(Option<T>.None)
             select new MassReport<T>(parts, total)).BracketFail();
 
-    [Description("What is read of each source, with nothing left to dispose")]
     public IO<Seq<TResult>> Measure<TResult>(Conditions conditions, Seq<GeometryBase> sources, Func<T, TResult> read)
         => Scopes.Acquired(Run(conditions, sources.Map(static MassSubject (source) => source))).Map(report => report.Parts.Flatten().Map(read).Strict()).Bracket();
 

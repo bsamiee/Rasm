@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -23,13 +22,11 @@ namespace Rasm.Materials.Interchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("glTF for web pages, viewers and engines, one file as .glb or with its pictures beside it as .gltf")]
 public sealed record GltfMaterials : MaterialFormat {
     private const string Separate = ".gltf";
 
     public Option<MaterialShape> Shape { get; init; }
 
-    [Description("Most the whole delivery takes. Its pictures are then coded with loss and made smaller until it fits, and one that cannot fails")]
     public Option<UnitsNet.Information> Limit { get; init; }
 
     static GltfMaterials() => ExtensionsFactory.RegisterExtension<Material, Retroreflection>(Retroreflection.Schema, static _ => new Retroreflection());

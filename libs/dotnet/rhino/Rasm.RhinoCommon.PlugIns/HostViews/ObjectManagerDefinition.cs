@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
@@ -25,7 +24,6 @@ public sealed record NodeKey(Guid Type, string Id) {
 
 public sealed record NodeDrop(ObjectManagerNodeDropTarget.ObjectManagerNodeDropTargets Target, Guid Id, uint Document);
 
-[Description("Value of a node in Rhino's Object Manager, whose name a script reads and sets it by")]
 public sealed record NodeParameter {
     private NodeParameter(Guid id, CommandPresentation presentation, IO<object> read, Option<Func<object, IO<Unit>>> write)
         => (Id, Presentation, Name, Read, Write) = (id, presentation, presentation.Name, read, write);
@@ -40,7 +38,6 @@ public sealed record NodeParameter {
         => new(id, presentation, read.Map<object>(static value => value),
             Optional(write).Map<Func<object, IO<Unit>>>(apply => value => IO.lift(() => Conversions.Cast<T>(value, id)).Bind(apply)));
 
-    [Description("A property of a state as a panel, a prompt and a menu show it, within the limits it has there")]
     public static NodeParameter Of<TState, T>(StateSource<TState> source, Property<TState, T> property) where TState : notnull where T : notnull
         => Of(Uuid.NewNameBased(typeof(TState).GUID, property.Key.Identifier), new CommandPresentation(property.Key.Identifier) { Caption = property.Name, Help = property.Help },
             source.Read.Bind(targets => IO.lift(targets.Head.Bind(property.Read).ToFin(Fault.Of(RhinoReason.Missing, property.Key)))),

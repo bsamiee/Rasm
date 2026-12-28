@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
@@ -11,13 +10,12 @@ namespace Rasm.Imaging.Print;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Halftone(
-    [property: Description("Plates in print order with their inks and screens, and the paper")] PrintProof Print,
-    [property: Description("Distance between neighboring dots of the first plate")][property: Usual(0.005d, 0.08d)] ShortSideLength Size) : IEffect<Halftone> {
+    PrintProof Print,
+    [property: Usual(0.005d, 0.08d)] ShortSideLength Size) : IEffect<Halftone> {
     private static readonly float s_inch = (float)UnitsNet.Length.FromInches(1m).Meters;
 
     public static Halftone Default { get; } = new(PrintProof.BlackNewsprint, ShortSideLength.Create(PixelExtent.Reference.Share(8d)));
 
-    [Description("The inks of each press that prints from a screen, then each mark a screen can have")]
     public static Seq<EffectLook<Halftone>> Looks => [
         .. PrintProof.Presets.Filter(static print => print.Value.Plates.ForAll(static plate => plate.Screen is { Ruling: > 0f, Grain.Dot: 0f }))
             .Map(static print => new EffectLook<Halftone>($"print-{print.Key}", Default with { Print = print.Value }) { Caption = print.Title }),
@@ -26,16 +24,12 @@ public sealed record Halftone(
         new("form-lines", Default with { Mark = Some(ScreenMark.Line), Form = Some(new FormGuides()) }) { Caption = "Lines along form" },
     ];
 
-    [Description("Mark every plate prints in place of its own")]
     public Option<ScreenMark> Mark { get; init; }
 
-    [Description("What the rows run along, in place of straight rows")]
     public Option<FormGuides> Form { get; init; }
 
-    [Description("Colors on white that take the place of the plates' own inks, first plate first")]
     public Seq<Unicolour> Inks { get; init; }
 
-    [Description("Color of the sheet in place of the stock's own")]
     public Option<Unicolour> Paper { get; init; }
 
     public EffectNeeds Needs => Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None);

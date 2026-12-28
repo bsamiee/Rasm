@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -21,9 +20,7 @@ namespace Rasm.RhinoCommon.Materials;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[Description("Maps of any material in the slots of Rhino's Physically Based material, and what Rhino keeps of them")]
 public static class MaterialSampling {
-    [Description("A slot of Rhino's material: the property that fills it with what else it takes in, and the property it stands for when it is read back")]
     private sealed record Channel(TextureType Role, MaterialProperty Input, params Seq<string> Names) {
         internal bool Floating { get; init; }
         internal uint Kept { get; init; } = uint.MaxValue;
@@ -35,7 +32,6 @@ public static class MaterialSampling {
 
         internal Option<MaterialProperty> Restored { get; init; }
 
-        [Description("Slot with the color this one weighs")]
         internal Option<TextureType> Beside { get; init; }
         internal Func<(double Emission, double Relief, double Radius), Vector4, Vector4, Vector4> Restore { get; init; } = static (_, value, _) => value;
     }
@@ -143,7 +139,6 @@ public static class MaterialSampling {
 
     internal static bool Floating(TextureType role) => s_byRole.GetValueOrDefault(role) is { Floating: true };
 
-    [Description("What Rhino keeps of a material, approximates or leaves out")]
     public static Fin<Seq<PropertyFidelity>> Losses(MaterialMaps maps)
         => PropertyFidelity.Of("Rhino", maps, static property => s_channels.Fold((Kept: 0u, Reduced: 0u, Reason: Option<string>.None), (held, channel) => channel switch {
             _ when channel.Input == property => (held.Kept | channel.Kept, held.Reduced | channel.Reduced, held.Reason || channel.Reason),
@@ -152,13 +147,11 @@ public static class MaterialSampling {
             _ => held,
         }));
 
-    [Description("Slot an image file is meant for, as its name says")]
     public static Option<TextureType> Suggest(FilePath file)
         => TextureFile.Suffixes(file.To()).Choose(static term => Conversions.Present(s_names.TryGetValue(term, out TextureType role), role)).Head;
 
     // --- [MATERIALS]
 
-    [Description("A Physically Based material from maps of any source, at their true size, with its pictures kept beside those of designs")]
     public static IO<PhysicalMaterial> Import(MaterialMaps maps, Option<RhinoDoc> document = default)
         => from gamma in MaterialBake.Decoding(document)
            from identity in IO.lift(() => maps.Digest(MaterialBake.Digest().Text(MaterialListing.Current.Digest).Text(nameof(MaterialMaps))).GetCurrentHashAsUInt128()).OffMainThread
@@ -190,7 +183,6 @@ public static class MaterialSampling {
 
     // --- [SAMPLES]
 
-    [Description("A slot as a share of its span, or of nothing where it is compact and its span is 0")]
     internal static Fin<PixelFrame> Evaluated(MaterialMaps maps, TextureType role, (double Emission, double Relief, double Radius) spans, float turns = 0f, bool compact = false) {
         Option<double> span = role switch {
             TextureType.PBR_Displacement => spans.Relief,
@@ -234,7 +226,6 @@ public static class MaterialSampling {
 
     // --- [RESTORING]
 
-    [Description("The properties behind slots of a material, colors in linear light. A slot without a picture has its level everywhere. Those asked for alone are read, or all where none is named")]
     internal static IO<MaterialMaps> Restored(
         Seq<MaterialSlot> slots, Func<MaterialSlot, IO<Option<PixelFrame>>> picture, (double Emission, double Relief, double Radius) spans, Seq<MaterialProperty> properties) {
         Seq<MaterialProperty> wanted = properties.Bind(static property => property.Sources).Distinct().Strict();
@@ -295,7 +286,6 @@ public static class MaterialSampling {
             }),
         };
 
-    [Description("Maps as the textures of slots, each in a file of the caller's. A height span is the distance from the lowest to the highest point, and the turns rotate the direction of a brushed metal")]
     public static IO<Seq<MaterialTexture>> Publish(
         MaterialMaps maps, Seq<TextureType> roles, float gamma, Func<TextureType, PixelFrame, IO<FilePath>> publish,
         TextureProjection projection, UnitsNet.Length heightSpan = default, float tangentTurns = 0f,
@@ -308,7 +298,6 @@ public static class MaterialSampling {
 
     // --- [PICTURES]
 
-    [Description("A picture as a screen shows it. What is brighter than white keeps its value")]
     public static Fin<SKImage> Shown(PixelFrame picture)
         => picture.Straight.Converted(ColorEncoding.Srgb).Bind(static shown => {
             SKImageInfo info = new(shown.Size.Width, shown.Size.Height, SKColorType.RgbaF32, SKAlphaType.Unpremul, SKColorSpace.CreateSrgb());

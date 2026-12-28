@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Shading;
@@ -16,7 +15,6 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Patterns {
-    [Description("A field over a picture, averaged over each of its pixels")]
     internal static Fin<Work> Plan(Picture.Pattern pattern) {
         (PixelExtent whole, UnitRect part) = pattern.Whole.IfNone((pattern.Extent, UnitRect.Unit));
         Vector2 size = whole.Point(Vector2.One) / whole.ShortSide;
@@ -31,7 +29,6 @@ internal static class Patterns {
             .Map(chain => Work.Operation((Picture: picture, Chain: chain), pattern.Extent, static (held, _, _) => Stated(held.Picture, held.Chain)));
     }
 
-    [Description("Colors that run together from points, by the effect layers take")]
     internal static unsafe Fin<Work> Encode(ColorFieldLayer layer, PixelExtent extent)
         => DrawnEffect.Of(
             nameof(Planners.effect_background_points_plan), (effect_background_points_role.picture, effect_background_points_role.followed), BoundRecord.Of(new effect_background_points {

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using LanguageExt.UnsafeValueAccess;
@@ -116,10 +115,8 @@ internal static class PictureWindows {
     extension(Option<(PixelExtent Extent, Point Origin)> window) {
         internal shading_kernel_origin Corner => window.Map(static held => new shading_kernel_origin { x = (uint)held.Origin.X, y = (uint)held.Origin.Y }).IfNone(default(shading_kernel_origin));
 
-        [Description("Size of the whole picture, 0 where all of it is drawn")]
         internal shading_kernel_origin Size => window.Map(static held => new shading_kernel_origin { x = (uint)held.Extent.Width, y = (uint)held.Extent.Height }).IfNone(default(shading_kernel_origin));
 
-        [Description("Camera of the whole picture that a view shows this window of. One without a size where all of it is drawn")]
         internal shading_camera_view Whole(shading_camera_view seen)
             => window.Map(held => ShadingTypes.shading_camera_part(
                 seen, new Vector4(-held.Origin.X, -held.Origin.Y, held.Extent.Width, held.Extent.Height), (uint)held.Extent.Width, (uint)held.Extent.Height)).IfNone(default(shading_camera_view));

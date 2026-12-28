@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Editing;
@@ -165,7 +164,6 @@ internal static class ArchGeometry {
 
     // --- [STONES]
 
-    [Description("Stones of every arch of the row from its left foot, each with the number of its arch")]
     public static Fin<Seq<(int Row, ArchStone Stone)>> Laid(Conditions conditions, Arch arch)
         => from bays in Bays(arch)
            from laid in bays.Traverse(bay => ArchStone.Of(bay, conditions.Tolerances.Absolute)).As()
@@ -176,7 +174,6 @@ internal static class ArchGeometry {
         return bays.Zip(Sprung(bays.Map(ArchStone.Shown).Strict(), ArchStone.Drawn * arch.Length), static (bay, stones) => (bay, stones)).Strict();
     }
 
-    [Description("The stones of a row, those at the foot of two neighbors made one where the row shares its springers. The arch on the left keeps it")]
     private static Seq<Seq<ArchStone>> Sprung(Seq<Seq<ArchStone>> bays, double tolerance) {
         return !bays.Exists(static row => row.Head.Exists(static stone => stone.Bay.Ends.Shared)) ? bays : toSeq(Range(0, int.Max(0, bays.Count - 1))).Fold(bays, (held, bay) => (
             from near in Foot(held[bay], left: false)
@@ -231,7 +228,6 @@ internal static class ArchGeometry {
                select solid))
            select new Shapes<Brep>(voids);
 
-    [Description("What the arch leaves on a wall for whoever lays its bricks. The axes take meters into the model, z into the wall")]
     public static Fin<Placed<MasonryOpening>> Lining(Conditions conditions, Arch bay, Seq<ArchStone> stones, uint work, double metres) {
         (double tolerance, double scale) = (conditions.Tolerances.Absolute, bay.Length * metres);
         return from face in Opening(tolerance / bay.Length, bay, bay.Floor)

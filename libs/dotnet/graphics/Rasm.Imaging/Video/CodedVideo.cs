@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.IO.Hashing;
@@ -26,34 +25,24 @@ public sealed partial class ScanLines {
 }
 
 public sealed record JpegSave(Jpeg Coding) {
-    [Description("Pixels it was saved at, those of the save before when empty")]
     public Option<PixelExtent> Size { get; init; }
 
-    [Description("Pixels cut from its left and top before it was saved, which move the grid of its blocks. The picture keeps its size")]
     public Point Cut { get; init; }
 }
 
-[Description("Picture that goes on from those before it. In a shot a renderer goes on from the nearest it kept, or from the first that still counts, so a jump shows what playing up to it does. Without a shot it goes on from what its viewer saw last")]
 public closed record StreamFrame(Picture Picture) : PictureGenerator {
-    [Description("Pictures of the stream before this one")]
     public int Number { get; init; }
 
-    [Description("Names the picture with all it comes from, so equal keys show equal pictures")]
     public UInt128 Key { get; init; }
 
-    [Description("An earlier picture of the stream, by its number")]
     public Func<int, Fin<StreamFrame>> Earlier { get; init; } = static number => Fault.Of(ImagingReason.Missing, (nameof(StreamFrame), number));
 
-    [Description("Time by the clock of its effect")]
     public NodaTime.Duration Time { get; init; }
 
-    [Description("Time since the picture before it in the shot. None where no shot tells which that is")]
     public Option<NodaTime.Duration> Interval { get; init; }
 
-    [Description("Whether it goes on from another picture at all")]
     public bool Runs { get; init; } = true;
 
-    [Description("Size it is drawn at on the way to a later picture. None for the size of that picture, which one that shows what was on screen before needs")]
     public Option<PixelExtent> Passing { get; init; }
 
     internal static Fin<StreamFrame> Streamed<T>(T state, Picture input, EffectContext context, double rate, Func<T, Picture, EffectContext, Fin<StreamFrame>> draw) where T : class, IEffect<T> {
@@ -73,7 +62,6 @@ public closed record StreamFrame(Picture Picture) : PictureGenerator {
         NodaTime.Duration Moment(int number) => NodaTime.Duration.FromSeconds(number / rate);
     }
 
-    [Description("Names of the pictures of a stream, whose times in the shot are given by number. Each names all before it and the pictures its clips show")]
     internal static Fin<Seq<UInt128>> Keys(EffectContext context, Seq<Clip> clips, int count, Func<int, NodaTime.Duration> times)
         => clips.Traverse(clip => context.Clip(clip).Map(held => (Clip: clip, Held: held))).As().Map(played => toSeq(Range(0, count)).Map(times)
             .Scan(UInt128.Zero, (before, time) => new XxHash128().Integer(before).Integer(context.Key(context.Numbered(time)))
@@ -81,37 +69,27 @@ public closed record StreamFrame(Picture Picture) : PictureGenerator {
                 .GetCurrentHashAsUInt128()).Tail.Strict());
 }
 
-[Description("Picture of a coded stream, given to its encoder in display code values")]
 public sealed record CodedFrame(CodedVideo Settings, Picture Picture) : StreamFrame(Picture) {
-    [Description("Motion of the picture, which the encoder codes it by")]
     public Option<(Picture Vectors, shading_motion_field Field)> Motion { get; init; }
 
-    [Description("Motion that carries what was shown in place of the picture's own, with the seconds of its clip that pass in a second")]
     public Option<(Picture Vectors, shading_motion_field Field, float Pace)> Drag { get; init; }
 
-    [Description("Pictures that stale blocks fall back to")]
     public Seq<Picture> Older { get; init; }
 
     public HashSeed Seed { get; init; }
 }
 
 public sealed partial record CodedVideo : IEffect<CodedVideo> {
-    [Description("A still saved as a JPEG file once, with every line it has")]
     internal static CodedVideo SavedAgain => new() { Saves = 1, Coded = None, Correction = new() { Quality = 75, Color = JpegColor.Ycbcr420 } };
 
-    [Description("Clip whose motion carries what was shown, in place of the picture's own")]
     public Option<Clip> Clip { get; init; }
 
-    [Description("Time of the shot at which the stream begins, with its first picture whole. Before it the shot stays as it is")]
     public NodaTime.Duration Opening { get; init; }
 
-    [Description("Line count the picture is coded at, its width kept to aspect and a stream's to whole blocks, so a small copy and the print itself code the same picture. Omit to code every line")]
     public Option<ScanLines> Coded { get; init; } = ScanLines.Create(480);
 
-    [Description("How many pictures back the ones lie that stale blocks fall back to")]
     public Seq<int> Older { get; init; } = [8, 24];
 
-    [Description("Times the picture is saved as a JPEG file in place of a stream, each save of the one before. 0 resizes it alone")]
     [Range(0d, 1000d)]
     public Option<int> Saves { get; init; }
 

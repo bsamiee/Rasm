@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Eto.Forms;
@@ -23,7 +22,6 @@ namespace Rasm.RhinoCommon.PlugIns.Toolbars;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Items added to one of Rhino's own menus, found by its titles from the menu bar down")]
 public sealed record MenuExtension(Seq<string> Path, Seq<Seq<CommandItem<Macro>>> Groups) {
     private const string Delimiter = "::";
 
@@ -36,7 +34,6 @@ public sealed record MenuExtension(Seq<string> Path, Seq<Seq<CommandItem<Macro>>
             RhinoReason.Invalid, Path);
 }
 
-[Description("Line of a menu under the id Rhino updates it by. No item is a separator, and children are a submenu")]
 public sealed record MenuEntry<TAction>(Guid Menu, Guid Id, Option<CommandItem<TAction>> Item, Seq<MenuEntry<TAction>> Children = default) where TAction : notnull {
     public bool Exclusive { get; init; }
 }
@@ -48,7 +45,6 @@ public sealed record CommandMenu<TAction>(
 
     private sealed record Rendered(MenuItem Item, Seq<Binding> Bindings);
 
-    [Description("Document its items act on. Without one they follow the document in front")]
     public Option<uint> Document { get; init; }
 
     internal Seq<MenuEntry<TAction>> Entries => MenuEntry.Projected(Guid.Empty, Groups);
@@ -68,7 +64,6 @@ public sealed record CommandMenu<TAction>(
              >> IO.lift(() => menu.Value.Show(owner, at.IfNone(() => owner.PointFromScreen(Mouse.Position)))))
             | @catch(error => IO.fail<Unit>(error).Ensuring(menu.Release))).OnMainThread;
 
-    [Description("Opens the menu at the pointer, over the views of a document its items then act on")]
     public IO<Unit> PopUp(RhinoDoc doc)
         => Calls.Of(() => RhinoEtoApp.MainWindowForDocument(doc)).Bind(window => (this with { Document = Some(doc.RuntimeSerialNumber) }).PopUp(window)).OnMainThread;
 
@@ -310,7 +305,6 @@ public static class CommandMenu {
             IO.lift(() => Optional(control.ContextMenu)).OnMainThread,
             menu => IO.lift(() => ignore(control.ContextMenu = menu.ValueUnsafe())).OnMainThread));
 
-    [Description("Menu of what a panel, a prompt or a page shows, as its state is now. A switch is checked, a choice is a submenu of radio items, a command runs, and the command line asks for a typed value")]
     public static IO<CommandMenu<IO<Unit>>> Of<TState>(StateSource<TState> source, params Seq<Row<TState>> rows) where TState : notnull
         => source.Read.Map(targets => new CommandMenu<IO<Unit>>(targets.Head.Map(state => new MenuRows<TState>(source, state).Groups(rows)).IfNone([]), static (_, run) => run));
 

@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -121,7 +120,6 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     public IO<SessionState> Shown => IO.lift(() => Volatile.Read(ref _applied).State);
 
-    [Description("What it shows, and the control a pointer rests on, or else the one a person has reached by keys")]
     public IO<(SessionView View, SolvedTheme Theme, Option<Key> Hovered)> Observed
         => IO.lift(() => Volatile.Read(ref _applied)).Map(static held => (held.View, held.Mount.Theme,
             held.State.Hovered || held.Mount.Keys.Focus.Filter(static focus => focus.Traversed).Bind(focus => Named(held.Mount, focus.Node))));
@@ -216,7 +214,6 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             from answer in IO.liftAsync(env => dialog.Task.WaitAsync(env.Token))
             select answer).Bracket();
 
-    [Description("Runs work that takes the keyboard elsewhere, as a pick in a model. A control that had it before has it again once the work ends")]
     public IO<T> Lending<T>(IO<T> work)
         => IO.lift(() => Volatile.Read(ref _applied).Mount).Bind(mount => mount.Keys.Pane.Bind(_ => mount.Returns).Match(
             Some: returns => work.Ensuring(Posted(Stepped(held => Reshown(held, held.State, returns)))),

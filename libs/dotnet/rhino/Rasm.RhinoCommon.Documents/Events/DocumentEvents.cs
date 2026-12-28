@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Files;
@@ -14,7 +13,6 @@ namespace Rasm.RhinoCommon.Documents.Events;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("An object with the geometry it has now. A replacement keeps the id and has another serial number")]
 public sealed record ObjectRevision(Guid Id, uint RuntimeSerialNumber) {
     public IO<Option<RhinoObject>> Resolve => IO.lift(Find).OnMainThread;
 
@@ -39,7 +37,6 @@ public sealed record ObjectReplacement(uint DocumentSerialNumber, ObjectRevision
 
     public RhinoObject? OldRhinoObject => Volatile.Read(ref Lent.Value) is { } args ? args.OldRhinoObject : RhinoObject.FromRuntimeSerialNumber(Deleted.RuntimeSerialNumber);
 
-    [Description("Before the event ends the new object is reached here alone, as the document does not hold it yet")]
     public RhinoObject? NewRhinoObject => Volatile.Read(ref Lent.Value) is { } args ? args.NewRhinoObject : RhinoObject.FromRuntimeSerialNumber(Added.RuntimeSerialNumber);
 }
 
@@ -55,7 +52,6 @@ public sealed class AttributesChange {
 
     public RhinoDoc? Document => RhinoDoc.FromRuntimeSerialNumber(DocumentSerialNumber);
 
-    [Description("A copy of the attributes before the change, made at the first read. It is null when nothing read it while Rhino raised the event")]
     public ObjectAttributes? OldAttributes => field ??= Volatile.Read(ref _lent.Value)?.OldAttributes.Duplicate();
 
     public ObjectAttributes NewAttributes => RhinoObject.Attributes;
@@ -199,15 +195,12 @@ public static unsafe class DocumentEvents {
     public static DocumentEvent<DocumentEventArgs> PropertiesChanged { get; } = Raised<DocumentEventArgs>(
         static h => RhinoDoc.DocumentPropertiesChanged += h, static h => RhinoDoc.DocumentPropertiesChanged -= h, DocumentSerial);
 
-    [Description("Raised once a file is read, before its views are drawn")]
     public static DocumentEvent<(RhinoDoc Document, bool Merge)> ViewsPreparing { get; } = NativeEvents.Of(rhino_event_flags.before_post_read_view_update,
         static raised => NativeEvents.Opened(raised->document).Map(document => (Document: document, Merge: raised->data.document.merge)),
         static change => Conversions.Serial(change.Document));
 
-    [Description("Rhino acts on another document")]
     public static DocumentEvent<(Option<RhinoDoc> Document, Option<RhinoDoc> Previous, uint PreviousSerialNumber)> TargetChanged { get; } = Switched(rhino_event_flags.target_doc_changed);
 
-    [Description("Windows and panels that stay open beside the model act on another document")]
     public static DocumentEvent<(Option<RhinoDoc> Document, Option<RhinoDoc> Previous, uint PreviousSerialNumber)> ModelessTargetChanged { get; } =
         Switched(rhino_event_flags.modeless_user_interface_doc_changed);
 
@@ -272,7 +265,6 @@ public static unsafe class DocumentEvents {
                 Lending<RhinoModifyObjectAttributesEventArgs, AttributesChange>(static (args, lent) => new(args, lent)), nameof(AttributesChanged))
             .Documented(static change => Conversions.Present(change.DocumentSerialNumber));
 
-    [Description("`Cleared` counts the objects of a selection dropped as a whole, which then has no rows")]
     public static DocumentEvent<(uint DocumentSerialNumber, Seq<ObjectRevision> Selected, Seq<ObjectRevision> Deselected, Option<int> Cleared)> SelectionChanged { get; } = NativeEvents.Of(
             rhino_event_flags.change_object_select_state | rhino_event_flags.clear_object_selection,
             static raised => Selection(raised->document,
@@ -292,7 +284,6 @@ public static unsafe class DocumentEvents {
         static raised => Some((DocumentSerialNumber: raised->document, Revision: NativeEvents.Revision(raised->data.@object.@object), Mesh: (MeshType)raised->data.@object.mesh_type)),
         static change => Conversions.Present(change.DocumentSerialNumber));
 
-    [Description("Custom render meshes of one object changed, or without one those of the document itself. `AllObjects` says that every mesh of the document is out of date")]
     public static DocumentEvent<(uint DocumentSerialNumber, Option<ObjectRevision> Revision, bool AllObjects)> RenderMeshesChanged { get; } = NativeEvents.Of(
         rhino_event_flags.custom_render_meshes_changed,
         static raised => Some((DocumentSerialNumber: raised->document,
@@ -300,7 +291,6 @@ public static unsafe class DocumentEvents {
             AllObjects: raised->data.@object.render_meshes is rhino_render_mesh_change.whole_document)),
         static change => Conversions.Present(change.DocumentSerialNumber));
 
-    [Description("A decal was added, deleted or modified, by its CRC now and before")]
     public static DocumentEvent<(uint DocumentSerialNumber, ObjectRevision Revision, Option<uint> Crc, Option<uint> Previous)> DecalsChanged { get; } = NativeEvents.Of(
         rhino_event_flags.decal_changed,
         static raised => Some((DocumentSerialNumber: raised->document, Revision: NativeEvents.Revision(raised->data.@object.@object),
@@ -319,10 +309,6 @@ public static unsafe class DocumentEvents {
 
     // --- [TABLES]
 
-    [Description("""
-        Asks before Rhino deletes layers. The answer names those that may go, and another plug-in can keep more of them. Without a dialog where `Quiet` is true.
-        Rhino can ask on any thread, and the document must not be changed meanwhile
-        """)]
     public static IO<Unit> FilterLayerDeletion(
         Func<(RhinoDoc Document, Seq<Layer> Layers, bool Quiet), Seq<Layer>> deletable, Option<RhinoDoc> document = default, HeadlessSources headless = HeadlessSources.Application)
         => NativeEvents.Watched(

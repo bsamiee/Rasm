@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 
@@ -72,7 +71,6 @@ public sealed record MeshBody(ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<
         };
     }
 
-    [Description("The part behind a plane, which is stated in the coordinates of the positions. It is open where the plane cuts it, the mesh itself where the plane passes it by, and none where all of it lies in front")]
     public Option<MeshBody> Behind(Plane plane) {
         float[] heights = [.. MemoryMarshal.ToEnumerable(Positions).Select(point => Plane.DotCoordinate(plane, point))];
         return (heights.Any(static height => height <= 0f), heights.Any(static height => height > 0f)) switch {
@@ -114,7 +112,6 @@ public sealed record MeshBody(ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<
         ReadOnlyMemory<uint> Named(ReadOnlyMemory<uint> names) => names.IsEmpty ? default : kept.Where(static (_, at) => at % 3 is 0).Select(corner => names.Span[corner.Triangle]).ToArray();
     }
 
-    [Description("The same mesh with its frame worked into its positions, its normals and the order of its corners")]
     public MeshBody Framed() {
         Matrix4x4 frame = Frame;
         Matrix4x4 turned = Matrix4x4.Invert(frame, out Matrix4x4 back) ? Matrix4x4.Transpose(back) : frame;
@@ -132,7 +129,6 @@ public sealed record MeshBody(ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<
                 .Select(corner => corners.IsEmpty ? (uint)corner : corners.Span[corner]).ToArray();
     }
 
-    [Description("Direction of rising u at each vertex of a mesh by vertex, with the side rising v lies on as its sign")]
     public ReadOnlyMemory<Vector4> Tangents() {
         (Vector3 Across, Vector3 Up)[] sums = new (Vector3 Across, Vector3 Up)[Positions.Length];
         (ReadOnlyMemory<Vector3> positions, ReadOnlyMemory<Vector2> coordinates) = (Positions, Coordinates.Values);
@@ -155,7 +151,6 @@ public sealed record MeshBody(ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<
     public Fin<PinnedMesh> Pin() => Validated().Map(static body => new PinnedMesh(body));
 }
 
-[Description("A mesh held in place as the record native code reads, for as long as this lives")]
 public sealed unsafe class PinnedMesh : IDisposable {
     private readonly MemoryHandle[] _pins;
 

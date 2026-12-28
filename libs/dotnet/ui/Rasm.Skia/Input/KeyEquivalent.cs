@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
@@ -11,11 +10,9 @@ namespace Rasm.Skia.Input;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Primary is Command on a Mac and Control elsewhere, Option is Alt")]
 [Flags]
 public enum KeyModifiers { None = 0, Primary = 1, Option = 1 << 1, Shift = 1 << 2, Control = 1 << 3, All = Primary | Option | Shift | Control }
 
-[Description("A key by the character it types or by its name, equal in both forms once Canonical")]
 public readonly union KeyEquivalent(char, ConsoleKey) : IEquatable<KeyEquivalent> {
     public static bool operator ==(KeyEquivalent left, KeyEquivalent right) => left.Equals(right);
 
@@ -84,7 +81,6 @@ public readonly union KeyEquivalent(char, ConsoleKey) : IEquatable<KeyEquivalent
     private static bool HasPrefix(ReadOnlySpan<char> text, string prefix) => prefix.Length > 0 && text.StartsWith(prefix, StringComparison.Ordinal);
 }
 
-[Description("What modifiers and keys mean on a system, how they are written, and what they do")]
 public sealed record ModifierConvention {
     public static ModifierConvention Apple { get; } = new() {
         Word = KeyModifiers.Option,

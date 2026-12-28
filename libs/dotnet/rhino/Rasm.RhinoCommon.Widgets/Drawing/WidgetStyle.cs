@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.Skia.Media;
@@ -60,7 +59,6 @@ public sealed record WidgetReveal {
         => scope.In(part, WidgetStyleState.Pressed) || scope.In(part, WidgetStyleState.Hover) || scope.In(part, WidgetStyleState.Focused);
 }
 
-[Description("Color of a line, a fill or letters. It follows the theme and the ground of each viewport, or numbers of the state")]
 public closed record WidgetPaint {
     internal sealed record Fixed(ColorBinding Color) : WidgetPaint;
 
@@ -95,13 +93,10 @@ public closed record WidgetPaint {
 
     public static WidgetPaint Of(Bound<Unicolour> color) => Of(color.Number(0), color.Number(1), color.Number(2), color.Number(3));
 
-    [Description("Hue in radians, and saturation, value and alpha from 0 to 1. The color stays as given over every ground and at raised contrast, as a shade over a picture")]
     public static WidgetPaint Of(Scalar hue, Scalar saturation, Scalar value, Scalar alpha) => new Hsv(hue, saturation, value, alpha);
 
-    [Description("The color a place along the stops has, as to pass from one color to another with a number")]
     public static WidgetPaint Between(Scalar at, params Seq<GradientStop> stops) => new Ramp(at, stops);
 
-    [Description("In a state of a style, the color the part has at rest, changed")]
     public static WidgetPaint AtRest(params Seq<ColorModifier> changes) => new Shifted(changes);
 
     // --- [MODIFIERS]
@@ -127,7 +122,6 @@ public closed record WidgetPaint {
         };
 }
 
-[Description("A color at a place of a gradient, itself no gradient and no change of another color")]
 public sealed record GradientStop(Scalar Position, WidgetPaint Color) {
     internal Option<Unicolour> ColorAt(ScalarScope scope, Func<ColorBinding, Fin<Unicolour>> resolve) => Color.Sampled(scope, resolve);
 
@@ -137,15 +131,12 @@ public sealed record GradientStop(Scalar Position, WidgetPaint Color) {
 }
 
 public sealed record Gradient(ScalarPoint From, ScalarPoint To, GradientType Type, Seq<GradientStop> Stops) {
-    [Description("Times the stops repeat between the two points, mirrored above 1 and in the same direction below -1")]
     public Scalar Repeat { get; init; } = 1d;
 }
 
-[Description("Shadow under a plate, its offset and blur in points")]
 public sealed record WidgetShadow(Vector2d Offset, double Blur, double Alpha) {
     public Option<ColorBinding> Color { get; init; }
 
-    [Description("What a plate covers with its shadow, in points of the screen with y down")]
     public SKRect Around(SKRect plate) {
         SKRect cast = SKRect.Inflate(plate, (float)Blur, (float)Blur);
         cast.Offset((float)Offset.X, (float)-Offset.Y);

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Runtime.CompilerServices;
 using Rasm.Editing.Quantities;
@@ -15,7 +14,6 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What only a curve has. Every other change is a GeometryEdit")]
 public closed record CurveEdit : GeometryEdit {
 
     // --- [CLEANING]
@@ -88,11 +86,9 @@ public closed record CurveEdit : GeometryEdit {
 
     public sealed record Mirrored(Plane Mirror) : CurveEdit;
 
-    [Description("Makes a curve go on through a plane as in a mirror, or around the axis of the plane, as smoothly as it is itself")]
     public sealed record Symmetric(Plane Plane) : CurveEdit {
         public bool Turned { get; init; }
 
-        [Description("Radius a turned curve keeps around the axis")]
         public Option<double> Radius { get; init; }
     }
 

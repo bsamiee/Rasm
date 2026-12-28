@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.Versioning;
 using AppKit;
 using Eto;
@@ -41,7 +40,6 @@ public static class EtoTransfer {
         if (data.ControlObject is System.Windows.IDataObject native) System.Windows.Clipboard.SetDataObject(native, copy: true);
     }
 
-    [Description("What the clipboard holds now")]
     public static Option<DataTransfer> Copied => Read(Clipboard.Instance);
 
     public static Option<DataTransfer> Read(IDataObject source)

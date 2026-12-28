@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
@@ -107,7 +106,6 @@ public static class Calls {
 
     // --- [CALLBACKS]
 
-    [Description("Runs a call of the host that answers through a callback, and fails where the callback was never called")]
     public static IO<T> Answered<T>(Func<Action<Fin<T>>, IO<Unit>> host, [CallerArgumentExpression(nameof(host))] string expression = "")
         => atomIO(Option<Fin<T>>.None).Bind(answer =>
             host(value => answer.Swap(_ => Some(value)))

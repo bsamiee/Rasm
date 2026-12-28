@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Annotation;
@@ -173,7 +172,6 @@ public sealed class Layers : CurrentTable<Layer> {
 
     // --- [MIGRATION]
 
-    [Description("Moves what is on these layers and under them to the target, and removes them. A layer with a piece of a linked file on it stays, as that file states it, and the answer names it")]
     public static IO<Seq<Guid>> Merge(RhinoDoc doc, Seq<ComponentRef<Layer>> sources, ComponentRef<Layer> target)
         => Commits.Write(doc,
             from kept in Table.Find(doc, target)

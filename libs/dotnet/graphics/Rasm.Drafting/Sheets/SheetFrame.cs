@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
 using UnitsNet;
@@ -138,19 +137,15 @@ public enum LabelAnchor {
     Right,
 }
 
-[Description("Text in the order it is read, placed by the middle of its height")]
 public sealed record DrawingLabel(string Text, (UnitsNet.Length X, UnitsNet.Length Y) At, UnitsNet.Length Height, LabelAnchor Anchor) {
-    [Description("The field of a title block whose value this is, for a host that keeps the value itself")]
     public Option<TitleField> Field { get; init; }
 }
 
-[Description("What a host draws, in lengths on paper. A fill is a tint or a hatch over closed outlines, where one inside another is a hole. A key names what the marks show, each with a sample on a legend's swatch")]
 public sealed record DrawingMarks(
     Seq<(StrokeStyle Style, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points)> Strokes = default,
     Seq<DrawingLabel> Labels = default,
     Seq<(HatchFill Fill, Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> Outlines)> Fills = default,
     Seq<(string Name, DrawingMarks Sample)> Key = default) {
-    [Description("The same marks with each hatch as strokes, for a canvas that draws lines, text and tints alone")]
     public DrawingMarks Ruled() => this with {
         Strokes = Strokes + Fills.Bind(static area => area.Fill is HatchFill.Lined { Pen: var pen } lined
             ? lined.Lines(area.Outlines).Map(line => (
@@ -158,7 +153,6 @@ public sealed record DrawingMarks(
         Fills = Fills.Filter(static area => area.Fill is not HatchFill.Lined),
     };
 
-    [Description("The least box around lines, fills and text, a letter taken as seven tenths of its height. None where there is nothing")]
     public Option<SheetBounds> Bounds
         => (Strokes.Bind(static stroke => stroke.Points) + Fills.Bind(static area => area.Outlines.Flatten()) + Labels.Bind(static label => {
             UnitsNet.Length width = label.Height * label.Text.Length * 0.7m;
@@ -170,7 +164,6 @@ public sealed record DrawingMarks(
 
     public DrawingMarks Moved(UnitsNet.Length x, UnitsNet.Length y) => Placed(at => (at.X + x, at.Y + y), identity);
 
-    [Description("The same marks enlarged, as by the inverse of a drawing scale for their size in the model. Pens and hatches keep their size on paper")]
     public DrawingMarks Scaled(DrawingScale scale) => Placed(at => (scale.ToPaper(at.X), scale.ToPaper(at.Y)), scale.ToPaper);
 
     private DrawingMarks Placed(Func<(UnitsNet.Length X, UnitsNet.Length Y), (UnitsNet.Length X, UnitsNet.Length Y)> place, Func<UnitsNet.Length, UnitsNet.Length> size) => this with {

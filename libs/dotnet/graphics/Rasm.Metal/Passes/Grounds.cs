@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -28,7 +27,6 @@ internal static class Grounds {
         };
     }
 
-    [Description("Light on what stands or lies on the ground, in a world with y up")]
     internal static effect_ground_light Lit(Option<EffectLamp.Distant> sun, Vector3 sky)
         => new() {
             direction = sun.Map(static held => Vector3.Normalize(Atmospheres.Upright(held.Direction))).IfNone(Vector3.UnitY),

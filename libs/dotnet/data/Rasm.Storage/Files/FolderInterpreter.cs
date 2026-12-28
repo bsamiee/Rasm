@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.IO.Enumeration;
 using NodaTime;
 using Rasm.Storage.Digests;
@@ -360,7 +359,6 @@ internal sealed class FileWatcher(FolderPath folder, Option<string> prefix) : ID
         return this;
     }
 
-    [Description("Lists the folder again and again, and reports what another machine changed since the last look")]
     internal IO<ForkIO<Unit>> Looking(NodaTime.Duration interval)
         => Listed.Bind(first => use(Monad.recur(first, prior =>
                 from waited in IO.yieldFor(interval.ToTimeSpan())

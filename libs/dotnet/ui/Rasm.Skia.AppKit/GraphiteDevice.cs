@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using CoreAnimation;
 using Metal;
 using Rasm.Skia.Rendering;
@@ -110,7 +109,6 @@ public sealed class GraphiteDevice : IDisposable {
             return Optional(surface).ToFin(Fault.Of(SkiaReason.Refused, color)).Bind(held => record(held.Canvas));
         }).Run().MapFail(error => error.IsExpected ? error : Fault.Of(SkiaReason.Refused, color, inner: error));
 
-    [Description("Sends what was recorded to the GPU. What a refused batch recorded is dropped, and what it holds is let go once the GPU has read it")]
     private Fin<Unit> Submitted<T>(Fin<T> drawn, Func<T, Unit> release, Action<T>? present = null)
         => Try.lift(Fin<Unit> () => {
             using SKGraphiteRecording? recording = Recorder.Snap();

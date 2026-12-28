@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Rasm.Editing.Fields;
@@ -61,7 +60,6 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
     public Seq<(string Name, T Value)> Presets { get; init; }
     public Seq<Command<Unit>> Actions { get; init; }
     internal Seq<Option<T>> Observed { get; init; }
-    [Description("The values targets hold where they differ")]
     public Seq<T> Samples => Observed.Choose(static value => value);
     public Option<T> Reference => Samples.Head;
     public Option<IO<Unit>> Restored { get; init; }

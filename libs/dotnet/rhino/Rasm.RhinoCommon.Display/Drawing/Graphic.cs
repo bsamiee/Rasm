@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Display.Analysis;
@@ -42,11 +41,9 @@ public enum GraphicStage {
     Overlay,
 }
 
-[Description("A point of two numbers lies flat on the view, in pixels of 1/96 inch from its upper left")]
 public readonly union TextSpot(Point2d, Point3d, Plane);
 
 public readonly union Finish(Color, DisplayPen, DisplayMaterial, GrasshopperDisplayMaterial, Finish.Gradient, Finish.VertexColors, Finish.Analysis) {
-    [Description("Fills a hatch or a mesh, and colors a line along its course. The boundary is the pen around a hatch, or the pen of the line")]
     public sealed record Gradient(ColorGradient Value) {
         public Option<DisplayPen> Boundary { get; init; }
         public Color Background { get; init; }
@@ -59,10 +56,8 @@ public closed record Graphic {
     public sealed record Geometry(Finish Finish, params Seq<GeometryBase> Shapes) : Graphic {
         public Seq<ComponentIndex> Faces { get; init; }
         public Option<MeshingParameters> Meshing { get; init; }
-        [Description("The annotation of the model whose text fields fill those of the drawn one")]
         public Option<RhinoObject> Parent { get; init; }
         public Option<DrawnLength> Width { get; init; }
-        [Description("Height of the words of an annotation, with its arrows and gaps in proportion. Without one it is as large as its style makes it")]
         public Option<DrawnLength> TextHeight { get; init; }
         public Option<(DisplayPen Smooth, DisplayPen Crease, DisplayPen Nonmanifold)> Interior { get; init; }
         public int WireDensity { get; init; } = 1;

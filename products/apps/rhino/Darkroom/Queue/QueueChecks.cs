@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Darkroom.Grading;
 using Darkroom.Looks;
@@ -25,7 +24,6 @@ namespace Darkroom.Queue;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class QueueChecks {
-    [Description("What only the Mac that renders can answer, so a folder of jobs is not asked it")]
     private static readonly Seq<RenderCheck> s_machine = [RenderCheck.RendererInstalled, RenderCheck.RhinoIdle, RenderCheck.GpuAvailable, RenderCheck.Memory, RenderCheck.AutoSaveOff];
 
     // --- [FINDINGS]
@@ -86,14 +84,12 @@ internal static class QueueChecks {
                 Required = requiredKeptBytes,
             })));
 
-    [Description("A finding by the places its views have in the list. One about all of several views is about the run")]
     private static RenderFinding Listed(QueuePlan plan, RenderFinding finding)
         => finding.Jobs.Map(at => plan.Entries[at]).Strict() switch {
             [var only] => finding with { Jobs = [only.Index], Remedy = finding.Remedy || Some(TurnOff(plan.Checked.Document, only.Entry)) },
             var rows => finding with { Jobs = rows.Count == plan.Entries.Count ? [] : rows.Map(static row => row.Index).Strict() },
         };
 
-    [Description("Whether the look of a view can be drawn at its size, and which frames it reads that nobody has rendered")]
     private static IO<Seq<RenderFinding>> Drawn(QueuePlan plan, QueuePlan.PlannedView row)
         => QueuePlan.Recover(
             from size in plan.Extent(row)
@@ -118,7 +114,6 @@ internal static class QueueChecks {
                 queue => queue.Entries.Find(held => held.Id == entry.Id).ToFin(Fault.Of(FinishingReason.Missing, entry.Id))
                     .Map(held => queue.Replaced(held with { Active = false })))));
 
-    [Description("Views whose files would replace each other, as they go by one name")]
     private static Seq<RenderFinding> Repeated(QueuePlan plan, ViewSet set)
         => !set.Output.Overwrite ? [] : toSeq(plan.Entries
             .Choose(static row => row.Job.Output.Map(output => (Row: row, Name: string.Join(' ', (output.Stem.Of(set.Document).ToSeq() + output.Scope).Map(static part => part.To())))))

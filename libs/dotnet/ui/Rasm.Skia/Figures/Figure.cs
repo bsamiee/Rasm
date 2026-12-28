@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Numerics.Tensors;
@@ -51,15 +50,12 @@ public closed record Figure : IInterpolated<Figure> {
     }
 
     public sealed record Points(Seq<Vector2> At) : Figure {
-        [Description("What colors each mark")]
         public Option<Samples> Values { get; init; }
-        [Description("Scale the values are read on. A chart gives its own scale of color, and else the range of the values is taken")]
         public Option<Axis> Intensity { get; init; }
         public Option<Samples> Sizes { get; init; }
         public Option<Samples> Opacity { get; init; }
         public Option<Marker> Marker { get; init; }
 
-        [Description("A mark for each row of two columns")]
         public Points(Samples across, Samples up) : this(toSeq(across.Items.Zip(up.Items, static (x, y) => new Vector2(x, y))).Strict()) { }
 
         public bool Equals([NotNullWhen(true)] Points? other)
@@ -108,7 +104,6 @@ public closed record Figure : IInterpolated<Figure> {
     }
 
     public sealed record Bars(AxisRange Domain, Samples Values) : Figure {
-        [Description("What the bars stand on: one level, or a level for each")]
         public Samples Floor { get; init; } = 0f;
         public Fraction Width { get; init; } = Fraction.MaxValue;
         public Factor MinimumPixels { get; init; } = Factor.Unit;
@@ -135,7 +130,6 @@ public closed record Figure : IInterpolated<Figure> {
         }
     }
 
-    [Description("The least and greatest value of a distribution with its quartiles, drawn as a box with whiskers")]
     public sealed record Box : Figure {
         public float At { get; init; }
         public float Minimum { get; }
@@ -246,7 +240,6 @@ public closed record Figure : IInterpolated<Figure> {
     public sealed record Path(Seq<Vector2> Vertices) : Figure {
         public bool Closed { get; init; }
         public Interpolation Interpolation { get; init; } = Interpolation.Linear;
-        [Description("Whether its edges run straight on the screen, in place of straight along the axes")]
         public bool Straight { get; init; }
         public Option<Marker> Start { get; init; }
         public Option<Marker> End { get; init; }
@@ -259,7 +252,6 @@ public closed record Figure : IInterpolated<Figure> {
 
         public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Vertices, Closed, HashCode.Combine(Interpolation, Straight, Start, End), Widths, Holes);
 
-        [Description("The outlines of a geometry, with the holes of each")]
         public static Seq<Path> Of(NetTopologySuite.Geometries.Geometry geometry) {
             return geometry switch {
                 { IsEmpty: true } => [],
@@ -329,13 +321,11 @@ public closed record Figure : IInterpolated<Figure> {
 
     public sealed record Curve(AxisRange Domain, Samples Samples) : Figure {
         public Option<Fraction> Step { get; init; }
-        [Description("What the area below the curve reaches down to: one level, or a level for each sample")]
         public Option<Samples> Fill { get; init; }
         public Interpolation Interpolation { get; init; } = Interpolation.Linear;
 
         public Curve(Samples samples) : this(samples.Indexed, samples) { }
 
-        [Description("A curve read from a function at every pixel")]
         public Curve(AxisRange domain, Func<float, float> function) : this(domain, new Samples(domain, function)) { }
 
         private protected override Option<(AxisRange Domain, Samples Values)> Sampled => (Domain, Samples);
@@ -451,7 +441,6 @@ public closed record Figure : IInterpolated<Figure> {
 
     private Option<Samples> Recorded => this is Field grid ? Some(grid.Values) : Sampled.Map(static held => held.Values);
 
-    [Description("The figure with the values that color it read on this scale, where it states none of its own")]
     public Figure Colored(Axis scale)
         => this switch {
             Points { Intensity.IsNone: true } points => points with { Intensity = scale },
@@ -475,7 +464,6 @@ public closed record Figure : IInterpolated<Figure> {
     public static bool Placeable(SKRect box)
         => Placeable(box.Location) && Placeable(new Vector2(box.Right, box.Bottom)) && Placeable(new Vector2(box.Width, box.Height));
 
-    [Description("Whether a box has room on both sides, where it can be drawn")]
     internal static bool HasArea(SKRect box) => box is { Width: > 0f, Height: > 0f } && Placeable(box);
 
     private static bool Same(Seq<Vector2> one, Seq<Vector2> other)

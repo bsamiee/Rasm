@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
@@ -41,7 +40,6 @@ public sealed record Split(PhysicalAxis Along, Seq<View> Panes, Bound<Seq<Factor
     }
 }
 
-[Description("Edge a person drags to size what stands before it, by pointer, arrow keys or assistive technology")]
 public sealed record ResizeHandle(Bound<HashMap<Key, float>> Sizes, Key Subject, float Length, (float Least, float Most) Limits) : View.Component {
     private const float Step = 8f;
 

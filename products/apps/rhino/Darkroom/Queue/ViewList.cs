@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Text.Json.Serialization;
 using Darkroom.Grading;
 using Darkroom.Output;
@@ -163,7 +162,6 @@ internal sealed record ViewSet(Seq<QueuedRender> Entries, OutputCapture Output) 
         }).OnMainThread;
 }
 
-[Description("One view as it is queued. Its look is the one it had then, or none where that could not be read")]
 internal sealed record ViewWork(Guid Run, QueuedRender Entry, Option<EncodedBytes> Grade, OutputCapture Output) {
     private static readonly StoreCodec<EffectChain> s_effects = EffectCatalog.Standard.Info;
     private static readonly StoreCodec<ViewWork> s_codec = RhinoJson.Info<ViewWork>();
@@ -188,10 +186,8 @@ internal sealed record ViewWork(Guid Run, QueuedRender Entry, Option<EncodedByte
 }
 
 internal sealed record ViewFrames(HashMap<int, KeptGeneration> Frames) {
-    [Description("The look it rendered with, where the view was queued without one")]
     public Option<EncodedBytes> Grade { get; init; }
 
-    [Description("Why effects were left out of a frame, for each frame that lacks one")]
     public HashMap<int, Seq<string>> Omissions { get; init; }
 
     internal ViewFrames With(KeptGeneration frame) => this with { Frames = Frames.AddOrUpdate(frame.Moment.To(), frame), Omissions = Omissions.Remove(frame.Moment.To()) };

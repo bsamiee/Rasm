@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Text.Json;
@@ -52,7 +51,6 @@ internal closed record OutputTarget {
 
     // --- [FORMATS]
 
-    [Description("One picture in a file that holds nothing else. What the format leaves no choice of is not asked")]
     internal sealed record Flat(ImageFormat Kind) : OutputTarget, IDomains<Flat> {
         public static Seq<DomainRule<Flat>> Domains { get; } = [
             DomainRule.Of(static (Flat target) => target.Depth, static target => target.OfferedDepths),
@@ -138,7 +136,6 @@ internal closed record OutputTarget {
 
     // --- [EDITS]
 
-    [Description("What a person sets on this format. The panel, the commands and a macro read it here")]
     internal Seq<Property<OutputTarget>> Settings
         => Property.Derived(this).Filter(setting => setting.Settable && !(this switch {
             Flat flat => flat.Fixed,
@@ -163,12 +160,10 @@ internal closed record OutputTarget {
             Dng or GainMap => OfferedDepths[0],
         };
 
-    [Description("Another format with every setting both have, as far as the other one takes its value")]
     public OutputTarget Retyped(OutputTarget kind)
         => Format() == kind.Format() ? this
             : kind.Settings.Fold(kind, (made, setting) => setting.Open(new Carried(setting, this, made))) with { Recipe = Recipe };
 
-    [Description("Whether the file holds light brighter than paper white, as a display of high range shows it")]
     internal bool HighRange => this is GainMap || (this is Flat { Kind.Lossy: true } && BitDepth != OutputDepth.UInt8);
 
     internal bool UsesGrade => this is not Dng && (this is not Layered layered || layered.Mode != LayeredMode.MattesOnly);
@@ -301,7 +296,6 @@ internal closed record OutputTarget {
 
     private static IO<PixelFrame> Whole(PixelReader pixels) => pixels.Read(pixels.Window);
 
-    [Description("The picture of a file, with the display it was graded for where its signal is of high range")]
     private IO<(PixelReader Pixels, Option<DisplayDevice> Graded)> Rendered(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width) {
         EffectChain grade = UsesGrade ? stack : EffectChain.Empty;
         Option<DisplayDevice> display = this switch {

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -22,13 +21,8 @@ public sealed record PlacedValue<T>(PlacedObject Placed, Option<T> Kept, T Usual
 
 internal sealed record Keeper(RhinoObject Object, Guid Name, string Place, Transform Placement, bool Open);
 
-[Description("""
-    Value kept for an object wherever it stands. For a piece inside a block it lies on the outermost instance, so each instance has its own and a copy takes it along.
-    The outermost object that keeps one decides, then those further in, then the piece itself
-    """)]
 public sealed record PlacedRecord<T>(
     Func<RhinoObject, string, Fin<Option<T>>> Stored, Func<string, Option<T>, Step<ObjectAttributes>> Store, Func<Seq<Guid>, T> Usual) {
-    [Description("Takes a value kept inside a block to where the piece stands in the model. Omit for one that holds no place")]
     public Option<Func<T, Transform, Fin<T>>> Transformed { get; init; }
 
     internal Option<string> Name { get; init; }
@@ -59,7 +53,6 @@ public sealed record PlacedRecord<T>(
 
     // --- [WRITES]
 
-    [Description("Keeps what the change answers, and nothing for none. The rest of a block's instances stay as they are. Objects their mode or layer locks are left out of the answer")]
     public IO<Seq<PlacedValue<T>>> Edit(RhinoDoc doc, Seq<PlacedObject> placed, Func<PlacedValue<T>, Fin<Option<T>>> change, Option<ObjectModes> modes = default)
         => Written(doc, placed, modes, held =>
             from next in change(held.Value)
@@ -68,7 +61,6 @@ public sealed record PlacedRecord<T>(
             select Changed(held, held.Value with { Kept = kept }, kept, kept.IsNone ? [] : held.Way.Tail.Filter(static keeper => keeper.Open)
                 .Map(static keeper => (keeper.Object.Id, PlacedRecord.Name.Name, PlacedRecord.Name.Save<ObjectAttributes>(keeper.Name)))));
 
-    [Description("Takes the value from every object on the way to a piece, its block's definition included, and answers what each piece had")]
     public IO<Seq<PlacedValue<T>>> Remove(RhinoDoc doc, Seq<PlacedObject> placed, Option<ObjectModes> modes = default)
         => Written(doc, placed, modes, held =>
             from inside in held.Way.Tail.Map(keeper => Stored(keeper.Object, keeper.Place).Map(found => (Keeper: keeper, Holds: found.IsSome))).Traverse(identity).As()
@@ -96,7 +88,6 @@ public sealed record PlacedRecord<T>(
 
     // --- [EXPLODING]
 
-    [Description("Steps that give each piece of an exploded instance what the instance kept for it, for Instances.Explode")]
     public IO<Func<PlacedObject, Seq<Step<ObjectAttributes>>>> Carried(RhinoDoc doc, ObjectTarget instances)
         => from found in instances.In(doc)
            from placed in Instances.Placed(found, static _ => BlockEntry.Keep | BlockEntry.Open)
@@ -126,7 +117,6 @@ public static class PlacedRecord {
         DictionaryCodec<T> At(string place) => codec with { Name = codec.Name + place };
     }
 
-    [Description("Keeps the value as user text, where a person can read and type it")]
     public static PlacedRecord<T> Text<T>(string key, Func<string, Fin<T>> read, Func<T, string> write, Func<Seq<Guid>, T> usual)
         => new(
             (holder, place) => Conversions.Present(holder.Attributes.GetUserString(key + place)).Traverse(read).As(),
@@ -137,10 +127,6 @@ public static class PlacedRecord {
 
     internal static DictionaryCodec<Guid> Name { get; } = DictionaryCodec.Json<Guid>("BlockMember", 1);
 
-    [Description("""
-        Id each member of a block had when something was first kept for it, or has now. Rhino gives a member a new id when its block is edited, and passes its attributes on.
-        A member of a linked block goes by its id in the file, as Rhino gives it another one each time it loads the file again
-        """)]
     internal static Fin<FrozenDictionary<Guid, Guid>> Names(InstanceDefinition definition)
         => Conversions.Rows(definition.GetObjects()).Traverse(static member => Name.Read(member)
             .Map(first => (member.Id, First: first, Filed: Filed(member).Value.Find(member.Id)))).As().Map(static members => {
@@ -152,10 +138,6 @@ public static class PlacedRecord {
 
     private static Atom<HashMap<Guid, Guid>> Filed(RhinoObject member) => member.Document.RuntimeData.GetValue(typeof(PlacedRecord), static _ => Atom(HashMap<Guid, Guid>()));
 
-    [Description("""
-        Reads the ids the pieces of linked blocks have in their files, once for each time Rhino loaded one.
-        While a file differs from what is loaded, its pieces go by the ids known so far
-        """)]
     internal static IO<Unit> Load(Func<IEnumerable<InstanceDefinition>> blocks) {
         return IO.lift(() => toSeq(blocks().DistinctBy(static block => block.Id).Where(Unread)).Strict()).OnMainThread.Bind(static unread => unread.IterM(static (InstanceDefinition block) => (
                 IO.lift(() => FilePath.From(block.SourceArchive)).Bind(path => Archives.Use(path,
@@ -185,7 +167,6 @@ public static class PlacedRecord {
         }
     }
 
-    [Description("An object's id, or the id of a piece in one instance through copies and edits of the definition")]
     public static IO<Seq<Guid>> Ids(Seq<PlacedObject> pieces)
         => Ways(pieces, way => pieces.Traverse(piece => way(piece).Map(static path => path is [var single] ? single.Name
             : ContentKeys.Of("PlacedObject", hash => path.Fold(hash, static (held, member) => held.Id(member.Name))).Id)).As());
@@ -211,17 +192,12 @@ public static class PlacedRecord {
 
     // --- [PLACES]
 
-    [Description("Axes a piece stands in, and its center in them")]
     internal static Placed<Point3d> Standing(PlacedObject piece) {
         Transform stand = piece.Object is InstanceObject block ? piece.Placement * block.InstanceXform : piece.Placement;
         Point3d center = piece.Placement * (RhinoObject.GetTightBoundingBox([piece.Object], out BoundingBox extent) ? extent.Center : Point3d.Origin);
         return new(stand * Point3d.Origin, stand * Vector3d.XAxis, stand * Vector3d.YAxis, stand * Vector3d.ZAxis, stand.TryGetInverse(out Transform back) ? back * center : Point3d.Origin);
     }
 
-    [Description("""
-        Takes what an object keeps for a piece inside it to where the piece stands now.
-        A piece moved within its block since then takes it along. A new base point of the block moves neither
-        """)]
     internal static Fin<Transform> Motion(PlacedObject piece, Keeper keeper, DictionaryCodec<Seq<Placed<Point3d>>> stand) {
         Placed<Point3d> now = Standing(piece);
         return stand.Read(keeper.Object).Bind(found => found.Bind(static rows => rows.Head)

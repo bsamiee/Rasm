@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO.Compression;
@@ -31,18 +30,14 @@ public closed record DocumentLayer {
     public float Opacity { get; }
     public bool Visible { get; }
 
-    [Description("Share of its own colors that shows, which leaves the layers that show inside it as they are")]
     public float Fill { get; init; } = 1f;
 
-    [Description("How far each part of the layer shows, as alpha. Over a folder it covers all that stands in it")]
     public Option<PixelReader> Mask { get; init; }
 
-    [Description("Shows inside the layer under it alone")]
     public bool Clipped { get; init; }
 
     private DocumentLayer(string name, float opacity, bool visible) => (Name, Opacity, Visible) = (name, opacity, visible);
 
-    [Description("The pictures of this layer from the bottom up, each under the names of the folders it stands in and its own")]
     public Seq<(Seq<string> Path, Raster Layer)> Rasters()
         => this switch {
             Raster raster => Seq((Seq(Name), raster)),
@@ -80,7 +75,6 @@ internal static class Documents {
 
     // --- [READING]
 
-    [Description("Layers Photoshop keeps in a TIFF, each decoded at the first read of its pixels")]
     internal static IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>> Layers(ImageBytes bytes, string path)
         => (from stream in use(() => PictureFile.Reader(bytes))
             from tiff in TiffFiles.Opened(stream, path, "r")
@@ -89,11 +83,9 @@ internal static class Documents {
             from layers in IO.lift(directory.Traverse(held => held.Layered(canvas, TiffFiles.EncodingOf(tiff)).Map(layers => (held.Depth, Layers: layers))).As())
             select layers).Bracket();
 
-    [Description("The mode a layer blends by, none for a folder whose layers blend with what lies under it")]
     internal static Fin<Option<BlendingMode>> Blend(string name, uint key)
         => key == s_pass ? Option<BlendingMode>.None : s_modes.TryGetValue(key, out BlendingMode? mode) ? Some(mode) : Fault.Of(ImagingReason.Unsupported, (name, key));
 
-    [Description("A mask as far as it was painted, and over the whole canvas where the layer shows past that. Its density is the share of the layer it can hide")]
     internal static PixelReader Masking(PixelReader painted, Rectangle area, float outside, float density) {
         float shown = Covered(outside);
         PixelExtent canvas = painted.Extent;
@@ -112,7 +104,6 @@ internal static class Documents {
     }
 
     private sealed record LayerDirectory(OutputDepth Depth, Seq<LayerHeader> Layers, LayerData Data) {
-        [Description("The records as a tree. A folder closes after what it holds, behind a record that opened it")]
         public Fin<Seq<DocumentLayer>> Layered(PixelExtent canvas, Option<ColorEncoding> encoding) {
             LayerData data = Data.FromStart();
             return Layers.FoldM(Seq(Seq<DocumentLayer>()), (groups, layer) => data.Channels(layer.Channels, layer.Name).Bind(channels =>
@@ -204,7 +195,6 @@ internal static class Documents {
                    ImagingReason.Malformed, (left, top, right, bottom))
                select new Rectangle(left, top, right - left, bottom - top);
 
-        [Description("Fields of a mask. Its density stands behind the fields of the mask Photoshop joined with an outline, where the layer has a channel for that one")]
         private Fin<LayerMask> Mask(bool joined)
             => from window in Window()
                from outside in Word<byte>()
@@ -352,7 +342,6 @@ internal static class Documents {
         }
     }
 
-    [Description("Where a mask was painted, how far the layer shows outside that, the share of it the mask can hide, and whether the mask is off")]
     private sealed record LayerMask(Rectangle Window, float Outside, float Density, bool Disabled);
 
     private sealed record LayerHeader(
@@ -389,7 +378,6 @@ internal static class Documents {
                    select drawn.Straight.As(content).Placed(region.Location, canvas.Extent),
            });
 
-    [Description("The picture the visible layers give in one part of it, with their pixels read as far as that part reaches")]
     private static IO<Picture> Flattened(Seq<DocumentLayer> layers, Picture backdrop, Picture clear, Rectangle region, PixelExtent size) {
         return Stacks(layers).Filter(static stack => stack.Base is { Visible: true, Opacity: not 0f }).FoldM(backdrop, (under, stack) => Laid(under, stack.Base, stack.Inside));
 
@@ -424,7 +412,6 @@ internal static class Documents {
         IO<PixelFrame> Part(PixelReader pixels) => pixels.Cut(region).Map(frame => frame.Placed(new Point(frame.Origin.X - region.X, frame.Origin.Y - region.Y), size));
     }
 
-    [Description("Layers from the bottom up, each with those that show inside it alone. One with no layer under it stands by itself")]
     private static Seq<(DocumentLayer Base, Seq<DocumentLayer> Inside)> Stacks(Seq<DocumentLayer> layers) {
         (Seq<(DocumentLayer Base, Seq<DocumentLayer> Inside)> stacks, Seq<DocumentLayer> loose) = layers.FoldBack(
             (Stacks: Seq<(DocumentLayer Base, Seq<DocumentLayer> Inside)>(), Inside: Seq<DocumentLayer>()),
@@ -434,7 +421,6 @@ internal static class Documents {
 
     // --- [WRITING]
 
-    [Description("Layer block of any size, made beside the file and copied to its end, where the tag libtiff wrote a few bytes for then points")]
     public static IO<Unit> Written(PictureFile.Document file, FileMetadata metadata, Stream stream)
         => (from seekable in IO.lift(Fault.Unless(stream is { CanRead: true, CanSeek: true }, ImagingReason.Unsupported, nameof(Stream.CanRead)))
             from block in use(static () => Spooled())
@@ -506,7 +492,6 @@ internal static class Documents {
         }
     }
 
-    [Description("Planes of a picture one after another, each compressed as its strips are read")]
     private static IO<Seq<uint>> Coded(OutputDepth depth, PixelReader pixels, Seq<int> components, Stream block)
         => (from whole in IO.lift(pixels.Rebased())
             from planes in components.MapM(component => use(static () => Spooled()).Map(spool => (Component: component, Spool: spool)))

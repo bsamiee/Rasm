@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
@@ -16,7 +15,6 @@ namespace Rasm.Skia.Charts.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Columns of a chart held on one GPU through pan and zoom. Dispose after submitting the last drawing that uses them")]
 public sealed class ChartBuffers(TexturePool pool) : IDisposable {
     private readonly Dictionary<object, BufferLease> _held = [];
 
@@ -25,7 +23,6 @@ public sealed class ChartBuffers(TexturePool pool) : IDisposable {
         _held.Clear();
     }
 
-    [Description("Draw the visible layers in order, with the host's colors, stroke renderer and drawing for components and other figures")]
     public Fin<Picture> Drawn(Chart chart, QuantityFormat format, PixelExtent size, Picture target,
         Func<Series, uint, (Vector4 Color, float Stroke, float Icon)> ink, Func<Picture, Series, Vector4, ReducedLines, Picture> stroke, Func<Picture, Series, PlotFrame, Picture> other)
         => chart.Plots(format, new SKSize(size.Width, size.Height)).Bind(layers => layers.FoldM(target, (picture, layer) => {
@@ -50,7 +47,6 @@ public sealed class ChartBuffers(TexturePool pool) : IDisposable {
             static bool Covers(Samples samples, int count) => samples.Items.Length is 1 || samples.Items.Length >= count;
         }).As());
 
-    [Description("The fitted axes and page an accelerated layer shares with its Skia drawing")]
     public static Option<PlotDrawing> Drawing(PlotFrame frame, PixelExtent size) {
         SKRect box = frame.Box;
         return from across in ScaleOf(frame.Plane.Ruler(PhysicalAxis.Horizontal))

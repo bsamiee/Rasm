@@ -1,5 +1,4 @@
 using System.Collections;
-using System.ComponentModel;
 using PolyType.Abstractions;
 using PolyType.ReflectionProvider;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -20,7 +19,6 @@ namespace Rasm.RhinoCommon.Render;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Where render settings are kept: in an open model, a section of Rhino's own page for them, a file, or settings held apart")]
 public readonly union RenderSettingsSource(RhinoDoc, ICollapsibleSection, File3dm, RenderSettings) {
 
     // --- [REPLAY]

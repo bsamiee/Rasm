@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.Units;
 using Rasm.RhinoCommon.Widgets.Drawing;
@@ -197,7 +196,6 @@ public readonly record struct CalloutViewport {
                select box;
     }
 
-    [Description("Whether a plate, in points around the place a point of the model has on the screen, lies inside an outline of the model")]
     public bool Within(Point3d at, SKRect plate, Seq<Point3d> outline) {
         CalloutViewport view = this;
         return (from center in view.Project(at)

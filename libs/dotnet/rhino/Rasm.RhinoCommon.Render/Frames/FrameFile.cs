@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -18,7 +17,6 @@ namespace Rasm.RhinoCommon.Render.Frames;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A render Rhino saved with its channels and effects, read a part at a time")]
 public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects) : IRenderedFrame, IDisposable {
     private readonly AsyncSemaphore _gate = new(1);
     private FileStream? Source { get; init; }

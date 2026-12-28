@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
@@ -8,7 +7,6 @@ namespace Rasm.Traversals;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("JSON of Option, Seq, Lst, Arr, Set, HashSet, Map and HashMap: a missing Option is null, a map is an object by key and every other is an array. A converter in the options for one of these comes first")]
 public sealed class LanguageExtJson : IJsonTypeInfoResolver {
     private static readonly Func<JsonSerializerOptions, JsonTypeInfo> s_patch = Patched<object>;
 

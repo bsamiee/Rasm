@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Reflection;
 using System.Threading.Channels;
 using Rhino;
@@ -33,7 +32,6 @@ internal sealed class SessionLogger : ILogger, IDisposable {
                 Succ: _ => owner,
                 Fail: error => owner.Shutdown().Match<Fin<HostSession>>(Succ: _ => error, Fail: cleanup => error + cleanup)));
 
-    [Description("Goes to a log file. Rhino's command line shows warnings and errors alone")]
     internal static Unit Told(HostSession owner, string text)
         => fun(() => owner.Logger.Log(LogLevel.Information, default, text, exception: null, static (said, _) => said))();
 

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Masonry;
 using Rasm.RhinoCommon.Documents;
 
@@ -10,7 +9,6 @@ namespace Arches;
 internal sealed partial class ArchReason : IFaultReason {
     public string Message { get; }
 
-    [Description("What a person reads of a refusal: the sentence alone, without the values it was raised for")]
     internal static string Said(Error error)
         => LocalText.Of((error.Reasons<ArchReason>().Map(static reason => reason.Message) + error.Reasons<MasonryReason>().Map(static reason => reason.Message)).Head.IfNone(error.Message)).Local;
 

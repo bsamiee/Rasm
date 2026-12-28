@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.Versioning;
 using System.Windows;
 using System.Windows.Automation;
@@ -32,7 +31,6 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     // --- [CHANGES]
 
-    [Description("Raises what WPF compares by itself: the name, the item status, whether the element is enabled and in view, and its children")]
     internal void Revised(AccessibilityNode prior, bool placementChanged) {
         AccessibilityNode next = Node;
         bool childrenChanged = placementChanged || !AccessibilityNode.SameElements(prior.Children, next.Children);

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -16,30 +15,22 @@ public sealed record UnitKind(string Name, double Projection = 0d) {
     public static UnitKind Key { get; } = new("Keystone");
     public static UnitKind Jamb { get; } = new("Jamb stone");
 
-    [Description("The stone at the foot two neighbors share over a pier")]
     public static UnitKind Springer { get; } = new("Springer");
 
     public static UnitKind Strip { get; } = new("Strip brick");
 
-    [Description("A lip between rough rings and the wall behind them")]
     public static UnitKind Mortar { get; } = new("Mortar");
 
-    [Description("A brick end with a hole on each side")]
     public static UnitKind Chequer { get; } = new("Chequer brick");
 
-    [Description("A brick laid level across the opening")]
     public static UnitKind Screen { get; } = new("Screen brick");
 
-    [Description("A flat brick along the back of a ring")]
     public static UnitKind Cover { get; } = new("Cover brick");
 
-    [Description("A brick of a ring in which every second one stands out")]
     public static UnitKind Dentil { get; } = new("Dentil brick");
 
-    [Description("A brick along the back of a ring that stands out over what is below it")]
     public static UnitKind Hood { get; } = new("Hood brick");
 
-    [Description("The same kind of unit, regardless of how far it projects")]
     public bool Is(UnitKind kind) => string.Equals(Name, kind.Name, StringComparison.Ordinal);
 }
 
@@ -54,13 +45,11 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
     public required Complex Along { get; init; }
     public required (double Length, double Height) Size { get; init; }
 
-    [Description("How far it reaches into the wall, as far as what it belongs to where none is stated")]
     public Option<double> Depth { get; init; }
 
     public uint Work { get; init; }
     public int Piece { get; init; }
 
-    [Description("How many sides of the face, from its first corner, are the intrados of a stone of a ring. 0 for any other unit and for a stone that was cut")]
     public int IntradosSides { get; init; }
 
     public uint Element => Address.Element(Work);
@@ -82,21 +71,17 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
     internal (Seq<ArcVertex> Intrados, Seq<ArcVertex> Extrados) Edges => (Face.Shell.Take(IntradosSides + 1).Strict(), Face.Shell.Skip(IntradosSides + 1).Strict());
 
     [JsonIgnore]
-    [Description("The two beds of a stone of a ring from the left, none for any other unit")]
     public Seq<Joint> Beds => IntradosSides is 0 ? [] : [
         new Joint(Face.Shell[0].Position, Face.Shell[^1].Position),
         new Joint(Face.Shell[IntradosSides].Position, Face.Shell[IntradosSides + 1].Position),
     ];
 
     [JsonIgnore]
-    [Description("Lengths of the two edges of a stone of a ring, 0 for any other unit")]
     public (double Intrados, double Extrados) Lengths => IntradosSides is 0 ? (0d, 0d) : (ArcPolygon.Length(Edges.Intrados), ArcPolygon.Length(Edges.Extrados));
 
-    [Description("The two edges of a stone of a ring from the left, as lines that leave them by no more than the tolerance")]
     public (Seq<Complex> Intrados, Seq<Complex> Extrados) Outlines(double tolerance)
         => (ArcPolygon.Flattened(Edges.Intrados, tolerance), ArcPolygon.Flattened(Edges.Extrados, tolerance).Rev().Strict());
 
-    [Description("The whole brick that fits between the beds and stays clear of the opening")]
     internal MasonryUnit Whole() {
         (Joint start, Joint end) = (Beds[0], Beds[1]);
         double low = double.Max(Along.Dot(start.Intrados), Along.Dot(end.Intrados));
@@ -108,7 +93,6 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
 
     // --- [PLACEMENT]
 
-    [Description("Front and back in the wall's units, measured into the wall. A stone set for a deeper wall comes forward as far as the face")]
     public (double Front, double Back) Through(double depth, double scale = 1d) {
         double front = -Kind.Projection * scale;
         double rear = Depth.Map(value => value * scale).IfNone(depth);
@@ -127,7 +111,6 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
         };
     }
 
-    [Description("What an opening leaves of the unit, each part numbered and all of one identity. A stone of a ring that keeps its whole intrados stays one, its beds as long as they are left")]
     public Seq<MasonryUnit> Less(ArcPolygon opening, double tolerance) {
         Seq<ArcPolygon> faces = Face.Difference(opening, tolerance);
         return faces.Map((face, index) => Left(face) with { Piece = faces.Count * Piece + index }).Strict();
@@ -141,7 +124,6 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
 
     // --- [MAKING]
 
-    [Description("Units a maker cuts alike, as the first of them and how many there are. Turned over a unit stays the same, so both halves of an arch count together")]
     public static Seq<(MasonryUnit Unit, int Count)> Schedule(Seq<MasonryUnit> units, double tolerance)
         => units.Fold(Seq<(MasonryUnit Unit, Seq<double> Measures, int Count)>(), (held, unit) => {
             Seq<double> measures = (Seq(unit.Size.Length, unit.Size.Height, unit.Depth.IfNone(0d)) + toSeq(unit.Face.Rings.Flatten().Map(static side => side.Length).Order())).Strict();
@@ -151,19 +133,14 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
         }).Map(static row => (row.Unit, row.Count)).Strict();
 }
 
-[Description("Opening in the face of a wall and the units that line it, as they were set out. Lengths are meters, in the plane of the face with y up")]
 public sealed record MasonryOpening(
-    [property: Description("What the bricks of the wall are cut to. The joint around it belongs to the wall")] ArcPolygon Outline) {
-    [Description("Clear span between the two springings")]
+    ArcPolygon Outline) {
     public double Span { get; init; }
 
-    [Description("Where the ring ends over each pier, measured out from the springing")]
     public RingEnds Ends { get; init; } = new();
 
-    [Description("Outline at the depth of the lining, where the jambs splay")]
     public Option<ArcPolygon> Back { get; init; }
 
-    [Description("How far the lining reaches into the wall, 0 where nothing lines the opening")]
     public double Depth { get; init; }
 
     public Seq<MasonryUnit> Units { get; init; }

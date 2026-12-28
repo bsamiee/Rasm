@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
@@ -104,12 +103,10 @@ public sealed partial class AlphaConvention {
 
 public closed record PixelContent {
     public sealed record Values : PixelContent {
-        [Description("Whole numbers of 32 bits, as the names of shapes or surfaces. A kernel reads them as such, and nothing mixes or measures them")]
         public bool Whole { get; init; }
     }
 
     public sealed record Colors(AlphaConvention Alpha, Option<ColorEncoding> Stated = default) : PixelContent {
-        [Description("Brightest light the colors reach, where 1 is paper white")]
         public float Headroom { get; init; } = 1f;
     }
 
@@ -117,7 +114,6 @@ public closed record PixelContent {
 
     public PixelContent Encoded(Option<ColorEncoding> encoding) => this switch { Values values => values, Colors colors => colors with { Stated = encoding } };
 
-    [Description("What the colors mean once they are converted. Their headroom counts in the white of the new encoding")]
     internal PixelContent Converted(ColorEncoding target)
         => this is Colors { Headroom: > 1f } colors
             ? colors with { Stated = target, Headroom = float.Max(1f, colors.Headroom * colors.Stated.Map(stated => stated.RelativeWhite(target)).IfNone(1f)) }
@@ -138,7 +134,6 @@ public closed record PixelContent {
         };
 }
 
-[Description("Part of a picture whose pixels are not in the file, are cut short or cannot be decoded, with what was wrong. The damage lies somewhere inside the area")]
 public sealed record PixelDamage(Rectangle Area, Error Cause);
 
 public sealed class PixelFrame {
@@ -182,7 +177,6 @@ public sealed class PixelFrame {
     public PixelContent Content { get; }
     public Option<ReadOnlyMemory2D<uint>> UInt32Samples { get; }
 
-    [Description("Areas a damaged or unfinished file could not fill. They hold clear pixels")]
     public Seq<PixelDamage> Damage { get; init; }
 
     public PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Action<Span<float>> fill) : this(origin, size, extent, content)
@@ -197,10 +191,8 @@ public sealed class PixelFrame {
         => (Origin, Size, Extent, Content, _pixels, UInt32Samples, _digest, _complete) = (origin, size, extent, content, pixels, uint32Samples, new Lazy<UInt128>(Digested),
             new Lazy<bool>(() => Size == Extent && !TensorPrimitives.IsNaNAny(Block)));
 
-    [Description("Digest of the pixels, of where they stand and of what their colors mean, so equal frames have equal digests. Worked out at the first read")]
     public UInt128 Digest => _digest.Value;
 
-    [Description("Whether every pixel of the picture holds a number, as the heights of a scan without holes do. Worked out at the first read")]
     public bool Complete => _complete.Value;
 
     private UInt128 Digested() {
@@ -230,7 +222,6 @@ public sealed class PixelFrame {
         }
     }
 
-    [Description("Light of the pixels in whole rows of the picture, each by its brightest channel over black: the most of it, and its sum")]
     internal (float Most, double Sum) Light(int top, int bottom) {
         Func<Vector3, Vector3> light = Content.Encoding.Map(static encoding => encoding.Transfer.Response(encoding.Gamut).Light).IfNone(static signal => signal);
         (float Most, double Sum)[] rows = new (float, double)[bottom - top];
@@ -257,7 +248,6 @@ public sealed class PixelFrame {
         return frame;
     }
 
-    [Description("Texels in rows of a width, or in one row without one")]
     public static Fin<PixelFrame> Row(ReadOnlySpan<Vector4> texels, PixelContent content, Option<int> width = default) {
         Vector4[] held = texels.ToArray();
         int across = width.IfNone(held.Length);
@@ -305,7 +295,6 @@ public sealed class PixelFrame {
            from filled in fill(blank.Pixels)
            select blank.Frame;
 
-    [Description("A frame and the memory its pixels are still to be written to")]
     internal static (PixelFrame Frame, Memory2D<Vector4> Pixels) Blank(Point origin, PixelExtent size, PixelExtent extent, PixelContent content) {
         PixelFrame frame = new(origin, size, extent, content);
         return (frame, new(frame._pixels, size.Height, size.Width));
@@ -319,7 +308,6 @@ public sealed class PixelFrame {
 
     public PixelFrame Rebased() => Origin.IsEmpty && Size == Extent ? this : Placed(default, Size);
 
-    [Description("The whole picture turned upright, from the orientation a camera or a scanner states: 1 to 8, as EXIF and TIFF count them")]
     internal PixelFrame Turned(int orientation) {
         (bool transposed, bool mirrored, bool inverted) = (orientation >= 5, orientation is 2 or 3 or 7 or 8, orientation is 3 or 4 or 6 or 7);
         return orientation is < 2 or > 8 ? this : Upright(transposed ? Size.Transposed : Size);
@@ -334,12 +322,10 @@ public sealed class PixelFrame {
         }
     }
 
-    [Description("The same pixels at another place in a picture of another size")]
     internal PixelFrame Placed(Point origin, PixelExtent extent) => new(origin, Size, extent, Content, _pixels, UInt32Samples) {
         Damage = Damage.Map(held => held with { Area = held.Area with { X = held.Area.X - Origin.X + origin.X, Y = held.Area.Y - Origin.Y + origin.Y } }),
     };
 
-    [Description("The part of these pixels inside a region of the picture")]
     public Fin<PixelFrame> Cut(Rectangle region)
         => Rectangle.Intersect(Window, region) switch {
             var held when held == Window => this,
@@ -352,7 +338,6 @@ public sealed class PixelFrame {
             }),
         };
 
-    [Description("This frame with the damage met while it was filled, or a failure on the first of it where every pixel is needed")]
     internal Fin<PixelFrame> Checked(string path, bool partial, IEnumerable<PixelDamage> damage)
         => partial ? Marked(toSeq(damage)) : toSeq(damage.Take(1)).Head.Match(
             Some: Fin<PixelFrame> (first) => Fault.Of(ImagingReason.Damaged, (path, first.Area), inner: first.Cause),
@@ -421,7 +406,6 @@ public sealed class PixelFrame {
             PixelContent.Colors colors => colors.Alpha == alpha && encoding.ForAll(stated => colors.Stated == Some(stated)),
         };
 
-    [Description("Hands over whole rows from the top, many at a time, with the index of the first. What has to be converted is converted a few megabytes at a time")]
     public Fin<Unit> Read(AlphaConvention alpha, Action<int, ReadOnlySpan<Vector4>> rows, Option<ColorEncoding> encoding = default)
         => Read(0, Extent.Height, alpha, rows, encoding);
 
@@ -491,7 +475,6 @@ public closed record PixelSource {
 
     public sealed record Held(IGpuResource Resource, PixelContent Content) : PixelSource;
 
-    [Description("Pixels known by a key, opened once a picture of them is drawn and read a band at a time. Equal keys hold equal pixels. What they are read from closes with the scope they are opened in")]
     public sealed record Deferred(UInt128 Key, PixelContent Content, IO<PixelReader> Opened) : PixelSource;
 }
 

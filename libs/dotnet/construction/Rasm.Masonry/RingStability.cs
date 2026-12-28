@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Geometry;
 using Rasm.Geometry.Statics;
@@ -8,7 +7,6 @@ namespace Rasm.Masonry;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Weight a wall puts on a ring: how high it stands over the springing line at stations across the span, as shares of the span, and its depth as a share of the depth of the ring. A single station holds from end to end")]
 public sealed record WallLoad(Seq<(double At, double Height, double Depth)> Stations) {
     public static WallLoad Uniform(double height, double depth = 1d) => new([(0d, height, depth)]);
 
@@ -29,7 +27,6 @@ public enum BedPressure {
 }
 
 public readonly record struct BedThrust(int Ordinal, JointThrust Result, BedPressure Pressure, int Last) {
-    [Description("The face of the bed that comes closest to opening")]
     public JointThrust Governing => Result.Governing();
 
     public bool IsBearing => Ordinal is 0 || Ordinal == Last;
@@ -56,7 +53,6 @@ public sealed class RingStability {
 
     public double SafetyFactor { get; }
 
-    [Description("Thrust along the span as a share of the weight, at the foot that takes the more of it. On a sloping span that is the lower one")]
     public double Push { get; }
 
     public Option<(double Least, Option<double> Greatest)> PushRange { get; }
@@ -85,14 +81,12 @@ public sealed class RingStability {
 
     public bool Stands => Limiting is not BedPressure.Departure;
 
-    [Description("This answer where the ring stands, and the refusal to show where it falls")]
     public Fin<RingStability> Standing => Fault.Unless(Stands, MasonryReason.Unstable, (object?)null).Map(_ => this);
 
     public Seq<StoneThird> Thirds => _thirds.Value;
 
     public Seq<(BedPressure Pressure, Seq<Complex> Points)> Traces => _traces.Value;
 
-    [Description("Where the thrust meets a line drawn across the ring: its eccentricity there, -1 at the soffit and 1 at the back, and how it presses. None where it passes by")]
     public Option<(double Eccentricity, BedPressure Pressure)> Meeting(Joint line)
         => toSeq(Traces.Bind(run => run.Points.Zip(run.Points.Tail).Choose(pair => {
             (Complex along, Complex apart) = (pair.Second - pair.First, pair.First - line.Intrados);

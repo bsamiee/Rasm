@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
@@ -10,7 +9,6 @@ namespace Rasm.Imaging.Video;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Softens and scales brightness and color differences independently in the video signal")]
 public sealed record LumaChroma : IEffect<LumaChroma> {
     public static LumaChroma Default { get; } = new();
     public static LumaChroma LumaOnly { get; } = new() { Chroma = 0f };

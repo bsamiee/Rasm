@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.IO.Hashing;
 using System.Numerics;
 using Metal;
@@ -21,7 +20,6 @@ internal static class Models {
 
     // --- [SURFACES]
 
-    [Description("Every surface of a model or a terrain in one drawing, whose planes stand in the order of their roles")]
     internal static Fin<Work> Encode(SurfacePlane plane, PixelExtent extent)
         => plane.Source switch {
             Model model => Sectioned(model.Section).Map(Work (_) => Planes((Model: model, plane.Camera), extent, MTLTextureUsage.RenderTarget, static (scope, seen) => ModelRows.Of(scope.Renderer, seen.Model)
@@ -51,7 +49,6 @@ internal static class Models {
 
     private static Seq<(viewport_model_role Role, PlannedSource Source)> Placed(ModelRows rows) => [(viewport_model_role.bodies, new PlannedSource(KernelRows.Of(rows.Bodies)))];
 
-    [Description("Bodies of like size draw together, the largest first, as a draw takes as many triangles as the largest of its bodies has")]
     private static unsafe viewport_model Stated(Model model, Camera camera, ModelRows rows, PinnedMemory pins) {
         Seq<(int Size, Seq<uint> Bodies)> sizes = toSeq(rows.Bodies.Index().Where(static row => row.Item.count > 0u).GroupBy(static row => (int)uint.Log2(row.Item.count), static row => (uint)row.Index)
             .OrderByDescending(static size => size.Key)).Map(static size => (size.Key, toSeq(size).Strict())).Strict();
@@ -88,7 +85,6 @@ internal static class Models {
 
     // --- [LAYERS]
 
-    [Description("Lays a see-through model over a picture, which the library draws on in place")]
     internal static Fin<Work> Layered(SurfacePicture drawn, ModelLayers layers, PixelExtent extent)
         => from scene in drawn.Scene.ToFin(Fault.Of(ImagingReason.Missing, nameof(SurfacePicture.Scene)))
            from sectioned in Sectioned(layers.Model.Section)
@@ -117,7 +113,6 @@ internal static class Models {
 
     // --- [TERRAIN]
 
-    [Description("Sun and sky that reach a view past a terrain")]
     internal static unsafe viewport_terrain_view Exposed(ViewSurface view, SurfaceReading.Exposure exposure, IMTLTexture cells, PinnedMemory pins)
         => Stated(exposure.Ground, view.Origin, view.Camera, cells) with {
             suns = pins.Of<viewport_sun>(exposure.Suns.Map(static sun => new viewport_sun { direction = Vector3.Normalize(sun.Toward), light = sun.Light }).ToArray()),

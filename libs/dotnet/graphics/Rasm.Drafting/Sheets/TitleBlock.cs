@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using NodaTime;
 using NodaTime.Text;
 using Rasm.Drafting.Annotation;
@@ -133,7 +132,6 @@ public sealed record TitleBlockForm {
     public UnitsNet.Length Width { get; }
     public UnitsNet.Length Height { get; }
     public Seq<(Seq<TitleField> Fields, SheetBounds Area)> Cells { get; }
-    [Description("What stands over the value of a field in small letters, in the language or languages of the office. A field without one shows its value alone")]
     public HashMap<TitleField, string> Captions { get; init; }
     public Option<Clause> Source { get; private init; }
 
@@ -193,7 +191,6 @@ public sealed record TitleBlockForm {
                 DraftingReason.Range, cell.Area, index)).Traverse(static held => held).As())
             .Apply((_, _) => new TitleBlockForm(width, height, cells.Strict())).As();
 
-    [Description("This form with a row of equal cells above it, one for each field")]
     public TitleBlockForm Extended(params Seq<TitleField> fields) {
         UnitsNet.Length row = Cells.Filter(cell => cell.Area.Top == Height).Map(static cell => cell.Area.Height).Fold(Height, static (least, height) => UnitMath.Min(least, height));
         UnitsNet.Length width = Width / int.Max(1, fields.Count);

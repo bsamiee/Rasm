@@ -56,12 +56,9 @@ internal sealed partial class ScopeKind {
     public static readonly ScopeKind Vectorscope = new("Levels.Vectorscope", None, None, VideoScope.Vectorscope.Validated(s_plot, YbrConfiguration.Rec709, magnification: 1f).ThrowIfFail());
     public static readonly ScopeKind Chromaticity = new("Levels.Chromaticity", None, None, new VideoScope.Chromaticity(s_plot, ColorEncoding.LinearSrgb));
 
-    [Description("Name of the scope, or of the channel a waveform is of")]
     internal string Caption { get; }
-    [Description("Place of the channel of a waveform among red, green, blue and light")]
     internal Option<int> Plane { get; }
     internal Option<ColorValue> Color { get; }
-    [Description("What a picture is measured into, none for a histogram, which every picture has")]
     internal Option<VideoScope> Plot { get; }
     internal bool IsHistogram => Plot.IsNone;
 

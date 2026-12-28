@@ -1,4 +1,3 @@
-using System.ComponentModel;
 
 namespace Rasm.Drafting;
 
@@ -10,7 +9,6 @@ public sealed record Publication(string Body, string Designation, string Title) 
 
     public Clause At(string number) => new(this, number);
 
-    [Description("This publication or its adoption whose designation opens with these letters, as DIN")]
     public Option<Publication> By(string designation) => this.Cons(Adoptions).Find(held => held.Designation.StartsWith(designation, StringComparison.OrdinalIgnoreCase));
 
     public override string ToString() => Designation;

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -53,12 +52,9 @@ public closed record Page<TState>(string Name, params Seq<Group<TState>> Groups)
 public sealed record Tool<TState>(string Name, params Seq<Group<TState>> Groups) : Page<TState>(Name, Groups) where TState : notnull {
     public Seq<Command<TState>> Actions { get; init; }
     public Func<TState, bool> Shown { get; init; } = static _ => true;
-    [Description("Heading for the state being edited, in place of the name of the tool")]
     public Option<Func<TState, Heading>> Heading { get; init; }
     public ToolSearch<TState> Search { get; init; } = new();
-    [Description("Content in place of the form of the groups, which it receives with the search applied. It scrolls by itself")]
     public Option<Func<Form<TState>, View>> Drawn { get; init; }
-    [Description("Room a panel over the view takes while the tool is open, in place of the width all tools share")]
     public Option<Sizing> Width { get; init; }
 
     public Key SearchField => new Key.Named(nameof(Search)).Under(Key);
@@ -76,15 +72,10 @@ public sealed record Tool<TState>(string Name, params Seq<Group<TState>> Groups)
         }, scope);
 }
 
-[Description("Search field over the rows of a tool")]
 public sealed record ToolSearch<TState> where TState : notnull {
-    [Description("Words in the empty field")]
     public Option<string> Prompt { get; init; }
-    [Description("Puts the cursor in the field")]
     public Option<Shortcut> Keys { get; init; }
-    [Description("Whether the field is offered, given the words typed since it was opened")]
     public Func<TState, Option<string>, bool> Shown { get; init; } = static (_, _) => true;
-    [Description("Runs on Enter with the field and its words, in place of the first result")]
     public Option<Func<TState, Bound<string>, string, IO<Unit>>> Submitted { get; init; }
     public Option<Func<TState, IO<Unit>>> Closed { get; init; }
 
@@ -233,9 +224,7 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
     }
 }
 
-[Description("Stacks sections, or spreads them over as many columns as fit, balanced by height")]
 internal sealed record PanelPage(Seq<View> Sections) : View.Component {
-    [Description("Width of a column. Its least width decides how many stand side by side")]
     internal Option<Sizing> ColumnWidth { get; init; }
 
     public override View Build(BuildContext context)

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
@@ -18,7 +17,6 @@ namespace Rasm.RhinoCommon.PlugIns;
 
 public closed partial record IconResource {
     public sealed record Embedded(Assembly Assembly, string Id) : IconResource {
-        [Description("Name shared by an icon and its dark form, below the folder both lie in")]
         public string Stem => Named.Match(Id.Replace('\\', '/')).Groups["stem"].Value;
     }
 

@@ -41,7 +41,6 @@ public abstract record ObjectDefinition(Guid Id) {
                 var named => marker.Assembly.GetCustomAttribute<AssemblyTitleAttribute>() is { Title: var title } ? named.WithChapter(title) : named,
             };
 
-    [Description("Gives an object from a file the name and the description this version of the plug-in states. The name a person typed stays, as Grasshopper stores it apart")]
     internal Unit Renamed(IDocumentObject owner, Type marker) {
         Nomen named = Named(marker);
         owner.ModifyNameAndInfo(named.Name, named.Info);

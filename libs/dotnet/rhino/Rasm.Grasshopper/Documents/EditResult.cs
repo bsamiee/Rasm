@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Grasshopper2.Doc;
 using Grasshopper2.UI;
 using Grasshopper2.Undo;
@@ -18,7 +17,6 @@ public sealed record EditResult(Seq<IDocumentObject> Placed, Option<Node> Node) 
     public Seq<HashMap<Guid, Guid>> Merges { get; internal init; }
     internal IO<bool> Rewind { get; init; } = IO.pure(value: false);
     public IO<bool> Withdraw { get; internal init; } = IO.pure(value: false);
-    [Description("What failed once the edit was in: a listener of the document that threw, or the automatic save")]
     public Seq<Error> Failures { get; internal init; }
 }
 

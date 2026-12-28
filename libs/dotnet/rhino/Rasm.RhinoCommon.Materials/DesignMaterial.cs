@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.IO.Hashing;
@@ -36,7 +35,6 @@ namespace Rasm.RhinoCommon.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Material that shows the maps a design was last formed into. They are kept with the model, so a system that cannot form shows them too")]
 public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TState>, IAppearanceContent
     where TSelf : BakedMaterial<TSelf, TState>, IDefined<ContentDefinition<TState>> where TState : notnull {
     private const string Maps = "maps";
@@ -53,7 +51,6 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
 
     private protected bool IsDisposed => _disposed;
 
-    [Description("The design as any object can wear it")]
     public abstract Fin<MaterialFinish> Finish { get; }
 
     public Option<int> MappingChannel => Binding.Read().Bind(Worn).Map(static finish => finish.MappingChannel).ToOption();
@@ -68,23 +65,19 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
 
     // --- [MAPS]
 
-    [Description("The maps it shows, or none before it was first formed")]
     internal Option<MaterialBake> Shown
         => Conversions.Present(Fields.TryGetValue(Maps, out string held) && held.Length > 0, held).Bind(static text => MaterialBake.Read(text).ToOption());
 
-    [Description("The maps asked for where it shows them, or did when the model was opened, whichever machine and version formed them. An undo then brings them back")]
     internal Option<MaterialBake> Standing(TState state, FinishMaps maps, PixelExtent extent)
         => (Shown.ToSeq() + _opened.Value.Filter(held => held.State.Equals(state)).Map(static held => held.Bake).ToSeq()).Choose(bake => bake.Answering(maps, extent)).Head
             .Map(bake => ignore(_opened.Swap(held => held.IsSome ? held : Some((State: state, Bake: bake)))).Return(bake));
 
-    [Description("Whether another version of the library than the one in hand formed the maps it shows. They stay until a person forms them again")]
     public virtual bool IsFromAnotherVersion
         => Shown.Exists(bake => Finish.Bind(static finish => finish.Design.Library).ToOption().Exists(library => library.Digest != bake.Build));
 
     protected sealed override uint Revision
         => Fields.TryGetValue(Maps, out string held) ? uint.CreateTruncating(XxHash3.HashToUInt64(MemoryMarshal.AsBytes(held.AsSpan()))) : 0u;
 
-    [Description("Takes other maps, which are a cache of the design and the model and make no undo entry")]
     internal IO<Unit> Kept(MaterialBake bake, bool refresh = false)
         => unless(IO.lift(() => IsDisposed || (!refresh && Shown.Exists(held => (held.Identity, held.Build, held.Gamma) == (bake.Identity, bake.Build, bake.Gamma)))),
             (Scopes.Acquired(IO.lift(() => BeginChange(ChangeContexts.Ignore)), _ => IO.lift(EndChange)) >> IO.lift(() => {
@@ -92,14 +85,12 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
                 Fields.Set(Strength, bake.Emission);
             })).Bracket() >> Contents.Refresh(this) >> IO.lift(() => Optional(DocumentOwner).Iter(static doc => doc.Views.Redraw(deferred: true)))).As().OnMainThread;
 
-    [Description("Lets the maps it shows belong to no design, so they form again and are seen until then")]
     internal IO<Unit> Outdated
         => from held in IO.lift(() => Shown).OnMainThread
            from kept in held.Traverse(bake => Kept(bake with { Identity = default })).As()
            from forgotten in _opened.SwapIO(static _ => None)
            select unit;
 
-    [Description("The maps it shows as the model needs them: unpacked from the file they were saved in, and in the gamma of the document. Maps kept meanwhile stay")]
     private protected IO<Option<MaterialBake>> Unpacked(Option<RhinoDoc> document, float gamma)
         => from held in IO.lift(() => Shown).OnMainThread
            from unpacked in held.Traverse(bake => bake.Unpack(document)).As()
@@ -109,10 +100,8 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
 
     // --- [RHINO_MATERIALS]
 
-    [Description("The design with the coordinates of what wears this material")]
     private protected abstract Fin<MaterialFinish> Worn(TState state);
 
-    [Description("The maps it shows, formed again first where a design changed and this machine can")]
     private protected IO<Option<MaterialBake>> Renewed => Prepare().Bind(_ => IO.lift(() => Shown).OnMainThread);
 
     public IO<RenderMaterial> Physical(RhinoDoc doc, RenderTexture.TextureGeneration textures)
@@ -130,7 +119,6 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
             Some: row => row.Bake.Written(simulation, DocumentAssoc, row.Finish, generation is not RenderTexture.TextureGeneration.Skip),
             None: () => fun(simulation.ToPhysicallyBased)());
 
-    [Description("Files a model carries along: the images its design names, and the maps it shows, which a model from another machine still holds packed")]
     private protected static Option<Func<RenderContent, TState, IO<Seq<string>>>> Pictures
         => Some<Func<RenderContent, TState, IO<Seq<string>>>>(static (content, _) => Optional(content as TSelf).Map(static held => held.Files).IfNone(IO.pure(Seq<string>())));
 
@@ -166,17 +154,13 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
     private readonly Atom<Option<Request>> _requested = Atom(Option<Request>.None);
     private readonly Atom<Option<(MaterialDesign Design, UnitsNet.Length Width, int Texels)>> _settled = Atom(Option<(MaterialDesign Design, UnitsNet.Length Width, int Texels)>.None);
 
-    [Description("What forms designs on this machine: what a plug-in handed over, else the processor. Where the native library is missing, the refusal to show")]
     public static Fin<DesignForming> Forming
         => s_host.Value.Bind(static host => host.Forming).Match<Fin<DesignForming>>(Some: static forming => forming, None: static () => MaterialLibrary.Default.RunSafe().Map(static _ => s_processor));
 
-    [Description("A preview of designs and other materials on the model, before any edit. A design is drawn at the pixels each view shows where this machine can, and as formed maps elsewhere")]
     public static IO<MaterialPreview> Preview(RhinoDoc doc) => MaterialPreview.Open(doc, Forming.ToOption().Bind(forming => forming.Painter(doc)));
 
-    [Description("Whether it shows maps, formed on this machine or on another")]
     public bool HasMaps => Shown.IsSome;
 
-    [Description("Whether the maps it shows belong to the design as it is now. A machine without the library cannot edit a design either, so there its width alone can differ")]
     public bool IsFormed
         => Binding.Read().ToOption().Exists(finish => Shown.Exists(bake => bake.Width == finish.Formed.Meters.ToDouble()) && (Forming.IsFail || _settled.Value == Some(finish.Formation)));
 
@@ -264,7 +248,6 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
         Embedded = Pictures,
     };
 
-    [Description("Every type of material a design needs, for the definition of a plug-in. Designs form on the processor unless something faster is handed over")]
     public static Seq<Registration> Registered(TimeProvider clock, Option<DesignForming> forming = default) => [
         Registration.Content<DesignMaterial>(s_host.SwapIO(_ => Some((clock, forming))).Map(unit)
             >> DocumentEvents.Each(doc => Linked(doc, clock))
@@ -309,7 +292,6 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
                select (path, stamp);
     }
 
-    [Description("Forms again those that something in the model wears. Rhino counts the uses of a material some time after an assignment, so they are looked up")]
     private static IO<Unit> Followed(RhinoDoc doc, Seq<DesignMaterial> changed)
         => changed.IsEmpty ? unitIO : IO.lift(() => Contents.Worn(doc).Map(static worn => worn.Id).ToFrozenSet())
             .Bind(worn => changed.Filter(material => worn.Contains(material.Id)).Strict().IterM(static material => IO.lift(material.Binding.Read).Bind(material.Follow))).OnMainThread;
@@ -324,7 +306,6 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
 
     // --- [DESIGNS]
 
-    [Description("Shader libraries of a design. A machine that cannot open them passes on the list it read")]
     private static Option<string> Sources(MaterialFinish finish)
         => Opened(finish.Design) || finish.Reading.Shaders.Filter(_ => finish.Reading.Previous.ForAll(static previous => Opened(previous).IsNone));
 
@@ -353,7 +334,6 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
     public static string FindAsset(RhinoDoc doc, string original)
         => Conversions.Present(Utilities.FindFile(doc, original, unpackFromBitmapTableIfNecessary: true)).IfNone(original);
 
-    [Description("The design with each image it names where this machine has it: beside the model, on Rhino's search paths, or unpacked from the model")]
     public static IO<MaterialDesign> Resolve(MaterialDesign design, Option<RhinoDoc> document)
         => IO.lift(() => design.Images.Filter(static image => image.Picture.IsNone).Map(static image => image.Path).Distinct().Filter(static path => !File.Exists(path)).Strict())
             .Bind(missing => document.Filter(_ => !missing.IsEmpty).Match(
@@ -391,17 +371,14 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
                 .Bind(made => IO.lift(() => held.Traverse(bake => bake.Written(made, doc, finish)).As().Map(_ => made))).OnMainThread)]
             : stated.Simulated(doc);
 
-    [Description("The maps of the design as it is now. Those it shows answer while they belong to it, whichever machine and version of the library formed them, and where no others can be formed")]
     internal IO<MaterialBake> Baked => Renewed.Bind(static held => IO.lift(held.ToFin(Fault.Of(RhinoReason.Unavailable, nameof(FinishMaps)))));
 
-    [Description("Properties of one repeat as it was last formed, on this machine or on another, at the width it was formed for. All where none is named. What Rhino has no slot for is missing")]
     public IO<MaterialMaps> Maps(params Seq<MaterialProperty> properties)
         => from bake in IO.lift(() => Shown.ToFin(Fault.Of(RhinoReason.Missing, nameof(HasMaps)))).OnMainThread
            from unpacked in bake.Unpack(Optional(DocumentAssoc))
            from maps in bake.Maps(properties)
            select maps;
 
-    [Description("Forms the maps again by the version of the library in hand, and those of every object formed from this design as soon as an ObjectForming follows the model. They are seen as they were until then")]
     public IO<Unit> Renew
         => from forming in IO.lift(static () => Forming)
            from superseded in _requested.SwapIO(static _ => None)

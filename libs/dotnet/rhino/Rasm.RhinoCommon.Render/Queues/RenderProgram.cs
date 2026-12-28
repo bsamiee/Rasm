@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
@@ -13,10 +12,8 @@ namespace Rasm.RhinoCommon.Render.Queues;
 
 public sealed record JobPlan(RenderJob Job, Option<FileOutput> Output, Func<JobFrame, RenderedView, IO<Seq<StagedFile>>> Files) {
     public Seq<JobFrame> Frames { get; init; }
-    [Description("Files of a frame that is kept from before, none where it isn't. With it a frame whose files read another frame waits until that one is rendered and kept, instead of failing")]
     public Func<JobFrame, IO<Option<Seq<StagedFile>>>>? RecoverFiles { get; init; }
 
-    [Description("Its frames, or the one of a still")]
     public Seq<JobFrame> Planned => Frames.IsEmpty ? [new JobFrame(None, None)] : Frames;
 
     internal Fin<Unit> Continues(QueuedJob held) {
@@ -51,7 +48,6 @@ public abstract record RenderProgram {
 public sealed record RenderProgram<TWork, TKept>(string Name, int Version, Func<RhinoDoc, RenderTurn<TWork, TKept>, IO<JobPlan>> Open) : RenderProgram(Name, Version) {
     public StoreCodec<TWork> Work { get => field ?? RhinoJson.Info<TWork>(); init; }
     public StoreCodec<TKept> Kept { get => field ?? RhinoJson.Info<TKept>(); init; }
-    [Description("Runs once a job has ended, whatever became of it, with the model still open")]
     public Func<RhinoDoc, RenderTurn<TWork, TKept>, IO<Unit>> Finish { get; init; } = static (_, _) => unitIO;
 
     public Fin<QueuedJob> Job(string title, int frames, TWork work) => Work.Encode(work).Map(encoded => new QueuedJob(Name, Version, title, frames, encoded));

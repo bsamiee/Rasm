@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -27,7 +26,6 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Statistics {
-    [Description("Pixels a measurement counts, and what their light is weighed by")]
     private sealed record Sample(PlannedSource Picture, shading_color_alpha Alpha, Gamut Working) {
         internal Option<Picture> Within { get; init; }
         internal Rectangle Region { get; init; }
@@ -42,7 +40,6 @@ internal static class Statistics {
 
         internal imaging_measured Read(imaging_reading reading) => Pixels(reading, Region, PixelMeasure.Peak, None, Stored);
 
-        [Description("What the plan answers of these pixels, in tables as large as it states them")]
         internal unsafe PlannedOperation Asked(
             Seq<imaging_measurement_role> written, Seq<imaging_measured> rows, Func<PinnedMemory, imaging_measurement, imaging_measurement>? asked = null, Option<Picture> other = default)
             => PlannedOperation.Of(nameof(Planners.imaging_measurement_plan), pins => {
@@ -56,7 +53,6 @@ internal static class Statistics {
 
     // --- [PIXELS]
 
-    [Description("The pixels of a rectangle, and all of them for an empty one")]
     internal static shading_sample_region Region(Rectangle region) => new() { left = region.Left, top = region.Top, right = region.Right, bottom = region.Bottom };
 
     private static Fin<Rectangle> Window(UnitRect area, PixelExtent extent)
@@ -71,7 +67,6 @@ internal static class Statistics {
             light = working.Map(static held => held.Weights).IfNone(default(imaging_light_weights)),
         };
 
-    [Description("The colors of pixels, of all of them where no region is stated")]
     internal static imaging_measured Colors(Rectangle region = default, Option<Gamut> working = default, bool stored = true) {
         PixelMeasure ranged = working.IsSome ? PixelMeasure.Light : PixelMeasure.Peak;
         return Pixels(imaging_reading.measures, region, ranged, working, stored) with {
@@ -79,7 +74,6 @@ internal static class Statistics {
         };
     }
 
-    [Description("A picture as it is stored, added up along its lines or as the scores of its lanes")]
     internal static unsafe PlannedOperation Lanes(Picture input, imaging_measurement_role role, Option<imaging_running_sum> sum = default)
         => new Sample(input, shading_color_alpha.premultiplied, Gamut.StandardRgb).Asked([role], [
             Colors() with {
@@ -312,7 +306,6 @@ internal static class Statistics {
 
     // --- [NOISE]
 
-    [Description("Sizes of grain a part of a picture holds, until one texel is left")]
     private static int Sizes(Measurement.Noise noise, Size part) => int.Min(noise.Levels, 1 + BitOperations.Log2((uint)int.Max(part.Width, part.Height)));
 
     private static IO<Unit> Profiled(CommandScope scope, Measurement.Noise noise, Sample sample, MPSImage source, MPSImage destination)
@@ -352,7 +345,6 @@ internal static class Statistics {
                });
     }
 
-    [Description("Patches of a chart that stands in a panorama, read from the view that shows it")]
     private static IO<Unit> Viewed(CommandScope scope, Measurement.Patches patches, Sample sample, MPSImage source, MPSImage destination)
         => from taken in IO.lift(patches.Placement.Panorama.ToFin(Fault.Of(ImagingReason.Missing, nameof(patches.Placement.Panorama))))
            from panorama in IO.lift(source.Dimensions.Map(static size => new LensProjection.Equirectangular(size)))

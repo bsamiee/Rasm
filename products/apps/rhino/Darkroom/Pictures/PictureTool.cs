@@ -58,7 +58,6 @@ internal closed record PictureKind {
     internal sealed record Channel(RenderChannel Source) : PictureKind;
 }
 
-[Description("What a person has open over a viewport, one at a time")]
 internal closed record PictureTool {
     internal sealed record Light : PictureTool;
     internal sealed record Strip(TestStrip Bands) : PictureTool;
@@ -104,7 +103,6 @@ internal closed record PictureTool {
         }
     }
 
-    [Description("Light in stops, with the cell of a waveform a person points at in the picture or in the scope")]
     internal sealed record Stops(Option<WaveformCell> Cell = default) : PictureTool;
 
     internal sealed record Frame(FrameRatio Ratio) : PictureTool {
@@ -180,13 +178,10 @@ internal closed record PictureTool {
         public Option<RenderChannel> Channel { get; init; }
     }
 
-    [Description("Styles of the viewport beside each other, or one of them while it is edited")]
     internal sealed record Styles(ViewportComparison Comparison) : PictureTool;
 
-    [Description("Every view beside the others. A look taken from the strip goes to the target, or without one to the document")]
     internal sealed record Sheet(Option<Guid> Target = default) : PictureTool;
 
-    [Description("Prints of a run a person opened again. Those of a run that just ended show without it")]
     internal sealed record Results : PictureTool;
 }
 

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Widgets.Drawing;
@@ -82,11 +81,9 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
         => new(new Primitive.Path(new ScalarPoint(-radius, 0d, 0d), new ScalarPoint(radius, 0d, 0d)),
             new Primitive.Path(new ScalarPoint(0d, -radius, 0d), new ScalarPoint(0d, radius, 0d))) { Frame = new PartFrame.Facing(at) };
 
-    [Description("A rectangle on the screen around a place, its middle and size in points. Labels that stand on it come after it in the widget, as one drawn before it moves aside or goes")]
     public static WidgetPart Plate(ScalarPoint at, Vector2d middle, Vector2d size)
         => Plate(at, new ScalarPoint(middle.X, middle.Y, 0d), (size.X, size.Y));
 
-    [Description("A rectangle on the screen around a place, its middle and size in points. Labels that stand on it come after it in the widget, as one drawn before it moves aside or goes")]
     public static WidgetPart Plate(ScalarPoint at, ScalarPoint middle, (Scalar Width, Scalar Height) size)
         => new(Primitive.Path.Rectangle(
             new ScalarPoint(middle.X - size.Width / 2d, middle.Y - size.Height / 2d, middle.Z),
@@ -105,22 +102,16 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
 
     // --- [READINGS]
 
-    [Description("1 while the part is in the state, 0 otherwise")]
     public Scalar In(WidgetStyleState state) => new Scalar.State(this, state);
 
-    [Description("1 while the part is in one of the states, 0 otherwise, passing between the two as its style changes")]
     public Scalar Eased(params Seq<WidgetStyleState> states) => new Scalar.StateWeight(this, states);
 
-    [Description("Length of one point of the screen where the part stands, in units of the model")]
     public Scalar PointLength() => new Scalar.PointAt(this);
 
-    [Description("Distance of the pointer from the part, or from a place in it, in points")]
     public Scalar PointerDistance(Option<ScalarPoint> at = default) => new Scalar.Proximity(this) { At = at };
 
-    [Description("1 while nothing in the model hides the origin of the part, 0 otherwise")]
     public Scalar Seen() => new Scalar.Seen(this);
 
-    [Description("1 while this part stands outside the viewport and the other one inside it, 0 otherwise")]
     public Scalar GivesWayTo(WidgetPart other) => new Scalar.Taken(this, other);
 
     // --- [PLACEMENT]

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 
 namespace Rasm.Imaging.Pixels;
 
@@ -12,7 +11,6 @@ public sealed record Sampler(Sampling Sampling, WrapMode Across, WrapMode Down) 
 
 public static class Samplings {
     extension(Sampling sampling) {
-        [Description("Pixels it reads to each side of a place")]
         public int Reach => sampling is Sampling.Lanczos ? 4 : (int)sampling;
     }
 }

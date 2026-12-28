@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.ComponentModel;
 using System.Globalization;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Events;
@@ -29,7 +28,6 @@ public sealed partial class FlyoutStyle {
 }
 
 public sealed record ToolbarDefinition(CommandPresentation Presentation, Seq<Seq<CommandItem<Macro>>> Groups) {
-    [Description("Identity of its tab in a container. Without one it follows the tab's place")]
     public Option<Guid> Tab { get; init; }
 
     public bool AsMenu { get; init; }

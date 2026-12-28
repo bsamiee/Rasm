@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -10,22 +9,15 @@ namespace Rasm.Materials.Forming;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("""
-    Texels that forming reads or fills: memory of this process, or a texture of a GPU where a library forms there.
-    MaterialLibrary.Texture makes the kind its programs take, and those of another kind are refused
-    """)]
 public abstract class SurfaceTexture : IDisposable {
     public PixelExtent Extent { get; }
 
     private protected SurfaceTexture(PixelExtent extent) => Extent = extent;
 
-    [Description("Rows the CPU reads and writes in place while nothing forms them. A row holds whole texels, or their lanes one by one where T is one lane. A texture private to a GPU has none")]
     public abstract Span2D<T> Texels<T>() where T : unmanaged;
 
-    [Description("Another owner of the same texels, none once the last one has let go")]
     public abstract Option<SurfaceTexture> Retain();
 
-    [Description("Keeps the texels from being reused, for work that holds them and nobody can wait for")]
     internal abstract Unit Detached();
 
     private protected abstract void Release();
@@ -41,11 +33,9 @@ public abstract class SurfaceTexture : IDisposable {
     }
 }
 
-[Description("Texels in memory of this process, which the processor forms in place")]
 public sealed unsafe class MemoryTexture : SurfaceTexture {
     private readonly Array? _own;
 
-    [Description("Where the texels lie, for native code of the caller")]
     public shading_texture_memory Memory { get; }
 
     private static int Bytes(TextureScalar scalar) => scalar switch {
@@ -58,7 +48,6 @@ public sealed unsafe class MemoryTexture : SurfaceTexture {
 
     // --- [CREATION]
 
-    [Description("Texels a caller holds, who keeps them in place for as long as a program, a raster or a sampler uses them")]
     public static Fin<MemoryTexture> Lent(shading_texture_memory texels)
         => from placed in Fault.Unless(texels.first is not null && texels.lanes is >= 1u and <= 4u, MaterialReason.Invalid, nameof(shading_texture_memory))
            from extent in PixelExtent.Validated(checked((int)texels.width), checked((int)texels.height))

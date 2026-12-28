@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
@@ -11,7 +10,7 @@ namespace Rasm.Imaging.Color.Views;
 
 public closed record ToneCurveShape {
     public sealed record Sigmoid(float White, float Offset, float Exponent, float Skew) : ToneCurveShape {
-        [Description("Light middle gray is shown at")] public float ShownGray { get; init; } = Metering.MiddleGray;
+        public float ShownGray { get; init; } = Metering.MiddleGray;
     }
 
     public sealed record Segmented(Vector2 Toe, float Shoulder, float End, float Top, float Gamma, float White) : ToneCurveShape;
@@ -19,7 +18,7 @@ public closed record ToneCurveShape {
     public sealed record Drago(float Bias, WhiteLevel White, float Scale) : ToneCurveShape;
 
     public sealed record Reinhard(WhiteLevel White) : ToneCurveShape {
-        [Description("Never reaches white")] public static Reinhard Unbounded { get; } = new(float.PositiveInfinity);
+        public static Reinhard Unbounded { get; } = new(float.PositiveInfinity);
     }
 
     public sealed record Hable(float A, float B, float C, float D, float E, float F, WhiteLevel White) : ToneCurveShape;
@@ -60,7 +59,6 @@ public sealed record CurveControls(
     public static Seq<DomainRule<CurveControls>> Domains { get; } = [DomainRule.Of(static (CurveControls state) => state.Basis, static _ => Gamut.Known)];
 }
 
-[Description("How scene light becomes a picture. A view that takes no settings stands here by its name")]
 public closed record ToneMapping {
     [Display(Name = "ACES Output")]
     public static ToneMapping AcesOutput { get; } = new Fixed(nameof(AcesOutput), static (_, display) => ViewTransform.Aces(display));
@@ -96,7 +94,7 @@ public closed record ToneMapping {
     public sealed record Sigmoid(
         [property: Range(0.1f, 4f)] float Contrast,
         [property: Range(-1f, 1f)] float Skew,
-        [property: Description("Scene light that maps to black")][property: Range(0f, 0.01f)] float Black,
+        [property: Range(0f, 0.01f)] float Black,
         CurveControls Controls) : ToneMapping {
         public static Sigmoid Default { get; } = new(1.5f, 0f, 0.000152f, new CurveControls());
 
@@ -106,13 +104,13 @@ public closed record ToneMapping {
         }
     }
 
-    [Display(Name = "Display Peak")] [Description("Keeps middle gray and the contrast around it whatever the peak of the display")]
+    [Display(Name = "Display Peak")]
     public sealed record DisplayPeak(
-        [property: Description("Stops shown for each stop of scene light at middle gray")][property: Range(0.1f, 4f)] float Contrast,
+        [property: Range(0.1f, 4f)] float Contrast,
         CurveControls Controls) : ToneMapping {
         public static DisplayPeak Default { get; } = new(1.2f, new CurveControls(PreserveHue: 0.4f));
 
-        [Description("Light middle gray is shown at")][Range(0.01f, 0.9f)] [Usual(0.1d, 0.3d)] public float ShownGray { get; init; } = Metering.MiddleGray;
+        [Range(0.01f, 0.9f)][Usual(0.1d, 0.3d)] public float ShownGray { get; init; } = Metering.MiddleGray;
     }
 
     public sealed record HablePiecewise(
@@ -120,7 +118,7 @@ public closed record ToneMapping {
         [property: Range(0f, 1f)] float ToeLength,
         [property: Range(0f, 1f)] float ShoulderAngle,
         [property: Range(0.1f, 4f)] float Gamma,
-        [property: Description("Stops above white the shoulder reaches")][property: Range(0f, 10f)] float ShoulderStrength,
+        [property: Range(0f, 10f)] float ShoulderStrength,
         [property: Range(0.00001f, 1f)] float ShoulderLength,
         CurveControls Controls) : ToneMapping {
         public static HablePiecewise Default { get; } = new(0.5f, 0.5f, 1f, 1f, 2f, 0.5f, new CurveControls());

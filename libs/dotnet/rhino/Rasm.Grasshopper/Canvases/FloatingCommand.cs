@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Eto.Drawing;
 using Eto.Forms;
 using Grasshopper2.Doc;
@@ -21,7 +20,6 @@ namespace Rasm.Grasshopper.Canvases;
 public readonly union FloatingPlacement(FloatingPosition, PointF, Func<Document, Option<PointF>>, ObjectQuery);
 
 public sealed record FloatingCommand(string Id, CanvasCommand Command, FloatingPlacement Placement) {
-    [Description("Where the button of a placement by query sits on the one object it finds")]
     public Func<IAttributes, PointF> Locate { get; init; } = static attributes => attributes.Pivot;
     public Option<Color> Colour { get; init; }
     public Option<Color> CheckedColour { get; init; }

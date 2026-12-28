@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Units;
 using Rhino;
@@ -97,7 +96,6 @@ public closed record TextureProjection(TextureWrapType Wrap) {
                 => _ = Conversions.Present(!Conversions.Same(current, value), value).Iter(next => write(next, context));
         })));
 
-    [Description("Takes coordinates of a mapping, or points of the model, to repeats of the picture")]
     public Transform Local(RhinoDoc doc) {
         using SimulatedTexture placement = new(doc);
         Place(placement, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters));

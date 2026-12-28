@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -24,11 +23,9 @@ public sealed record FileRequest(FileRules Rules) : Request<FilePath> {
         => new ValueRequest<string>(new Domain<string>.File(Rules)) { Default = Default }.Ask(doc, prompt, path => IO.lift(FilePath.From(path)).Bind(answered));
 }
 
-[Description("Asks for a value of a domain: a number with its unit and limits, one of a list, words, a file, a color or a point. Enter takes the default exactly as it is")]
 public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<T> where T : notnull {
     public Option<T> Default { get; init; }
 
-    [Description("Takes spaces as part of the words, in place of ending at the first")]
     public bool Literal { get; init; }
 
     public Option<GetFileNameMode> FileMode { get; init; }
@@ -145,7 +142,6 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<T> where T : n
             getter => [(GetResult.Color, IO.lift(getter.Color).Bind(answered))]);
 }
 
-[Description("Waits for long work that Escape ends, with a meter in the status bar where it has a name")]
 public sealed record WorkRequest<T>(Func<WorkProgress<T>, IO<T>> Work) : Request<T> where T : notnull {
     public Option<string> Meter { get; init; }
     public long Total { get; init; } = 1;

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Text;
 using Meziantou.Framework;
@@ -20,7 +19,6 @@ public static class VisualOrder {
             .Choose(Presented)
             .ToFrozenDictionary(static row => (row.Letters, row.Form), static row => row.Shown);
 
-    [Description("Text for a program that draws one glyph for each character from left to right. Each line reads as written, with its letters joined and its brackets turned, in a font that holds Unicode's Arabic presentation forms")]
     public static string Of(string text, CultureInfo culture, TextDirection direction = TextDirection.Auto) {
         Bidi bidi = new(text, culture, direction);
         LanguageExt.HashSet<int> starts = toHashSet(TextBoundaries.Graphemes(text));
@@ -30,7 +28,6 @@ public static class VisualOrder {
             .Select(line => Ordered(toSeq(line).Strict(), bidi)));
     }
 
-    [Description("Parts of one line in the order they are drawn from left to right, each by its level")]
     public static Seq<T> Of<T>(Seq<T> logical, Func<T, byte> levelOf) {
         if (logical.ForAll(item => levelOf(item) is 0))
             return logical;

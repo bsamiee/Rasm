@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Text;
 using Rhino.Runtime;
@@ -8,12 +7,10 @@ namespace Rasm.RhinoCommon.Compute;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("One value as a server writes it, the name of its type and its JSON")]
 public sealed record GrasshopperItem(string Type, string Data);
 
 internal sealed record TreeWire(string ParamName, OrderedDictionary<string, GrasshopperItem?[]> InnerTree);
 
-[Description("Values of one input or output of a definition, in branches. An output goes into another definition as it is")]
 public sealed record GrasshopperTree {
     private readonly Seq<(Seq<int> Path, Seq<Option<object>> Items)> _branches;
 
@@ -21,11 +18,9 @@ public sealed record GrasshopperTree {
 
     public static GrasshopperTree Of<T>(params Seq<T> values) where T : notnull => OfBranches([(Path: Seq(0), Items: values.Map(static value => Some(value)))]);
 
-    [Description("A path is the numbers Grasshopper writes in braces, and None an empty place in a branch")]
     public static GrasshopperTree OfBranches<T>(Seq<(Seq<int> Path, Seq<Option<T>> Items)> branches) where T : notnull
         => new(branches.Map(static branch => (branch.Path, branch.Items.Map(static item => item.Map(static value => (object)value)).Strict())));
 
-    [Description("Every value of every branch in order")]
     public Fin<Seq<T>> Values<T>() where T : notnull => Branches<T>().Map(static branches => branches.Bind(static branch => branch.Items.Somes()).Strict());
 
     public Fin<Seq<(Seq<int> Path, Seq<Option<T>> Items)>> Branches<T>() where T : notnull

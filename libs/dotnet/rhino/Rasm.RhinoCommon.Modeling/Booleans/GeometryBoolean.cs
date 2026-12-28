@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using QuikGraph.Collections;
 using Rasm.ClangSharp;
@@ -42,7 +41,6 @@ public sealed record BooleanShapes<T> : Shapes<T> where T : GeometryBase {
     private readonly Seq<Seq<int>> _cutters;
     internal Seq<SolidGroup> Groups { get; init; }
 
-    [Description("What made each piece. Only a solid operation can attribute the cutters at the boundary")]
     public Seq<(T Piece, Seq<int> Sources, Seq<int> Cutters)> Pieces
         => Values.Map((piece, index) => (Piece: piece, Sources: Sources.At(index).IfNone([]), Cutters: _cutters.At(index).IfNone([])));
 
@@ -71,7 +69,6 @@ public sealed record BooleanShapes<T> : Shapes<T> where T : GeometryBase {
 
     public Seq<T> From(int input) => Values.Zip(Sources).Filter(row => row.Second.Exists(input.Equals)).Map(static row => row.First).Strict();
 
-    [Description("Recomputes only changed solids and takes over the standing pieces once every group succeeds")]
     public IO<BooleanShapes<T>> Updated(Conditions conditions, Operands operands) => Revised(conditions, operands, attempt: false);
 
     public IO<BooleanShapes<T>> AttemptUpdated(Conditions conditions, Operands operands) => Revised(conditions, operands, attempt: true);
@@ -85,7 +82,6 @@ public sealed record BooleanShapes<T> : Shapes<T> where T : GeometryBase {
             .Map(owned => Calls.Disposed(toSeq(owned.AsEnumerable().Except<IDisposable>(kept, ReferenceEqualityComparer.Instance))));
 }
 
-[Description("Combines planar curves, solids or meshes. Run requires every input to succeed. Attempt keeps the pieces and names each refusal")]
 public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operands, BooleanShapes<GeometryBase>> {
     public bool ManifoldOnly { get; init; } = true;
     public bool Prepare { get; init; }

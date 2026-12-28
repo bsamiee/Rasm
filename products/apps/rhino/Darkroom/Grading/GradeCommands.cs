@@ -109,7 +109,6 @@ internal static class GradeCommands {
 
     // --- [EFFECTS]
 
-    [Description("Asks for an effect by the name of its kind. The second of a kind and those after it carry their number, so a macro reaches each")]
     private static IO<(EffectChain Stack, Effect Effect)> Target(RhinoDoc doc)
         => from stack in DocumentGrade.WorkedStack(doc)
            from chosen in Chosen(doc, "Command.Which", stack.Effects.Map((effect, at) => (Effect: effect, Number: stack.Effects.Take(at).Count(prior => prior.Kind == effect.Kind) + 1)).Strict(),

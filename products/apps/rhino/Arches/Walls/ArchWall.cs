@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
@@ -16,7 +15,6 @@ namespace Arches.Walls;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("The wall an arch stands in, measured around it: how high it goes over each part of the opening, and how thick it is there")]
 internal sealed record ArchWall(double Top, double Depth) {
     private static readonly DictionaryCodec<Seq<Placed<double>>> s_courses = DictionaryCodec.Placed<double>("WallCourses", version: 1);
 
@@ -74,7 +72,6 @@ internal sealed record ArchWall(double Top, double Depth) {
         return Optional(made ?? wall as Brep).Bind(static solid => Interior.Solid.Validated(solid).ToOption()).Bind(read);
     }
 
-    [Description("The wall under a face a person points at, with its thickness there")]
     public static Option<(ObjectRevision Revision, double Depth)> At(FaceHit hit)
         => from tolerances in hit.Plane.Filter(static face => double.Abs(face.ZAxis.Z) < Vector3d.CrossProduct(Vector3d.ZAxis, face.ZAxis).Length)
                .Bind(_ => Units(hit.Object))

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.IO.Hashing;
 using System.Numerics;
@@ -30,9 +29,7 @@ namespace Rasm.RhinoCommon.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Maps to be formed, read at any size. The identity holds the design, its pictures, its width and what a wall is laid and measured from, and neither a machine nor a version")]
 internal sealed record FinishMaps(UInt128 Identity, Func<PixelExtent, Seq<MaterialProperty>, IO<MaterialMaps>> Read) {
-    [Description("Identities under which the same maps were formed before, as an edit around a wall that moved no measured value")]
     internal Seq<UInt128> Earlier { get; init; }
 }
 
@@ -41,17 +38,14 @@ internal sealed record MaterialSlot(TextureType Role, ImmutableArray<float> Leve
     public bool OverDisplacement { get; init; }
 }
 
-[Description("Maps in the slots of a Rhino material, as pictures and levels. The model stores its public members under their names")]
 internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Relief) {
     private const int Coarse = 512;
 
     private static readonly IAsyncCache<UInt128, MaterialBake> s_bakes
         = new ConcurrentLruBuilder<UInt128, MaterialBake>().WithCapacity(256).WithAtomicGetOrAdd().AsAsyncCache().Build();
 
-    [Description("Stands for the design with its pictures, its width, its size in texels and, on a wall, what it is laid and measured from. Equal on every machine and in every version")]
     public UInt128 Identity { get; init; }
 
-    [Description("Digest of the library it was formed by, which a newer version changes")]
     public UInt128 Build { get; init; }
 
     public double Width { get; init; }
@@ -61,7 +55,6 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
 
     private string Folder { get; init; } = "";
 
-    [Description("What a share of light, height and radius in the slots counts for")]
     internal (double Emission, double Relief, double Radius) Spans => (Emission, Relief, ScatteringRadius);
 
     // --- [BAKES]
@@ -72,13 +65,11 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
 
     private static UInt128 Key(UInt128 maps, PixelExtent extent) => ContentKeys.Of("MaterialBake", hash => hash.Integer(maps).Integer(extent.Width).Integer(extent.Height));
 
-    [Description("This bake where it holds the maps asked for in this size, whichever machine and version formed them")]
     internal Option<MaterialBake> Answering(FinishMaps maps, PixelExtent extent)
         => Conversions.Present(IsAvailable && maps.Identity.Cons(maps.Earlier).Exists(identity => Identity == Key(identity, extent)), this with { Identity = Key(maps.Identity, extent) });
 
     internal static Seq<int> Stages(MaterialFinish finish) => Seq(int.Min(Coarse, finish.Texels), finish.Texels).Distinct().Strict();
 
-    [Description("The maps the model shows for this design where a material of it has them, also where this machine cannot form others, else formed by the version of the library in hand")]
     internal static IO<MaterialBake> Of(MaterialFinish finish, Option<RhinoDoc> document)
         => from shown in document.Traverse(static doc => Contents.Rows<DesignMaterial>(doc)).As()
                .Bind(rows => IO.lift(() => rows.IfNone([]).Filter(held => held.Binding.Read().ToOption().Exists(state => state.Formation == finish.Formation)).Choose(static held => held.Shown).Strict()).OnMainThread)
@@ -99,7 +90,6 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
             Identity = Key(maps.Identity, extent), Build = finish.Design.Library.Map(static library => library.Digest).IfFail(default(UInt128)), Width = finish.Formed.Meters.ToDouble(), Gamma = gamma,
         }, maps.Read(extent, MaterialSampling.Properties));
 
-    [Description("Power that takes the colors in slots to linear light")]
     internal static IO<float> Decoding(Option<RhinoDoc> document)
         => document.Match(
             Some: static doc => Lights.PreProcessGamma(doc),
@@ -117,7 +107,6 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
 
     internal static Fin<string> Store() => Session.SettingsFolder.Map(static root => Path.Join(root.To(), "DesignMaterial"));
 
-    [Description("Repeats too large to hold and the faces of walls, each a file under its own number")]
     internal static Fin<MaterialCache> Files => Store().Map(static folder => new MaterialCache(folder) { Share = Some(1d / 8d) });
 
     internal static Fin<MaterialBake> Read(string text)
@@ -145,7 +134,6 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
 
     internal Seq<FilePath> Pictures => toSeq(Slots).Filter(IsPictured).Choose(slot => FilePath.From(Path.Join(Folder, slot.Picture)).ToOption()).Strict();
 
-    [Description("Brings the pictures a model holds packed to this machine, and answers how many")]
     internal IO<int> Unpack(Option<RhinoDoc> document)
         => document.Match(Some: doc => toSeq(Slots).Filter(slot => slot.Textured && !IsPictured(slot)).Strict().MapM(slot =>
             from file in IO.lift(FilePath.From(Path.Join(Folder, slot.Picture)))
@@ -205,24 +193,20 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
 
     private IO<PixelFrame> Picture(MaterialSlot slot) => PictureFile.Read(Path.Join(Folder, slot.Picture), values: true);
 
-    [Description("The properties of a repeat as this machine or another last formed them, at the width they were formed for. Those asked for alone are read, or all where none is named. What Rhino has no slot for is missing")]
     internal IO<MaterialMaps> Maps(Seq<MaterialProperty> properties)
         => MaterialSampling.Restored(Lit(toSeq(Slots).Filter(static slot => !slot.OverDisplacement)), slot => slot.Textured
                 ? Picture(slot).Bind(stored => IO.lift(() => (MaterialTexture.Colored(slot.Role) ? MaterialSampling.Recoded(stored, Gamma, 1f) : stored).Map(static pixels => Some(pixels)))).OffMainThread
                 : IO.pure(Option<PixelFrame>.None), Spans, properties)
             .Map(maps => maps with { Placement = new MapPlacement.Tile(Conversions.Present(Width > 0d, Width).Map(Meters)) });
 
-    [Description("Slots with the level of a color in linear light, as its picture is read")]
     internal Seq<MaterialSlot> Lit(Seq<MaterialSlot> slots) => slots.Map(slot => Powered(slot, Gamma)).Strict();
 
     private static MaterialSlot Powered(MaterialSlot slot, float power)
         => MaterialTexture.Colored(slot.Role) ? slot with { Level = [.. slot.Level.Select(light => float.Pow(float.Max(light, 0f), power))] } : slot;
 
-    [Description("Texels of its pictures, or none where every slot is the same everywhere")]
     internal IO<Option<PixelExtent>> Extent
         => Pictures.Head.Traverse(static file => PictureFile.Open(file.To(), static image => image.Pixels(new()).Map(static pixels => pixels.Extent))).As();
 
-    [Description("The same with its colors in another gamma, as when a person changes that of the model. Nothing forms again")]
     internal IO<MaterialBake> Coded(float gamma) {
         MaterialBake next = this with { Gamma = gamma };
         return gamma == Gamma || !IsAvailable ? IO.pure(this)
@@ -239,7 +223,6 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
 
     private static UnitsNet.Length Meters(double value) => UnitsNet.Length.FromMeters(Quantities.Exact(value));
 
-    [Description("Slots a finish fills. The mesh takes the outermost height where it is displaced, and a normal map then holds what differs from it")]
     internal Seq<MaterialSlot> SlotsFor(MaterialFinish finish) {
         bool raised = finish.Displacement && Slots.Any(static slot => slot is { Role: TextureType.PBR_Displacement, Textured: true });
         return toSeq(Slots).Filter(slot => slot.Role switch {
@@ -250,7 +233,6 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
         }).Strict();
     }
 
-    [Description("A radius with a picture has the level 0, as Rhino blends the level with a picture whose amount is below 1")]
     internal Fin<PhysicalMaterial> Surface(Seq<MaterialSlot> slots, TextureProjection projection, double scale, bool pictures = true) {
         Seq<(MaterialSlot Slot, bool Pictured)> rows = slots.Map(slot => (Slot: slot, Pictured: pictures && IsPictured(slot))).Strict();
         return rows.Filter(static row => row.Pictured).Traverse(row => FilePath.From(Path.Join(Folder, row.Slot.Picture))

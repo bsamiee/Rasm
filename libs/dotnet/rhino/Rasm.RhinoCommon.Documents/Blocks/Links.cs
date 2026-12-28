@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using QuikGraph;
 using Rasm.RhinoCommon.Bindings;
@@ -46,7 +45,6 @@ public sealed record LinkClosure(
            select (Link: edge, FileUnit: reading.Unit);
 }
 
-[Description("What a layer of a linked file is drawn with, as the file states it or as the model holds it now")]
 public sealed record LinkedLayer(
     Guid Id,
     Color Color,
@@ -135,7 +133,6 @@ public static class Links {
         => Definitions.Edit(doc, definition, local => Relink(doc, local, path, type, style, relative)
             >> when(refresh, Calls.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(local))).As());
 
-    [Description("Makes a linked block one of the model's own. What instances keep for its pieces stays with them")]
     public static IO<Unit> Own(RhinoDoc doc, Guid definition)
         => Definitions.Edit(doc, definition, local =>
             from names in PlacedRecord.Load(() => [local]) >> IO.lift(() => PlacedRecord.Names(local)).OnMainThread
@@ -163,10 +160,6 @@ public static class Links {
 
     // --- [UPDATES]
 
-    [Description("""
-        Finds each linked file that moved, beside the document or in Rhino's search paths, stores its path relative or whole as asked, and loads each file that changed.
-        Answers the blocks it wrote. One file it cannot find or read refuses all of it
-        """)]
     public static IO<Seq<Guid>> Update(RhinoDoc doc, bool find = true, HostSetting relative = HostSetting.Kept, bool reload = true)
         => (from definitions in Definitions.Live(doc)
             let linked = definitions.Filter(static row => row.IsLinkedType && !row.IsReference).Strict()

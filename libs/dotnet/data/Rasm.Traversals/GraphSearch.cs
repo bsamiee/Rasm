@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using LanguageExt.ClassInstances;
 using QuikGraph;
 using QuikGraph.Algorithms;
@@ -86,7 +85,6 @@ public static class GraphSearch {
                     .Bind(path => WeightedPath(target, search, path));
             }, cancellationToken);
 
-        [Description("Every vertex a path leads to from these, themselves included, in the order the graph lists them")]
         public Seq<TVertex> Reachable(Seq<TVertex> roots, Func<TEdge, bool>? edgeFilter = null) {
             Seq<IDictionary<TVertex, GraphColor>> searches = roots.Filter(graph.ContainsVertex).Map(root => {
                 BreadthFirstSearchAlgorithm<TVertex, TEdge> search = graph.BreadthFirst(edgeFilter);

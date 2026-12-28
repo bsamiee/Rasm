@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using NodaTime;
 using Rasm.RhinoCommon.Display.Cameras;
@@ -16,19 +15,15 @@ namespace Rasm.RhinoCommon.Render.Renderers;
 
 public sealed record RenderEngine(
     LocalizeStringPair Caption, TimeProvider Clock,
-    [property: Description("Opens the renderer. What it acquires with `use` is released when the run ends")] Func<EngineStart, IO<RenderWork>> Open) {
-    [Description("Channels it can fill beside color")]
+    Func<EngineStart, IO<RenderWork>> Open) {
     public Seq<RenderChannel> Channels { get; init; }
 
-    [Description("Whether Rhino draws the line channels of a render window")]
     public bool HostWireframe { get; init; }
     public Option<RenderChannel> InitialChannel { get; init; }
     public Option<int> ConfirmationSeconds { get; init; }
 
-    [Description("What the model is read with, told the host it is drawn for")]
     public Func<RenderTarget, QueuePolicy> Scene { get; init; } = QueuePolicy.Of;
 
-    [Description("Whether history outlives a move from the first camera to the second")]
     public Func<CameraView, CameraView, bool> KeepsHistory { get; init; } = PassState.Overlap;
     public Option<ViewportMode> Viewport { get; init; }
 
@@ -41,12 +36,10 @@ public sealed record RenderEngine(
 
 public closed record RenderTarget {
     public sealed record Window(bool Preview) : RenderTarget {
-        [Description("Where a part of a view goes. None for a whole picture")]
         public Option<RegionOutput> Region { get; init; }
 
         public Option<Size> Quiet { get; init; }
 
-        [Description("Camera of the frame before this one in a shot")]
         public Option<CameraView> Previous { get; init; }
     }
 
@@ -54,14 +47,11 @@ public closed record RenderTarget {
 }
 
 public sealed record EngineStart(RhinoDoc Document, RenderTarget Target, CameraView Camera, RenderFrame Frame, SceneQueue Scene) {
-    [Description("Channels the host asked for that the renderer fills")]
     public Seq<RenderChannel> Channels { get; init; }
 
-    [Description("Channels the host asked for that nobody fills")]
     public Seq<Guid> Unfilled { get; init; }
     public required Func<string, IO<Unit>> Status { get; init; }
 
-    [Description("Draws again from the first pass without history")]
     public required IO<Unit> Restart { get; init; }
 
     public bool Fills(Guid channel) => Channels.Exists(held => held.Ids.Exists(id => id == channel));
@@ -78,21 +68,15 @@ public sealed record EngineStart(RhinoDoc Document, RenderTarget Target, CameraV
 }
 
 public sealed record RenderWork(
-    [property: Description("Draws one area of a pass and answers the share of it that is done, 1 once more passes would change nothing, none where that is unknown. "
-        + "A picture is as done as its least done area, and a capture waits for one that says so. Rhino's thread waits for the picture, so what is read there comes from `SceneQueue.Reads`")]
     Func<RenderPass, IO<Option<double>>> Pass) {
     public Option<int> Passes { get; init; }
 
-    [Description("Largest area one call draws. A stop, a pause and a close wait for the call that runs")]
     public Option<Size> Area { get; init; }
 
-    [Description("Runs a post effect once over each pass, in place of whenever Rhino asks")]
     public bool EffectsOncePerPass { get; init; }
 
-    [Description("Whether the post effect of an id can run over the picture now")]
     public Option<Func<Guid, IO<bool>>> EffectReady { get; init; }
 
-    [Description("Hears each change of the pause, the lock, the post effects and the limit")]
     public Option<Func<RenderControl, IO<Unit>>> Controlled { get; init; }
 
     // --- [VIEWPORT]
@@ -101,16 +85,12 @@ public sealed record RenderWork(
     public Option<Func<DisplayPipelineAttributes, IO<Unit>>> Settings { get; init; }
     public Option<Func<DisplayPipeline, IO<Unit>>> Framebuffer { get; init; }
 
-    [Description("Draws over the picture in a mode whose objects Rhino leaves out")]
     public Option<Func<DisplayPipeline, IO<Unit>>> Middleground { get; init; }
 
-    [Description("Takes the meshes Rhino moves, in a mode that draws objects")]
     public Option<Func<Seq<(Mesh Mesh, Material Material)>, IO<Unit>>> DynamicMeshes { get; init; }
 
-    [Description("Draws before the objects of a mode that draws them")]
     public Option<Func<DisplayPipeline, IO<Unit>>> BeforeObjects { get; init; }
 
-    [Description("Draws after the objects of a mode that draws them")]
     public Option<Func<DisplayPipeline, IO<Unit>>> AfterObjects { get; init; }
 
     internal Fin<Unit> Valid(Option<bool> drawsObjects)
@@ -124,13 +104,10 @@ public sealed record RenderWork(
 // --- [PASSES]
 
 public sealed record RenderPass(int Number, Rectangle Area, CameraView Camera) {
-    [Description("Camera of the pass before. Without one, a denoiser forgets its history")]
     public Option<CameraView> Previous { get; init; }
 
-    [Description("What changed since the pass before, in the area that opens a pass. Its Rhino objects live until the pass ends")]
     public SceneChanges Changes { get; init; } = SceneChanges.None;
 
-    [Description("Instances that moved, and once more those that stopped. Any other stands as it did")]
     public HashMap<uint, InstanceMotion> Motions { get; init; }
 
     public bool Opens => Area.Location == System.Drawing.Point.Empty;
@@ -151,10 +128,9 @@ public sealed record RenderPass(int Number, Rectangle Area, CameraView Camera) {
     }
 }
 
-[Description("What a person or a program can set while a renderer runs")]
 public sealed record RenderControl(
-    bool Paused, [property: Description("Keeps the picture whatever changes in the model")] bool Locked, [property: Description("Whether post effects show")] bool Effects,
-    [property: Description("Passes after which the picture is done")] Option<int> Limit);
+    bool Paused, bool Locked, bool Effects,
+    Option<int> Limit);
 
 public sealed record RenderProgress(Size Size, Instant Started, int Pass, Option<int> Limit, bool ForCapture = false) {
     public Option<uint> Frame { get; init; }
@@ -176,7 +152,6 @@ public sealed record RenderProgress(Size Size, Instant Started, int Pass, Option
 
     public Option<double> Share => Done || Limit.Map(limit => limit switch { > 0 => double.Clamp((Pass + Portion) / limit, 0d, 1d), _ => 1d });
 
-    [Description("Whether a pass can take what changes. A view without a size, or one that is locked, leaves it with the scene")]
     internal bool Listens => !Locked && Size is { Width: > 0, Height: > 0 };
 
     internal bool Rests => !Listens || PausedAt.IsSome || Completed;

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
@@ -17,7 +16,6 @@ namespace Rasm.Metal.Passes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Memory of models on one GPU, each part filled once and let go when many drawings in a row did without it")]
 internal sealed class ModelBuffers(TexturePool pool) : IDisposable {
     private const long Idle = 1L << 6;
 
@@ -27,7 +25,6 @@ internal sealed class ModelBuffers(TexturePool pool) : IDisposable {
 
     internal static Fin<ModelBuffers> Of(MetalRenderer renderer) => renderer.Opened(typeof(ModelBuffers), _ => Fin.Succ(new ModelBuffers(renderer.Textures)));
 
-    [Description("Begins a drawing")]
     internal ModelBuffers Turned() {
         lock (_gate) {
             _turn++;
@@ -40,7 +37,6 @@ internal sealed class ModelBuffers(TexturePool pool) : IDisposable {
         return this;
     }
 
-    [Description("A lease of its own on the rows a key names, filled where they are not here yet")]
     internal Fin<BufferLease> Leased(object key, Func<TexturePool, Fin<BufferLease>> fill) {
         lock (_gate)
             return (_held.TryGetValue(key, out (BufferLease Lease, long Turn) found) ? found.Lease : fill(pool)).Bind(lease => {
@@ -57,7 +53,6 @@ internal sealed class ModelBuffers(TexturePool pool) : IDisposable {
     }
 }
 
-[Description("The bodies of a model as the library reads them, with the memory their addresses name held until this is let go")]
 internal sealed class ModelRows : IDisposable {
     private static readonly ConditionalWeakTable<ModelBody, StrongBox<Fin<Unit>>> s_valid = [];
 
@@ -104,7 +99,6 @@ internal sealed class ModelRows : IDisposable {
                };
     }
 
-    [Description("Values that go by the vertices of a mesh as they stand")]
     private static bool ByVertex<T>(CornerValues<T> values, MeshBody mesh) where T : unmanaged
         => !values.Values.IsEmpty && values.Values.Length == mesh.Positions.Length && values.Indices.Equals(mesh.Triangles);
 
@@ -122,7 +116,6 @@ internal sealed class ModelRows : IDisposable {
 
     private Fin<ulong> Address<T>(ReadOnlyMemory<T> rows) where T : unmanaged => Address(rows, rows.IsEmpty, () => rows);
 
-    [Description("Address of the rows a key names, 0 for none")]
     private Fin<ulong> Address<T>(object key, bool empty, Func<ReadOnlyMemory<T>> rows) where T : unmanaged
         => empty ? 0ul : Held(key, pool => pool.Leased(rows().Span)).Map(static lease => lease.Buffer.GpuAddress);
 
@@ -131,7 +124,6 @@ internal sealed class ModelRows : IDisposable {
 
     // --- [EDGES]
 
-    [Description("Where the edges, the sides and the marks of a body start in one buffer, behind their counts")]
     private readonly record struct EdgeRoom(int Triangles, int Lines) {
         internal int Edges => 3 * Triangles + Lines / 2;
         internal nuint Sides => Start + (nuint)Edges * (nuint)Unsafe.SizeOf<viewport_edge>();
@@ -141,7 +133,6 @@ internal sealed class ModelRows : IDisposable {
         internal static nuint Start => 16;
     }
 
-    [Description("The edges of each body, with how many of those that can draw a line, of its triangles and of its vertices all of them have")]
     internal Fin<(viewport_topology[] Rows, (uint Edges, uint Triangles, uint Vertices) Total)> Topology()
         => _numbered.FoldM((Rows: Seq<viewport_topology>(), Total: (Edges: 0u, Triangles: 0u, Vertices: 0u)), (held, row) =>
             from edges in Held(EdgeKey(row.Body), pool => Found(pool, row.Body))

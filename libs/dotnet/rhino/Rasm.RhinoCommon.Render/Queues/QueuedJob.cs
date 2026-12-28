@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using NodaTime;
@@ -15,16 +14,16 @@ namespace Rasm.RhinoCommon.Render.Queues;
 public closed record JobState {
     public sealed record Waiting(Seq<Guid> Ahead) : JobState {
         public Option<Instant> Until { get; init; }
-        [Description("Why the last try ended, or why nobody here can read the job")] public Option<string> Reason { get; init; }
-        [Description("Whether a program known here renders the job")] public bool Served { get; init; } = true;
+        public Option<string> Reason { get; init; }
+        public bool Served { get; init; } = true;
     }
 
     public sealed record Rendering(WorkerId By) : JobState {
         public Option<QueuedFrame> Frame { get; init; }
         public Option<RhinoDoc> Document { get; init; }
         public Option<RenderSession> Session { get; init; }
-        [Description("Whether a person paused the job")] public bool Paused { get; init; }
-        [Description("When another machine can take the job, once this one stopped answering")] public Option<Instant> Silent { get; init; }
+        public bool Paused { get; init; }
+        public Option<Instant> Silent { get; init; }
     }
 
     public sealed record Finished(Instant At) : JobState;
@@ -47,7 +46,6 @@ public sealed record QueuedJob(string Program, int Version, string Title, int Fr
     public Option<WorkerId> Author { get; init; }
     [JsonInclude] internal uint Document { get; init; }
     [JsonInclude] internal int Together { get; init; }
-    [Description("What the job renders and from which state of the model. A job with the key of one that still waits is not queued again")]
     public Option<string> Key { get; init; }
     [JsonIgnore] public int Priority { get; init; }
     [JsonIgnore] public NodaTime.Duration Delay { get; init; }

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -96,7 +95,6 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
     public ImageRules Rules { get; init; } = ImageRules.Default with { Fit = ImageFit.Contain };
     public ElementStyle Backing { get; init; } = ElementStyle.None;
     public Option<StyleLength> Spacing { get; init; }
-    [Description("Writes the name of each picture on it. Assistive technology says the names either way")]
     public bool Captions { get; init; } = true;
     public Option<Bound<Selection>> Chosen { get; init; }
     public Option<Key> Hover { get; init; }

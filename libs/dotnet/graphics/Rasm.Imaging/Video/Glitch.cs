@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
@@ -28,7 +27,6 @@ public sealed partial class MatrixCoefficients {
 
     public Vector3 Luminance => new((float)Ybr.Kr, (float)Ybr.Kg, (float)Ybr.Kb);
 
-    [Description("A picture whose planes of luma and color differences were worked on apart")]
     public Fin<Picture> Decomposed(Picture input, EffectContext context, Func<Picture, Fin<Picture>> planes)
         => context.Transmitted(input, light => {
             Configuration signal = new(ybrConfig: Ybr);
@@ -40,16 +38,16 @@ public sealed partial class MatrixCoefficients {
 }
 
 public sealed record Glitch(
-    [property: Description("Spacing, size, and probability of damaged blocks")] Scatter Blocks,
-    [property: Description("Block width divided by height")] Factor Aspect,
-    [property: Description("Height of one sawtooth of tearing")][property: Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] ShortSideLength TearPeriod,
+    Scatter Blocks,
+    Factor Aspect,
+    [property: Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] ShortSideLength TearPeriod,
     Angle SplitDirection,
-    [property: Description("Share by which split reach varies from one held frame to the next")][property: Range(0f, 1f)] float SplitJitter,
-    [property: Description("Share of split reach the red and blue channels smear across")][property: Range(0f, 1f)] float Slide,
-    [property: Description("Luma matrix separating the planes that corruption bends")] MatrixCoefficients Matrix,
-    [property: Description("Bend of luma inside a corrupted block")][property: Usual(-1d, 1d)] float LumaCorruption,
-    [property: Description("Bend of chroma inside a corrupted block")][property: Usual(-1d, 1d)] float ChromaCorruption,
-    [property: Description("Edge rule where moved blocks and split channels read past the picture")] WrapMode Wrap,
+    [property: Range(0f, 1f)] float SplitJitter,
+    [property: Range(0f, 1f)] float Slide,
+    MatrixCoefficients Matrix,
+    [property: Usual(-1d, 1d)] float LumaCorruption,
+    [property: Usual(-1d, 1d)] float ChromaCorruption,
+    WrapMode Wrap,
     int Seed) : IEffect<Glitch>, IDomains<Glitch> {
     public static Seq<DomainRule<Glitch>> Domains { get; } = [
         DomainRule.Of(static (Glitch state) => state.Blocks.Density.Value, static _ => Scale.Percent with { Usual = Some((0d, 0.6d)) }),
@@ -69,78 +67,55 @@ public sealed record Glitch(
         BlockShift = ShortSideLength.Create(0.02f),
     };
 
-    [Description("Farthest a moved block travels across")]
     public Option<ShortSideLength> BlockShift { get; init; }
 
-    [Description("Farthest a moved block travels up or down")]
     public Option<ShortSideLength> BlockLift { get; init; }
 
-    [Description("Sideways sweep of each sawtooth of tearing")]
     public Option<ShortSideLength> Tear { get; init; }
 
-    [Description("Reach of the red and blue channels away from green")]
     public ShortSideLength Split { get; init; } = ShortSideLength.Create(0f);
 
-    [Description("Red separation relative to the split reach")]
     [Usual(0d, 2d)] public float RedSplit { get; init; } = 1f;
 
-    [Description("Blue separation relative to the split reach")]
     [Usual(0d, 2d)] public float BlueSplit { get; init; } = 1f;
 
-    [Description("Range of signal corruption in stops")]
     [Range(0d, 16d)] public float CorruptionStops { get; init; } = 4f;
 
-    [Description("Share of its picture a block replaces across and down by the line through its center")]
     public Vector2 Freeze { get; init; }
 
-    [Description("Direction lines run along and slide in")]
     public Angle Heading { get; init; }
 
-    [Description("Grid blocks and lines move on")]
     public Option<ShortSideLength> Snap { get; init; }
 
-    [Description("Farthest lines drift smoothly from band to band")]
     public Option<ShortSideLength> Drift { get; init; }
 
-    [Description("Share of bands that come apart into strips")]
     [Range(0f, 1f)]
     public float Torn { get; init; }
 
-    [Description("Farthest a strip of a torn band slides")]
     public ShortSideLength Ragged { get; init; } = ShortSideLength.Create(0.05f);
 
-    [Description("Mean height of those strips")]
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public ShortSideLength Strip { get; init; } = ShortSideLength.Create(0.02f);
 
-    [Description("Share of chance taken out of the heights of bands and strips, all of it for slices of one width")]
     [Range(0f, 1f)]
     public float Evenness { get; init; }
 
-    [Description("Height over which a strip passes into the next by a slanted step")]
     public Option<ShortSideLength> Joint { get; init; }
 
-    [Description("Share of blocks that divide in four again, on one grid where none lies over another. Without it blocks fall freely")]
     [Range(0f, 1f)] public Option<float> Divided { get; init; }
 
-    [Description("Times the luma of a block runs through its range, which turns form into contour stripes")]
     [Range(0f, 64f)]
     public float Wraps { get; init; }
 
-    [Description("Share of each run spent coming back down, one half to mirror")]
     [Range(0f, 1f)]
     public float Fall { get; init; }
 
-    [Description("Share of a run by which grain thins a stripe into dots on its slope")]
     [Range(0f, 1f)]
     public float Grain { get; init; }
 
-    [Description("Clip whose motion carries blocks and strips along")]
     public Option<Clip> Clip { get; init; }
 
-    [Description("Time of the clip's motion by which a block is carried and a strip slides. Below 0 they run against it")]
     public NodaTime.Duration Carried { get; init; } = NodaTime.Duration.FromMilliseconds(250);
 
-    [Description("How far the clip moves in a second where every block breaks, down to none at a tenth of it. Omit to break blocks wherever they fall")]
     public Option<ShortSideLength> Waking { get; init; }
 
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.Create(NodaTime.Duration.FromSeconds(1d / 12d)) };
@@ -182,11 +157,8 @@ public sealed record Glitch(
            });
 }
 
-[Description("Code values of a picture damaged by the settings of a glitch, its blocks where their scatter lies at this moment")]
 public sealed record DamagedSignal(Glitch Settings, Picture Codes, PointScatter Blocks) : PictureGenerator {
-    [Description("Motion that carries blocks and strips along, with the seconds of its clip that pass in a second")]
     public Option<(Picture Vectors, shading_motion_field Field, float Pace)> Motion { get; init; }
 
-    [Description("Gives the way from each pixel to the one it takes, in pixels right and down with 1 in the third lane, in place of the damaged picture")]
     public bool Moves { get; init; }
 }

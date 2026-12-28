@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents;
@@ -48,7 +47,6 @@ public enum CircleMode {
     AroundCurve = (int)rhino_circle_mode.around_curve,
 }
 
-[Description("Rhino's prompt for an arc or a circle. Outside a Mac it takes the size, the deforming and the linetype alone")]
 public abstract record RadialRequest<TShape> : Request<(TShape Shape, Option<(int Degree, int PointCount)> Deformation)> {
     public Option<Point3d> First { get; init; }
     public Option<Point3d> Second { get; init; }
@@ -61,7 +59,6 @@ public abstract record RadialRequest<TShape> : Request<(TShape Shape, Option<(in
     public Option<bool> UseActiveLayerLinetype { get; init; }
     public Option<string> RadiusPrompt { get; init; }
 
-    [Description("A request that states nothing beyond what RhinoCommon's own prompt takes too")]
     private protected abstract RadialRequest<TShape> Basic { get; }
 
     private protected abstract (Result Status, TShape Shape, bool Deformable, int Degree, int Count) Managed();
@@ -210,7 +207,6 @@ internal sealed record DirectionRequest(Option<Point3d> Base, Option<Vector3d> D
         })).Map(static answer => ((Result)answer.result, answer.data.direction)), answered);
 }
 
-[Description("Keeps what a native prompt reads in place for as long as it runs")]
 internal sealed unsafe class ShapeArguments {
     private readonly List<object> _held = [];
 
@@ -243,7 +239,6 @@ internal sealed unsafe class ShapeArguments {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[Description("Prompts Rhino runs whole, by what they ask for")]
 public static class StockRequest {
     private delegate Result MeshGetter<T>(ref int vertical, ref int around, out T shape);
 
@@ -359,14 +354,11 @@ public static class StockRequest {
 
     // --- [DOCUMENT]
 
-    [Description("A rectangle dragged over a view, in its pixels")]
     public static Request<(System.Drawing.Rectangle Area, ViewFrame View)> Window(bool solidPen = false)
         => Of(_ => Acquired(RhinoGet.Get2dRectangle(solidPen, out System.Drawing.Rectangle area, out RhinoView view), view, held => (Area: area, View: ViewFrame.Of(held.MainViewport))));
 
-    [Description("A frame on an object that is picked first, which the person turns about its normal")]
     public static Request<Plane> Frame(ObjectRequest objects, Option<string> objectPrompt = default) => new FrameRequest(objects, objectPrompt);
 
-    [Description("A direction between two points, or from the one given")]
     public static Request<Vector3d> Direction(Option<Point3d> from = default, Option<Vector3d> initial = default, Option<string> secondPrompt = default)
         => new DirectionRequest(from, initial, secondPrompt);
 

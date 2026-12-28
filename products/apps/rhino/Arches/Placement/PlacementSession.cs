@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Arches.Viewport;
 using Arches.Viewport.Controls;
@@ -43,7 +42,6 @@ internal sealed record RingProportions(ArchRing Share) {
     }
 }
 
-[Description("An arch on its way: the ground it was picked on, the plane chosen there and the span so far")]
 internal sealed record ArchDraft(ArchGround Ground, ArchPlane Plane, ArchSpan Span, Func<Arch, ArchState> Dress) {
     public bool SpanPicked { get; init; }
     public bool Named { get; init; }
@@ -96,7 +94,6 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
     public double Metres { get; init; } = 1d;
     public Seq<(Guid Owner, Arch Arch)> Beside { get; init; }
 
-    [Description("Start from the middle of the span")]
     public bool BothSides { get; init; }
     public ArchPlane Plane { get; init; } = ArchPlane.Facing;
     public bool Flip { get; init; }
@@ -117,11 +114,9 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
 
     public static PlacementSession First(ArchType type) => new(ArchShape.First(type), RingProportions.Of(type));
 
-    [Description("The wall picked, with its thickness there")]
     public Option<(ObjectRevision Revision, double Depth)> Wall
         => Site.Filter(_ => Plane == ArchPlane.Facing).Bind(static site => site.Ground.Wall);
 
-    [Description("The wall to be cut")]
     public Option<(ObjectRevision Revision, double Depth)> Cut => Wall.Filter(_ => Opening);
 
     // --- [PROPORTIONS]
@@ -144,7 +139,6 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
 
     private ArchShape Standing => Shape.Oriented(Flip ? -1d : 1d);
 
-    [Description("The arch as far as it is settled. Until its span is picked it stands on one of a hundred meters, which takes whatever is typed")]
     public ArchState Settled
         => s_settled.GetValue(this, static placing => new(() => placing.Dressed(new Arch(placing.Standing,
             placing.AtSpan.Map(static site => site.Draft.Span).IfNone(() => ArchSpan.Unit.Reaching(100d / placing.Metres).IfFail(ArchSpan.Unit)))))).Value;

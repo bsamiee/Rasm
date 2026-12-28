@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using MathNet.Numerics.RootFinding;
 using Rasm.Editing.Values;
@@ -104,7 +103,6 @@ public sealed record SolvedTheme {
 
     // --- [PANES]
 
-    [Description("The view of a pane on the ground, the backdrop and the shadow its tier states")]
     internal View Grounded(Tier tier, View view)
         => Grounds.Find(tier).Map<View>(ground => new View.Layers(view) { Style = ground with { Motion = view.Style.Motion } }).IfNone(view);
 

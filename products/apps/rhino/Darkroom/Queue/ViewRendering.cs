@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Output.Delivery;
@@ -24,14 +23,12 @@ internal sealed record ViewJob(QueuedJob Job, ViewWork Work, HashMap<int, KeptGe
 
     internal Seq<SequenceNumber> Completed => Job.Rendered.Map(static frame => frame.Number);
 
-    [Description("The Macs that rendered its frames, with how many each of them made")]
     internal Seq<(string Host, int Frames)> Makers => toSeq(Job.Rendered.CountBy(static frame => frame.By.Host, StringComparer.OrdinalIgnoreCase).Select(static row => (row.Key, row.Value))).Strict();
 
     internal Option<string> LeftOut => Job.State is JobState.Failed failed ? Some(failed.Reason) : None;
 
     internal HashMap<int, Seq<string>> Omissions { get; init; }
 
-    [Description("What its saved frames lack, each reason once with the number of frames it holds for")]
     internal Option<string> Omitted
         => Conversions.Present(string.Join(" · ", toSeq(Omissions.Values).Bind(static reasons => reasons).CountBy(static reason => reason, StringComparer.Ordinal)
             .Select(static row => Wording.Write(LocalText.Culture, "Run.Omitted", ("count", row.Value), ("reason", row.Key)))));
@@ -44,10 +41,8 @@ internal sealed record ViewJob(QueuedJob Job, ViewWork Work, HashMap<int, KeptGe
 
     internal bool Unfinished => Job.State is JobState.Failed or JobState.Cancelled;
 
-    [Description("Whether it renders the view as it is set now, apart from its name")]
     internal bool Renders(QueuedRender entry) => (Entry.RenderIdentity() with { Name = entry.Name, Active = entry.Active }) == entry.RenderIdentity();
 
-    [Description("Whether the model is as it was when the view was queued, and the files it writes as it renders go where they went")]
     internal bool Renders(DocumentStamp model, OutputCapture output)
         => Work.Grade.IsSome && (Work with { Output = Work.Output.Delivers || output.Delivers ? output : Work.Output }).Key(model).Exists(key => Job.Key == Some(key));
 
@@ -182,7 +177,6 @@ internal static partial class ViewRendering {
            from graded in when(turn.Work.Grade.IsNone, turn.Keep(held => held.IfNone(static () => new ViewFrames([])) with { Grade = Some(planned.FrozenGrade) })).As()
            select planned.Job;
 
-    [Description("Writes what belongs to the whole run once its last view has ended, and keeps a picture for the notice")]
     private static IO<Unit> Finished(RenderQueue queue, RhinoDoc doc, RenderTurn<ViewWork, ViewFrames> turn)
         => from settings in QueueSettings.Read
            from jobs in queue.Read(Program)

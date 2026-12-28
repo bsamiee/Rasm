@@ -56,12 +56,10 @@ internal static class CameraNavigation {
             Detents = Seq(0.25d, 0.5d, 1d, 2d, 4d).Map(static at => new Detent(at, Wording.Write(LocalText.Culture, "Camera.SpeedOf", ("speed", at)))),
         })).Member;
 
-    [Description("What a person sets on a preview. The panel, the command and a macro read it here")]
     internal static Seq<Property<WorkspaceView>> Settings { get; } = [
         s_speed, Row.Of<WorkspaceView, CameraLoop>("Loop", static view => Some(view.CameraLoop), static (view, loop) => view with { CameraLoop = loop }).Member,
     ];
 
-    [Description("Writes a setting of the preview, and paces the one that runs")]
     internal static IO<Unit> Set(RhinoDoc doc, Func<WorkspaceView, Fin<WorkspaceView>> change)
         => from written in Workspace.ViewOf(doc).Write(new Commit<WorkspaceView>("", change))
            from views in Workspace.ViewOf(doc).Read
@@ -84,7 +82,6 @@ internal static class CameraNavigation {
         ];
     }
 
-    [Description("Frame a person stands at, counted from 1. While the move is previewed, a write jumps within it")]
     internal static Bound<int> Standing(Workspace workspace, QueuedRender entry, AnimationSeries series, Option<CameraPlayback> preview = default) {
         int frame = (preview.Map(static lease => lease.Presented.Value).Filter(static at => at >= 0)
             || workspace.View.CameraFrame.Filter(held => held.Entry == entry.Id).Map(static held => held.Frame)).IfNone(0);

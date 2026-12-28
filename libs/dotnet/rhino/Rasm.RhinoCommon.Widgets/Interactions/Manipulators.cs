@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using NodaTime;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
@@ -47,7 +46,6 @@ public static class Manipulators {
             + Handles.Reach(radius, angle, plane).Gripped(grip => grip with { Readout = Some(Readout.Of($"{radius}<{angle}")) });
     }
 
-    [Description("Turns and tilts where something comes from in the sky, as the sun or the wind: clockwise from north, and up from the ground. The compass has east along its first axis and north along its second, as an earth anchor has it. The arrow points there, or in from there where it falls")]
     public static Widget Sky(Bound<double> azimuth, Bound<double> altitude, Plane compass, double radius, bool falls = false) {
         Plane clockwise = new(compass.Origin, compass.YAxis, compass.XAxis);
         Circle ring = new(clockwise, radius);
@@ -192,7 +190,6 @@ public static class Manipulators {
 
     // --- [MOTION]
 
-    [Description("What a move or a turn measures while an object follows it: the way it went, or the angle it turned through about the point it turned about, drawn as far out as the object reaches")]
     public static Widget Motion(Plane from, Plane to, double reach, RhinoViewport viewport, DocumentUnits units, Seq<Graduation> angles) {
         Vector3d shift = to.Origin - from.Origin;
         return Quaternion.Rotation(from, to).GetRotation(out double angle, out Vector3d axis) && !axis.IsTiny()

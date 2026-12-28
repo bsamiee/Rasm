@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.Versioning;
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Bindings;
@@ -12,7 +11,6 @@ namespace Rasm.RhinoCommon.Modeling.Intersections;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Place on a shape, by the component it lies on and the parameters there. The normal on an edge of a solid is the mean of its faces")]
 public sealed record ClosestPoint(Point3d Point, Option<ComponentIndex> Component, Seq<double> Parameters, Option<Vector3d> Normal) {
     public Option<Vector3d> Tangent { get; init; }
 }
@@ -23,9 +21,7 @@ public sealed record ClosestPair(ClosestPoint OnSubject, ClosestPoint OnOther) {
     public double Distance => OnSubject.Point.DistanceTo(OnOther.Point);
 }
 
-[Description("Where a shape comes nearest to any of a number of others, whatever kind each of them is")]
 public sealed record Closest(params Seq<GeometryBase> To) {
-    [Description("Distance beyond which nothing counts")]
     public Option<double> Within { get; init; }
 
     public bool Threaded { get; init; } = true;
@@ -60,7 +56,6 @@ public sealed record Closest(params Seq<GeometryBase> To) {
 
     private static Option<ClosestPair> Nearest(Option<ClosestPair> held, Option<ClosestPair> next) => held.Exists(pair => next.ForAll(other => pair.Distance <= other.Distance)) ? held : next;
 
-    [Description("Goes back and forth between two exact shapes until neither place moves the other nearer")]
     private static Fin<ClosestPair> Settled(double tolerance, GeometryBase subject, GeometryBase other, Point3d start) {
         const int Steps = 64;
         return Nearer(start).Bind(first => Onward(first, Steps));
@@ -107,13 +102,11 @@ public sealed record Closest(params Seq<GeometryBase> To) {
            from foot in Reached(subject, point, reach)
            select foot.Filter(held => held.Point.IsValid && within.ForAll(limit => held.Point.DistanceTo(point) <= limit));
 
-    [Description("Distance of a place from a shape. Signed, it is negative behind the side the shape's normals look to")]
     public static Fin<double> Distance(GeometryBase subject, Point3d point, bool signed = false)
         => from foot in Required(subject, point)
            let reach = foot.Point.DistanceTo(point)
            select signed && foot.Normal.Exists(normal => (point - foot.Point) * normal < 0d) ? -reach : reach;
 
-    [Description("That distance everywhere, to be read while the shape is held. MeshField.Of over it says how far a scan strays from the solid it was built after")]
     public static IO<T> Field<T>(GeometryBase source, Func<ScalarField, IO<T>> sampled, bool signed = false)
         => (from measured in Calls.OnGeometry([source], IO.pure(source).Bind(static geometry => geometry switch {
             Extrusion { CapCount: > 0 } or BrepFace => BrepConversion.Scoped(geometry).Map(static GeometryBase (brep) => brep),

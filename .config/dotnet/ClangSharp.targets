@@ -181,8 +181,6 @@
         <PropertyGroup>
             <_BindingClass>%(BindingHeader.MethodClassName)</_BindingClass>
             <_BindingNamespace>@(_BindingSet->WithMetadataValue('MethodClassName', '$(_BindingClass)')->'%(Namespace)')</_BindingNamespace>
-            <_BindingDescription>NativeAnnotation</_BindingDescription>
-            <_BindingDescription Condition="'@(_BindingSet->WithMetadataValue('MethodClassName', '$(_BindingClass)')->'%(Access)')' == 'Public'">System.ComponentModel.Description</_BindingDescription>
             <_BindingImports>-e &quot;/^ *\[DllImport\(\&quot;\&quot;,/,/;$/d&quot;</_BindingImports>
             <_BindingImports Condition="'@(BindingHeader->WithMetadataValue('Plans', 'include'))' != ''" />
             <_BindingFile>$(_BindingOutputDir)$(_BindingClass)</_BindingFile>
@@ -193,7 +191,7 @@
             <Output TaskParameter="Lines" PropertyName="_BindingResources" />
         </ReadLinesFromFile>
         <Exec Command="ClangSharpPInvokeGenerator @$(_BindingClass).inputs --resource-directory=&quot;$(_BindingResources)&quot;" WorkingDirectory="$(_BindingOutputDir)" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*(Error|Warning)\b|: (fatal )?error: |^\s*Info: Excluded .* by (config option|conflicting definition)$|^\s+at ClangSharp\." />
-        <Exec Command="sed -E -e &quot;s/NativeAnnotation\(/$(_BindingDescription)(/g&quot; $(_BindingImports) -f &quot;$(MSBuildThisFileDirectory)ClangSharp.Rewrites.sed&quot; source &gt; rows &amp;&amp; sed -E -e &quot;/^\[GeneratedCode/{&quot; -e N -e N -e N -e &quot;s/^.*\n((public|internal) partial struct [A-Za-z0-9_]+\n\{\n\})$/\1/&quot; -e } rows &gt; source &amp;&amp; rm rows" WorkingDirectory="$(_BindingScratchDir)" />
+        <Exec Command="sed -E $(_BindingImports) -f &quot;$(MSBuildThisFileDirectory)ClangSharp.Rewrites.sed&quot; source &gt; rows &amp;&amp; sed -E -e &quot;/^\[GeneratedCode/{&quot; -e N -e N -e N -e &quot;s/^.*\n((public|internal) partial struct [A-Za-z0-9_]+\n\{\n\})$/\1/&quot; -e } rows &gt; source &amp;&amp; rm rows" WorkingDirectory="$(_BindingScratchDir)" />
         <ReadLinesFromFile File="$(_BindingScratchDir)headers">
             <Output TaskParameter="Lines" ItemName="_BindingDeclarationFile" />
         </ReadLinesFromFile>

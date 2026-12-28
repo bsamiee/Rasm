@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using System.IO.Hashing;
@@ -33,7 +32,6 @@ namespace Rasm.RhinoCommon.Imaging;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A chain of effects over rendered light, drawn on a finished frame, in a file of any size, or as an effect of Rhino's render window")]
 public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     private static EffectFiles Shared { get; } = EffectFiles.Create();
 
@@ -50,7 +48,6 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     }
     public Option<NodaTime.Duration> Time { get; init; }
 
-    [Description("Reads the shot the frame belongs to, asked for once an effect reads other frames of it. Without one every frame is the one drawn")]
     public IO<Option<FrameSequence>> Shot { get; init; } = IO.pure(Option<FrameSequence>.None);
     public Option<CameraView> Camera { get; init; }
     public Option<CameraView> PreviousCamera { get; init; }
@@ -60,24 +57,18 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     public Gamut Working { get; init; } = Gamut.StandardRgb;
     public bool Rendering { get; init; }
 
-    [Description("Whether the picture is one of a panel that follows a person, drawn quickly in place of finished")]
     internal bool Live { get; init; }
 
-    [Description("Adds what a host solves for the effects of a chain at the moment a picture shows, as smoke, clouds or a sea. An effect whose solve failed is left out, and the rest of the picture is drawn")]
     public Func<EffectChain, EffectContext, IO<EffectContext>> Supplied { get; init; } = static (_, context) => IO.pure(context);
 
-    [Description("Hears why an effect was left out, again for each window of a picture drawn in several")]
     public Func<Error, IO<Unit>> Noted { get; init; } = static error => IO.lift(() => Session.Failed(error));
 
-    [Description("Renderer that draws the pictures, one that denoises where an effect asks for it. Leave unset for the shared one")]
     public Option<MetalRenderer> Renderer { get; init; }
     internal IO<MetalRenderer> Drawing => Renderer.Match(Some: IO.pure, None: static () => MetalRenderer.Default);
-    [Description("Removes the noise of a finished frame ahead of its effects, unless one of them does")]
     public Option<Denoise> SourceDenoise { get; init; }
     public Option<HashMap<Guid, ushort>> OwnerIds { get; init; }
     public Option<PipelinePosition> Position { get; init; }
 
-    [Description("The model as the first window of a picture saw it")]
     private Atom<Option<ModelSights>> Sighted { get; init; } = Atom(Option<ModelSights>.None);
 
     public Fin<EffectChain> Planned => Position.Map(position => position.Sliced(Stack)).IfNone(Stack);
@@ -142,18 +133,15 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            from noted in toSeq(supplied.Solved.Values).Choose(static made => made.Match(Succ: static _ => Option<Error>.None, Fail: static error => Some(error))).IterM(Noted)
            select supplied;
 
-    [Description("The context with the depths its effects look at the model by. They go without those that cannot be drawn, and the reason is heard")]
     private IO<EffectContext> Sighting(EffectChain chain, EffectContext context, bool windowed)
         => Document.Map(doc => (Document: doc, Sights: chain.Sights(context))).Filter(static row => !row.Sights.IsEmpty)
             .Traverse(row => (windowed ? First(row.Document) : ModelSights.Of(row.Document)).Bind(model => model.Seen(row.Sights))).As()
             .Map(found => context with { Sights = found.IfNone([]) })
             | @catch(RhinoResults.NotCancelled, error => Noted(error).Map(_ => context));
 
-    [Description("One picture in windows sees one model, also where a person edits it between two of them")]
     private IO<ModelSights> First(RhinoDoc doc)
         => Sighted.Value.Match(Some: IO.pure, None: () => ModelSights.Of(doc).Bind(model => Sighted.SwapIO(held => held || Some(model)).Map(held => held.IfNone(model))));
 
-    [Description("All of a frame at the size effects read its far light, depth and lamps at, beside a window of it. Other frames of the shot come at that size too")]
     private Fin<(Picture Input, EffectContext Context)> Overviewed(FrameOverview overview, EffectContext context, Option<CameraView> view, PixelExtent source, EffectNeeds needs, Option<float> meters)
         => from camera in Windowed(view, source, overview.Extent, None)
            from previous in Windowed(PreviousCamera, source, overview.Extent, None)
@@ -166,7 +154,6 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                Guides = Measured(needs.RequestedGuides, toSeq(overview.Guides.Keys), role => overview.Guides[role], overview.Extent, meters),
            });
 
-    [Description("Another frame of the shot. In a window it is read as far as the window reaches, where it was saved at the size drawn")]
     private Fin<(Picture Input, EffectContext Context)> Saved(
         FrameArchive frame, Option<PixelExtent> asked, EffectContext context, PixelExtent source, EffectNeeds needs, Option<Rectangle> window, Option<float> meters) {
         Option<Rectangle> part = window.Filter(_ => asked.IsNone);
@@ -209,7 +196,6 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
             Some: crop => camera.Sized(new Size(source.Width, source.Height)).Bind(full => full.Cropped(crop)),
             None: () => camera.Sized(new Size(size.Width, size.Height))).Bind(static chosen => chosen.Imaging)).As();
 
-    [Description("The part of a small picture of the whole frame that a window shows, as large as the window")]
     private static Fin<Picture> Enlarged(Picture whole, PixelExtent extent, PixelExtent source, Rectangle window) {
         (double across, double down) = ((double)source.Width / extent.Width, (double)source.Height / extent.Height);
         Rectangle part = Rectangle.FromLTRB(int.Max(0, (int)(window.Left / across) - 1), int.Max(0, (int)(window.Top / down) - 1),
@@ -260,7 +246,6 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     // --- [PASSES]
 
-    [Description("A chain of effects as one effect of Rhino's render window, drawn again as a person changes it, also while the frame renders. The run of each picture can be set up from its document and chain")]
     [SupportedOSPlatform("macos")]
     public static EffectDefinition<EffectChain> Effect(EffectCatalog catalog, Func<Option<RhinoDoc>, EffectChain, IO<StackRun>>? run = null)
         => new(EffectChain.Empty) {
@@ -331,7 +316,6 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     private Option<Denoise> Cleaning => SourceDenoise.Filter(_ => Cleans);
 
-    [Description("The same run with the cleaning of the frame as its first effect, so windows are drawn and measured through one chain")]
     private Fin<StackRun> Chained
         => Cleaning.Match(
             Some: denoise => from cleaning in EffectCatalog.Standard.Chain(denoise)
@@ -362,7 +346,6 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     // --- [WINDOWS]
 
-    [Description("Pictures of a graded frame, each read a part at a time. A small part, and a frame of more than 64 megapixels, are drawn in windows that reach as far as the effects read")]
     public IO<(Seq<PixelReader> Pictures, T Value)> Streams<T>(RenderedView view, Func<EffectGraph, Fin<(Seq<(Picture Pass, ColorEncoding Encoding)> Pictures, T Value)>> choose)
         => from size in view.Frame.Size
            let run = Over(view)
@@ -377,7 +360,6 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                    | @catch(error => fits && (error.Only(RhinoReason.Unsupported) || error.HasReason(ImagingReason.Unsupported)), _ => run.Whole(renderer, view.Frame, Some(window), output, choose))
            select streams;
 
-    [Description("Grades a frame and saves it in the format of the extension, a strip at a time at any size. Layers stand beside the grade in an .exr, and under it in a .tif")]
     public IO<Unit> Save(RenderedView view, FilePath path, OutputDepth depth, Option<FrameLayers> layers = default, Option<FileMetadata> metadata = default)
         => from drawn in Streams(view, graph => {
             ColorEncoding encoding = depth.Levels.IsSome ? Display.Encoding : graph.Start.Encoding;
@@ -413,7 +395,6 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            from drawn in chosen.Pictures.MapM(picture => Drawn(renderer, part.Fold(picture.Pass, Cut), picture.Encoding, prepared.Pixels, output))
            select (drawn.Map<PixelReader>(static picture => picture), chosen.Value);
 
-    [Description("Refuses a frame too large to draw at once when an effect needs all of it, and names it")]
     public IO<Unit> Drawable(PixelExtent extent)
         => from chain in IO.lift(Planned)
            from renderer in Drawing
@@ -421,7 +402,6 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            from accepted in unless(WindowedPicture.Fits(extent, renderer), run.Opened(renderer, extent, Wanted(chain), None).Bind(static opened => opened.Picture.Accepts(opened.Chain))).As()
            select unit;
 
-    [Description("This run over a frame of any size, with the chain it draws. Without a frame it tells what can be drawn")]
     private IO<(WindowedPicture Picture, EffectChain Chain)> Opened(MetalRenderer renderer, PixelExtent extent, Seq<RenderGuide> guides, Option<IRenderedFrame> frame) {
         Seq<PlaneRole> roles = guides.Map(static guide => guide.Plane).Strict();
         return from ready in Stack.Effects.Exists(static effect => effect is Effect<Denoise> { Runs: true })
@@ -460,7 +440,6 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            select drawn;
 }
 
-[Description("All of a frame at a small size, read a strip at a time once an effect asks for it, and then kept")]
 internal sealed record FrameOverview(PixelExtent Extent, Picture Light, IO<PixelFrame> Subject, HashMap<PlaneRole, Picture> Guides) {
     internal static FrameOverview Of(IRenderedFrame frame, PixelExtent size, Gamut working, Seq<RenderGuide> guides) {
         byte[] key = Guid.NewGuid().ToByteArray();

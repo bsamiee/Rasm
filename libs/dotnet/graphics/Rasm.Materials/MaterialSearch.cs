@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Text;
 using System.Text.RegularExpressions;
 using Rasm.ClangSharp;
@@ -11,73 +10,57 @@ namespace Rasm.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Why a material was found")]
 public closed record MaterialClue {
     public sealed record Told(
-        MaterialAnswerKind Kind, [property: Description("As a person reads it")] string Text,
-        [property: Description("Where it stands in the design of the match, empty for the match as a whole")] string Place) : MaterialClue;
+        MaterialAnswerKind Kind, string Text,
+        string Place) : MaterialClue;
 
-    [Description("How close it is to the picture or palette asked for, or to a color that words name")]
     public sealed record Alike(AppearanceDifference Difference) : MaterialClue;
 
-    [Description("Words of the search it answers, none for a picture or palette")]
     public Seq<string> Words { get; init; }
 }
 
 public sealed record MaterialMatch(
-    [property: Description("What was found, its design with the layers that answer a word. Its name stays that of the catalog")] ListedMaterial Material,
-    [property: Description("Share of the search it answers, 0 to 1")] double Score) {
-    [Description("Strongest reason first")]
+    ListedMaterial Material,
+    double Score) {
     public Seq<MaterialClue> Why { get; init; }
 
-    [Description("Words it leaves unanswered. Words nothing answers are among them")]
     public Seq<string> Missed { get; init; }
 }
 
-[Description("What answers one word, worth 1 where the word names the material")]
 internal sealed record MaterialAnswer(MaterialClue Clue, double Worth);
 
-[Description("Answer or none for each word. The design holds every layer that answers one, and is none where no layer does")]
 internal sealed record MaterialReading(Option<string> Design, Seq<Option<MaterialAnswer>> Words) {
     internal Option<MaterialAnswer> this[int word] => Words.At(word).Bind(identity);
 }
 
-[Description("What words find among a list of materials, by number in the list, and how far each word narrows it, 0 for one that only joins others")]
 internal sealed record MaterialAnswers(Seq<double> Weights, HashMap<int, MaterialReading> Found) {
     internal MaterialReading this[int material] => Found.Find(material).IfNone(static () => new MaterialReading(None, []));
 }
 
 // --- [SEARCH]
 
-[Description("What a person asks for by words, by a picture or by colors, in any mix")]
 public sealed partial record MaterialSearch {
-    [Description("Stands for a word that names a color, so the words around it keep their places")]
     private const string Taken = "-";
 
     private static readonly Func<string, Option<Unicolour>> s_english = memoUnsafe(static (string name) =>
         Optional(Xkcd.FromName(name)) || Optional(Css.FromName(name)) || Optional(IsccNbs.FromName(name)));
 
-    [Description("Words of any language, parted by spaces or commas")]
     public string Words { get; init; } = "";
 
     public Option<PictureAppearance> Look { get; init; }
 
-    [Description("What counts in a comparison. A word that names a color is compared under the same light")]
     public AppearanceSearch Likeness { get; init; } = AppearanceSearch.Default;
 
-    [Description("Colors that words of the caller name, as those of another language, before the English names every search knows")]
     public Func<string, Option<Unicolour>> ColorNames { get; init; } = static _ => None;
 
-    [Description("What a color it has is worth where a word names one, beside 1 for a material of that name")]
     public double ColorWorth { get; init; } = 0.75d;
 
-    [Description("How far a color may be from one a word names, 1 for the usual distance between two unrelated materials. A name stands for a range, as ochre for every fired clay near it")]
     public float ColorReach { get; init; } = 1.5f;
 
     [GeneratedRegex(@"[^\s,;،؛、，；]+", RegexOptions.CultureInvariant)]
     private static partial Regex Word { get; }
 
-    [Description("Those that answer the most of what narrows the list, best first. One whose look is not known yet stays, with what its words are worth. One left out by the caller keeps none of the others from being the closest")]
     internal Fin<Seq<MaterialMatch>> Rank(Seq<ListedMaterial> materials, Func<string, Fin<MaterialAnswers>> answered, Func<ListedMaterial, bool>? among = null) {
         Seq<string> words = toSeq(Word.Matches(Words)).Map(static word => word.Value).Strict();
         Seq<(int Index, ListedMaterial Material)> offered = materials.Map(static (material, index) => (Index: index, Material: material))
@@ -143,7 +126,6 @@ public sealed partial record MaterialSearch {
 
     // --- [COLORS]
 
-    [Description("Runs of words that name a color, the longest name first")]
     private Seq<(int First, int Count, Unicolour Color)> Colors(Seq<string> words)
         => toSeq(LanguageExt.List.unfold(0, first => first < words.Count
             ? Some(toSeq(Range(1, words.Count - first)).Rev().Map(count => (Count: count, Name: string.Join(' ', words.Skip(first).Take(count))))
@@ -160,7 +142,6 @@ public sealed partial record MaterialSearch {
 
 // --- [CATALOG]
 
-[Description("Every material of a library beside those of a caller, gathered once for any number of searches")]
 public sealed unsafe class MaterialCatalog : IDisposable {
     private const int Kept = 4;
 
@@ -169,7 +150,6 @@ public sealed unsafe class MaterialCatalog : IDisposable {
     private readonly FrozenDictionary<string, int> _listed;
     private readonly Atom<Seq<(string Text, MaterialAnswers Found)>> _asked = Atom(Seq<(string Text, MaterialAnswers Found)>());
 
-    [Description("Those of the caller first, then the listing")]
     public Seq<ListedMaterial> Materials { get; }
 
     private MaterialCatalog(MaterialLibrary library, Seq<ListedMaterial> own, nint search) {
@@ -195,10 +175,9 @@ public sealed unsafe class MaterialCatalog : IDisposable {
         }, nameof(MaterialCatalog), made => new MaterialCatalog(library, own, made));
     }
 
-    [Description("Ranks them for what a person asks, best first. Looks a caller has measured stand in for those the listing leaves out")]
     public Fin<Seq<MaterialMatch>> Find(
         MaterialSearch search, Func<ListedMaterial, Option<PictureAppearance>>? measured = null,
-        [Description("Those a person can be shown, as bodies alone, all of them where nothing says")] Func<ListedMaterial, bool>? among = null)
+        Func<ListedMaterial, bool>? among = null)
         => search.Rank(measured switch {
             null => Materials,
             var known => Materials.Map(material => material with { Appearance = known(material) || material.Appearance }).Strict(),

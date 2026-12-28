@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
@@ -8,7 +7,6 @@ namespace Rasm.RhinoCommon.Modeling;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Anything with a place in the model. A line and a plane have no ends, so a piece of one is a LineCurve or a PlaneSurface")]
 public readonly union Operand(GeometryBase, Seq<GeometryBase>, Plane, Line, Circle, Arc, Sphere, Cylinder, Box, BoundingBox) {
     public static implicit operator Operand(Seq<Curve> curves) => curves.Map(static GeometryBase (curve) => curve).Strict();
 
@@ -47,13 +45,8 @@ public readonly union Operand(GeometryBase, Seq<GeometryBase>, Plane, Line, Circ
         };
 }
 
-[Description("Ordered workpieces and cutters. Each occurrence in a group has its own position")]
 public sealed record Operands(Seq<Operand> First, Seq<Operand> Second = default);
 
-[Description("""
-    A place on a curve or a surface: a parameter of the curve or both of the surface, a length or share of the curve, a parameter of one of its segments,
-    or the nearest place to a point, no farther than a distance where one is stated
-    """)]
 public readonly union GeometryAddress(double, (CurveMeasure Measure, double Value), (int Segment, double Parameter), Point2d, Point3d, (Point3d To, double Within));
 
 public interface IOperation<in TSubject> {

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using QuikGraph;
 using QuikGraph.Collections;
 using Rasm.RhinoCommon.Modeling.Intersections;
@@ -12,7 +11,6 @@ namespace Rasm.RhinoCommon.Modeling.Analysis;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What joins what in a solid, a mesh or a SubD, or among any number of curves by the ends they share. The dual joins faces, or curves, in place of vertices")]
 public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<int, int>> Graph, Func<TaggedUndirectedEdge<int, int>, double> Weight) {
     public Seq<Seq<int>> Components => Graph.Components;
 

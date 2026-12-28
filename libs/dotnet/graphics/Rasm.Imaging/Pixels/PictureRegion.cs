@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
@@ -9,7 +8,6 @@ namespace Rasm.Imaging.Pixels;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Flat part of a picture, seen straight on or at an angle")]
 public sealed record PictureRegion {
     private readonly struct Averaging(PixelFrame picture, Func<Vector4, Vector4> light, Matrix4x4 seen, PixelExtent extent, int taps, Vector4[] texels) : IAction {
         public void Invoke(int i) {
@@ -34,10 +32,8 @@ public sealed record PictureRegion {
 
     public FrameQuad Corners { get; }
 
-    [Description("Width of the part over its height, as it is and not as it is seen")]
     public float Proportion { get; }
 
-    [Description("Real width of the part, none when unknown")]
     public Option<UnitsNet.Length> Width { get; init; }
 
     // --- [CHOOSING]
@@ -48,9 +44,8 @@ public sealed record PictureRegion {
         => FrameQuad.Validated(new(box.Left, box.Top), new(box.Right, box.Top), new(box.Right, box.Bottom), new(box.Left, box.Bottom))
             .Map(corners => new PictureRegion(corners, float.Abs(box.Width / box.Height)));
 
-    [Description("Rectangle seen at an angle. Where one pair of sides stays nearly parallel, the corners tell little about the lens and a typical focal length carries more weight")]
     public static PictureRegion Straightened(
-        FrameQuad corners, PixelExtent picture, [Description("Focal length in pixels, solved from the corners when none")] Option<float> focalLength = default) {
+        FrameQuad corners, PixelExtent picture, Option<float> focalLength = default) {
         Vector2 center = picture.Point(new Vector2(0.5f));
         float longest = int.Max(picture.Width, picture.Height);
         (Vector2 Run, float Depth) across = Side(corners.Homography.X);
@@ -72,7 +67,6 @@ public sealed record PictureRegion {
         }
     }
 
-    [Description("The same part at the size that gives a line drawn on the picture its known length")]
     public Fin<PictureRegion> Sized(Vector2 from, Vector2 to, UnitsNet.Length known) {
         double meters = (double)known.Meters * Proportion / ((Placed(to) - Placed(from)) * new Vector2(Proportion, 1f)).Length();
         return Fault.Unless(meters is > 0d and < double.PositiveInfinity, ImagingReason.Range, (from, to, known)).Map(_ => this with { Width = UnitsNet.Length.FromMeters(meters) });
@@ -85,8 +79,7 @@ public sealed record PictureRegion {
 
     // --- [READING]
 
-    [Description("The part seen straight on, in linear light, no larger than the picture shows it")]
-    public Fin<PixelFrame> Swatch(PixelFrame picture, [Description("Most pixels along the shorter side. The longer side takes up to three times as many")] int shortSide = 256) {
+    public Fin<PixelFrame> Swatch(PixelFrame picture, int shortSide = 256) {
         (float width, float height) = Sides(float.Min);
         float rows = float.Min(float.Min(height, width / Proportion), float.Min(shortSide / float.Min(1f, Proportion), 3f * shortSide / float.Max(1f, Proportion)));
         ColorEncoding linear = ColorEncoding.Linear(Gamut.StandardRgb);

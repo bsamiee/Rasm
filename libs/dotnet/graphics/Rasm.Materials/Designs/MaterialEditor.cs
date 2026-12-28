@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Rasm.Editing;
@@ -19,19 +18,12 @@ namespace Rasm.Materials.Designs;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
-[Description("How an editor groups the controls of a design")]
 public sealed partial class MaterialGrouping {
-    [Description("By stage, in the order they form")]
     public static readonly MaterialGrouping Stage = new();
 
-    [Description("By what they are about, as joints, color, relief, light and age")]
     public static readonly MaterialGrouping Subject = new();
 }
 
-[Description("""
-    One lane of a property measured on the object at hand, as the rain that reaches a wall, which any control can follow. One that is followed joins the fields of the design by its name.
-    A curve that follows it is drawn over how it spreads, and a point can stand at a share of the surface
-    """)]
 public sealed record MeasuredProperty(MaterialProperty Property, string Name) {
     public int Lane { get; init; }
     public Scale Scale { get => field ?? Property.Scale; init; }
@@ -39,12 +31,10 @@ public sealed record MeasuredProperty(MaterialProperty Property, string Name) {
     public Option<EmpiricalDistribution> Spread { get; init; }
 }
 
-[Description("Entry of a list as an editor holds it: the design it stands in, and its number there")]
 internal sealed record MaterialRow(Key Id, MaterialDesign Design, int Number);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[Description("A design as rows a person edits: every control with its name, unit, limits, presets and fields to follow, all as the listing states them")]
 public static class MaterialEditor {
     public static Group<MaterialDesign> Of(MaterialGrouping grouping, params Seq<MeasuredProperty> measures)
         => new() {
@@ -52,9 +42,7 @@ public static class MaterialEditor {
                 grouping.Switch(new Rows(design, measures), stage: static rows => rows.Staged, subject: static rows => rows.Grouped)),
         };
 
-    [Description("Named states of a design: the one shown and edited, a new one from what is shown, its name, its approval, what it sets for itself, and its end")]
     public static Group<MaterialDesign> States(
-        [Description("What a person calls the design itself, as As built")]
         string made, TimeProvider clock, Func<DateTimeOffset, string> approvedOn) => new(
         Row.Of<MaterialDesign, Option<string>>("State", static held => Some(held.State), static (held, state) => state.Match(Some: held.In, None: () => held.Whole()),
             static held => new Domain<Option<string>>.Offered([None, .. held.States.Map(static state => Some(state.Name))])) with {
@@ -102,18 +90,12 @@ public static class MaterialEditor {
     private static Seq<Difference<MaterialDesign>> Own(MaterialDesign design)
         => design.State.IsNone ? [] : design.Whole().Differences(design).Map(static all => all.Rows).IfFail([]);
 
-    [Description("Every control of a record inside a stage, its parts in groups of their own")]
     internal static Seq<Row<MaterialDesign>> Fields(MaterialDesign design, MaterialStep step, MaterialRecord record, string within, Seq<MeasuredProperty> measures)
         => new Rows(design, measures).Record(step, record, within, flat: false).Map(static held => held.Row).Strict();
 
-    [Description("The one control at a path of a stage")]
     internal static Option<Field<MaterialDesign>> Field(MaterialStep step, string path)
         => step.Placed(path).Bind(place => MaterialRows.Drawn(step, place).Map<Field<MaterialDesign>>(static drawn => drawn) || Controls(step, place, place.Title, []).Head);
 
-    [Description("""
-        Every control of a record inside a stage by its path from the record, through the entries its lists have.
-        An entry is called by its name where it has one, and a choice of several cases is one control
-        """)]
     internal static Seq<(string Path, Field<MaterialDesign> Field)> Leaves(MaterialStep step, MaterialRecord record, string within) {
         string outer = step.Called(within);
         return step.Places(record, step.Placed(within)).Bind(place => MaterialRows.Drawn(step, place).Map(static drawn => Seq<Field<MaterialDesign>>(drawn)).IfNone(() => place switch {
@@ -146,7 +128,6 @@ public static class MaterialEditor {
             }
         }
 
-        [Description("Named fields, single values first. Any control can follow them")]
         private Row<MaterialDesign> Shared
             => new Group<MaterialDesign>(toSeq(Design.Fields.Filter(static step => step.Name.IsSome).OrderByDescending(static step => step.Record<field_value>().IsSome)).Map(Stage)) {
                 Name = "Shared", Key = new Key.Named("fields"),
@@ -215,7 +196,6 @@ public static class MaterialEditor {
 
         // --- [RECORDS]
 
-        [Description("Members of a record inside a stage, a part in a group of its own, or all of them side by side where the rows are flat")]
         internal Seq<(Option<parameter_subject> Subject, Row<MaterialDesign> Row)> Record(MaterialStep step, MaterialRecord record, string within, bool flat)
             => step.Members(record, within).Choose(parameter => step.Placed(MaterialPath.Joined(within, parameter.Name))).Bind(place => MemberRows(step, place, flat));
 
@@ -401,7 +381,6 @@ public static class MaterialEditor {
                 (design, response) => design.Edit(MaterialEdit.Stated(at, value.Curved(response))), key: MaterialPath.KeyOf(key, path)));
     }
 
-    [Description("A choice of several cases as one control")]
     private static Field<MaterialDesign> Several(MaterialStep step, MaterialPlace place, MaterialParameter.Choice choice) {
         (string key, string path) = (step.Key, place.Path);
         return new Field<MaterialDesign, Seq<MaterialCase>>(new Property<MaterialDesign, Seq<MaterialCase>>(MaterialPath.KeyOf(key, path), choice.Title,
@@ -415,7 +394,6 @@ public static class MaterialEditor {
 
     private static Option<long> Bits(MaterialDesign design, string key, string path) => design.Step(key).Bind(now => now.Lanes(path)).Bind(static lanes => lanes.Head).Map(static bits => (long)bits);
 
-    [Description("Fields a control can follow, each lane of a reading by itself, then what is measured and no field reads yet, and the one it follows now where it reads another lane or reads it elsewhere")]
     private static Seq<Driver> Drivers(MaterialStep step, string path, MaterialParameter parameter, Seq<MeasuredProperty> measures) {
         FieldReach reach = parameter is MaterialParameter.Valued { PerPiece: true } ? FieldReach.Piece : FieldReach.Texel;
         Seq<Driver> offered = (step.Fields.Filter(field => field.Name.IsSome && !ReferenceEquals(field, step)).Bind(field => Lanes(field).Map(lane => Drive(field, FieldDriver.Of(field.Key, lane, reach), lane)))
@@ -450,7 +428,6 @@ public static class MaterialEditor {
         static Option<MaterialProperty> Read(MaterialStep field) => field.Record<material_reading>().Map(static read => read.property);
     }
 
-    [Description("Adds the field that reads a measure, where a control follows one the design has no field for")]
     private static MaterialEdit Measured(MaterialDesign design, Option<Key> driver, Seq<MeasuredProperty> measures)
         => (from held in driver.Bind(static key => FieldDriver.Read(key))
             from measure in measures.Find(measure => string.Equals(measure.Name, held.Field, StringComparison.Ordinal))
@@ -472,7 +449,6 @@ public static class MaterialEditor {
         }) with { Usual = usual };
     }
 
-    [Description("Unit of the units package for a unit of the records, none where the package has no such quantity")]
     private static Option<UnitKey> Quantity(parameter_unit unit)
         => unit switch {
             parameter_unit.meter => UnitKey.ForUnit(LengthUnit.Meter),

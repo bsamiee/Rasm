@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Text.Json;
 
 namespace Rasm.RhinoCommon.Compute;
@@ -14,7 +13,6 @@ public sealed partial class ScriptLanguage {
     public static readonly ScriptLanguage Python2 = new("python2");
     public static readonly ScriptLanguage CSharp = new("csharp");
 
-    [Description("Plain statements that find each input as a variable and assign each output.")]
     public ComputeCall<ScriptResult> Call(string script, Map<string, object> inputs = default, Seq<string> outputs = default)
         => new(
             new Request("script/evaluate", (version, _) => ComputeJson.Written(new {
@@ -43,5 +41,4 @@ public sealed record ScriptResult(Map<string, JsonElement> Outputs, Option<strin
     public Fin<T> Output<T>(string name) where T : notnull => Outputs.Find(name).ToFin(Fault.Of(RhinoReason.Missing, name)).Bind(static value => ComputeJson.Read<T>(value));
 }
 
-[Description("What a script raised, as the subject of its failure")]
 public sealed record ScriptFailure(Option<string> Type, Option<string> Message, Option<string> Traceback, Option<string> Stdout, Option<string> Stderr);

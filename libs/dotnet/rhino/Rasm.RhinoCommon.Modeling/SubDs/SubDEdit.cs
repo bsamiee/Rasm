@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using Rasm.RhinoCommon.Bindings;
@@ -15,7 +14,6 @@ public enum StripStyle { Unset, Single, Double, HalfLeft, HalfRight }
 
 public readonly union SubDTag(SubDEdgeTag, SubDVertexTag);
 
-[Description("One SubD while an edit works on it")]
 internal sealed record SubDStage(GeometryEdit Edit, SubD Staged, Conditions Conditions, bool Report) {
     // --- [RESULTS]
 
@@ -123,7 +121,6 @@ internal sealed record SubDStage(GeometryEdit Edit, SubD Staged, Conditions Cond
     }
 }
 
-[Description("What only a SubD has. Every other change is a GeometryEdit")]
 public closed record SubDEdit : GeometryEdit {
 
     // --- [FACES]
@@ -146,7 +143,6 @@ public closed record SubDEdit : GeometryEdit {
 
     // --- [EDGES]
 
-    [Description("Joins two open boundaries edge by edge, at a share of the way from the first to the second")]
     public sealed record Stitch(SubDChain Kept, SubDChain Dropped) : SubDEdit {
         [Range(0d, 1d)] public double Location { get; init; } = 0.5;
 
@@ -198,10 +194,8 @@ public closed record SubDEdit : GeometryEdit {
 
     // --- [WITHOUT_SETTINGS]
 
-    [Description("Takes out faces and edges without an extent")]
     public static SubDEdit CullDegenerate { get; } = new Plain(nameof(CullDegenerate), static stage => stage.Applied(rhino_subd_edit_kind.cull_degenerate, default));
 
-    [Description("Lays the faces out for a drawing that reads them in packs")]
     public static SubDEdit PackFaces { get; } = new Plain(nameof(PackFaces), static stage => stage.Unchanged(IO.lift(stage.Staged.PackFaces)));
 
     private sealed record Plain(string Name, Func<SubDStage, IO<EditShapes>> Change) : SubDEdit {

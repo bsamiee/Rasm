@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Views;
@@ -12,13 +11,10 @@ namespace Rasm.RhinoCommon.Display.Cameras;
 
 public readonly union CameraSubject(BoundingBox, Sphere, Seq<GeometryBase>);
 
-[Description("What a camera is brought to show: a subject, one of Rhino's directions, a part of its picture in pixels, or a photograph by six points of the model and their places in it")]
 public readonly union CameraFit(CameraFit.Extents, DefinedViewportProjection, IsometricCamera, Rectangle, Seq<(Point3d World, System.Drawing.Point Screen)>) {
     public sealed record Extents(CameraSubject Subject) {
-        [Description("Room around the subject, as a factor of its size. A box is fitted by its corners once this is stated, and by the sphere around it without")]
         public Option<double> Border { get; init; }
 
-        [Description("Half the angle of the lens to show it through, in radians. The camera keeps its lens without one")]
         public Option<double> HalfAngle { get; init; }
 
         internal Fin<Unit> Frame(ViewportInfo camera)
@@ -35,7 +31,6 @@ public readonly union CameraFit(CameraFit.Extents, DefinedViewportProjection, Is
                 });
     }
 
-    [Description("Frames a camera that stands in no view. A direction and a photograph need one")]
     public Fin<Unit> Frame(ViewportInfo camera)
         => this switch {
             Extents extents => extents.Frame(camera),

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Units;
 using Rhino;
@@ -62,7 +61,6 @@ public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem D
 
     public static IO<Option<EarthAnchor>> Read(RhinoDoc doc) => Read(doc, Held);
 
-    [Description("Reads Rhino's own anchor of a model that has its place on the earth, for the plane, the orientation in KML or whatever else it answers")]
     public static IO<Option<T>> Read<T>(RhinoDoc doc, Func<EarthAnchorPoint, Fin<T>> read)
         => use(() => doc.EarthAnchorPoint).Bind(anchor => IO.lift(() => Placed(anchor, read))).Bracket().OnMainThread;
 

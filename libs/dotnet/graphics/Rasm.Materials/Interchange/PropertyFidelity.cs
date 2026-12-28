@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
@@ -15,18 +14,15 @@ public enum Fidelity { Kept, Approximated, Dropped }
 
 internal enum FidelityCondition { Varies, ColorVaries, Even, Mixed, AboveOne, Tinted, Weighted, PartClear, PartScattering, Thin, Deep, Covered, Endless }
 
-[Description("What one reader makes of a property this material uses")]
 public sealed record PropertyFidelity(Fidelity Fidelity) {
     public string Reader { get; init; } = "";
     public MaterialProperty Property { get; init; }
 
-    [Description("What the reader calls it")]
     public Option<string> As { get; init; }
 
     public Option<string> Unit { get; init; }
     public Option<string> Extension { get; init; }
 
-    [Description("Function of the native library that turns the value into the one the reader takes")]
     public Option<string> Conversion { get; init; }
 
     public Option<string> Reason { get; init; }
@@ -34,17 +30,12 @@ public sealed record PropertyFidelity(Fidelity Fidelity) {
     [JsonInclude]
     internal Option<FidelityCondition> When { get; init; }
 
-    [Description("Whether a person sees it, apart from what only tells pieces and places from each other")]
     public bool IsSeen => (int)Property * sizeof(float) < Unsafe.SizeOf<shading_surface_properties>() || Property is (>= MaterialProperty.Wall and <= MaterialProperty.WallShare)
         or MaterialProperty.Height or MaterialProperty.Slope or MaterialProperty.SlopeVariance or MaterialProperty.SlopeCovariance or MaterialProperty.SpreadSlope
         or MaterialProperty.CoatHeight or MaterialProperty.CoatSlope or MaterialProperty.CoatSlopeVariance or MaterialProperty.CoatSlopeCovariance or MaterialProperty.Displacement
         or MaterialProperty.Visibility or MaterialProperty.GlintDensity or MaterialProperty.GlintRoughness or MaterialProperty.CoarseGlintDensity or MaterialProperty.CoarseGlintRoughness
         or MaterialProperty.CoarseGlintShare;
 
-    [Description("""
-        The rows of a reader of your own, from the lanes of each property it keeps and those it keeps in part, one bit each.
-        A color without its weight or a weight without its color loses nothing where the missing one is even and at its default
-        """)]
     public static Fin<Seq<PropertyFidelity>> Of(string reader, MaterialMaps maps, Func<MaterialProperty, (uint Kept, uint Reduced, Option<string> Reason)> holds)
         => new FidelityTable(reader, new(Fidelity.Dropped), toHashMap(material_texel.Properties.Map(property => {
             (uint kept, uint reduced, Option<string> reason) = holds(property);
@@ -76,7 +67,6 @@ internal sealed record FidelityTable(string Reader, PropertyFidelity Otherwise, 
 
     internal Seq<MaterialProperty> Stated => material_texel.Properties.Filter(property => Rules.Find(property).IfNone([Otherwise]).Exists(static rule => rule.Fidelity is not Fidelity.Dropped)).Strict();
 
-    [Description("Properties a reader holds as such, without those another one takes in")]
     internal Seq<MaterialProperty> Own => Stated.Filter(static property => property is not (MaterialProperty.SlopeVariance or MaterialProperty.SlopeCovariance
         or MaterialProperty.CoatSlopeVariance or MaterialProperty.CoatSlopeCovariance or MaterialProperty.CoatThickness)).Strict();
 
@@ -88,7 +78,6 @@ internal sealed record FidelityTable(string Reader, PropertyFidelity Otherwise, 
     internal PropertyFidelity Row(MaterialMaps stored, MaterialProperty property)
         => Rules.Find(property).IfNone([]).Find(rule => rule.When.ForAll(condition => stored.Meets(condition, property))).IfNone(Otherwise);
 
-    [Description("What a file states beside its surface: constants its reader has no place for, and the finish of a coat a reader with one highlight took into the color")]
     internal string Statement(MaterialMaps stored, bool finish) {
         FrozenSet<MaterialProperty> lost = Rows(stored).Filter(row => row.Fidelity is Fidelity.Dropped
             || (finish && row.Property is MaterialProperty.Coat or MaterialProperty.CoatIor or MaterialProperty.CoatDarkening)).Map(static row => row.Property).ToFrozenSet();
@@ -106,7 +95,6 @@ internal static class MaterialReading {
         .ToFrozenDictionary(static row => row.Property, static row => row.Gate);
 
     extension(MaterialProperty property) {
-        [Description("Property whose weight decides whether this one shows, itself where none does")]
         internal MaterialProperty Owner => s_weights.TryGetValue(property, out ((MaterialProperty Property, int Index) Weight, bool Always) gate) ? gate.Weight.Property : property;
     }
 
@@ -118,7 +106,6 @@ internal static class MaterialReading {
 
         internal bool Matters(MaterialProperty property) => property is MaterialProperty.CoatHeight ? !maps.Levelled : maps.Matters(property, maps.Range(property));
 
-        [Description("Whether it shows where it reaches so far")]
         internal bool Matters(MaterialProperty property, LaneRange range)
             => s_weights.TryGetValue(property, out ((MaterialProperty Property, int Index) Weight, bool Always) gate) switch {
                 true when !maps.Reaches(gate.Weight.Property, gate.Weight.Index) => false,
@@ -137,11 +124,9 @@ internal static class MaterialReading {
             => conductor.W is > 0f and < 1f && Vector3.GreaterThanAny(
                 Vector3.Abs(texel.surface.@base.AsVector3() * texel.surface.@base[3] - conductor.AsVector3() * texel.surface.conductor_weight), new Vector3(1f / byte.MaxValue)));
 
-        [Description("The largest number stands for a thing that is nowhere near")]
         private bool Endless(MaterialProperty property)
             => maps.Range(property) is var range && (Vector4.EqualsAny(Vector4.Abs(range.Least), new Vector4(float.MaxValue)) || Vector4.EqualsAny(Vector4.Abs(range.Most), new Vector4(float.MaxValue)));
 
-        [Description("Range of the numbers a picture can hold, as the largest one would leave no step for the rest")]
         internal LaneRange Bounded(MaterialProperty property)
             => maps.Endless(property) ? maps.Range(property, [], static (_, value) => Vector4.ConditionalSelect(Vector4.Equals(Vector4.Abs(value), new Vector4(float.MaxValue)), new Vector4(float.NaN), value))
                 : maps.Range(property);

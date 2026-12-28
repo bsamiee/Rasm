@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Color;
@@ -14,16 +13,13 @@ namespace Rasm.Metal.Passes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What the slices of one frame leave for the next: the camera and the cut they were drawn with, the seconds of their time and their number")]
 internal sealed record DrawnSlices(reconstruction_froxel_grid Grid, double Time, uint Frame);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class LitVolumes {
-    [Description("Turn from the axes of the world, z up, to those of a plan, y up")]
     private static readonly Quaternion s_upright = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -float.Pi / 2f);
 
-    [Description("Volumes as they are drawn. The slices of a stream gather over its frames, each from the one before")]
     internal static PlannedOperation Stated(VolumePicture volumes, Option<(Accumulation Settings, Option<DrawnSlices> Before)> stream = default)
         => PlannedOperation.Of(nameof(NativeMethods.effect_volume_plan), pins => Stated(volumes, pins, stream), effect_volume_role.picture, [
             (effect_volume_role.scene, volumes.Scene), (effect_volume_role.depth, volumes.Depth),
@@ -90,7 +86,6 @@ renewal: (float)volume.Renewal.TotalSeconds);
                 }).IfNone(default(field_picture));
     }
 
-    [Description("Heading, tilt and spin of a turn")]
     private static Vector3 Turned(Quaternion turn) {
         float sum = 2f * float.Atan2(turn.Z, turn.W);
         float apart = 2f * float.Atan2(turn.Y, turn.X);

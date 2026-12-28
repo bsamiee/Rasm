@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Numerics.Tensors;
@@ -28,7 +27,6 @@ namespace Rasm.Skia.Controls.Fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Draws on squares, each naming a kind. Every stroke is one edit, previewed as it is drawn")]
 public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> Pen, T Ground) : View.Component where T : notnull {
     private static readonly Key s_first = new Key.Ordinal(0u);
     private static readonly Key s_last = new Key.Ordinal(1u);
@@ -40,32 +38,24 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
         Placed = Some(static (CellSpan _, Vector2 at, Option<Key> _, KeyModifiers _) => Some((Value: CellSpan.Between(Square(at), Square(at)), Key: s_last))),
     };
 
-    [Description("Kinds a person draws with. Unstated, those already in the drawing")]
     public Option<Seq<T>> Kinds { get; init; }
 
     public Func<T, Item<T>> Face { get; init; } = Item.Of;
 
-    [Description("Color of a kind. Without one its squares stay open. Unstated, every kind but the ground is drawn in the color of text")]
     public Option<Func<T, Option<Unicolour>>> Color { get; init; }
 
-    [Description("The line that holds one drawn square alone, as a warp end lies on one shaft")]
     public Option<CellLine> Alone { get; init; }
 
-    [Description("Width of a square by its height, as of a brick with its joint")]
     public Factor Aspect { get; init; } = Factor.Unit;
 
-    [Description("The square whose column and row are marked, from this drawing or one that shares a line with it")]
     public Option<CellPlace> Pointed { get; init; }
 
     public Option<Func<Option<CellPlace>, IO<Unit>>> Hovered { get; init; }
 
-    [Description("How a person moves over a large drawing. Drawings that share an axis stay in line by sharing its part of the plane")]
     public Option<Interaction.Navigate> Navigation { get; init; }
 
-    [Description("Whether the tools stand above the drawing. Several drawings with one pen show them once")]
     public bool Tools { get; init; } = true;
 
-    [Description("The plane of the whole drawing: columns across, rows down, one unit a square")]
     public Option<PlotPlane> Fit
         => Value.Value.Map<PlotPlane>(grid => new PlotPlane.Cartesian(Counted(0f, grid.Columns), Counted(int.Max(1, grid.Rows), 0f)) {
             FrameAspect = Factor.Validated((float)((double)grid.Columns * (float)Aspect / int.Max(1, grid.Rows))).ToOption(),
@@ -84,7 +74,6 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
 
     // --- [TOOLS]
 
-    [Description("Tools, kinds, repeats and commands on the part, for a toolbar, a menu or a form of the caller's")]
     public Seq<Row<CellPen<T>>> Rows(CultureInfo culture) {
         Seq<T> kinds = Kinds.IfNone(() => Value.Value.Map(static grid => toSeq(grid.Cells.Distinct())).IfNone([]));
         return [

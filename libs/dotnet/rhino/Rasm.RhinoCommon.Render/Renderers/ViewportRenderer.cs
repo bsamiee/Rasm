@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Display.Cameras;
@@ -25,7 +24,6 @@ public sealed record ViewportRender {
 
     public IO<RenderProgress> Progress { get; }
 
-    [Description("Pauses, locks or limits the renderer, as in `control => control with { Paused = true }`")]
     public IO<Unit> Control(Func<RenderControl, RenderControl> change) => _steer(change);
 
     public static IO<Option<ViewportRender>> In(RhinoDoc doc, ViewportTarget viewport)

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -80,11 +79,9 @@ public sealed record AccessibilityProperties : Monoid<AccessibilityProperties> {
     public Option<string> Label { get; init; }
     public Option<string> Help { get; init; }
     public Option<Shortcut> Shortcut { get; init; }
-    [Description("The value in words. A range without words is spoken as a percentage")]
     public Option<string> Value { get; init; }
     public Option<AccessibilityRange> Range { get; init; }
     public Option<string> StatusText { get; init; }
-    [Description("Why the value is refused. It is announced as it appears")]
     public Option<Error> Refused { get; init; }
     public bool Required { get; init; }
     public Option<bool> Expanded { get; init; }
@@ -98,7 +95,6 @@ public sealed record AccessibilityProperties : Monoid<AccessibilityProperties> {
     public bool ReadOnly { get; init; }
     public bool MultiLine { get; init; }
     public bool Secret { get; init; }
-    [Description("With it, the text of a view drawn by hand is read by character, word and line")]
     public Option<TextSelection> Selection { get; init; }
 
     // --- [COLLECTIONS]
@@ -246,6 +242,5 @@ public sealed record AccessibilityGrid : Semigroup<AccessibilityGrid> {
 
 public sealed record ChartDescription(string Title, Seq<(PhysicalAxis Along, Axis Axis, Option<string> Title)> Axes, Seq<(string Label, Figure Figure, PlotPlane Plane)> Series) {
     public Option<string> Summary { get; init; }
-    [Description("Where the lines of the grid cross each axis, read from the plot")]
     public HashMap<PhysicalAxis, Seq<float>> Gridlines { get; init; }
 }

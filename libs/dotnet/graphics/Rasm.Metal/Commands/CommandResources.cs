@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using Metal;
 using ObjCRuntime;
 using Rasm.Imaging.Pixels;
@@ -47,7 +46,6 @@ internal sealed class CommandResources(TexturePool textures, Action finished) {
 
     internal IMTLTexture Made(TextureKey key, TextureLease texture, Seq<TextureKey> ancestors, HashMap<UInt128, UInt128> stamps) => Made(key, new CachedTexture(texture, ancestors, stamps));
 
-    [Description("A texture the CPU has filled, which is kept for reuse whatever becomes of these commands")]
     internal IMTLTexture Filled(TextureKey key, TextureLease texture) => Made(key, new CachedTexture(texture, [], []) { Filled = true });
 
     private IMTLTexture Made(TextureKey key, CachedTexture made) {
@@ -55,7 +53,6 @@ internal sealed class CommandResources(TexturePool textures, Action finished) {
         return Own(made.Texture);
     }
 
-    [Description("Cells or rows that are opened as they are drawn, once for these commands and held until they end")]
     internal IO<IGpuResource> Opened(UInt128 key, IO<IGpuResource> opened)
         => IO.lift(() => Optional(_opened.GetValueOrDefault(key))).Bind(held => held.Match(Some: IO.pure, None: () => opened.Map(made => Optional(made as IDisposable).Iter(owner => ignore(Keep(owner))).Return(_opened[key] = made))));
 

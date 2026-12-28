@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Rasm.Editing.Quantities;
@@ -15,7 +14,6 @@ namespace Rasm.Metal.Passes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A column of numbers already on the GPU. Its caller owns the buffers until the drawing is submitted")]
 public sealed record PlotColumn {
     private readonly chart_column _column;
     internal Seq<KernelResource> Memory { get; }
@@ -27,7 +25,6 @@ public sealed record PlotColumn {
 
     public static PlotColumn Constant(double number) => new(new chart_column { scalar = chart_scalar.constant }) { Shift = number };
 
-    [Description("Offset and stride in bytes, a bit of presence for each element where some are missing. A capacity wraps the rows back to the start of the buffer. A count of zero uses all available rows")]
     public static Fin<PlotColumn> Of<T>(BufferLease values, int count, int offset = 0, int stride = 0, int first = 0, int capacity = 0,
         Option<(BufferLease Bits, int Offset)> present = default) where T : unmanaged, INumber<T> {
         int width = Unsafe.SizeOf<T>();
@@ -68,7 +65,6 @@ public sealed record PlotColumn {
         };
 }
 
-[Description("The numbers at the ends of an axis, stated relative to an origin near the view for dates and other large coordinates")]
 public sealed record PlotScale(float From, float To) {
     public double Origin { get; init; }
     public ScaleCurve Curve { get; init; } = Scale.Free.Curve;
@@ -89,11 +85,10 @@ public sealed record PlotScale(float From, float To) {
     }
 }
 
-[Description("How a column controls the size, angle, color or opacity of each mark")]
 public sealed record PlotResponse(PlotColumn Column) {
     public PlotScale Scale { get; init; } = new(0f, 1f);
     public Response<Vector4> Response { get; init; } = new();
-    [Description("One row of values in rising order, where the scale measures ranks")] public Option<TextureLease> Ranks { get; init; }
+    public Option<TextureLease> Ranks { get; init; }
 
     public static PlotResponse Number(float value) => new(PlotColumn.Constant(value));
     public static PlotResponse Color(Vector4 value) => new(PlotColumn.Constant(0d)) { Response = new(new Knot<Vector4>(0d, value)) };
@@ -106,7 +101,6 @@ public sealed record PlotResponse(PlotColumn Column) {
     };
 }
 
-[Description("Columns read together. Ends state intervals, and a shape column selects among the outlines supplied for a drawing")]
 public sealed record PlotColumns(int Count, PlotColumn Across, PlotColumn Up) {
     private readonly Option<PlotColumn> _acrossEnd;
     private readonly Option<PlotColumn> _upEnd;

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -18,10 +17,8 @@ namespace Rasm.Imaging.Analysis;
 // --- [SETUPS]
 
 public sealed partial record LightingSetup {
-    [Description("Form a saved setup takes in every host. A part, a gel or the whole can also stand there by the key of a stock one, or change it")]
     public static JsonTypeInfo<LightingSetup> Json => SetupJson.Info;
 
-    [Description("Every look under each name people ask for it by. A name that tells a side stands for the look with its key on that side, beside the look itself")]
     public static Seq<Preset<LightingSetup>> Named
         => Presets.Bind(static look => {
             bool right = look.Value.Lamps.Exists(static lamp => lamp.Role is LightRigRole.Key && lamp.Toward.X > 0f) != look.Value.Mirrored;
@@ -38,10 +35,8 @@ public sealed partial record LightingSetup {
 }
 
 public sealed partial record LightGel {
-    [Description("Light it lets through, in linear Rec.709")]
     public Vector3 Light => Gamut.StandardRgb.Linear(Color).AsVector3();
 
-    [Description("Gel no brighter than white that lets a light through, in linear Rec.709, and white for none")]
     public static LightGel Of(Vector3 light) => Of(ShadingTypes.shading_light_gel_of(light));
 
     public static LightGel Of(shading_light_gel gel) => new() { Color = new(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, gel.color.X, gel.color.Y, gel.color.Z) };
@@ -50,16 +45,12 @@ public sealed partial record LightGel {
 // --- [LAMPS]
 
 public sealed partial record LightRigLamp {
-    [Description("Light on a card that faces it, in linear Rec.709. A white card shows as 1 before a lamp of 0 stops")]
     public Vector3 Light => Lamplight.Of(Temperature, Gel, float.Exp2(Stops));
 
-    [Description("Whether a cone holds its light in")]
     public bool Coned => Beam.Radians < 6.2831d;
 
-    [Description("Way toward it from the subject: right, up and toward the camera")]
     public Vector3 Toward => Lamplight.Toward(Azimuth, Elevation);
 
-    [Description("The same lamp, seen another way from the subject")]
     public LightRigLamp Placed(Vector3 toward)
         => this with { Azimuth = Angle.FromRadians(float.Atan2(toward.X, toward.Z)), Elevation = Angle.FromRadians(float.Asin(float.Clamp(toward.Y, -1f, 1f))) };
 
@@ -72,12 +63,10 @@ public sealed partial record LightRigLamp {
 }
 
 public sealed partial record LightRigCard {
-    [Description("Way toward it from the subject: right, up and toward the camera")]
     public Vector3 Toward => Lamplight.Toward(Azimuth, Elevation);
 }
 
 public sealed partial record LightSky {
-    [Description("Light on a level card, as that of a lamp. A clear sky multiplies that of its day by it")]
     public Vector3 Light => Lamplight.Of(Temperature, Gel, Level);
 
     public static LightSky Of(shading_light_sky sky)
@@ -94,7 +83,6 @@ public sealed partial record Studio {
             Softbox = room.softbox, SoftboxSide = room.softbox_side, SoftboxWidth = room.softbox_width, Gradation = room.gradation,
         };
 
-    [Description("The room as every shader of the library reads one")]
     public shading_light_studio Parameters()
         => new() {
             sky = Sky, ground = Ground, horizon = Horizon, horizon_height = HorizonHeight, horizon_width = HorizonWidth,
@@ -157,7 +145,6 @@ file sealed class StockConverter<T>(Seq<Preset<T>> stock, JsonSerializerOptions 
         });
     }
 
-    [Description("The stock one of that key, or the one another of its names stands for")]
     private JsonObject Stock(string key)
         => (stock.Find(preset => string.Equals(preset.Key, key, StringComparison.Ordinal))
             || stock.Find(preset => preset.Synonyms.Exists(name => string.Equals(name.Replace(' ', '_'), key, StringComparison.Ordinal)))).Bind(preset => Optional(JsonSerializer.SerializeToNode(preset.Value, members)?.AsObject()))
@@ -198,10 +185,8 @@ file static class SetupJson {
         }
     }
 
-    [Description("What a file states of a setup or a part, whose key alone stands for a stock one")]
     internal static JsonObject Stated(ref Utf8JsonReader reader) => JsonNode.Parse(ref reader) switch { JsonObject own => own, var key => new JsonObject { ["base"] = key?.DeepClone() } };
 
-    [Description("Writes a place or a slope as one list, across and up")]
     private static void Paired(JsonTypeInfo info)
         => toSeq(info.Properties).Filter(static property => property.Name.EndsWith(Across, StringComparison.Ordinal)).Strict().Iter(across => {
             string name = across.Name[..^Across.Length];
@@ -217,7 +202,6 @@ file static class SetupJson {
             info.Properties.Remove(up);
         });
 
-    [Description("Asks a part for all it holds. A setup and its room can leave out what gives no light")]
     private static void Asked(JsonTypeInfo info) {
         Option<Func<object>> dark = info.Kind is JsonTypeInfoKind.Object && s_dark.TryGetValue(info.Type, out Func<object>? stated) ? Some(stated) : None;
         toSeq(info.Properties).Filter(property => property.Set is not null && dark.IsNone).Iter(static property => property.IsRequired = true);

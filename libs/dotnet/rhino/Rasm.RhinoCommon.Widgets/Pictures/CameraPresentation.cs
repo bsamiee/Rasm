@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.Versioning;
@@ -99,7 +98,6 @@ internal sealed class CameraPresentation {
                .Within(args => opened.Trimmed(key => key.View == args.View.RuntimeSerialNumber).OnMainThread)
            select opened;
 
-    [Description("Takes the pictures a widget shows now, and answers whether any of them needs another frame")]
     internal IO<bool> Adopt(Seq<CameraPicture> pictures) {
         ILookup<CameraPicture.Slot, CameraPicture> slots = pictures.ToLookup(static picture => picture.Batch);
         return pictures.IsEmpty && _pictures.Value.IsEmpty ? IO.pure(value: false)
@@ -113,7 +111,6 @@ internal sealed class CameraPresentation {
               select prior.Map(static picture => picture.Frame) != pictures.Map(static picture => picture.Frame);
     }
 
-    [Description("Says of a host that draws no textures that none of its pictures will come")]
     internal IO<Unit> Unserved(Seq<CameraPicture> pictures)
         => Adopt(pictures).Bind(_ => pictures.Filter(static picture => picture.ActiveIn(None)).IterM(picture => Noted(picture, picture.ScopedViewport, CameraPicture.Availability.Failed)));
 
@@ -128,7 +125,6 @@ internal sealed class CameraPresentation {
     // --- [ANSWERS]
 
     [SupportedOSPlatform("macos")]
-    [Description("The frame to draw for a picture now, exact or standing in, and the depths it is draped over. A picture outside the view has no area")]
     internal IO<Option<(CameraFrame Picture, Option<CameraFrame> Depth)>> Answered(CameraPicture picture, DisplayPipeline pipeline, Option<(MetalFrameInfo Facts, nint Device, SKRect Area)> placed)
         => pipeline.Viewport is not { } viewport || placed.Exists(static drawn => drawn.Facts.Auxiliary) ? IO.pure(Option<(CameraFrame, Option<CameraFrame>)>.None)
             : placed.Filter(_ => picture.Projection switch {

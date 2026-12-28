@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -26,7 +25,6 @@ public sealed record ColumnLayout(Key Column) {
     public bool Pinned { get; init; }
 }
 
-[Description("One column of a table. It sorts by its order, else by the number of its field, else by its text with the digits in it counted as numbers")]
 public sealed record Column<T>(Key Key, string Name) where T : notnull {
     private sealed record Reading(QuantityFormat Format) : FieldReader<T, Func<T, CellValue>> {
         public override Func<T, CellValue> Read<TValue>(Field<T, TValue> field) => Of(field.Member, field.Kind);

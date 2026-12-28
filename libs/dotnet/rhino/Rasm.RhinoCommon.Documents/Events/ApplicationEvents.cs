@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using Eto.Forms;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Events;
@@ -22,7 +21,6 @@ public enum AliasChange {
 
 public enum RuiFileChange { Opened, Closed, MacroAdded, MacroDeleted, MacroModified }
 
-[Description("Function another plug-in, or Rhino itself, calls by its name")]
 public sealed record NamedCallback(string Name) {
     private const string HandledEntry = "handled";
 
@@ -60,12 +58,10 @@ public static unsafe class ApplicationEvents {
 
     public static HostEvent<Unit> MainLoop { get; } = HostEvent.Of(static h => RhinoApp.MainLoop += h, static h => RhinoApp.MainLoop -= h);
 
-    [Description("Rhino has come to the front of the other apps. Silent where it has no windows")]
     public static HostEvent<Unit> Fronted { get; } =
         (HostEvent.Of<EventArgs>(static h => Application.Instance.IsActiveChanged += h, static h => Application.Instance.IsActiveChanged -= h) | HostEvent.Empty<EventArgs>())
             .Choose(static _ => Conversions.Present(Application.Instance.IsActive, unit));
 
-    [Description("Raised about every 300 milliseconds")]
     public static HostEvent<Unit> LazyTimer { get; } = NativeEvents.Of(rhino_event_flags.lazy_timer, static _ => Some(unit));
 
     public static HostEvent<Unit> RendererChanged { get; } = HostEvent.Of(static h => RhinoApp.RendererChanged += h, static h => RhinoApp.RendererChanged -= h);
@@ -77,7 +73,6 @@ public static unsafe class ApplicationEvents {
         static raised => Some((Change: (AliasChange)raised->data.alias.change, Index: raised->data.alias.index, Previous: Conversions.Present(raised->data.alias.previous_alias.count is not 0,
             new CommandAlias(Native.Text(raised->data.alias.previous_alias), Native.Text(raised->data.alias.previous_macro), raised->data.alias.previous_instant)))));
 
-    [Description("Gives the id of the display mode with changed settings")]
     public static HostEvent<Guid> DisplayModeSettingsChanged { get; } = NativeEvents.Of(rhino_event_flags.display_mode_written, static raised => Some(raised->data.id));
 
     public static HostEvent<(Guid File, RuiFileChange Change, Option<Guid> Macro)> ToolbarFilesChanged { get; } = NativeEvents.Of(

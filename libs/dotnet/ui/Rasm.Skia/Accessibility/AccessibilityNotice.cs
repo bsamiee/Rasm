@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using LanguageExt.ClassInstances;
 using Rasm.Editing;
 using Rasm.Skia.Styling;
@@ -32,7 +31,6 @@ public enum AccessibilityChangeKind {
 public closed record AccessibilityNotice {
     public sealed record Announced(Key Element, string Text, LiveRegion Live) : AccessibilityNotice;
 
-    [Description("Without an element, the pane itself")]
     public sealed record Changed(Option<Key> Element, AccessibilityChangeKind Details) : AccessibilityNotice;
 
     public sealed record FocusChanged(Key Element) : AccessibilityNotice;

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using MathNet.Numerics.Interpolation;
@@ -18,12 +17,10 @@ namespace Rasm.Imaging;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A paint fills a shape, a stroke draws a line along its path. A color alone fills")]
 public readonly union VectorInk(VectorPaint, VectorStroke) {
     public static implicit operator VectorInk(Unicolour color) => (VectorPaint)color;
 }
 
-[Description("A point or a line of color. Its spread gives its weight over distance, distributed uniformly along a line")]
 public sealed record VectorColorSite(Complex Start, Unicolour Color, float Spread = 1f) {
     public Option<Complex> End { get; init; }
     public Option<Unicolour> EndColor { get; init; }
@@ -35,54 +32,49 @@ public sealed record VectorMeshPoint(Complex Position, Unicolour Color) {
     private readonly Option<Complex> _trailing;
     private readonly Option<Complex> _bottom;
 
-    [Description("Control point of the edge to the point before it in the row")] public Complex Leading { get => _leading.IfNone(Position); init => _leading = value; }
-    [Description("Control point of the edge to the point above")] public Complex Top { get => _top.IfNone(Position); init => _top = value; }
-    [Description("Control point of the edge to the point after it in the row")] public Complex Trailing { get => _trailing.IfNone(Position); init => _trailing = value; }
-    [Description("Control point of the edge to the point below")] public Complex Bottom { get => _bottom.IfNone(Position); init => _bottom = value; }
+    public Complex Leading { get => _leading.IfNone(Position); init => _leading = value; }
+    public Complex Top { get => _top.IfNone(Position); init => _top = value; }
+    public Complex Trailing { get => _trailing.IfNone(Position); init => _trailing = value; }
+    public Complex Bottom { get => _bottom.IfNone(Position); init => _bottom = value; }
 }
 
 public closed record VectorPaint {
-    [Description("Units of the paint to units of the shape")] public Matrix3x2 Transform { get; init; } = Matrix3x2.Identity;
-    [Description("Color multiplied into the paint, its alpha the paint's opacity")] public Unicolour Tint { get; init; } = Css.White;
-    [Description("On a page of inks the RGB channels hold the first three tints. Each paint here supplies the next three with the same geometry and opacity. Missing tints leave paper bare")]
+    public Matrix3x2 Transform { get; init; } = Matrix3x2.Identity;
+    public Unicolour Tint { get; init; } = Css.White;
     public Seq<VectorPaint> LaterInks { get; init; }
-    [Description("Plates left untouched where this paint has zero tint, one bit per ink starting at the low bit")]
     public byte Overprint { get; init; }
 
     public sealed record Solid(Unicolour Color) : VectorPaint;
 
     public closed record Gradient(ColorRamp Ramp) : VectorPaint {
-        [Description("Share of the way to the next stop where both colors meet equally, by the position of the starting stop. Zero leaves the midpoint centered")]
         public HashMap<Fraction, Fraction> Midpoints { get; init; }
-        [Description("Straight between stops at zero, with continuous slopes through them at one")] public Fraction Smoothness { get; init; }
-        [Description("Color before the start of the ramp and after its end")] public WrapMode Wrap { get; init; } = WrapMode.Clamp;
+        public Fraction Smoothness { get; init; }
+        public WrapMode Wrap { get; init; } = WrapMode.Clamp;
     }
 
     public sealed record Linear(ColorRamp Ramp, Complex Start, Complex End) : Gradient(Ramp);
 
     public sealed record Radial(ColorRamp Ramp, Complex Center, double Radius) : Gradient(Ramp) {
-        [Description("Center of the circle the ramp starts on, that of the outer circle where none is stated")] public Option<Complex> FocalPoint { get; init; }
+        public Option<Complex> FocalPoint { get; init; }
         public double FocalRadius { get; init; }
     }
 
     public sealed record Conic(ColorRamp Ramp, Complex Center) : Gradient(Ramp) {
         public Angle Start { get; init; }
-        [Description("Turn from the start of the ramp to its end")] public Angle Sweep { get; init; } = Angle.FromRevolutions(1);
+        public Angle Sweep { get; init; } = Angle.FromRevolutions(1);
     }
 
     public sealed record Mesh(Seq<VectorMeshPoint> Points, int Columns) : VectorPaint {
-        [Description("Colors linear between points at 0, with continuous slopes at 1")] public Fraction Smoothness { get; init; }
-        [Description("Space colors mix in, as in a ramp. A mesh has no single path of hue, so Oklch mixes as Oklab")] public ColourSpace Space { get; init; } = ColourSpace.Oklab;
+        public Fraction Smoothness { get; init; }
+        public ColourSpace Space { get; init; } = ColourSpace.Oklab;
     }
 
     public sealed record Freeform(Seq<VectorColorSite> Sites) : VectorPaint {
-        [Description("Space colors mix in. As in a mesh, Oklch mixes as Oklab")] public ColourSpace Space { get; init; } = ColourSpace.Oklab;
+        public ColourSpace Space { get; init; } = ColourSpace.Oklab;
     }
 
-    [Description("Drawing repeated without end over the lattice of two steps")]
     public sealed record Pattern(VectorDrawing Cell, Complex Across, Complex Down) : VectorPaint;
 
-    [Description("Picture with one pixel to a unit")]
     public sealed record Image(Picture Picture) : VectorPaint {
         public WrapMode Across { get; init; } = WrapMode.TransparentBlack;
         public WrapMode Down { get; init; } = WrapMode.TransparentBlack;
@@ -91,32 +83,28 @@ public closed record VectorPaint {
     public static implicit operator VectorPaint(Unicolour color) => new Solid(color);
 }
 
-[Description("Drawing another one shows through")]
 public sealed record VectorMask(VectorDrawing Drawing) {
-    [Description("What of the drawing lets the other show")] public MaskKey Key { get; init; } = MaskKey.Alpha;
+    public MaskKey Key { get; init; } = MaskKey.Alpha;
     public bool Inverted { get; init; }
 
     public static VectorMask Clip(VectorPath outline, VectorFillRule rule = VectorFillRule.Nonzero) => new(new VectorDrawing.Shape(outline, Css.Black) { Rule = rule });
 }
 
 public closed record VectorDrawing {
-    [Description("Inks from the lowest to the topmost, which meet what lies below as one object")]
     public sealed record Shape(VectorPath Path, params Seq<VectorInk> Inks) : VectorDrawing {
-        [Description("What outlines that hold or cross each other enclose")] public VectorFillRule Rule { get; init; }
-        [Description("Whole number all its inks are read by. Without one its fills take its place in the drawing, from 1, and its strokes 0")] public Option<uint> Number { get; init; }
+        public VectorFillRule Rule { get; init; }
+        public Option<uint> Number { get; init; }
     }
 
-    [Description("Drawings from the lowest to the topmost")]
     public sealed record Group(params Seq<VectorDrawing> Drawings) : VectorDrawing {
-        [Description("Blends its drawings with each other alone before the group meets what lies below")] public bool Isolated { get; init; }
+        public bool Isolated { get; init; }
     }
 
     public static UnitsNet.Length UserUnit { get; } = UnitsNet.Length.FromInches(QuantityValue.FromTerms(1, 96));
 
-    [Description("Length one unit measures, that of the drawing around it where none is stated, 1/96 inch where none is around it")]
     public Option<UnitsNet.Length> Unit { get; init; }
-    [Description("Placement in the drawing around it, in the units of that drawing")] public Matrix3x2 Transform { get; init; } = Matrix3x2.Identity;
-    [Description("In the units of the drawing it masks")] public Option<VectorMask> Mask { get; init; }
+    public Matrix3x2 Transform { get; init; } = Matrix3x2.Identity;
+    public Option<VectorMask> Mask { get; init; }
     public Fraction Opacity { get; init; } = Fraction.MaxValue;
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
 
@@ -125,10 +113,8 @@ public closed record VectorDrawing {
         return (Matrix3x2.CreateScale((float)(unit / around).ToDouble()) * Transform, unit);
     }
 
-    [Description("What its file calls the shape, or the nearest group around it that has a name, as a layer")]
     public Option<string> Name { get; init; }
 
-    [Description("The path of each shape as it lies in the whole, in meters with y down, in the order they are drawn")]
     public Seq<(VectorPath Path, Shape Shape)> Laid => Lying(Matrix3x2.CreateScale((float)UserUnit.Meters), UserUnit).Strict();
 
     private Seq<(VectorPath Path, Shape Shape)> Lying(Matrix3x2 around, UnitsNet.Length unit) {
@@ -139,12 +125,10 @@ public closed record VectorDrawing {
         };
     }
 
-    [Description("Its shapes in the order they are drawn, which numbers them from 1")]
     public Seq<Shape> Shapes() => this switch { Shape shape => Seq(shape), Group group => group.Drawings.Bind(static inner => inner.Shapes()) };
 
     // --- [OUTLINES]
 
-    [Description("Paths one after another as native code reads them. Arcs of an ellipse are conics of a quarter turn at most, each with its weight")]
     public static (vector_path[] Paths, VectorVerb[] Verbs, Vector2[] Points, float[] Weights) Outlines(Seq<VectorPath> paths) {
         List<VectorVerb> verbs = [];
         List<Vector2> points = [];
@@ -197,12 +181,6 @@ public closed record VectorDrawing {
 
     private const double Corner = double.Pi / 8d;
 
-    [Description("""
-        Places in meters for a tool or a painted line to follow, x right and y down, within the tolerance of every curve.
-        They run along each stroke as wide as it is drawn, each dash by itself, or around what the fills cover, which lies on their left.
-        A tool leaves ends and corners round, so one stops where the ink of a butt cap does. Butt dashes shorter than their stroke is wide are refused, as their outline alone holds them.
-        Lengths relative to a viewport use the stated span as its size. Colors, masks and patterns have no part in them. The outlines of one shape may hold each other and may not cross
-        """)]
     public Fin<Seq<field_waypoint>> Waypoints(UnitsNet.Length tolerance, bool fills = false)
         => Lines(Matrix3x2.CreateScale((float)UserUnit.Meters), UserUnit, (double)tolerance.Meters, fills)
             .Bind(lines => Fault.Unless(!lines.IsEmpty, ImagingReason.Missing, fills ? nameof(VectorPaint) : nameof(VectorStroke)).Map(_ => lines
@@ -230,7 +208,6 @@ public closed record VectorDrawing {
                     ? length => (length / one).ToDouble() * scale : static length => (double)length.Meters)).As().Map(static held => held.Flatten().Strict());
     }
 
-    [Description("Places that differ once stored, the last of a closed line the same as its first")]
     private static Fin<Seq<Complex>> Sampled(VectorSubpath subpath, double tolerance)
         => subpath.Curve().Bind(curve => curve.Sample(tolerance)).Map(points => {
             Seq<Complex> line = points.Map(static at => at.Position.Planar).Strict();
@@ -238,7 +215,6 @@ public closed record VectorDrawing {
             return apart + (subpath.Closed || subpath.Segments[^1].End == subpath.Start ? apart.Head : line.Last).ToSeq();
         });
 
-    [Description("Outlines with what the rule covers on their left, without those that have it on both sides")]
     private static Seq<Seq<Complex>> Enclosing(Seq<Seq<Complex>> outlines, VectorFillRule rule) {
         return outlines.Map((outline, index) => (Outline: outline, Area: outline.Zip(outline.Tail).Sum(static side => side.First.Cross(side.Second)),
                 Around: outlines.Map((other, place) => place == index ? 0 : Turns(other, outline[0])).Sum(static turns => turns)))
@@ -258,7 +234,6 @@ public closed record VectorDrawing {
             });
     }
 
-    [Description("Each place with its distance along the line")]
     private static Seq<(Complex At, double Along)> Measured(Seq<Complex> line)
         => line.Zip(line.Zip(line.Tail).Scan(0d, static (sum, side) => sum + Complex.Abs(side.Second - side.First)), static (at, along) => (At: at, Along: along)).Strict();
 
@@ -282,7 +257,6 @@ public closed record VectorDrawing {
 
     // --- [STROKES]
 
-    [Description("Each drawn length of a stroke as a path of its own, with a place wherever its width begins to change")]
     private static Fin<Seq<Seq<field_waypoint>>> Stroked(VectorStroke stroke, Seq<Complex> line, double tolerance, Func<UnitsNet.Length, double> meters) {
         Seq<(Complex At, double Along)> places = Measured(line);
         double[] distances = [.. places.Map(static place => place.Along)];
@@ -330,7 +304,6 @@ public closed record VectorDrawing {
         }
     }
 
-    [Description("Distance of the stroke's middle from its path, half its width and its share of the full width, by the distance along a path of a length. A closed path goes on past its end")]
     private static (Seq<double> Stops, Func<double, (double Aside, double Half, double Pressure)> At) Pen(VectorStroke stroke, double whole, Func<UnitsNet.Length, double> meters) {
         double half = meters(stroke.Width) / 2d;
         Func<double, double> left = Sampled(static row => row.Left, 1d);
@@ -368,44 +341,38 @@ public closed record VectorDrawing {
 }
 
 public enum VectorReading {
-    [Description("Premultiplied color on a page of light, or the first four separations on a page of inks")] Ink,
-    [Description("Share of each pixel the drawing covers, whatever its opacity")] Coverage,
-    [Description("Pixels to the nearest edge, negative inside, then the direction out of the shape, then coverage")] Distance,
-    [Description("Distance in three channels, for a map read larger than it was drawn")] MultichannelDistance,
-    [Description("Place in the stroke a pixel lies on: distance along its path, pixels from its middle, negative on the left, half its width in pixels, and its heading in radians")] Stroke,
-    [Description("Whole number of the topmost shape, whatever its paint, 0 on empty ground")] Shape,
-    [Description("Separations of inks five to eight, one tint per channel, with unused channels at zero")] LaterInks,
+    Ink,
+    Coverage,
+    Distance,
+    MultichannelDistance,
+    Stroke,
+    Shape,
+    LaterInks,
 }
 
-[Description("A drawing laid on a sheet, and the picture that shows it")]
 public sealed record VectorView(VectorDrawing Drawing, PixelExtent Extent) : PictureGenerator {
-    [Description("First pixel shown, where the picture is a part of a larger one. Parts meet without a seam, and so does a mask with the ink it holds")] public Point Corner { get; init; }
-    [Description("Full size for lengths relative to the viewport when the picture shows only a window")] public Option<PixelExtent> Viewport { get; init; }
-    [Description("Side of one pixel on the sheet")] public UnitsNet.Length Pixel { get; init; } = VectorDrawing.UserUnit;
-    [Description("Length on the sheet over the length drawn, 0.05 at 1:20")] public double Scale { get; init; } = 1d;
-    [Description("Where the origin of the drawing lands on the sheet, from its top left corner")] public (UnitsNet.Length X, UnitsNet.Length Y) Origin { get; init; }
-    [Description("Pixels of the sheet to pixels of the picture, perspective included")] public Matrix4x4 Projection { get; init; } = Matrix4x4.Identity;
+    public Point Corner { get; init; }
+    public Option<PixelExtent> Viewport { get; init; }
+    public UnitsNet.Length Pixel { get; init; } = VectorDrawing.UserUnit;
+    public double Scale { get; init; } = 1d;
+    public (UnitsNet.Length X, UnitsNet.Length Y) Origin { get; init; }
+    public Matrix4x4 Projection { get; init; } = Matrix4x4.Identity;
     public ColorEncoding Encoding { get; init; } = ColorEncoding.Srgb;
-    [Description("Process inks that come before the spot inks. With neither, the page holds light")]
     public VectorProcess Process { get; init; }
-    [Description("Number of spot inks after the process inks, up to eight inks in all")]
     public byte SpotInks { get; init; }
     public int InkCount => (int)Process + SpotInks;
-    [Description("Pixels an outline may leave its curve by, the finest step at 0")] public float Flatness { get; init; }
-    [Description("Amplitude of the noise that hides the steps of a gradient")] public float Dither { get; init; }
-    [Description("Pixels from an edge at which a distance ends, more than 0 to read one. A stroke is read as far beside its line. Edges as far beside the view count")] public float Reach { get; init; }
+    public float Flatness { get; init; }
+    public float Dither { get; init; }
+    public float Reach { get; init; }
     public VectorReading Reading { get; private init; }
 
-    [Description("Colors nearest to those of the picture in which a drawing blends: sRGB, Display P3 or Rec. 2020, linear or on the sRGB curve")]
     public ColorEncoding Page
         => new(Encoding.Gamut == Gamut.StandardRgb || Encoding.Gamut == Gamut.DisplayP3 ? Encoding.Gamut : Gamut.Rec2020, Encoding.Transfer is Transfer.Linear ? Encoding.Transfer : Transfer.Gamma.Srgb);
 
-    [Description("Units of 1/96 inch in the drawing to pixels of the whole picture")]
     public Matrix4x4 Placement
         => new Matrix4x4(Matrix3x2.CreateScale((float)((VectorDrawing.UserUnit / Pixel).ToDouble() * Scale))
             * Matrix3x2.CreateTranslation((float)(Origin.X / Pixel).ToDouble(), (float)(Origin.Y / Pixel).ToDouble())) * Projection;
 
-    [Description("The drawing in color, or what else is read of it at each pixel")]
     public Picture Picture(VectorReading reading = VectorReading.Ink) {
         Picture shown = new Picture.Generated(Extent, this with { Reading = reading });
         return reading is VectorReading.Ink && InkCount is 0 ? shown.Converted(Page, Encoding) : shown;

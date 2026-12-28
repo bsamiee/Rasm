@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using LanguageExt.ClassInstances;
 using Rasm.Editing;
@@ -29,7 +28,6 @@ internal sealed record Tracking<TState> where TState : notnull {
         Cursor = cursor;
     }
 
-    [Description("Writes a part of the state as it changes. Settling, it also commits a value that a preview already shows")]
     internal static Func<EditPhase, TState, TState, Option<IO<Unit>>> Observe<T>(Func<TState, T> project, Func<EditPhase, T, IO<Unit>> write, bool settles = false)
         where T : notnull
         => (phase, from, to) => {

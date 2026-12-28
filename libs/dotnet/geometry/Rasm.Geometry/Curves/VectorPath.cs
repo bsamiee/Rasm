@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.Intrinsics;
@@ -12,10 +11,10 @@ namespace Rasm.Geometry.Curves;
 
 public sealed record EllipticalArc(
     Complex Center,
-    [property: Description("Half axis at angle 0")] Complex AxisX,
-    [property: Description("Half axis a quarter turn on")] Complex AxisY,
-    [property: Description("Radians from the first half axis toward the second")] double Start,
-    [property: Description("Radians the arc turns through, negative from the second half axis toward the first")] double Sweep) {
+    Complex AxisX,
+    Complex AxisY,
+    double Start,
+    double Sweep) {
     internal Seq<double> Turns
         => Seq(double.Atan2(AxisY.Real, AxisX.Real), double.Atan2(AxisY.Imaginary, AxisX.Imaginary))
             .Bind(static angle => Seq(angle, angle + double.Pi))
@@ -54,21 +53,18 @@ public closed record VectorSegment(Complex End) {
     public sealed record Line(Complex End) : VectorSegment(End);
 
     public sealed record Quadratic(Complex Control, Complex End) : VectorSegment(End) {
-        [Description("Positive weight of the control point relative to both ends, one for a polynomial")]
         public double Weight { get; init; } = 1d;
     }
 
     public sealed record Cubic(Complex StartControl, Complex EndControl, Complex End) : VectorSegment(End);
 
-    [Description("Arc of an ellipse whose radii grow together where they are too short to reach the end")]
     public sealed record Arc(
         double RadiusX,
         double RadiusY,
-        [property: Description("Degrees from the x axis of the path to the x axis of the ellipse")] double RotationDegrees,
-        [property: Description("Takes the way round of more than half a turn")] bool Large,
-        [property: Description("Turns from the x axis toward the y axis")] bool Sweep,
+        double RotationDegrees,
+        bool Large,
+        bool Sweep,
         Complex End) : VectorSegment(End) {
-        [Description("The arc about its center, none where it ends at its start or a radius of 0 makes it a line")]
         public Option<EllipticalArc> Centered(Complex start) {
             (double across, double down) = (double.Abs(RadiusX), double.Abs(RadiusY));
             Complex axis = Complex.FromPolarCoordinates(1d, double.DegreesToRadians(RotationDegrees));
@@ -205,16 +201,13 @@ public closed record VectorSegment(Complex End) {
 public sealed record VectorSubpath(Complex Start, Seq<VectorSegment> Segments, bool Closed = false) {
     internal Complex End => Segments.Last.Map(static segment => segment.End).IfNone(Start);
 
-    [Description("Each segment with the point it leaves, last the line that closes the subpath")]
     public Seq<(Complex Start, VectorSegment Segment)> Spans
         => Start.Cons(Segments.Map(static segment => segment.End))
             .Zip(Segments + (Closed && End != Start ? Seq<VectorSegment>(new VectorSegment.Line(Start)) : [])).Strict();
 
-    [Description("One curve in the plane z = 0 through every segment and the closing line")]
     public Fin<ParametricCurve.Joined> Curve()
         => Spans.Traverse(static span => span.Segment.Curve(span.Start)).As().Bind(static pieces => ParametricCurve.Joined.Validated(pieces, double.MaxValue));
 
-    [Description("Lines, quadratics, cubics and arcs of ellipses as the curve has them, and cubics no further from it than the tolerance elsewhere")]
     public static Fin<VectorSubpath> Of(ParametricCurve curve, double tolerance)
         => from samples in curve.Sample(tolerance)
            let height = samples.Max(static at => double.Abs(at.Position.Z))
@@ -222,7 +215,6 @@ public sealed record VectorSubpath(Complex Start, Seq<VectorSegment> Segments, b
            from segments in CurveSegments.Of(curve, tolerance)
            select Ended(samples[0].Position.Planar, segments, Complex.Abs((samples[^1].Position - samples[0].Position).Planar) <= tolerance);
 
-    [Description("Open path of straight and circular sides, which its last vertex ends")]
     public static VectorSubpath Of(Seq<ArcVertex> path)
         => new(path[0].Position, CurveSegments.Of(path.Zip(path.Tail, static (from, to) => CircularArc.Between(from.Position, to.Position, from.Bulge))));
 
@@ -278,7 +270,6 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
         }
     }
 
-    [Description("One closed subpath per ring, holes against the shell, so both fill rules of SVG leave them open")]
     public static VectorPath Of(ArcPolygon polygon)
         => new(polygon.Rings.Map(static ring => new VectorSubpath(ring[0].Start, CurveSegments.Of(ring), Closed: true)).Strict());
 
@@ -302,7 +293,6 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
         return unread.Match<Fin<VectorPath>>(Some: static rest => Fault.Of(GeometryReason.Malformed, rest), None: () => path);
     }
 
-    [Description("The path up to the first fault in its data, as SVG has viewers draw it, and the data from the fault on")]
     public static (VectorPath Path, Option<string> Unread) Read(string value) {
         Seq<(char Verb, double[] Numbers, int Parts, int Length)> read = toSeq(Commands.Matches(value).Select(static command => (
             Verb: command.Groups["verb"].ValueSpan[0],
@@ -345,7 +335,6 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
 
     // --- [MEASURES]
 
-    [Description("Box in the plane z = 0 of what the path draws, its control points left out")]
     public Option<Bounds> Bounds
         => Geometry.Bounds.Enclosing(Subpaths.Filter(static subpath => subpath.Closed || !subpath.Segments.IsEmpty)
             .Bind(static subpath => subpath.Start.Cons(subpath.Spans.Bind(static span => span.Segment.Extremes(span.Start)))).Map(static at => at.Raised).Strict()).ToOption();
@@ -357,7 +346,6 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
     public VectorPath Transformed(Matrix3x2 transform)
         => Transformed(new(transform.M11, transform.M12), new(transform.M21, transform.M22), new(transform.M31, transform.M32));
 
-    [Description("Path where x and y are the images of the unit axes and origin that of 0, the three pairs of an SVG matrix")]
     public VectorPath Transformed(Complex x, Complex y, Complex origin) {
         Func<Complex, Complex> place = at => at.Real * x + at.Imaginary * y + origin;
         return new(Subpaths.Map(subpath
@@ -366,7 +354,6 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
 
     // --- [CONVERSION]
 
-    [Description("Path of lines and cubics alone, which a PDF page and a font take, with arcs off by no more than the tolerance")]
     public VectorPath Cubics(double tolerance)
         => new(Subpaths.Map(subpath => subpath with {
             Segments = subpath.Spans.Take(subpath.Segments.Count).Bind(span => span.Segment.Cubics(span.Start, tolerance)).Strict(),

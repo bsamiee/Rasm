@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Values;
@@ -33,7 +32,6 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
         internal Key Key { get; } = new Key.Named($"{nameof(Slots.Grid)}:{Cells[0].Cell.Row.Key.Identifier}");
     }
 
-    [Description("What decides how the tiles stand, so that they are laid out again once some of it changed")]
     private sealed record Contents(CollectionRows<T> Rows, Arrangement.Gallery Layout, SolvedTheme Theme, float Width) {
         internal Factor Aspect { get; init; } = Factor.Unit;
         internal Option<Func<T, TrackSpan>> Span { get; init; }
@@ -127,7 +125,6 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
         internal Columns Columns { get; } = columns;
         internal Seq<(CollectionSection<T> Section, Seq<Band> Bands)> Sections { get; } = sections;
         internal HashMap<Key, Band> ByKey { get; } = Keyed.Index(sections.Bind(static section => section.Bands).Map(static band => (band.Key, band)));
-        [Description("The band each item stands in")]
         internal HashMap<Key, Key> Entries
             => field = field.IsEmpty ? Keyed.Index(Sections.Bind(static section => section.Bands).Bind(static band => band.Cells.Map(placed => (placed.Cell.Row.Key, band.Key)))) : field;
     }

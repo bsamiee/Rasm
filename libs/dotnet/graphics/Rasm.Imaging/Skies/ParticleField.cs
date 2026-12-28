@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
@@ -18,7 +17,6 @@ namespace Rasm.Imaging.Skies;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Dust, motes and lights that float between the camera and the scene, in depth, through the opening of a lens and an open shutter")]
 public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleField> {
     public static Seq<DomainRule<ParticleField>> Domains { get; } = [
         DomainRule.Of(static (ParticleField state) => state.Elements.Density.Value, static _ => Scale.Percent with { Usual = Some((0d, 1d)) }),
@@ -67,75 +65,60 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
 
     // --- [MATTER]
 
-    [Description("Places, sizes and light of the nearest particles. Farther ones are copies of them, smaller and slower")]
     public Scatter Elements { get; init; } =
         new(ShortSideLength.Create(0.093f), ShortSideLength.Create(0.0024f)) { Density = 0.38f, Brightness = -0.5f, Levels = 3, Sizes = Distribution.PerLevel(1.15f, 3), Lights = Distribution.PerLevel(-0.25f, 3), LightByRank = -1f };
 
-    [Description("Light particles give off, each a color of its own along the ramp")]
     public ColorRamp Colors { get; init; } = Ramps.Between(
         new Unicolour(ColourSpace.RgbLinear, 1d, 0.72d, 0.28d), new Unicolour(ColourSpace.RgbLinear, 1d, 0.90d, 0.62d));
 
-    [Description("Stops of that light, and none lets them only cover")] public Option<float> Radiance { get; init; } = -0.35f;
+    public Option<float> Radiance { get; init; } = -0.35f;
 
-    [Description("What a particle looks like without its light, with how much it hides")]
     public ColorRamp Coating { get; init; } = Ramps.Solid(new Unicolour(ColourSpace.RgbLinear, 0.035d, 0.028d, 0.022d, 0.82d));
 
-    [Description("Whether particles hide what is behind them, or only add light to it")] public bool Covering { get; init; } = true;
+    public bool Covering { get; init; } = true;
 
-    [Description("Width of a particle's soft edge as a share of its radius")]
     [Range(0d, 1d)]
     public float Softness { get; init; } = 0.9f;
 
-    [Description("Radius over which particles gather the light of the picture around them, and none shows them in their own colors")]
     public Option<ShortSideLength> Diffusion { get; init; }
 
-    [Description("Share of its light a particle loses and wins back as it turns")]
     [Range(0d, 1d)] public float Twinkle { get; init; } = 0.4f;
 
-    [Description("How often it does so each second")]
     [Range(0d, double.PositiveInfinity)] public float TwinkleRate { get; init; } = 1.5f;
 
-    [Description("Share of the picture that particles too fine to see singly cover, in which the farther ones fade")]
     [Range(0d, 1d)] public float Haze { get; init; }
 
     // --- [MOTION]
 
     public Angle Heading { get; init; } = Angle.FromDegrees(40);
-    [Description("Short sides the nearest particles travel each second")] public float ScreenSpeed { get; init; } = 0.02f;
-    [Description("Farthest an eddy carries a particle from its way")][Range(0d, double.PositiveInfinity)] public Option<ShortSideLength> Turbulence { get; init; } = ShortSideLength.Create(0.02f);
+    public float ScreenSpeed { get; init; } = 0.02f;
+    [Range(0d, double.PositiveInfinity)] public Option<ShortSideLength> Turbulence { get; init; } = ShortSideLength.Create(0.02f);
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public ShortSideLength Eddy { get; init; } = ShortSideLength.Create(0.2f);
-    [Description("Turns the eddies take each second")] public float Evolution { get; init; } = 0.16f;
+    public float Evolution { get; init; } = 0.16f;
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     // --- [DEPTH]
 
-    [Description("Distance of the farthest particles over that of the nearest")]
     [Range(1d, double.PositiveInfinity)]
     public float Depth { get; init; } = 6f;
 
-    [Description("Share of the way to the next layer over which the particles of one are spread")]
     [Range(0d, double.PositiveInfinity)]
     public float DepthVariation { get; init; } = 1f;
 
-    [Description("Distance of the nearest particles, which hides those behind the scene. None lets all lie before it")]
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)]
     public Option<UnitsNet.Length> Nearest { get; init; }
 
-    [Description("Way from the nearest particles, 0, to the farthest, 1, at which the lens is sharp")] public float Focus { get; init; } = 0.5f;
+    public float Focus { get; init; } = 0.5f;
 
     // --- [LENS]
 
-    [Description("Exposure over which a particle that travels is drawn as a streak")]
     public Shutter Shutter { get; init; } = Shutter.Cine;
 
     public Iris Aperture { get; init; } = Iris.Round;
-    [Description("Radius the lens adds to a particle far out of focus. None keeps all sharp")] public Option<ShortSideLength> Defocus { get; init; } = ShortSideLength.Create(0.0042f);
-    [Description("Difference in radius between red and blue")] public float Fringe { get; init; }
-    [Description("Extra light at the rim of each disc out of focus")]
+    public Option<ShortSideLength> Defocus { get; init; } = ShortSideLength.Create(0.0042f);
+    public float Fringe { get; init; }
     [Range(0d, double.PositiveInfinity)] public float Rim { get; init; }
-    [Description("Share of a disc's radius that rim takes")]
     [Range(0d, 1d)] public float RimWidth { get; init; } = 0.22f;
-    [Description("How strongly the pupil clips discs toward the corners")]
     [Range(0d, 1d)] public float CatEye { get; init; }
 
     // --- [LOWERING]
@@ -144,7 +127,6 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
 
     private int Layers => (ScreenSpeed is not 0f || Nearest.IsSome) && DepthVariation > 0f && Depth > 1f ? 4 : 1;
 
-    [Description("The particles, whose light follows a noise as fine as they stand apart")]
     private Scatter Glinting
         => Twinkle is 0f ? Elements : Elements with {
             Brightness = Elements.Brightness with {
@@ -219,10 +201,8 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
                select layers;
     }
 
-    [Description("Short sides particles so far away travel each second, right and down")]
     private Vector2 Way(float distance) => ScreenSpeed / distance * new Vector2(float.Cos((float)Heading.Radians), -float.Sin((float)Heading.Radians));
 
-    [Description("A layer whose elements travel so many short sides a second, as the shutter exposes it. None where they stay within a pixel")]
     private Fin<Option<MotionBlur>> Exposed(Picture drawn, EffectContext context, Vector2 travel, uint layer) {
         float crossed = travel.Length() * (float)Shutter.Seconds.TotalSeconds;
         return crossed * context.Canvas.ShortSide <= 0.5f ? Option<MotionBlur>.None
@@ -233,14 +213,12 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
               });
     }
 
-    [Description("The mean of the particles in every pixel, as dense as each layer of it needs to be for all of them to cover their share")]
     private Fin<Picture> Veil(RampTable inks, EffectContext context) {
         Vector4 sum = inks.Samples.Aggregate(Vector4.Zero, static (held, ink) => held + new Vector4(ink.AsVector3() * ink.W, ink.W));
         return context.Associated([new Vector4(sum.AsVector3() / sum.W, 1f - float.Pow(1f - Haze, 1f / Layers))])
             .Map(Picture (texel) => new Picture.Filtered(texel, new ImageFilter.Scale(context.Extent, Resampling.Nearest)));
     }
 
-    [Description("Light and cover of a particle in one color")]
     private Vector4 Inked(Vector4 light, Vector4 coating) {
         float cover = Covering ? float.Max(coating.W, 1f / 256f) : 1f;
         Vector3 given = light.AsVector3() * light.W * Radiance.Map(float.Exp2).IfNone(0f);

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.IO.Compression;
 using System.Numerics;
@@ -18,11 +17,9 @@ namespace Rasm.Materials.Interchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("One number of a property, as a channel of a picture holds it")]
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial record TextureLane(MaterialProperty Property, int Index = 0, bool Inverted = false) : IConvertible<string> {
-    [Description("What black and white stand for, where they are not the limits of the property")]
     public Option<LevelRange> Range { get; init; }
 
     internal TexelChannel Channel => Property.Channel;
@@ -32,7 +29,6 @@ public sealed partial record TextureLane(MaterialProperty Property, int Index = 
         return rejection;
     }
 
-    [Description("As a file names it: color.0, visibility or -joined_roughness")]
     public static Fin<TextureLane> Of(string address) {
         (string channel, bool inverted) = address switch { ['-', .. var rest] => (rest, true), _ => (address, false) };
         return channel.Split('.') switch {
@@ -48,7 +44,6 @@ public sealed partial record TextureLane(MaterialProperty Property, int Index = 
 
     public string ToValue() => string.Create(CultureInfo.InvariantCulture, $"{(Inverted ? "-" : "")}{Channel.Exchange}.{Index}");
 
-    [Description("Lane of the surface it stands for, where a derived one shows a stored one as it is")]
     internal (MaterialProperty Property, int Index) Stored => (Property, Index) switch {
         (MaterialProperty.Color, 3) => (MaterialProperty.GeometryOpacity, 0),
         (MaterialProperty.Color, _) => (MaterialProperty.Base, Index),
@@ -72,20 +67,16 @@ public sealed partial record TextureLane(MaterialProperty Property, int Index = 
         };
 }
 
-[Description("One picture of a set, named by its suffix, with one to four lanes")]
 public sealed record TextureFile(string Suffix, Seq<TextureLane> Channels) {
-    [Description("Stored as sRGB, as programs expect of what a person sees")]
     public bool Color { get; init; }
 
     public OutputDepth Depth { get; init; } = OutputDepth.UInt8;
 
-    [Description("What the end of a file name could say it is, the longest first")]
     public static Seq<string> Suffixes(string path) {
         string[] parts = Path.GetFileNameWithoutExtension(path).Split(['_', '-', ' ', '.'], StringSplitOptions.RemoveEmptyEntries);
         return toSeq(parts).Map((_, index) => string.Concat(parts.Skip(index).TakeWhile(static part => !char.IsAsciiDigit(part[0])))).Filter(static name => name.Length > 0);
     }
 
-    [Description("A property by itself, a color apart from its weight")]
     public static Seq<TextureFile> Of(MaterialProperty property) {
         TexelChannel channel = property.Channel;
         Seq<TextureLane> lanes = toSeq(Enumerable.Range(0, channel.Lanes)).Map(index => new TextureLane(property, index)).Strict();
@@ -119,8 +110,7 @@ public sealed record TextureFile(string Suffix, Seq<TextureLane> Channels) {
     }
 }
 
-[Description("A folder or an archive of pictures, packed as a program expects them")]
-public sealed record TextureSet([property: Description("Whose way of packing it is")] string Profile, Seq<TextureFile> Textures) : MaterialFormat {
+public sealed record TextureSet(string Profile, Seq<TextureFile> Textures) : MaterialFormat {
     private const string LayoutField = "material:texture";
     private const string RangePrefix = "material:";
     private static readonly string s_luminance = RangePrefix + MaterialProperty.Emission.Channel.Inputs[1];
@@ -133,13 +123,10 @@ public sealed record TextureSet([property: Description("Whose way of packing it 
 
     public TextureSet() : this(Separate.Profile, Separate.Textures) { }
 
-    [Description("Leaves out the pictures that would be the same everywhere, whose number the others state. Those that take a glaze or light from inside in are always written")]
     public bool OmitUniform { get; init; }
 
-    [Description("Width of a repeat, for pictures that state none")]
     public Option<UnitsNet.Length> Width { get; init; }
 
-    [Description("Height from black to white, for pictures that state none, negative where black is high")]
     public Option<UnitsNet.Length> Relief { get; init; }
 
     public override string Name => $"Texture set, {Profile}";
@@ -160,7 +147,6 @@ public sealed record TextureSet([property: Description("Whose way of packing it 
     public static TextureSet Unity => Profiles["unity"];
     public static TextureSet Separate => Profiles["separate"];
 
-    [Description("One picture for each property. Without a haze among them, one highlight takes it into its roughness and its direction")]
     public static TextureSet Of(string profile, params Seq<MaterialProperty> properties) {
         bool apart = properties.Exists(static property => property is MaterialProperty.Haze);
         return new(profile, properties.Filter(property => apart || property.Owner is not MaterialProperty.Haze)
@@ -194,17 +180,14 @@ public sealed record TextureSet([property: Description("Whose way of packing it 
 
     internal bool Joins => Has(MaterialProperty.JoinedRoughness) || Has(MaterialProperty.JoinedDirection);
 
-    [Description("The surface is moved once, to the top of the coat")]
     private bool Raises => States(MaterialProperty.Height, 0) && !States(MaterialProperty.CoatHeight, 0);
 
-    [Description("Without a picture of its own, and taken into those of the color, the roughness and the normal, as a colored glaze over red clay")]
     private bool Sinks(MaterialProperty weight)
         => s_layers.Exists(layer => layer == weight) && Has(MaterialProperty.Color) && !States(weight, 0) && !States(weight, 3);
 
     private static bool Sees(TextureLane lane) => lane.Property.Sources.Exists(static source => source is MaterialProperty.Base or MaterialProperty.Conductor or MaterialProperty.SpecularRoughness
         or MaterialProperty.Anisotropy or MaterialProperty.Slope or MaterialProperty.SlopeVariance or MaterialProperty.SlopeCovariance);
 
-    [Description("A property another one takes in, as one color stands for body and metal, or one highlight for the haze too")]
     internal bool Shares(MaterialProperty property) => property.Owner is MaterialProperty.Haze ? !States(property, 0)
         : property is MaterialProperty.Base or MaterialProperty.Conductor && Has(MaterialProperty.Color);
 
@@ -306,7 +289,6 @@ public sealed record TextureSet([property: Description("Whose way of packing it 
            from read in Read(matches)
            select read;
 
-    [Description("What each picture is and of which material, from what it states, its name or its pixels. Correct a row before reading them")]
     public static IO<Seq<TextureMatch>> Match(Seq<string> files) => TextureMatch.Of(files);
 
     public IO<Seq<MaterialImport>> Read(Seq<TextureMatch> matches)

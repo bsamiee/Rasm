@@ -20,7 +20,6 @@ public enum BlockEntry {
     Open = 1 << 1,
 }
 
-[Description("One shape in local coordinates. Each set of placements gives the shape its color and material through the instance")]
 public sealed record InstanceSeries(DefinitionMetadata Metadata, GeometryBase Shape, int Layer, Seq<(Seq<Transform> Places, ObjectAttributes Attributes)> Sets) {
     public static DefinitionMetadata Measured(string kind, Seq<double> measures)
         => new($"{kind} {ContentKeys.Of(kind, hash => hash.Rows(measures, static (held, number) => held.Number(number))):x32}");
@@ -100,7 +99,6 @@ public static partial class Instances {
         return part.ComponentIndexType is ComponentIndexType.InstanceDefinitionPart ? walk.Of(block, part.Index) : walk.Of(block);
     }
 
-    [Description("Finds a piece again after an edit that kept the order of members but changed their ids")]
     public static IO<PlacedObject> Current(RhinoDoc doc, Guid owner, Option<ComponentIndex> part)
         => Calls.Of(() => doc.Objects.FindId(owner)).Bind(found => part.Match(
             Some: index => IO.lift(() => Conversions.Cast<InstanceObject>(found, owner).Bind(block => Conversions.Required(Placed(block, index).Head, subject: index))),
@@ -184,7 +182,6 @@ public static partial class Instances {
 
     // --- [EDITING]
 
-    [Description("Gives each local instance its own definitions down to the pieces named. They no longer follow edits to a shared definition. Returns the pieces as they stand after the last edit")]
     public static IO<Seq<PlacedObject>> Separate(RhinoDoc doc, Seq<PlacedObject> pieces)
         => (from places in IO.lift(() => pieces.Filter(static piece => piece.IsLocal).Map(static piece => (Owner: piece.Owner.Id, piece.Part)).Distinct().Strict())
             from separated in Commits.Write(doc, places.IterM(place => Current(doc, place.Owner, place.Part)
@@ -244,7 +241,6 @@ public static partial class Instances {
 
     // --- [EXPLODING]
 
-    [Description("A piece the filter refuses is left out with all it holds. PlacedObject.Shows as the filter leaves out what is hidden, in the model or in one viewport")]
     public static IO<Seq<Guid>> Explode(
         RhinoDoc doc, ObjectTarget instances, bool nested = false, Func<PlacedObject, bool>? filter = null, bool deleteInstances = true,
         Func<PlacedObject, Fin<Seq<Step<ObjectAttributes>>>>? attributes = null)

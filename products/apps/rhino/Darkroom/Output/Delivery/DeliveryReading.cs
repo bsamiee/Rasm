@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Darkroom.Queue;
@@ -39,7 +38,6 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
     public Option<FilePath> Writing { get; init; }
     public HashMap<FilePath, Error> Refused { get; init; }
 
-    [Description("Why effects were left out of a file that was written, for each file that lacks one")]
     public HashMap<FilePath, Seq<string>> Lacking { get; init; }
 
     public Seq<FolderPath> Recent { get; init; }
@@ -228,7 +226,6 @@ internal static class DeliveryJournals {
     private static readonly FileExtension s_json = FileExtension.Create(".json");
     private static readonly NamePart s_deliveries = NamePart.Create("Deliveries");
 
-    [Description("Beside the queue, so a Mac that takes up a delivery sees what another one wrote")]
     private static IO<FolderPath> Folder => QueueSettings.Read.Bind(static settings => settings.Location).Bind(static folder => IO.lift(() => folder.Subfolder([s_deliveries])));
 
     private static IO<Seq<FilePath>> Files => Folder.Bind(static folder => folder.Files([s_json]));

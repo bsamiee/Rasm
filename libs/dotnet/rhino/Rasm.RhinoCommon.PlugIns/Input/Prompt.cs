@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -16,16 +15,13 @@ namespace Rasm.RhinoCommon.PlugIns.Input;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A question at Rhino's command line, every way to answer it, and what becomes of each answer")]
 public abstract record Prompt<T>(string Text) {
     public bool TransparentCommands { get; init; } = true;
 
-    [Description("Asks in its words alone, so a prompt Rhino runs whole can ask it")]
     public bool Bare => TransparentCommands && Routes == new PromptRoutes<T>();
 
     internal PromptRoutes<T> Routes { get; init; } = new();
 
-    [Description("Asked again after going back, so what was selected before is no answer")]
     internal bool Reopened { get; init; }
 
     internal string Shown => LocalText.Of(Text).Local;
@@ -36,7 +32,6 @@ public abstract record Prompt<T>(string Text) {
 
     public abstract Prompt<TOut> Bind<TOut>(Func<T, IO<TOut>> next);
 
-    [Description("The same question with every way to answer it, asked through another request")]
     public Prompt<T> Through<TAnswer>(Request<TAnswer> request, Func<TAnswer, IO<T>> answered)
         => new Prompt<TAnswer, T>(Text, request, answered) { Routes = Routes, TransparentCommands = TransparentCommands, Reopened = Reopened };
 
@@ -44,19 +39,15 @@ public abstract record Prompt<T>(string Text) {
 
     // --- [ANSWERS]
 
-    [Description("Whether it takes this kind of answer beside the one it asks for")]
     public bool Accepts(GetResult result) => result is GetResult.Nothing ? Routes.Enter.IsSome : Routes.Rows.Exists(row => row.Result == result);
 
-    [Description("Enter answers, and the words shown stand in the prompt as its default")]
     public Prompt<T> OnEnter(IO<T> then, Option<string> shown = default) => this with { Routes = Routes with { Enter = Some((Shown: shown, Then: then)) } };
 
     public Prompt<T> OnUndo(IO<T> then) => this with { Routes = Routes.With(PromptRoute<T>.Undo(then)) };
 
-    [Description("A value of the domain can be typed in place of the answer")]
     public Prompt<T> OnTyped<TValue>(Domain<TValue> domain, Func<TValue, IO<T>> then, Option<TValue> @default = default) where TValue : notnull
         => this with { Routes = Routes.With(TypedInput.Of(domain, then, @default)) };
 
-    [Description("Answers once nobody has for this long")]
     public Prompt<T> OnTimeout(NodaTime.Duration wait, IO<T> then)
         => this with {
             Routes = Routes.With(new PromptRoute<T>(GetResult.Timeout, (getter, _) => IO.lift(Conversions.Whole(wait, NodaTime.Duration.FromMilliseconds(1))).Bind(milliseconds => IO.lift(() => {
@@ -65,18 +56,15 @@ public abstract record Prompt<T>(string Text) {
             })))),
         };
 
-    [Description("Answers as soon as something else changes")]
     public Prompt<T> OnChange(HostEvent<Unit> signal, IO<T> then) => this with { Routes = Routes with { Change = Some((Signal: signal, Then: then)) } };
 
     public Prompt<T> OnMessage(Func<object, IO<T>> then)
         => this with { Routes = Routes.With(PromptRoute<T>.Of(GetResult.CustomMessage, static _ => { }, (getter, _) => Calls.Of(getter.CustomMessage).Bind(then))) };
 
-    [Description("What follows an answer the prompt refuses, in place of ending with the refusal")]
     public Prompt<T> OnRefusal(Func<Error, IO<T>> then) => this with { Routes = Routes with { Refusal = Some(then) } };
 
     public Prompt<T> Offering(params Seq<(string Name, Func<RhinoDoc, IO<T>> Chosen)> choices) => this with { Routes = Routes.With(PromptOptions.Choose(choices)) };
 
-    [Description("Offers each property and row of a state as an option, and answers with what its change becomes")]
     public Prompt<T> Offering<TState>(Seq<Property<TState>> properties, TState state, Func<Commit<TState>, IO<T>> changed,
         Seq<Row<TState>> rows = default, Option<Func<IO<T>>> afterOperation = default, Seq<TState> targets = default) where TState : notnull
         => this with { Routes = Routes.With(PromptOptions.Of(properties, state, changed, rows, afterOperation, targets)) };
@@ -141,25 +129,18 @@ internal sealed record Prompt<TAnswer, T>(string Text, Request<TAnswer> Request,
         => run.Options.Offers ? new Stages<Unit, T>(unit, _ => Bind(static answer => IO.pure(Next.Done<Unit, T>(answer)))) { Command = Some(run) } : this;
 }
 
-[Description("""
-    Asks one prompt after another, each made from what is known so far. An answer is Next.Loop with what to go on from, or Next.Done with the value.
-    Undo goes back to the prompt before, and a refused answer is told and asked again
-    """)]
 public sealed record Stages<TState, T>(TState Start, Func<TState, Prompt<Next<TState, T>>> Prompt) : Prompt<T>(typeof(TState).Name) where TState : notnull {
     private sealed record Step(Next<TState, T> To) {
         internal bool Answered { get; init; }
         internal bool Back { get; init; }
     }
 
-    [Description("What every prompt offers as options beside its own")]
     public Func<TState, Seq<Property<TState>>> Properties { get; init; } = static _ => [];
 
     public Seq<Row<TState>> Rows { get; init; }
 
-    [Description("What going back makes of the present state and the one before")]
     public Func<TState, TState, TState> Rewind { get; init; } = static (_, earlier) => earlier;
 
-    [Description("Whether Undo returns from the second state to the first. Left out, it does where an answer changed the state, and never for an option")]
     public Option<Func<TState, TState, bool>> Undoable { get; init; }
 
     public Func<TState, Commit<TState>, IO<Next<TState, T>>> Changed { get; init; } = static (state, commit) => IO.lift(commit.Change(state)).Map(Next.Loop<TState, T>);
@@ -206,7 +187,6 @@ public sealed record Stages<TState, T>(TState Start, Func<TState, Prompt<Next<TS
         => Undoable.Map(rule => rule(from, to)).IfNone(() => answered && !EqualityComparer<TState>.Default.Equals(from, to));
 }
 
-[Description("Something a person can be asked for. The prompt it is handed brings the words and every other way to answer")]
 public abstract record Request<TAnswer> {
     public abstract IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<TAnswer, IO<T>> answered);
 }
@@ -235,11 +215,9 @@ internal sealed record PromptRoutes<T> {
             enter.Shown.Iter(shown => getter.SetCommandPromptDefault(LocalText.Of(shown).Local));
         }, (_, _) => enter.Then)).ToSeq() + Rows;
 
-    [Description("With further routes, each in place of the one that took its kind of answer. Options add up")]
     internal PromptRoutes<T> With(params Seq<PromptRoute<T>> routes)
         => this with { Rows = (Rows.Filter(held => held.Result is GetResult.Option || !routes.Exists(route => route.Result == held.Result)) + routes).Strict() };
 
-    [Description("With the routes of others for each kind of answer these leave open")]
     internal PromptRoutes<T> Under(PromptRoutes<T> others)
         => new() {
             Enter = Enter || others.Enter, Change = Change || others.Change, Refusal = Refusal || others.Refusal,
@@ -255,7 +233,6 @@ internal sealed record PromptRoutes<T> {
         };
 }
 
-[Description("One kind of answer: how the getter comes to take it, and what follows. An option also states its index")]
 internal sealed record PromptRoute<T>(GetResult Result, Func<GetBaseClass, RhinoDoc, IO<(int Option, IO<T> Then)>> Open) {
     internal static PromptRoute<T> Of(GetResult result, Action<GetBaseClass> enable, Func<GetBaseClass, RhinoDoc, IO<T>> read)
         => new(result, (getter, doc) => IO.lift(() => {
@@ -297,7 +274,6 @@ internal sealed class PromptWake(RhinoDoc doc) {
 
 public static class Prompt {
     extension(PointRequest request) {
-        [Description("The same request for a place in a window, whether or not a point of the model lies there")]
         public Request<(System.Drawing.Point At, Option<ViewFrame> View)> InWindow => new WindowPointRequest(request);
     }
 
@@ -305,16 +281,13 @@ public static class Prompt {
 
     public static Prompt<T> Of<TAnswer, T>(string text, Request<TAnswer> request, Func<TAnswer, IO<T>> answered) => new Prompt<TAnswer, T>(text, request, answered);
 
-    [Description("Asks by options alone, and Enter answers")]
     public static Prompt<T> Choose<T>(string text, IO<T> entered) => Of(text, new OptionRequest(), _ => entered).OnEnter(entered);
 
     public static Prompt<T> Choose<T>(string text, Seq<T> items, Func<T, string> named)
         => Choose(text, IO.fail<T>(Errors.Cancelled)).Offering(items.Map(item => (named(item), new Func<RhinoDoc, IO<T>>(_ => IO.pure(item)))));
 
-    [Description("Changes a state by options until Enter takes it")]
     public static Stages<TState, T> Edit<TState, T>(string text, TState start, Func<TState, T> accepted) where TState : notnull
         => new(start, state => Choose(text, IO.pure(Next.Done<TState, T>(accepted(state)))));
 
-    [Description("A request made from what the document holds once it is asked")]
     public static Request<TAnswer> Opened<TAnswer>(Func<RhinoDoc, IO<Request<TAnswer>>> open) => new OpenedRequest<TAnswer>(open);
 }

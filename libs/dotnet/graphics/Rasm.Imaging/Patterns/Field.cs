@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -17,14 +16,10 @@ namespace Rasm.Imaging.Patterns;
 
 // --- [RECORDS]
 
-[Description("Member of a record, as (ref field_noise noise) => ref noise.distortion")]
 public delegate ref TMember FieldMember<TRecord, TMember>(ref TRecord record) where TRecord : unmanaged where TMember : unmanaged;
 
-[Description("What a member of a field's record takes from elsewhere, by the bytes before it")]
 public closed record FieldPart(int Offset) {
-    [Description("Numbers of a type side by side that follow a field, at every place or once for the whole")]
     public sealed record Following(int Offset, Field Field, Type Number, int Lanes, bool Once) : FieldPart(Offset) {
-        [Description("Control native code takes for it, with its knots. The place of the field among those handed over and the address of the knots are the caller's to state")]
         public (field_control Control, field_knot[] Knots) Control() {
             field_knot[] knots = [.. Field.Response.ToSeq().Bind(static curve => curve.Knots).Map(static knot => new field_knot { at = (float)knot.At, value = knot.Value })];
             return (new field_control {
@@ -38,10 +33,8 @@ public closed record FieldPart(int Offset) {
         }
     }
 
-    [Description("Field whose four numbers the record reads")]
     public sealed record Reading(int Offset, Field Field) : FieldPart(Offset);
 
-    [Description("Picture or volume it reads. None is the picture under what the field is drawn for")]
     public sealed record Showing(int Offset, Option<KernelResource> Resource) : FieldPart(Offset) {
         public Option<Picture> Picture => Resource.Bind(static held => held is Picture picture ? Some(picture) : None);
     }
@@ -51,8 +44,6 @@ public closed record FieldPart(int Offset) {
 
 // --- [FIELDS]
 
-[Description("A value at each place of a plane: a number, a noise, a ramp, a shape, a picture, or what others make together. One field serves every size it is drawn at. "
-    + "Its colors are linear Rec.709 light times their alpha. A pattern counts as the first of its four numbers, and X, Y, Z and W pick another")]
 public class Field {
     private const float NearestLight = 1f / 1024f;
 
@@ -66,39 +57,32 @@ public class Field {
 
     private Field(Field held, FieldLane lane) => (Source, Record, Bytes, Parts, Lane) = (held.Source, held.Record, held.Bytes, held.Parts, lane);
 
-    [Description("Field that made the record, which stands for it wherever other numbers of it are read")]
     public Field Source { get; }
 
-    [Description("Type of the record a kernel reads")]
     public Type Record { get; }
 
-    [Description("Number native code knows that type by. A record a library adds takes the first after the shared ones")]
     public uint Kind => (uint)(s_kinds.TryGetValue(Record, out field_kind kind) ? kind : field_kind.added);
     public ReadOnlyMemory<byte> Bytes { get; }
     public Seq<FieldPart> Parts { get; }
     public FieldLane Lane { get; }
 
-    [Description("Curve the numbers go through")]
     public Option<Response<Vector4>> Response { get; private init; }
 
     // --- [SOURCES]
 
     public static RecordField<TRecord> Of<TRecord>(TRecord record) where TRecord : unmanaged => new(record, []);
 
-    [Description("A field with pictures and volumes in the texture slots of its record")]
     public static RecordField<TRecord> Of<TRecord>(Func<Func<KernelResource, KernelHandle>, TRecord> record) where TRecord : unmanaged {
         BoundRecord bound = BoundRecord.Of(record);
         return new(MemoryMarshal.Read<TRecord>(bound.Bytes.Span), bound.Handles.Map(static FieldPart (slot) => new FieldPart.Showing(slot.Offset, Some(slot.Source))).Strict());
     }
 
-    [Description("A picture over the whole of what the field is drawn on, or over a part of it, its numbers as they are stored. A scale and an offset turn what is stored into the quantity")]
     public static Field Of(Option<Picture> picture, Option<Sampling> sampling = default, float scale = 1f, float offset = 0f, Option<UnitRect> area = default)
         => Pictured(new field_picture {
             place = new field_placement { basis = area.IsSome ? field_basis.frame : field_basis.site, origin = new Vector3(area.Map(static part => part.Low.Vector).IfNone(Vector2.Zero), 0f) },
             extent = new Vector3(area.Map(static part => part.High.Vector - part.Low.Vector).IfNone(Vector2.Zero), 0f), fit = shading_picture_fit.stretched, scale = scale, offset = offset,
         }, WrapMode.Clamp, picture, sampling);
 
-    [Description("Copies of a picture side by side, each so large, one with its first corner at a place. Lengths count from the corner of what the field is drawn on, in its short sides")]
     public static Field Tiled(Picture picture, Vector2 size, Vector2 corner = default, Option<Sampling> sampling = default)
         => Pictured(new field_picture { place = new field_placement { origin = new Vector3(corner, 0f) }, extent = new Vector3(size, 0f) }, WrapMode.Periodic, Some(picture), sampling);
 
@@ -113,7 +97,6 @@ public class Field {
     public static implicit operator Field(VolumeGrid grid)
         => Of(grid.Reading with { picture = grid.Reading.picture with { form = field_picture_form.volume } }).Showing(static (ref held) => ref held.picture, Some<KernelResource>(grid.Cells));
 
-    [Description("Linear Rec.709 light of a color, times its alpha")]
     internal static Vector4 Light(Unicolour color) {
         Vector4 straight = Gamut.StandardRgb.Linear(color);
         return new Vector4(straight.AsVector3() * straight.W, straight.W);
@@ -133,24 +116,18 @@ public class Field {
 
     public Field X => new(Worked, FieldLane.X);
 
-    [Description("Rank of a noise, the share of the area below its level. Share of a way, what the figures of a shape carry, and the kind of a piece")]
     public Field Y => new(Worked, FieldLane.Y);
 
-    [Description("Phase of a noise and width of a shape")]
     public Field Z => new(Worked, FieldLane.Z);
 
-    [Description("Alpha of a color, the draw of a noise and the share of a pixel a shape covers")]
     public Field W => new(Worked, FieldLane.W);
 
-    [Description("All four numbers side by side")]
     public Field Each => new(Worked, FieldLane.Each);
 
     public Field Luminance => new(Worked, FieldLane.Luminance);
 
-    [Description("This field as a record of its own that holds what it shows, for a reader of all four numbers")]
     public Field Shown => field ??= Lane is FieldLane.Each && Response.IsNone ? this : Of(new field_value()).Following(static (ref held) => ref held.value, this);
 
-    [Description("One number of it, which of a color is its light")]
     internal Field Single => Lane is FieldLane.Each ? new(this, FieldLane.Luminance) { Response = Response } : this;
 
     private Field Worked => Response.IsNone ? this : Shown;
@@ -160,11 +137,9 @@ public class Field {
 
     // --- [RESPONSES]
 
-    [Description("Each number along straight lines between points, by its level. Two points at one level make a step, and past both ends it stays")]
     public Field Through(params Seq<(float At, float Value)> points)
         => Through(new Response<float>(points.Map(static point => new Knot<float>(point.At, point.Value))) { Blend = ResponseBlend.Linear });
 
-    [Description("Each number along a curve from 0 to a length, by the share of that length")]
     public Field Through(Func<float, float> level, float length = 1f) {
         const int Steps = 64;
         return Through(toSeq(Range(0, Steps + 1)).Map(step => (float)step / Steps).Map(share => (length * share, level(share))).Strict());
@@ -191,7 +166,6 @@ public class Field {
                 select new Knot<Vector4>(place, Light(color)));
     }
 
-    [Description("Colors of a ramp, its first at 0 and its last at 1. What the ramp states under and over them lies past both ends")]
     public Fin<Field> Through(ColorRamp ramp) => Ramped(ramp).Map(colors => Through(colors));
 
     internal static Fin<Response<Vector4>> Ramped(ColorRamp ramp)
@@ -218,44 +192,32 @@ public class Field {
 
     public static Field operator *(Field first, Field second) => Joined(field_operation.product, first, second, static (value, amount) => value * amount);
 
-    [Description("0 where the second is 0")]
     public static Field operator /(Field first, Field second) => Joined(field_operation.quotient, first, second);
 
-    [Description("The lesser of two, its corner rounded over a width")]
     public static Field Min(Field first, Field second, float softness = 0f) => Joined(field_operation.least, first, second, softness: softness);
 
-    [Description("The greater of two, its corner rounded over a width")]
     public static Field Max(Field first, Field second, float softness = 0f) => Joined(field_operation.greatest, first, second, softness: softness);
 
-    [Description("1 where the first lies above the second and 0 below, turning over a width")]
     public static Field Above(Field first, Field second, float softness = 0f) => Joined(field_operation.above, first, second, softness: softness);
 
-    [Description("How far a field lies from a level")]
     public static Field Abs(Field value, float level = 0f) => Joined(field_operation.apart, value, level);
 
     public static Field Pow(Field value, Field exponent) => Joined(field_operation.power, value, exponent);
 
-    [Description("Length of the way two fields are the sides of")]
     public static Field Hypot(Field x, Field y) => Joined(field_operation.length, x, y);
 
-    [Description("Turn of that way, from 0 along the first round to 1")]
     public static Field Heading(Field x, Field y) => Joined(field_operation.heading, x, y);
 
-    [Description("Share that either covers, of two shares that fall independently")]
     public static Field Either(Field first, Field second) => Joined(field_operation.united, first, second);
 
-    [Description("From the first at a share of 0 to the second at 1")]
     public static Field Lerp(Field first, Field second, Field share)
         => share.Plain.Match(Some: amount => Joined(field_operation.over, first, second, share: amount.X), None: () => Joined(field_operation.over, first, second, within: Some(share)));
 
-    [Description("This color over another")]
     public Field Over(Field under) => Worked + under * (1f - W);
 
-    [Description("Its number started over after every length, or run back and forth. X is then the length since the last start and Y its share")]
     public Field Repeated(float length, bool mirrored = false)
         => Of(new field_ramp { past = mirrored ? field_repeat.mirrored : field_repeat.repeated, end = new Vector3(length, 0f, 0f) }).Reading(static (ref held) => ref held.along, this);
 
-    [Description("Two fields in one step. A curve joined to a number that is the same everywhere stays a curve and takes none")]
     private static Field Joined(
         field_operation operation, Field first, Field second, Func<Vector4, Vector4, Vector4>? moved = null, float share = 1f, float softness = 0f, Option<Field> within = default) {
         Option<Vector4> plain = second.Plain;
@@ -277,10 +239,8 @@ public class Field {
 
     // --- [PICTURES]
 
-    [Description("The numbers of the field over a picture of its own. A Picture.Pattern takes it as colors")]
     public Picture.Pattern Measured(PixelExtent extent) => new(extent, this) { Stated = new PixelContent.Values() };
 
-    [Description("Resolve a curve stated by area before drawing it or using it in another field. Each knot moves to the level below which that share of the picture lies")]
     public Reading<Field> ByLevel(PixelExtent extent, double seconds = 0d)
         => Response.Filter(static curve => curve.Measure == ResponseMeasure.Area && !curve.Knots.IsEmpty).Match(
             Some: curve => {
@@ -294,16 +254,13 @@ public class Field {
             },
             None: () => Reading.Pure(this).As());
 
-    [Description("Pictures it shows, itself or through a field it reads")]
     public Seq<Picture> Pictures
         => Ordered(this).Bind(static step => step.Parts.Choose(static part => part is FieldPart.Showing shown ? shown.Picture : None)).Distinct().Strict();
 
     // --- [ORDER]
 
-    [Description("Numbers of its record that follow other fields")]
     public Seq<FieldPart.Following> Follows => Parts.Choose(static part => part is FieldPart.Following follows ? Some(follows) : None);
 
-    [Description("The record as native code reads it, with the number of each field it reads, the address of what it shows and that of its rows, which the caller keeps in place")]
     public byte[] Written(Func<Field, uint> number, Func<KernelResource, nint> shown, Func<ReadOnlyMemory<byte>, nint> rows) {
         byte[] bytes = Bytes.ToArray();
         _ = Parts.Iter(part => {
@@ -323,13 +280,11 @@ public class Field {
         return bytes;
     }
 
-    [Description("Bytes before a member in its record")]
     public static int Offset<TRecord, TMember>(FieldMember<TRecord, TMember> member) where TRecord : unmanaged where TMember : unmanaged {
         TRecord record = default;
         return (int)Unsafe.ByteOffset(ref Unsafe.As<TRecord, byte>(ref record), ref Unsafe.As<TMember, byte>(ref member(ref record)));
     }
 
-    [Description("Sources of fields and of all they read, each once and after what it reads itself")]
     public static Seq<Field> Ordered(params Seq<Field> fields) {
         return fields.Fold(Seq<Field>(), Visited);
 
@@ -343,14 +298,12 @@ public class Field {
     }
 }
 
-[Description("A field by its record, whose members can follow other fields, read them, show a picture or hold rows")]
 public sealed class RecordField<TRecord> : Field where TRecord : unmanaged {
     private readonly TRecord _record;
 
     internal RecordField(TRecord record, Seq<FieldPart> parts)
         : base(typeof(TRecord), MemoryMarshal.AsBytes(new ReadOnlySpan<TRecord>(in record)).ToArray(), parts, record is field_value or field_picture or field_combination ? FieldLane.Each : FieldLane.X) => _record = record;
 
-    [Description("The field with numbers of its record following another, at every place or once for the whole. One number alone follows the light of a color")]
     public RecordField<TRecord> Following<TNumber>(FieldMember<TRecord, TNumber> member, Field field, bool once = false) where TNumber : unmanaged {
         int lanes = Unsafe.SizeOf<TNumber>() / sizeof(float);
         return With(new FieldPart.Following(Offset(member), lanes is 1 ? field.Single : field,
@@ -369,7 +322,6 @@ public sealed class RecordField<TRecord> : Field where TRecord : unmanaged {
     public RecordField<TRecord> Listing<TRows, TRow>(FieldMember<TRecord, TRows> member, params ReadOnlySpan<TRow> rows) where TRows : unmanaged where TRow : unmanaged
         => With(new FieldPart.Listing(Offset(member), MemoryMarshal.AsBytes(rows).ToArray(), rows.Length));
 
-    [Description("The field with its own record changed")]
     public RecordField<TRecord> With(Func<TRecord, TRecord> change) => new(change(_record), Parts);
 
     private RecordField<TRecord> With(FieldPart part) => new(_record, Parts.Add(part));

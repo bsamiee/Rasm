@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing.Properties;
 using Wacton.Unicolour;
 
@@ -38,7 +37,6 @@ public sealed partial class ResponseBlend {
     private readonly ColourSpace _space;
     private readonly (Func<double, double> Mixed, Func<double, double> Seen) _medium;
 
-    [Description("The ways a kind of value runs between points: colors in every way, numbers without a mix of paints, and the rest in steps")]
     public static Seq<ResponseBlend> Of<T>() where T : notnull
         => typeof(T) == typeof(Unicolour) ? toSeq(Items) : Numbers<T>.Derived.IsSome ? [Smooth, Linear, Step] : [Step];
 
@@ -96,7 +94,6 @@ public sealed partial class ResponseBlend {
 public sealed partial class ResponseCurve {
     public static ResponseCurve Identity { get; } = new([UnitPoint.Start, UnitPoint.BottomTrailing], ResponseBlend.Smooth);
 
-    [Description("Samples a response at two or more evenly spaced positions. A periodic response omits the repeated endpoint")]
     public static ResponseCurve Sampled(int count, Func<Fraction, Fraction> level, bool periodic = false)
         => new(Fraction.Partition(int.Max(2, count), periodic).Map(at => new UnitPoint(at, level(at))).Strict(), ResponseBlend.Smooth);
 

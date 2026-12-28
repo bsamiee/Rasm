@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using DiffPlex;
 using DiffPlex.Chunkers;
@@ -17,21 +16,13 @@ namespace Rasm.Skia.Documents;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Shows what changed between two files: lines added, removed and moved, with the words that differ. Each side keeps its own styles and marks. The modified one says what is searched")]
 public sealed record Diff(CodeView Original, CodeView Modified) : View.Component {
-    [Description("Changed lines, as another tool found them. Without them the files are compared")]
     public Option<Seq<(System.Range Original, System.Range Modified)>> Hunks { get; init; }
-    [Description("Removed lines that stand elsewhere in the modified file. Without them they are looked for, and an empty list shows none")]
     public Option<Seq<(System.Range Original, System.Range Modified)>> Moves { get; init; }
-    [Description("What of a line counts, such as its text without spaces")]
     public Option<Func<string, string>> Normal { get; init; }
-    [Description("Where a line divides into the parts that are compared")]
     public Func<string, Seq<int>> Breaks { get; init; } = TextBoundaries.Words;
-    [Description("One column with removed lines above added ones, in place of two side by side")]
     public bool Unified { get; init; }
-    [Description("Unchanged lines that stay around a change as the others fold. None folds nothing")]
     public Option<int> Context { get; init; } = 3;
-    [Description("Folds of unchanged lines that are open, by LineKey of their first modified line. Without it the session keeps them")]
     public Option<Bound<HashSet<Key>>> Open { get; init; }
 
     public static Seq<(System.Range Original, System.Range Modified)> Compare(string original, string modified, Option<Func<string, string>> normal = default)
@@ -173,7 +164,6 @@ internal sealed class Comparison {
 
     internal HashMap<int, int> Moved(bool original) => original ? _moves.ToModified : _moves.ToOriginal;
 
-    [Description("Words found, by the rows they stand in. An unchanged line counts once, on the modified side")]
     internal Seq<(bool InOriginal, System.Range At)> Matches(Search find, CultureInfo culture)
         => find.Terms.IsEmpty ? [] : Rows.Bind(row => row.Original.Filter(_ => row.Changed).ToSeq().Bind(line => Original.Matches(line, find, culture)).Map(static at => (InOriginal: true, At: at))
             + row.Modified.ToSeq().Bind(line => Modified.Matches(line, find, culture)).Map(static at => (InOriginal: false, At: at))).Strict();
@@ -183,7 +173,6 @@ internal sealed class Comparison {
     internal static string[] Lines(SourceText text, Option<Func<string, string>> normal)
         => [.. toSeq(Range(0, text.Count)).Map(line => normal.Map(change => change(text[line])).IfNone(() => text[line]))];
 
-    [Description("Lines that only one side holds can match nothing, so they are left out of the comparison and come back as changes")]
     internal static Seq<(System.Range Original, System.Range Modified)> Changes(string[] original, string[] modified) {
         FrozenSet<string> shared = original.Intersect(modified, StringComparer.Ordinal).ToFrozenSet(StringComparer.Ordinal);
         (int[] before, int[] after) = (Kept(original), Kept(modified));
@@ -203,7 +192,6 @@ internal sealed class Comparison {
                 new CustomFunctionChunker(side => string.Equals(side, nameof(original), StringComparison.Ordinal) ? original : modified)).DiffBlocks)
             .Map(static block => (block.DeleteStartA..(block.DeleteStartA + block.DeleteCountA), block.InsertStartB..(block.InsertStartB + block.InsertCountB))).Strict();
 
-    [Description("Blocks removed in one place and added in another. Each grows both ways from a line that stands once on either side, and needs as many letters as Git asks for")]
     private static Seq<(int Original, int Modified)> Relocated(string[] original, string[] modified, Seq<(System.Range Original, System.Range Modified)> changes) {
         (HashSet<int> removed, HashSet<int> added) = (toHashSet(changes.Bind(static change => Spanned(change.Original))), toHashSet(changes.Bind(static change => Spanned(change.Modified))));
         FrozenDictionary<string, int> once = Single(modified, added).ToFrozenDictionary(static row => row.Text, static row => row.Line, StringComparer.Ordinal);
@@ -225,7 +213,6 @@ internal sealed class Comparison {
 
     // --- [WORDS]
 
-    [Description("Parts of a changed line that its partner lacks. A line without one, or with nothing in common, has none")]
     internal Seq<System.Range> Differing(bool original, int line)
         => (original ? _partners.ToModified : _partners.ToOriginal).Find(line).Map(other => original
                 ? Refined(line, other).Map(static change => change.Original) : Refined(other, line).Map(static change => change.Modified))

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
@@ -15,11 +14,9 @@ namespace Rasm.Materials.Interchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record MaterialImport(string Name, MaterialMaps Maps, [property: Description("Nodes, files and parts of the source that were not read, by the names it gives them")] Seq<string> Unread) {
-    [Description("Width of a repeat the relief in meters was worked out for, where the source states none. Ask for the real one and lay the maps at it")]
+public sealed record MaterialImport(string Name, MaterialMaps Maps, Seq<string> Unread) {
     public Option<UnitsNet.Length> AssumedWidth { get; init; }
 
-    [Description("Every material of a file of any format, of a picture, or of a folder or archive of pictures")]
     public static IO<Seq<MaterialImport>> Open(string path)
         => IO.lift(() => MaterialFormat.Of(path).ToFin(Fault.Of(ImagingReason.UnknownFormat, path))).Bind(format => format.Read(path));
 }
@@ -31,10 +28,8 @@ public abstract record MaterialFormat {
 
     public abstract Seq<string> Extensions { get; }
 
-    [Description("Extensions it also writes")]
     public virtual Seq<string> Written => Extensions;
 
-    [Description("Properties a file of it can show, for a caller that forms its maps for this format")]
     public virtual Seq<MaterialProperty> Properties => material_texel.Properties;
 
     public static Option<MaterialFormat> Of(string path)
@@ -42,14 +37,12 @@ public abstract record MaterialFormat {
 
     public bool Holds(string path) => Extensions.Exists(extension => path.EndsWith(extension, StringComparison.OrdinalIgnoreCase));
 
-    [Description("What a receiver of these maps is left with, one row for each property the material uses")]
     public abstract Fin<Seq<PropertyFidelity>> Fidelity(MaterialMaps maps);
 
     public abstract IO<Seq<(string Name, BlobSource Source)>> Files(MaterialMaps maps, string file);
 
     public abstract IO<Seq<MaterialImport>> Read(string path);
 
-    [Description("Writes the file with the pictures it needs beside it, all of them or none, and gives their paths")]
     public IO<Seq<string>> Write(MaterialMaps maps, string path)
         => from target in IO.lift(() => FilePath.From(Path.GetFullPath(path)))
            from files in Files(maps, Path.GetFileName(target.To()))
@@ -58,7 +51,6 @@ public abstract record MaterialFormat {
            select placed.Map(static file => file.Target.To()).Strict();
 }
 
-[Description("What a glTF or USD file shows its material on. Without one it is a sheet of one repeat, or nothing for maps of an object")]
 public sealed class MaterialShape {
     private readonly Func<MaterialMaps, Fin<Option<MeshBody>>> _body;
 
@@ -66,11 +58,9 @@ public sealed class MaterialShape {
 
     public static MaterialShape Alone { get; } = new(static _ => Option<MeshBody>.None);
 
-    [Description("Flat, at its real size, with as many repeats across and down")]
     public static MaterialShape Sheet(int across = 1, int down = 1)
         => new(maps => Fault.Unless(across > 0 && down > 0, ImagingReason.Range, (across, down)).Map(_ => Some(Flat(maps, new Vector2(across, down)))));
 
-    [Description("The object the maps are for, at its place")]
     public static MaterialShape Mesh(MeshBody body)
         => new(_ => from whole in Fault.Unless(!body.Triangles.IsEmpty && !body.Normals.Values.IsEmpty && !body.Coordinates.Values.IsEmpty,
                         ImagingReason.Missing, (body.Triangles.Length, body.Normals.Values.Length, body.Coordinates.Values.Length))

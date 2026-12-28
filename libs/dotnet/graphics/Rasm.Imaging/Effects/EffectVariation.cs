@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -12,16 +11,13 @@ namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What a setting of an effect varies along in place of holding one value")]
 public closed record VariationAxis {
     public sealed record Place(CoverageSource Source) : VariationAxis;
 
     public sealed record Time(MotionCurve Curve) : VariationAxis;
 
-    [Description("From one of the elements an effect scatters to the next")]
     public sealed record Element : VariationAxis;
 
-    [Description("Whether another is the same axis, whatever line, range or curve each states")]
     public bool Alike(VariationAxis other)
         => GetType() == other.GetType() && (this is not Place own || other is not Place others || own.Source.Alike(others.Source));
 }
@@ -123,7 +119,6 @@ public sealed record EffectVariation {
 
     public Seq<Property<Effect, float>> Elements => Effect.Read(new ElementReader(Setting.Key));
 
-    [Description("What the setting varies along, none while it holds one value")]
     public Option<VariationAxis> Axis
         => Moving.Map<VariationAxis>(static curve => new VariationAxis.Time(curve))
             || (Differs ? Some<VariationAxis>(new VariationAxis.Element()) : Layers.Head.Map<VariationAxis>(static layer => new VariationAxis.Place(layer.Source)));
@@ -138,7 +133,6 @@ public sealed record EffectVariation {
                 select (First: end * double.Lerp(floor, 1d, (float)layer.At(Fraction.MinValue)),
                         Second: end * double.Lerp(floor, 1d, (float)layer.At(Fraction.MaxValue))));
 
-    [Description("The curve that moves the value from its one end to the other over a length of time")]
     public Option<MotionCurve> Over(NodaTime.Duration length)
         => (Ends || Setting.Number(Effect).Map(value => (First: Setting.Measure(Effect).IfNone(Scale.Free).Nearest(value * Least).At, Second: value)))
             .Map<MotionCurve>(ends => new MotionCurve.Keys([
@@ -155,7 +149,6 @@ public sealed record EffectVariation {
 
     // --- [EDITS]
 
-    [Description("Varies the setting along another axis in place of the one it has, or gives it one value again. A place takes over the ends a motion had")]
     public Fin<Effect> Along(Option<VariationAxis> axis)
         => from evened in Differs ? Elements.FoldM(Effect, static (current, field) => field.Written(current, 0f)).As() : Effect
            let still = this with { Effect = evened with { Motions = evened.Motions.Filter(motion => motion.Setting != Setting.Key).Strict() } }

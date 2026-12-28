@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using AppKit;
@@ -36,7 +35,6 @@ public sealed record MouseEvent(MouseEventKind Kind, MouseCallbackEventArgs Args
         => Optional(Args.View).Map(view => (view, view.ActiveViewportID, Args.ViewportPoint));
 }
 
-[Description("Where a pressed pen touches a view, in its pixels, how firmly from 0 to 1, how far it leans to the right and up, and whether its other end touches. A mouse presses fully")]
 public readonly record struct PenSample(uint View, Point2d Client, double Pressure, Vector2d Tilt, bool Eraser);
 
 file sealed class MouseHook(Action<MouseEvent> deliver) : MouseCallback {
@@ -109,7 +107,6 @@ public static partial class Pointer {
 
     public static IO<Point2d> Location => IO.lift(static () => MouseCursor.Location).OnMainThread;
 
-    [Description("The viewport under the pointer, a detail before its page, with the pointer in pixels of its view. None where another window or panel lies over it")]
     public static IO<Option<(ViewportRef Row, System.Drawing.Point At)>> Over(RhinoDoc doc)
         => from rows in Viewports.Resolve(doc, new ViewportSet.Every(ViewTypeFilter.All, Details: true))
            from pointer in Location.Map(static at => new ScreenPixel((int)double.Round(at.X, MidpointRounding.ToEven), (int)double.Round(at.Y, MidpointRounding.ToEven)))
@@ -149,7 +146,6 @@ public static partial class Pointer {
 
     // --- [PEN]
 
-    [Description("Every place a pressed pen or mouse reports over the views of a document, where Rhino's own moves leave some out. macOS alone reports any")]
     public static HostEvent<PenSample> Dragged(RhinoDoc doc) => new(nameof(Dragged), deliver => OperatingSystem.IsMacOS() ? Monitored(doc, deliver) : unitIO);
 
     [SupportedOSPlatform("macos")]

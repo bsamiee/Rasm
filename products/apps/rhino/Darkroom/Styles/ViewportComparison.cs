@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Darkroom.Pictures;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
@@ -89,7 +88,6 @@ internal sealed record ViewportComparison(Guid Owner, Guid Target, Guid Viewport
 
     // --- [AUTHORING]
 
-    [Description("The variation a style is edited as, with every setting Rhino holds for its source. A style nobody varied yet starts one")]
     internal IO<StyleVariation> Variation(Workspace workspace, ViewportStyleChoice choice)
         => Variations(workspace).Find(variation => choice.Draft.Exists(draft => draft.Id == variation.Id) || Choice(variation).Id == choice.Id).Match(
             Some: IO.pure,
@@ -134,7 +132,6 @@ internal sealed record ViewportComparison(Guid Owner, Guid Target, Guid Viewport
                 Editing = held.Editing.Filter(id => id != active.Id),
             }, drafts => drafts.Filter(prior => prior.Id != active.Id));
 
-    [Description("Registers the style with Rhino and keeps its edits for the next session. Answers the display mode it became")]
     internal IO<Guid> Keep(RhinoDoc doc, StyleVariation draft)
         => from id in DisplayModes.Ensure(Owner, draft.Style.Mode)
            from saved in draft.Save(Owner)
@@ -149,7 +146,6 @@ internal sealed record ViewportComparison(Guid Owner, Guid Target, Guid Viewport
             Some: style => DisplayModes.Temporary(style.Mode, id => DisplayModes.Export(id, file)),
             None: () => DisplayModes.Export(choice.Id, file))).OnMainThread;
 
-    [Description("Reads a style file into Rhino. Every variation of a mode the file replaces follows its new settings")]
     internal static IO<VisualStyle> Imported(RhinoDoc doc)
         => (from file in StyleFile(doc, FileChoice.Open)
             from id in DisplayModes.Import(file)

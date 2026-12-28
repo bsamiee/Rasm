@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.IO.Hashing;
 using Rasm.Drafting;
@@ -37,10 +36,8 @@ public sealed partial class LayoutName {
 }
 
 public sealed record MarkStyle(ComponentRef<Layer> Layer, ComponentRef<DimensionStyle> Lettering) {
-    [Description("Marks drawn again under a key take the place of those drawn under it before")]
     public string Key { get; init; } = "sheet-frame";
 
-    [Description("Fields of the page that stand for those of a title block, in place of the text its marks carry. SheetNumbers.Draw fills them in")]
     public HashMap<TitleField, FieldText> Fields { get; init; }
 }
 
@@ -172,7 +169,6 @@ public static class Layouts {
 
     // --- [MARKS]
 
-    [Description("What the details of a page show of the materials of the practice, with samples at their scales, for a legend. A cut counts by its section style, hatched or not")]
     public static IO<Seq<(string Name, DrawingMarks Sample)>> Key(RhinoDoc doc, RhinoPageView page, Sheet sheet)
         => (from details in Details.Read(new DetailSource.Page(page))
             let scales = details.Choose(static detail => detail.State.Scale).Strict()
@@ -182,7 +178,6 @@ public static class Layouts {
                 .Map(material => material.Key(sheet.At(scale)))).Strict()))
             select shown.Flatten()).Bracket().OnMainThread;
 
-    [Description("Marks as objects of Rhino in one block, on a page or, without one, in the model at the size you state them. Pens and hatches keep their size on paper in both")]
     public static IO<Unit> Draw(RhinoDoc doc, DrawingMarks marks, MarkStyle style, Option<RhinoPageView> page = default)
         => Commits.Write(doc,
             from layer in style.Layer.Find(doc.Layers)

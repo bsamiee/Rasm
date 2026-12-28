@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
@@ -24,17 +23,14 @@ public enum DepthComparison {
 }
 
 public closed record DepthSource {
-    [Description("What the view shows now, or the view drawn again in the same mode where a size is stated. Steps choose the kinds of objects, and the view is then drawn again by Rhino's own capture, as it is outside a Mac")]
     public sealed record View(ViewportTarget Viewport, Option<Size> Size = default, Option<Rectangle> Region = default) : DepthSource {
         public Seq<Step<ZBufferCapture>> Steps { get; init; }
 
-        [Description("Reads the picture of the same frame with the depth, the whole frame unless cropped to the region")]
         public bool IncludeColor { get; init; }
 
         public bool CropColor { get; init; }
     }
 
-    [Description("Geometry without a view, each piece by a number of the caller's that says where it shows")]
     public sealed record Computed(ViewportInfo Projection, Seq<(uint Id, GeometryBase Geometry, Option<MeshingParameters> Mesh)> Objects, Size Size) : DepthSource {
         public Seq<Seq<Plane>> InwardClippingRegions { get; init; }
         public Option<Rectangle> Region { get; init; }
@@ -42,7 +38,6 @@ public closed record DepthSource {
         public CullFaceMode Facing { get; init; }
         public bool IncludeIds { get; init; } = true;
 
-        [Description("Which triangle of a mesh each pixel shows, counted through its faces with two for a quad")]
         public bool IncludeTriangles { get; init; }
 
         public Option<int> Workers { get; init; }
@@ -60,17 +55,14 @@ public sealed class DepthReading {
     public Size FrameSize { get; }
     public Rectangle Area { get; }
 
-    [Description("How far each surface lies in front of the camera, along the direction it looks. Infinite where nothing was hit")]
     public ReadOnlyMemory2D<double> Depths { get; }
 
     public Option<ReadOnlyMemory2D<uint>> Ids { get; private init; }
     public Option<ReadOnlyMemory2D<uint>> Triangles { get; private init; }
     public Option<Bitmap> Picture { get; private init; }
 
-    [Description("Viewport the depth was read in, by its id where the source named it another way")]
     public Option<Guid> Viewport { get; private init; }
 
-    [Description("The drawing of the view the depth was read from, by the count Rhino keeps of them, and where its frame lies in the frame buffer")]
     public Option<(uint Serial, uint Channel, int RenderPass, int NestLevel, double DpiScale, Rectangle ViewportPort, Option<FrameScreenPort> ScreenPort, Rectangle Framebuffer)> Pass { get; private init; }
 
     // --- [VALUES]
@@ -88,7 +80,6 @@ public sealed class DepthReading {
         => _pixelToWorld * new Point3d(pixel.X + 0.5d, pixel.Y + 0.5d,
             (_pixelToCamera.M23 + _pixelToCamera.M33 * depth) / -(_pixelToCamera.M32 * depth + _pixelToCamera.M22));
 
-    [Description("What each pixel shows, in their order, none where nothing was hit")]
     public Fin<Seq<Option<(double Depth, Point3d World)>>> Samples(params Seq<System.Drawing.Point> pixels)
         => pixels.Map(static (pixel, index) => (Pixel: pixel, Index: index)).Find(row => !Area.Contains(row.Pixel)).Match<Fin<Seq<Option<(double Depth, Point3d World)>>>>(
             Some: static row => Fault.Of(RhinoReason.OutOfRange, row.Pixel, row.Index),
@@ -97,7 +88,6 @@ public sealed class DepthReading {
                 return Conversions.Present(double.IsFinite(depth), (depth, At(pixel, depth)));
             }).Strict());
 
-    [Description("White at the nearest surface and black at the farthest, by distance. Black where nothing was hit")]
     public Fin<Bitmap> Grayscale() {
         (double near, double far) = Range.IfNone((0d, 0d));
         uint[] shades = GC.AllocateUninitializedArray<uint>(Area.Width * Area.Height);
@@ -128,7 +118,6 @@ public sealed class DepthReading {
 
     public static IO<T> Read<T>(DepthSource.Computed source, Func<DepthReading, IO<T>> body) => Rendered(source).Bind(body).Bracket();
 
-    [Description("The surface shown under a pixel of the view's own area on screen, without drawing the view again")]
     public static IO<Option<(double Depth, Point3d World)>> Under(RhinoViewport viewport, System.Drawing.Point client)
         => IO.lift(() => Shown(viewport, viewport.Id, document: 0u, Some(new Rectangle(client, new Size(1, 1))), new rhino_depth_view { client_region = true })
             .Bind(static reading => reading.Samples(reading.Area.Location)).Map(static hits => hits[0])).OnMainThread;

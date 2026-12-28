@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Modeling.Curves;
@@ -75,7 +74,6 @@ public closed record Spacing {
     public sealed record Distance([property: Range(double.Epsilon, double.MaxValue)] double Step) : Spacing {
         public bool FromEnd { get; init; }
 
-        [Description("Stretches or shrinks the step to a whole number of them. Otherwise what is left over stays free at the far end")]
         public bool Fitted { get; init; }
     }
 
@@ -89,11 +87,9 @@ public closed record Spacing {
 
     public sealed record Extremes(Vector3d Direction) : Spacing;
 
-    [Description("Where the curve breaks a kind of continuity. Without a kind, its corners, and with a ratio of radii also where its bend jumps")]
     public sealed record Discontinuities : Spacing {
         public Option<Continuity> Kind { get; init; }
 
-        [Description("Least turn that counts, in place of the document's angle tolerance")]
         public Option<double> Angle { get; init; }
 
         public Option<double> RadiusRatio { get; init; }
@@ -101,10 +97,8 @@ public closed record Spacing {
 
     public Option<Interval> Within { get; init; }
 
-    [Description("Places the spacing starts again from, so none of its steps runs across one, as the arrises of a wall under a level line")]
     public Option<Spacing> Restarts { get; init; }
 
-    [Description("Stands halfway along each step in place of at its ends, as a tile does between two joints")]
     public bool Centered { get; init; }
 
     // --- [STATIONS]

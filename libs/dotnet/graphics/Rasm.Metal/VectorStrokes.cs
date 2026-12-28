@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.ClangSharp;
@@ -16,14 +15,13 @@ namespace Rasm.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A pen reading with its place and distance along the path in path units and the time since the pen came down")]
 public readonly record struct VectorSample(Vector2 Place, float Distance) {
     public Fraction Pressure { get; init; } = Fraction.MaxValue;
     public Angle Altitude { get; init; } = Angle.FromDegrees(90);
     public Angle Azimuth { get; init; }
     public Angle Roll { get; init; }
     public NodaTime.Duration Time { get; init; }
-    [Description("Four other readings at this place, such as tone or paper height")] public Vector4 Values { get; init; }
+    public Vector4 Values { get; init; }
 
     internal vector_pen_sample Parameters() => new() {
         place = Place, distance = Distance, pressure = Pressure, altitude = (float)Altitude.Radians, azimuth = (float)Azimuth.Radians,
@@ -31,12 +29,11 @@ public readonly record struct VectorSample(Vector2 Place, float Distance) {
     };
 }
 
-[Description("How a reading sets one part of a stroke. Widths are factors on the half width, angles in radians and lengths in millimeters. Answers for the same part multiply")]
 public sealed record VectorControl(VectorDriver Driver, VectorTarget Target) {
-    [Description("Curve from the reading to the answer. Without knots the answer is the reading itself")] public Response<float> Response { get; init; } = new();
-    [Description("Which of the four other readings a values driver follows")] public FieldLane Lane { get; init; }
-    [Description("Number of the draw for noise or a random choice. Equal numbers share a draw")] public uint Draw { get; init; }
-    [Description("Apply a change of the left half width to the right as well")] public bool BothSides { get; init; }
+    public Response<float> Response { get; init; } = new();
+    public FieldLane Lane { get; init; }
+    public uint Draw { get; init; }
+    public bool BothSides { get; init; }
 
     public static VectorControl Width(VectorDriver driver) => new(driver, VectorTarget.Left) { BothSides = true };
 
@@ -58,7 +55,6 @@ public readonly record struct VectorMark(Vector2 Place, Vector2 Tangent, float D
     public Vector2 Normal => new(Tangent.Y, -Tangent.X);
 }
 
-[Description("Field readings by fraction of contour length. Scatter is to the right, turn is clockwise")]
 public readonly record struct VectorPatternStation(Fraction Position) {
     public float Size { get; init; } = 1f;
     public float Spacing { get; init; } = 1f;
@@ -71,7 +67,6 @@ public readonly record struct VectorPatternStation(Fraction Position) {
     };
 }
 
-[Description("A row of artwork in units of the strand width, x along it and y to the right. Alternatives differ in length over width")]
 public sealed record VectorPattern(float Width, float Spacing) {
     public VectorMarkSite Site { get; init; }
     public VectorMarkForm Form { get; init; }
@@ -111,13 +106,10 @@ public sealed record VectorPattern(float Width, float Spacing) {
     }
 }
 
-[Description("Stems grown in an even-odd boundary or along a guide, with leaf drawings repeated by rank")]
 public sealed record VectorScrollPlan(VectorScroll Design) {
     public Seq<VectorPath> Region { get; init; }
     public Seq<VectorPath> Guide { get; init; }
-    [Description("Each drawing is based at the origin in a unit disk centered at (1, 0)")]
     public Seq<Seq<VectorPath>> Leaves { get; init; }
-    [Description("Pressure by fraction of stem length, interpolated smoothly between knots")]
     public Seq<Knot<float>> Widths { get; init; }
     public UnitsNet.Length Unit { get; init; } = UnitsNet.Length.FromMillimeters(1d);
 }
@@ -164,7 +156,6 @@ public static class VectorStrokes {
     }
 
     extension(VectorPath path) {
-        [Description("Stop and resume at a clearance in pixels from a signed distance image, negative inside and stored in red")]
         public unsafe Fin<Seq<VectorPath>> Clearing(ReadOnlyMemory<Vector4> distances, uint width, float gap, Matrix3x2 frame) {
             using PinnedMemory pins = new();
             vector_paths source = Outlines([path], pins);
@@ -175,7 +166,6 @@ public static class VectorStrokes {
             });
         }
 
-        [Description("Intermediates along matching contours, with a power above one crowding the first path. Starts are fractions of the contour lengths")]
         public unsafe Fin<Seq<VectorPath>> Blended(VectorPath other, uint steps, float spacing, Vector2 starts = default, float exponent = 1f) {
             using PinnedMemory pins = new();
             vector_paths first = Outlines([path], pins);
@@ -215,12 +205,10 @@ public static class VectorStrokes {
     }
 
     extension(VectorLoad tool) {
-        [Description("Width under a load in newtons for a dip nib or millimeters of press for a round brush")]
         public UnitsNet.Length Width(float load) => UnitsNet.Length.FromMillimeters(NativeMethods.vector_load_width(tool.Parameters(), load));
     }
 
     extension(VectorStroke stroke) {
-        [Description("Set the stations from pen readings, including each place a reading crosses a knot. Without samples the line runs from zero to one under full pressure")]
         public unsafe VectorStroke Following(Seq<VectorSample> samples, params Seq<VectorControl> controls) {
             using PinnedMemory pins = new();
             vector_pen_sample* hand = pins.Of<vector_pen_sample>(samples.Map(static sample => sample.Parameters()).ToArray());

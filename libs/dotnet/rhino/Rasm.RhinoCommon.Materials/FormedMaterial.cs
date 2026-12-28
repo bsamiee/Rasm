@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Display.Modes;
@@ -15,21 +14,16 @@ namespace Rasm.RhinoCommon.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Which objects wear a design with maps of their own, or which faces of them, and where those maps lie. The first tells the material from a copy that came with a copied object")]
 internal sealed record FormedSurface(Guid Design, Seq<SurfaceTarget> Wearers) {
-    [Description("Mapping channel that holds the place of each face in the maps")]
     public int Channel { get; init; }
 
-    [Description("Width of one texel on the object")]
     public UnitsNet.Length Texel { get; init; }
 
-    [Description("Changes when the faces take other places in the maps")]
     public UInt128 Sheet { get; init; }
 
     internal bool Covers(Seq<SurfaceTarget> targets) => Wearers.Head.Exists(first => targets.Exists(target => target == first));
 }
 
-[Description("Material of one object, or of the stones of one arch, whose maps hold what the building does to them. The design stays in the DesignMaterial it names, so an edit there reaches every object formed from it")]
 [Guid("c1d6a0f4-3b52-4e0c-9a57-7e1f28b4d963")]
 internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurface>, IDefined<ContentDefinition<FormedSurface>>, IAppearanceContent {
     public static ContentDefinition<FormedSurface> Definition { get; } = new(
@@ -58,22 +52,18 @@ internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurfa
 
     private bool _prepared;
 
-    [Description("Every material of a model formed from this design")]
     internal static Seq<FormedMaterial> Of(RhinoDoc doc, Guid design)
         => Contents.Listed<FormedMaterial>(doc).Filter(held => held.Binding.Read().ToOption().Exists(surface => surface.Design == design)).Strict();
 
     // --- [DESIGN]
 
-    [Description("The design it takes its look from, or none where the model no longer holds it")]
     internal Option<DesignMaterial> Source => Optional(DocumentOwner ?? DocumentAssoc).Bind(doc => Binding.Read().ToOption().Bind(surface => Contents.Live<DesignMaterial>(doc, surface.Design)));
 
-    [Description("The design as any object can wear it, without what was formed for this one. The copy it keeps answers where the design was purged or left behind in another model")]
     public override Fin<MaterialFinish> Finish
         => Source.Match(
             Some: static design => design.Binding.Read(),
             None: () => DesignMaterial.Source(this).Bind(held => held.ToFin(Fault.Of(RhinoReason.Missing, nameof(DesignMaterial)))));
 
-    [Description("The design to edit. Where the model lost it, the copy kept here takes its place again, for every object that was formed from it")]
     internal IO<DesignMaterial> Restored(RhinoDoc doc)
         => Source.Match(Some: IO.pure, None: () => (
             from finish in IO.lift(() => Finish)
@@ -88,7 +78,6 @@ internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurfa
 
     // --- [APPEARANCE]
 
-    [Description("A material of its own for an object, with the maps formed for it and a copy of the design")]
     internal static IO<FormedMaterial> Create(RhinoDoc doc, FormedSurface surface, MaterialFinish finish, MaterialBake bake, string name)
         => Scopes.Transfer(Contents.Create(doc, new ContentSource.Type(typeof(FormedMaterial).GUID), Some(name)), content =>
             from material in IO.lift(() => Conversions.Cast<FormedMaterial>(content, surface.Design))

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Text.Json.Serialization.Metadata;
 using Rasm.Editing.Properties;
@@ -334,7 +333,6 @@ public sealed class EffectCatalog {
 
     public Fin<EffectCatalog> With(params Seq<EffectKind> kinds) => Validated(Kinds + kinds);
 
-    [Description("Effects by their settings alone, each as its kind stands in the catalog")]
     public Fin<EffectChain> Chain(params Seq<IEffect> effects)
         => effects.Map(static (effect, index) => (Effect: effect, Id: new Guid(index + 1, 0, 0, new byte[8])))
             .Traverse(row => row.Effect.Placed(this, row.Id).ToFin(Fault.Of(ImagingReason.Missing, row.Effect.GetType()))).As()
@@ -342,7 +340,6 @@ public sealed class EffectCatalog {
 
     public Option<EffectKind> Find(string key) => _byKey.TryGetValue(key, out EffectKind? kind) ? Some(kind) : None;
 
-    [Description("A setting of the dust that is healed, for a healing that looks for dust")]
     private static Property<Effect> Dusted<T>(Expression<Func<CoverageSource.Dust, T>> setting) where T : notnull
         => Effect.Setting(Property.Of(setting).Under<Healing>(
             static healing => healing.Holes.Layers.Choose(static layer => layer.Source is CoverageSource.Dust dust ? Some(dust) : None).Head,
@@ -357,7 +354,6 @@ public sealed class EffectCatalog {
     private static Property<Effect> Shaken<T>(Expression<Func<Deblurring.Shake, T>> setting) where T : notnull
         => Effect.Setting(Property.Of(setting).Under<Deblurring>(static held => held is Deblurring.Shake shake ? Some(shake) : None, static (_, shake) => shake));
 
-    [Description("How much light leaves its place, how far it goes, and from which brightness on")]
     private static Seq<Property<Effect>> Spreading
         => [Effect.Setting(static (GlareScene state) => state.Strength), Effect.Setting(static (GlareScene state) => state.Size), Effect.Setting(static (GlareScene state) => state.Glare.Threshold)];
 

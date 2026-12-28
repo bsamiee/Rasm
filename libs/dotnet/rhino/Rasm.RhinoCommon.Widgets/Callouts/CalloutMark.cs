@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Drafting.Annotation;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Widgets.Drawing;
@@ -140,7 +139,6 @@ public closed record CalloutMark {
         }
     }
 
-    [Description("The length of a line that bends, measured beside it, with the caption at its middle and turned with it")]
     public sealed record Curved(Seq<Point2d> Along, double Offset, ColorBinding Ink) : CalloutMark {
         public Option<(Readout Text, double Size)> Caption { get; init; }
         public double Width { get; init; } = 1.2d;

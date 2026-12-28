@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Modeling.Intersections;
@@ -15,7 +14,6 @@ namespace Rasm.RhinoCommon.Modeling;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SplitShapes<T>(params Seq<T> Values) : Shapes<T>(Values) where T : GeometryBase {
-    [Description("The other side of a trim or refit, or what remains after extraction")]
     public Seq<T> CutAway { get; init; }
     public int Sections { get; init; }
     public Seq<Curve> Edges { get; init; }
@@ -27,17 +25,13 @@ public sealed record SplitShapes<T>(params Seq<T> Values) : Shapes<T>(Values) wh
     public override Seq<GeometryBase> Geometry => [.. Values, .. CutAway, .. Edges, .. OnSurface.ToSeq(), .. Cut.ToSeq()];
 }
 
-[Description("Divides one shape by cutters, at places or into parts of its own. A curve or brep the cutters miss comes back as a copy")]
 public closed record GeometrySplit : IOperation<GeometryBase, SplitShapes<GeometryBase>> {
-    [Description("Returns every piece in Values")]
     public sealed record By(params Seq<Operand> Cutters) : GeometrySplit {
         public bool RaiseTolerance { get; init; }
         public MeshCutting Cutting { get; init; } = new();
     }
 
-    [Description("Keeps one side in Values and returns the rest in CutAway. A plane keeps the negative side and points on it")]
     public sealed record Trim(params Seq<Operand> Cutters) : GeometrySplit {
-        [Description("Close the openings a plane cuts through a solid")]
         public bool Cap { get; init; } = true;
     }
 
@@ -45,12 +39,9 @@ public closed record GeometrySplit : IOperation<GeometryBase, SplitShapes<Geomet
         public bool PlanView { get; init; }
     }
 
-    [Description("Cuts a solid by closed curves swept along a direction, or by one open curve with a trim")]
     public sealed record ByWire(IterableNE<Curve> Curves, Vector3d Direction) : GeometrySplit {
-        [Description("How far the curves are swept, or through the whole solid")]
         public Option<double> Depth { get; init; }
         public bool BothSides { get; init; }
-        [Description("Second direction that closes the sheet of an open curve into a cutter")]
         public Option<(Vector3d Direction, Option<double> Depth, bool BothSides)> ClosingSweep { get; init; }
         public bool SplitKinkyFaces { get; init; }
     }

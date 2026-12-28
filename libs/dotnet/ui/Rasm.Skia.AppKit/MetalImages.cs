@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using CoreGraphics;
 using Foundation;
 using Metal;
@@ -45,7 +44,6 @@ internal static class AppKitPixels {
 public static class MetalImages {
     private readonly record struct MappedPixels(IMTLBuffer Buffer, nint Address, int Stride);
 
-    [Description("Picture a view paints from a texture the GPU has finished writing. The owner keeps the texture, and is disposed of once, after the picture and every image opened from it are let go and the GPU has read them")]
     public static Fin<ImageSource> Backed(IMTLTexture texture, IDisposable owner, SKColorSpace? colorSpace = null)
         => Described(texture, colorSpace).Map<ImageSource>(info => {
             Lazy<Fin<MappedPixels>> mapped = new(() => Mapped(texture, info));
@@ -56,7 +54,6 @@ public static class MetalImages {
             });
         }).MapFail(error => fun(owner.Dispose)().Return(error));
 
-    [Description("Image a Graphite canvas samples from a texture the GPU has finished writing. The owner is disposed of once, after the image is let go and the GPU has read it")]
     public static Fin<SKImage> Sampled(IMTLTexture texture, IDisposable owner, GraphiteDevice device, SKColorSpace? colorSpace = null)
         => Described(texture, colorSpace).Bind(info => Sampled(texture, owner, info, device)).MapFail(error => fun(owner.Dispose)().Return(error));
 

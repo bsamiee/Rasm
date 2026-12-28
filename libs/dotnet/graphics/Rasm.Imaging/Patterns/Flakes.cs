@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
@@ -12,11 +11,10 @@ namespace Rasm.Imaging.Patterns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Thin pieces of one outline scattered over the picture, each turned and tilted by itself")]
 public sealed record Flakes(
-    [property: Description("Outline of a flake, sized by the elements. None draws discs")] Option<ShapePrimitive> Outline,
+    Option<ShapePrimitive> Outline,
     Scatter Elements,
-    [property: Description("Colors flakes draw from")] ColorRamp Colors) : IEffect<Flakes>, IDomains<Flakes> {
+    ColorRamp Colors) : IEffect<Flakes>, IDomains<Flakes> {
     public static Seq<DomainRule<Flakes>> Domains { get; } = [
         DomainRule.Of(static (Flakes state) => state.Elements.Density.Value, static _ => Scale.Percent with { Usual = Some((0d, 1d)) }),
     ];
@@ -33,18 +31,14 @@ public sealed record Flakes(
 
     public Option<Clustering> Clusters { get; init; }
 
-    [Description("Thickness of a flake over its width, the least a tilted one narrows to")]
     public Fraction Thinness { get; init; } = Fraction.Clamped(0.04f);
 
-    [Description("Share of a disc's radius over which its rim fades")]
     [Range(0d, 1d)]
     public float Softness { get; init; }
 
-    [Description("0 covers what is behind, 1 adds light to it")]
     [Range(0d, 1d)]
     public float Additivity { get; init; }
 
-    [Description("Flakes of a level one pixel holds before it takes their mean, and 0 draws every flake")]
     [Range(0d, double.PositiveInfinity)]
     public float Crowding { get; init; } = 4f;
 

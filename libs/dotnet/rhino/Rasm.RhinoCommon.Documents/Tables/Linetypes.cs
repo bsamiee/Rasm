@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Drafting.Linework;
@@ -235,7 +234,6 @@ public sealed class Linetypes : CurrentTable<Linetype> {
             })),
         ]);
 
-    [Description("What an object wears to be drawn in this stroke at its width. The document gains the linetype where it has none of the name")]
     public static IO<Seq<Step<ObjectAttributes>>> Worn(RhinoDoc doc, StrokeStyle style)
         => (style.IsContinuous
             ? IO.pure<LinetypeRef>(BuiltInLinetype.Continuous)

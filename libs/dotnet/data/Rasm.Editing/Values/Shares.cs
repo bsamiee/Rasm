@@ -1,4 +1,3 @@
-using System.ComponentModel;
 
 namespace Rasm.Editing.Values;
 
@@ -7,7 +6,6 @@ namespace Rasm.Editing.Values;
 public sealed record Share(double Weight, double Part) {
     public bool Held { get; init; }
 
-    [Description("Weight it had before it was pushed to nothing, so that it can return in its old proportion")]
     internal double Remembered { get; init; }
 
     internal double Proportion => Weight > 0d ? Weight : Remembered;
@@ -57,7 +55,6 @@ public sealed record Shares : IInterpolated<Shares> {
            from place in Row(to)
            select new Shares(Rows.Relocated(index, to), _total);
 
-    [Description("Moves the boundary between two neighbors by a share of the whole. Each keeps a stated least share, or what the smaller one has where that is less")]
     public Fin<Shares> Traded(int boundary, double amount, double least = 0d)
         => from before in Free(boundary)
            from after in Free(boundary + 1)

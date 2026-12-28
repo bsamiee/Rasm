@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using BitFaster.Caching;
@@ -22,7 +21,6 @@ namespace Rasm.Metal.Reconstruction;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What the frames of one moving view left for the next, for steps that gather light or motion over time. Hold one for each view and dispose of it with the view")]
 public sealed class TemporalHistory : IDisposable {
     private readonly Lock _gate = new();
     private Option<ImmutableList<(object Key, IDisposable State)>> _steps = Some(ImmutableList<(object Key, IDisposable State)>.Empty);
@@ -32,7 +30,6 @@ public sealed class TemporalHistory : IDisposable {
     private uint _first;
     private bool _whole;
 
-    [Description("Opens the next frame. It goes on from the last unless that one failed, or stands in a buffer of a host that nobody has committed while this one goes into another")]
     internal Fin<TemporalFrame> Begin(int steps, bool reset, Option<IMTLCommandBuffer> lent) {
         Option<(nint Handle, MPSCommandBuffer Commands)> last;
         Fin<TemporalFrame> begun;
@@ -64,7 +61,6 @@ public sealed class TemporalHistory : IDisposable {
                     }));
     }
 
-    [Description("Pixels to move the whole picture right and down in the next frame, at most half a pixel either way. No frame repeats another, so a view at rest goes on filling its pixels")]
     public Vector2 Jitter {
         get {
             lock (_gate)
@@ -72,7 +68,6 @@ public sealed class TemporalHistory : IDisposable {
         }
     }
 
-    [Description("States how a frame ended. A failure reaches the frames that went on from it, and none that started afresh since")]
     internal Unit Ended(uint frame, bool completed) {
         Option<(nint Handle, MPSCommandBuffer Commands)> held;
         lock (_gate) {
@@ -105,7 +100,6 @@ internal sealed class TemporalFrame(TemporalHistory history, uint number, bool c
     internal Unit Ended(bool completed) => history.Ended(number, completed);
 }
 
-[Description("Time a step last drew, by its own clock")]
 internal sealed class StepClock : IDisposable {
     private double _seconds;
 
@@ -249,7 +243,6 @@ internal static class AccumulatedPicture {
 
     // --- [SETTINGS]
 
-    [Description("How the mean of a stream goes on from the frame drawn so many seconds before")]
     internal static reconstruction_accumulation Averaged(Accumulation settings, double seconds)
         => new() {
             interval = (float)seconds, half_life = settings.HalfLife.Map(static time => (float)time.TotalSeconds).IfNone(float.PositiveInfinity),

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.IO.Hashing;
 using System.Runtime.InteropServices;
@@ -11,25 +10,24 @@ namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record MotionKey(NodaTime.Duration Time, double Value, [property: Description("Pace of the way to this value from the one before it")] Easing Toward);
+public sealed record MotionKey(NodaTime.Duration Time, double Value, Easing Toward);
 
 public closed record MotionCurve {
     public sealed record Keys(Seq<MotionKey> Points) : MotionCurve;
 
     public sealed record Wander(
-        [property: Description("Share of the value it strays by")] double Reach, [property: Description("Turns of direction per second")] double Rate, int Seed = 0) : MotionCurve {
+        double Reach, double Rate, int Seed = 0) : MotionCurve {
         public static Wander Default { get; } = new(0.25d, 1d);
     }
 
     public sealed record Pulse(
-        [property: Description("Share of the value it swings by")] double Reach,
-        [property: Description("Swings per second")] double Rate,
-        [property: Description("Start of the first swing in turns")] double Phase = 0d) : MotionCurve {
+        double Reach,
+        double Rate,
+        double Phase = 0d) : MotionCurve {
         public static Pulse Default { get; } = new(0.25d, 1d);
     }
 
     public sealed record Bursts(
-        [property: Description("Events per second, the value 0 between them")]
         [property: Range(0d, double.MaxValue, MinimumIsExclusive = true)] double Rate, NodaTime.Duration Length, int Seed = 0)
         : MotionCurve {
         public static Bursts Default { get; } = new(2d, NodaTime.Duration.FromMilliseconds(120));

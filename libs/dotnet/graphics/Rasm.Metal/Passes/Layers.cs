@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
@@ -10,7 +9,6 @@ namespace Rasm.Metal.Passes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A picture laid on those beneath it, and what of it shows: a matte prepared as a picture, or fields that read the picture beneath")]
 internal sealed record LaidPicture(imaging_layer Settings, Picture Picture) {
     internal Option<Picture> Transmission { get; init; }
     internal Option<Picture> Mask { get; init; }
@@ -24,7 +22,6 @@ internal sealed record LaidPicture(imaging_layer Settings, Picture Picture) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Layers {
-    [Description("Pictures one stack can name, those its fields read included")]
     internal const int Most = 8 * sizeof(ulong) - (int)imaging_layers_role.laid;
 
     internal static Fin<LaidPicture> Laid(Picture.Composited composited)

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using LanguageExt.ClassInstances;
 using Rasm.Drafting.Annotation;
@@ -48,7 +47,6 @@ public sealed record StyleSpec {
 
     public Option<Prune> Prune { get; init; }
 
-    [Description("Styles of drawings that each stand at their scale on a sheet, with a section style for every material of their practice")]
     public static StyleSpec From(RhinoDoc doc, Seq<StyleMetrics> drawings, Seq<StrokeStyle> additionalStrokes = default) {
         Seq<StyleMetrics> styles = drawings.Strict();
         Seq<LineGroup> lines = styles.Map(static style => style.Lines).Distinct().Strict();

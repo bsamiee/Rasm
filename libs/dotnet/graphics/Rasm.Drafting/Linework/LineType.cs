@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Drafting.Sheets;
 using UnitsNet;
 
@@ -44,7 +43,6 @@ public sealed partial class LineType {
     private static QuantityValue Drawn(QuantityValue multiple, bool rounded)
         => !rounded ? multiple : multiple > QuantityValue.Zero && multiple <= QuantityValue.One ? QuantityValue.Zero : multiple - 1;
 
-    [Description("Factor on a dash pattern that ends a line of this many periods on a mark of this share of a period. Without a mark the line holds whole periods")]
     public static double Fit(double periods, double mark = 0d, int minimum = 1) {
         double shorter = double.Max(double.Floor(periods - mark), mark > 0d ? minimum : int.Max(minimum, 1)) + mark;
         double longer = shorter + 1d;
@@ -58,7 +56,6 @@ public sealed partial class LineType {
 public sealed record StrokeStyle(LineType Type, LineWidth Width) {
     private static readonly Ratio s_full = Ratio.FromPercent(100);
 
-    [Description("Ends each dash in a half circle, with the dashes shortened by a width so that they keep their drawn length. Square ends without it")]
     public bool Rounded { get; init; }
     public Ratio Screening { get; init => field = UnitMath.Clamp(value, Ratio.Zero, s_full); } = s_full;
     public Ratio Transparency { get; init => field = UnitMath.Clamp(value, Ratio.Zero, s_full); } = Ratio.Zero;
@@ -71,7 +68,6 @@ public sealed record StrokeStyle(LineType Type, LineWidth Width) {
 
     public IterableNE<UnitsNet.Length> PatternAt(DrawingScale scale) => Pattern.Map(scale.ToModel);
 
-    [Description("Factor on the pattern that lets a line of this span open and close on its first mark, or a closed one hold whole periods")]
     public Option<QuantityValue> FitScale(UnitsNet.Length span, int minimumCycles = 1, bool closed = false)
         => !IsContinuous && minimumCycles >= 0 && SheetBounds.Positive(span)
             ? Some(Period).Filter(SheetBounds.Positive).Map(period => (QuantityValue)LineType.Fit(

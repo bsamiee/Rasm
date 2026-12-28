@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Numerics;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
@@ -11,9 +10,7 @@ namespace Rasm.Masonry;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A ring of stones on an arch, its lengths as shares of the clear span. Stations run along the soffit, 0 at the left foot, 1 at the crown and 2 at the right foot")]
 public sealed class RingSection {
-    [Description("An order in its place: its layer through the wall, the headers of its layer laid before it, the thickness its lengths are counted in, and how far each of its own headers runs from the soffit")]
     private sealed record Course(ArchOrder Order, int Layer, int Before, double Module, Seq<(RingDistance Low, RingDistance High)> Headers);
 
     internal const double Drawn = 1e-5;
@@ -38,22 +35,18 @@ public sealed class RingSection {
 
     public ArchRing Ring { get; }
 
-    [Description("Where neighbors end the ring over a pier")]
     public RingEnds Ends { get; }
 
     private ArchProfile Profile { get; }
 
-    [Description("The point every joint of a flat arch runs to")]
     public Option<Complex> Aim { get; }
 
-    [Description("The stone over the middle of the span, where the count is odd")]
     public Option<int> Middle { get; }
 
     public double KeystoneLimit { get; }
 
     public Seq<double> Beds { get; }
 
-    [Description("Where each stone begins and ends, a joint apart")]
     public Seq<(double From, double To)> Spans { get; }
 
     private RingSection(ArchShape shape, ArchRing ring, RingEnds ends, double floor) {
@@ -109,7 +102,6 @@ public sealed class RingSection {
         static double Within(double reach, double back) => double.Abs(reach - back) <= ArchProfile.Tolerance ? back : reach;
     }
 
-    [Description("A ring that can be laid on the arch, or the first limit it passes: its thickness, then its stones and keystone, then its abutments, courses and joints. Lengths are shares of the clear span, and courses of the wall are counted from the floor")]
     public static Fin<RingSection> Of(ArchShape shape, ArchRing ring, double tolerance = ArchProfile.Tolerance, Option<RingEnds> ends = default, double floor = 0d) {
         bool flat = shape.Type.HasSkewback;
         return ring switch {
@@ -154,28 +146,22 @@ public sealed class RingSection {
 
     public double Length => Profile.Bedding.TotalLength;
 
-    [Description("Length available for equal stones on the shorter side, counted across both halves")]
     public double Available => 2d * _lines.Shortest;
 
     // --- [STONES]
 
-    [Description("Every stone that bears from the left foot, through the whole thickness of the orders that do")]
     public Seq<MasonryUnit> Stones => _stones.Value;
 
-    [Description("The ring cut across at stations close enough to draw it, at every bed among them")]
     public Seq<(double At, Joint Joint)> Sections => _sections.Value;
 
     public Joint Across(double along) => new(Inner(along), Outer(along));
 
-    [Description("How far a stone stands above the back of the ring")]
     public double Raised(int stone) => Ring.KeyProjection * Keyed(stone);
 
-    [Description("How much of the shape of the keystone a stone takes: all of it in the middle, less with each step down from there")]
     private double Keyed(int stone) => Ring.Keystone ? Middle.Map(middle => double.Max(0d, 1d - int.Abs(stone - middle) / (_steps + 1d))).IfNone(0d) : 0d;
 
     private (RingDistance Low, RingDistance High) Bearing(int stone) => Raised(stone) is > 0d and var raised ? (_bearing.Low, _back.Raised(raised)) : _bearing;
 
-    [Description("A stone cut along a bed that runs through it")]
     internal Joint Through(int stone, double along) {
         (RingDistance low, RingDistance high) = Bearing(stone);
         RingBed bed = _lines.Bed(along);
@@ -204,7 +190,6 @@ public sealed class RingSection {
             joints.Map(centers => Stepped(back, ends, centers, point.IsSome, high)).IfNone(back));
     }
 
-    [Description("The back of a stone taken out along its beds to the courses of the wall. Where a bed runs out past the stone below, the side stands over that end")]
     private Seq<ArcVertex> Stepped(Seq<ArcVertex> back, (RingBed From, RingBed To, int FromPoint) ends, (RingBed From, RingBed To) joints, bool pointed, RingDistance high) {
         Complex from = Reaching(back[^1].Position, pointed && ends.FromPoint is 0 ? _lines.Bed(1d).Outward : ends.From.Outward, joints.From);
         Complex to = Reaching(back[0].Position, pointed && ends.FromPoint is -1 ? _lines.Bed(1d).Outward : ends.To.Outward, joints.To);
@@ -229,7 +214,6 @@ public sealed class RingSection {
         }
     }
 
-    [Description("The turns of the stepped edge. Two stones on the same course share a level, and a bed without mortar ends at one corner")]
     private static Seq<ArcVertex> Corners(Seq<Complex> path) {
         return path.Fold(Seq<ArcVertex>(), Added);
 
@@ -244,7 +228,6 @@ public sealed class RingSection {
             => double.Abs((middle - first).Cross(last - middle)) <= ArchProfile.Tolerance * (Complex.Abs(middle - first) + Complex.Abs(last - middle));
     }
 
-    [Description("The outer edge of the stepped stones from the right foot to the left")]
     private Seq<ArcVertex> Rim(double tolerance) {
         Seq<MasonryUnit> outer = toSeq(Laid(_courses[_outer], _outer, tolerance, returns: false)
             .GroupBy(static unit => unit.Address.Place).Select(static pieces => pieces.Last())).Strict();
@@ -256,7 +239,6 @@ public sealed class RingSection {
 
     // --- [BEDS]
 
-    [Description("Shares of the rise up to which whole courses can lie level, from the first course up, each with its station. None on an arch that springs from a sloped bed")]
     public Seq<(double Share, double Station)> LevelCourses => _levels.Value;
 
     public (Complex At, Complex Outward) Bed(double along) {
@@ -264,7 +246,6 @@ public sealed class RingSection {
         return (bed.At, bed.Outward);
     }
 
-    [Description("Where a bed stands at a count of stones, and the count that brings it to a station")]
     public (Func<double, double> AtWidths, Func<double, double> WidthsAt) Bedding(int bed) {
         bool left = bed <= Ring.Count / 2;
         double divisions = 2d * int.Min(bed, Ring.Count - bed);
@@ -275,7 +256,6 @@ public sealed class RingSection {
 
     public Complex Inner(double along) => _lines.At(RingDistance.Soffit, _lines.Bed(along));
 
-    [Description("The compass center each joint runs from, with its foot on the soffit, where the center is in reach")]
     public Seq<(Complex At, Complex Foot)> JointCenters
         => Beds.Tail.Init.Choose(along => (Aim || Profile.Bedding.Bed(along).Arc.Map(index => Profile.Arcs[index])
                 .Filter(arc => arc.Radius <= CompassStroke.Reach && Complex.Abs(_lines.Bed(along).Outward - Profile.Bedding.Outward(along)) <= ArchProfile.Tolerance)
@@ -291,7 +271,6 @@ public sealed class RingSection {
         return _lines.Traced(back, _lines.Station(back, _lines.Bed(to)), _lines.Station(back, _lines.Bed(from)), tolerance);
     }
 
-    [Description("The back of the ring between two stations of the soffit, as the line it is drawn by")]
     public Seq<Complex> Extrados(double from, double to, double raised = 0d) => ArcPolygon.Flattened(Back(from, to, raised, Drawn), Drawn).Rev().Strict();
 
     // --- [OUTLINES]
@@ -316,7 +295,6 @@ public sealed class RingSection {
         }
     }
 
-    [Description("The back of the ring from foot to foot, up and over a raised keystone")]
     public Seq<Complex> Roof => _roof.Value;
 
     public Seq<Complex> Outline(double floor) {
@@ -330,7 +308,6 @@ public sealed class RingSection {
         }
     }
 
-    [Description("What lies past the lines the ring ends on, and the gap before them")]
     private Seq<ArcPolygon> Cuts(ArcPolygon face, double gap)
         => Ends.Left.IsNone && Ends.Right.IsNone ? [] : Cuts(face.Bounds, gap);
 
@@ -348,11 +325,9 @@ public sealed class RingSection {
         => toSeq(Cuts(face, 0d).Fold(Seq(face), (held, cut) => held.Bind(part => part.Difference(cut, tolerance)).Strict())
             .OrderByDescending(static part => part.Area)).Head.IfNone(face);
 
-    [Description("The first stone of the bearing ring at either foot")]
     public bool AtFoot(UnitAddress address, bool left)
         => address == new UnitAddress((left ? 0 : Ring.Count - 1) - Ring.Count / 2, _courses[_first].Before, _courses[_first].Layer);
 
-    [Description("What the lines leave of a unit. A sliver no mason would lay goes")]
     private Seq<MasonryUnit> Ended(MasonryUnit unit, double tolerance) {
         bool shared = Ends.Shared && (AtFoot(unit.Address, left: true) || AtFoot(unit.Address, left: false));
         return toSeq(Cuts(unit.Face, shared ? 0d : Ring.Joint / 2d)
@@ -360,7 +335,6 @@ public sealed class RingSection {
             .OrderByDescending(static part => part.Face.Area)).Take(1).Strict();
     }
 
-    [Description("Outline of the ring with its level returns and what it spans down to a floor, grown by the joint around it")]
     public ArcPolygon Opening(double joint, double tolerance, double floor = 0d)
         => BetweenPiers(_courses.Bind(course => Returns(course, -1, 0d) + Returns(course, 1, 0d)).Fold(Spanned(joint, tolerance, Profile.Line.Floor(floor)),
             (held, brick) => held.Union(brick.Inflated(joint), tolerance).Head.IfNone(held)), tolerance);
@@ -377,7 +351,6 @@ public sealed class RingSection {
 
     // --- [UNITS]
 
-    [Description("Every unit as it is laid, from the left foot: that jamb upward, each order from the soffit out, the other jamb down, and the screen from the floor. Edges follow the arch to the tolerance")]
     public Seq<MasonryUnit> Units(double tolerance, double floor = 0d) {
         Seq<MasonryUnit> stones = _laid.GetOrAdd(tolerance, held => _courses.Map((course, index) => Laid(course, index, held)).Flatten().Bind(unit => Ended(unit, held)).Strict());
         double sill = Profile.Line.Floor(floor);
@@ -385,7 +358,6 @@ public sealed class RingSection {
             + Ring.Screen.Filter(_ => Profile.Rise - sill > 4d * Ring.Joint + tolerance).ToSeq().Bind(screen => Screened(screen, stones, tolerance, sill))).Strict();
     }
 
-    [Description("Bricks of the screen in level courses, those along the edge cut to it. The middle of the opening holds one of the lowest")]
     private Seq<MasonryUnit> Screened(ArchScreen screen, Seq<MasonryUnit> stones, double tolerance, double floor) {
         ArcPolygon opening = Profile.Line.Opening(tolerance, floor).Inflated(-Ring.Joint);
         Seq<ArcPolygon> clear = Ring.KeyDrop > 0d ? stones.Find(static stone => stone.Kind.Is(UnitKind.Key))
@@ -469,7 +441,6 @@ public sealed class RingSection {
 
     private static int Rounded(double stones) => int.Max(1, (int)double.Round(stones, MidpointRounding.ToEven));
 
-    [Description("Bricks of the level course in which an order runs on along the wall from one foot. The nearest reaches under the ring, which cuts it")]
     private Seq<ArcPolygon> Returns(Course course, int side, double joint) {
         RingBed foot = _lines.Bed(side < 0 ? 0d : 2d);
         (Complex inner, Complex outer) = (_lines.At(course.Headers[0].Low, foot), _lines.At(course.Headers[^1].High, foot));
@@ -511,7 +482,6 @@ public sealed class RingSection {
 
     // --- [STABILITY]
 
-    [Description("The ring as blocks on their beds, each under its own weight and that of the wall above it. Gravity points straight down unless it is given")]
     public Fin<RigidBlockRing> Loaded(Option<WallLoad> wall = default, Option<Complex> gravity = default) {
         Complex pull = gravity.IfNone(new Complex(0d, -1d));
         return from projected in Fault.Unless(Complex.Abs(pull) > ArchProfile.Tolerance && Complex.IsFinite(pull), MasonryReason.GravityOutsideSection, pull)
@@ -522,13 +492,11 @@ public sealed class RingSection {
                select ring;
     }
 
-    [Description("Where the thrust runs in the ring and how much room it has. A ring that falls has an answer too, and refuses in its Standing")]
     public Fin<RingStability> Assess(Option<WallLoad> wall = default, Option<Complex> gravity = default, CancellationToken token = default)
         => Loaded(wall, gravity).Bind(ring => ring.Assess(RingStability.Bands, token: token)
             .Map(assessment => new RingStability(assessment, ring, this, wall, gravity.Map(Complex.Abs).IfNone(1d))))
             .MapFail(static error => error.HasReason(StaticsReason.Unstable) ? Fault.Of(MasonryReason.Unstable, subject: null, inner: error) : error);
 
-    [Description("Least thickness at the crown at which the ring stands, and at which its line keeps to the middle third, none where it does not within the crowns given")]
     public static (Option<double> Standing, Option<double> Central) LeastCrowns(ArchShape shape, ArchRing ring, ParameterSpan crowns,
         Option<WallLoad> wall = default, Option<Complex> gravity = default, CancellationToken token = default) {
         double least = shape.Type.HasSkewback ? double.Max(crowns.Start, shape.Profile.Rise + 2d * ArchProfile.Tolerance) : crowns.Start;

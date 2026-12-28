@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Display.Cameras;
@@ -18,25 +17,20 @@ namespace Rasm.RhinoCommon.Widgets.Pictures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("One of several pictures side by side, and what choosing it does. A choice that failed says why in its place")]
 public sealed record PictureBand(Key Id, string Label, Fin<IO<Unit>> Pick) {
     public bool Current { get; init; }
 
-    [Description("Without one the model shows through, and the pointer reaches its objects. The label then chooses the band")]
     public Option<CameraPicture> Picture { get; init; }
 }
 
-[Description("Pictures from one camera beside each other across a view, each showing its own part of the same frame. The one under the pointer widens")]
 public sealed record PictureBands(Key Key, CameraView Camera, Seq<PictureBand> Bands) {
     private static readonly TimingCurve.Eased s_fill = new(NodaTime.Duration.FromMilliseconds(300), Easing.Validated(0.22d, 0.8d, 0.24d, 1d).ThrowIfFail());
     private static readonly TimingCurve s_follow = new TimingCurve.Decay(NodaTime.Duration.FromSeconds(double.Log(0.5d) / (60d * double.Log(0.8d))));
 
     public (string Loading, string Failed) Unavailable { get; init; } = (LocalText.Of("Loading").Local, LocalText.Of("Unavailable").Local);
 
-    [Description("Band that widens over all others, as after a choice. Filled waits until it covers them")]
     public Option<Key> Filling { get; init; }
 
-    [Description("Camera of the viewport the bands lie over. They cover the part of the frame it sees, and nothing where it stands elsewhere")]
     public Option<(CameraView Viewer, Tolerances Tolerance)> Over { get; init; }
 
     public Unicolour Shade { get; init; } = new(ColourSpace.Rgb, 0d, 0d, 0d);

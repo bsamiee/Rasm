@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -91,7 +90,6 @@ public static class Groups {
            from written in UserText.Write(copy, text.IfNone(HashMap<EqStringOrdinalIgnoreCase, string, string>()).Map(static value => Some(value)))
            select index;
 
-    [Description("Hides, shows, locks or unlocks the members through the group table, and answers how many changed")]
     public static IO<int> Act(RhinoDoc doc, ComponentRef<Group> address, Func<GroupTable, int, int> act)
         => Commits.Write(doc, Find(doc, address).Bind(held => EditTransaction.Keep(doc, Members(doc.Groups, held)) >> IO.lift(() => act(doc.Groups, held.Index))));
 

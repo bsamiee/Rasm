@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Editing.Properties;
@@ -55,7 +54,6 @@ public sealed partial class FilmicLook {
         ], curve.Map(static _ => DisplayDevice.Srgb.Encoding))).As();
 }
 
-[Description("What a picture is shown or was graded on. A display of its own peak, black or gamut starts from a named one")]
 public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut LimitingGamut) : INamedValues<DisplayDevice> {
     public static DisplayDevice Srgb { get; } = Of(ColorEncoding.Srgb);
     public static DisplayDevice DisplayP3 { get; } = Of(new(Gamut.DisplayP3, Transfer.Gamma.Srgb));
@@ -69,10 +67,8 @@ public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut
 
     private readonly Option<Luminance> _black;
 
-    [Description("Darkest it shows")]
     public Luminance Black { get => _black.IfNone(() => Luminance.FromNits(Encoding.Transfer.Range.MinLuminance)); init => _black = value; }
 
-    [Description("Times brighter than white in a standard picture it goes")]
     public float Headroom => (float)(Peak.Nits.ToDouble() / DynamicRange.Standard.WhiteLuminance);
 
     public static Seq<(string Name, DisplayDevice Value)> NamedValues { get; } = [
@@ -86,7 +82,6 @@ public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut
     public static DisplayDevice Of(ColorEncoding encoding, Option<Gamut> limitingGamut = default)
         => new(encoding, Luminance.FromNits(encoding.Transfer.Range.MaxLuminance), limitingGamut.IfNone(encoding.Gamut));
 
-    [Description("The signal of a display a picture was graded on as this display's own, its light kept and what lies past this peak rolled off by BT.2390")]
     public ColorTransform From(DisplayDevice mastered, float black = 0f, float kneeOffset = 0.5f)
         => ColorTransform.Of([
             mastered.Encoding.To(Encoding),
@@ -95,7 +90,6 @@ public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut
         ]);
 }
 
-[Description("A picture made from scene light, as the steps between two encodings. ToneMapping gives one for a display")]
 public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Steps, Option<ColorEncoding> Signal) {
     // --- [FORMATION]
 

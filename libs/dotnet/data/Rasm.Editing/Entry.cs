@@ -1,11 +1,9 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 
 namespace Rasm.Editing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A value with a key that stays with it while others come, go and move")]
 public sealed record Entry<T>([property: KeyAttribute] Key Key, T Value) where T : notnull;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

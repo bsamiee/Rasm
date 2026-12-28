@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using MathNet.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
@@ -15,19 +14,15 @@ namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A step that can read around each pixel: a filter, a rounding to fewer levels or colors, or what is drawn over a picture")]
 public readonly union PictureStep(ImageFilter, QuantizationScheme, PictureGenerator, SortOrder);
 
 public sealed record EffectReach(
-    [property: Description("Pixels read on every side of one")] int Pixels,
-    [property: Description("Pixels a window starts on a multiple of")] int Grid = 1) {
-    [Description("Reach of a step that reads what another one drew")]
+    int Pixels,
+    int Grid = 1) {
     public static EffectReach operator +(EffectReach first, EffectReach second) => new(first.Pixels + second.Pixels, Shared(first, second));
 
-    [Description("Reach of two steps that read one picture beside each other")]
     public static EffectReach operator |(EffectReach first, EffectReach second) => new(int.Max(first.Pixels, second.Pixels), Shared(first, second));
 
-    [Description("Reach of a step done on a picture so many times smaller each way, whose detail is put back after")]
     public static EffectReach operator *(EffectReach reach, int times) => times is 1 ? reach : new(times * (reach.Pixels + 2), times * reach.Grid);
 
     internal static Option<EffectReach> Widest<T>(Seq<T> parts, Func<T, Option<EffectReach>> reach)
@@ -36,7 +31,6 @@ public sealed record EffectReach(
     private static int Shared(EffectReach first, EffectReach second) => (int)Euclid.LeastCommonMultiple(first.Grid, second.Grid);
 }
 
-[Description("Pictures of numbers a step makes of all of a picture, so many times smaller each way, with how far they read around a pixel of it")]
 internal sealed record EffectSweep(int Reduction, int Count, EffectReach Reach, Func<Picture, EffectContext, Fin<Seq<Picture>>> Made);
 
 public sealed record EffectNeeds {
@@ -57,11 +51,9 @@ public sealed record EffectNeeds {
     public Seq<string> Clips { get; init; }
     public bool Subject { get; init; }
 
-    [Description("Whether it follows regions found in the picture")]
     public bool Regions { get; init; }
     public bool Time { get; init; }
 
-    [Description("Whether it reads frames of the shot other than the one drawn, or what those before it have left")]
     public bool Shot { get; init; }
 
     internal static EffectNeeds FromSettings(object state) => Read(state, ImmutableHashSet.Create<object>(ReferenceEqualityComparer.Instance));

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -78,7 +77,6 @@ public sealed record DriverField<T>(Bound<Driven<T>> Value) : View.Component whe
 
 public sealed record ResponseTrack<T>(Bound<Response<T>> Value, Scale Along) : View.Component where T : notnull {
     public Func<Bound<T>, View> Editor { get; init; } = static bound => Form.Control(bound);
-    [Description("Places along the track at which a smooth response of colors is worked out")]
     public int Samples { get; init; } = 33;
     public Seq<View> Tools { get; init; }
     public Option<Bound<Selection>> Chosen { get; init; }

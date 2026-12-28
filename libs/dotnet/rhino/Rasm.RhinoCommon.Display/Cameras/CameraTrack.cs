@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing.Values;
 using Rhino;
 using Rhino.DocObjects;
@@ -7,7 +6,6 @@ namespace Rasm.RhinoCommon.Display.Cameras;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("The way of a camera or of what it looks at, as a document stores it")]
 public closed record CameraPath {
     public sealed record FromCurve(Guid CurveId) : CameraPath {
         public bool Reversed { get; init; }
@@ -23,7 +21,6 @@ public closed record CameraPath {
 
         public bool Closed { get; init; }
 
-        [Description("Takes the same time from each point to the next, as points recorded at a steady rate do. The pace is even along the path otherwise")]
         public bool Timed { get; init; }
 
         private bool RepeatsStart => !Timed && Points.Count > 2 && Points[0] == Points[^1];
@@ -43,7 +40,6 @@ public closed record CameraPath {
         }
     }
 
-    [Description("The plan walked over the ground below it, stairs and ramps included, with the eye at this height. The stride is the length over which a step evens out")]
     public sealed record AboveGround(CameraPath Plan, Seq<Guid> Ground, double Height, double Stride) : CameraPath;
 
     public CameraPath ReversedPath()
@@ -68,14 +64,11 @@ public closed record CameraPath {
 public enum CameraInterpolation { RelativePose, Spline }
 
 public sealed record CameraKeyframe(CameraView View) {
-    [Description("Pace toward the next key. None holds this view and cuts to it")]
     public Option<Easing> Departure { get; init; } = Some(Easing.Linear);
 
-    [Description("Share of the track the key stands at. Keys without one are spread evenly between those with one")]
     public Option<double> Station { get; init; }
 }
 
-[Description("A camera over time. Marks and cuts are shares of the length, so they stay where they are at every rate of frames")]
 public sealed class CameraTrack {
     private const double Snap = 1e-12;
 
@@ -291,7 +284,6 @@ public sealed class CameraTrack {
     }
 }
 
-[Description("The frames of a track at a rate")]
 public sealed class CameraSequence {
     private readonly double _intervals;
 

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
@@ -171,7 +170,6 @@ internal sealed record HitMap {
     internal Option<OpenedView> OpeningAround(Seq<Key> path, Func<OpenedView, bool> opens)
         => path.Inits.Rev().Choose(prefix => Triggers.Find(view => view.Anchor == prefix && opens(view))).Head;
 
-    [Description("The view a drag from a path lifts, and what a click there opens. What takes a press inside that view, or opens by one, keeps it")]
     internal Option<(LayoutNode Layout, Lift Lift, Option<OpenedView> Opens)> Lifting(Seq<Key> over)
         => from layout in over.Inits.Rev().Choose(Node).Find(static node => node.View.Behavior.Lift.IsSome)
            from lift in layout.View.Behavior.Lift

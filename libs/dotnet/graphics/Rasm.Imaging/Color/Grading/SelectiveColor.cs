@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
@@ -41,7 +40,6 @@ public sealed partial class HueRange {
             var rgb => center with { X = (float)((new Unicolour(ColourSpace.Rgb, rgb.X, rgb.Y, rgb.Z).Hsb.H / 360d + 1d / 6d) % 1d) },
         };
 
-    [Description("The range as masks over a picture in the signal of a style")]
     public Seq<Mask> Selection(GradingStyle style, Gamut working) {
         bool encoded = style.Stops;
         return Seq(
@@ -67,8 +65,8 @@ public sealed partial class HueRange {
 public sealed record SelectiveColor(
     HueRange Range,
     UnitsNet.Angle Shift = default,
-    [property: Range(0f, 4f)] [property: Usual(0d, 2d)] float Saturation = 1f,
-    [property: Description("Stops of light inside the range")][property: Range(-4f, 4f)] float Exposure = 0f) : IEffect<SelectiveColor>, IDomains<SelectiveColor> {
+    [property: Range(0f, 4f)][property: Usual(0d, 2d)] float Saturation = 1f,
+    [property: Range(-4f, 4f)] float Exposure = 0f) : IEffect<SelectiveColor>, IDomains<SelectiveColor> {
     public static SelectiveColor Default { get; } = new(HueRange.Open);
 
     public static SelectiveColor HueIsolation { get; } = Default with { Isolated = true };
@@ -76,16 +74,12 @@ public sealed record SelectiveColor(
     public static Seq<DomainRule<SelectiveColor>> Domains { get; } =
         [DomainRule.Of(static (SelectiveColor state) => state.Shift, static _ => Scale.Angle.Within(-double.Pi, double.Pi) with { Curve = new ScaleCurve.Periodic(double.Tau) })];
 
-    [Description("Dye added to the colors' own, 1 for twice as much and -1 for none. A gray holds no dye and stays")]
-    [Range(-1f, 8f)] [Usual(-1d, 2d)] public float Density { get; init; }
+    [Range(-1f, 8f)][Usual(-1d, 2d)] public float Density { get; init; }
 
-    [Description("Color the range is mixed toward, as far as it is opaque")]
     public Option<Unicolour> Tint { get; init; }
 
-    [Description("Turns and scales chroma in Oklab, where a hue stays itself as chroma rises")]
     public bool Perceived { get; init; }
 
-    [Description("Shows every other color in gray")]
     public bool Isolated { get; init; }
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
@@ -108,7 +102,7 @@ public sealed record SelectiveColor(
         => Some<Func<Vector3, Fin<SelectiveColor>>>(light => Range.Around(light).Map(range => this with { Range = range }));
 }
 
-public sealed record InkAdjustment(InkFamilies Inks, [property: Unit(RatioUnit.DecimalFraction)] [property: Range(0f, 1f)] float Amount = 1f) : IEffect<InkAdjustment> {
+public sealed record InkAdjustment(InkFamilies Inks, [property: Unit(RatioUnit.DecimalFraction)][property: Range(0f, 1f)] float Amount = 1f) : IEffect<InkAdjustment> {
     public static InkAdjustment Default { get; } = new(new InkFamilies(toSeq(Range(0, 6)).Map(static family => (family / 6f, default(InkChange)))));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {

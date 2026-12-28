@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Views;
@@ -14,24 +13,19 @@ namespace Rasm.RhinoCommon.Widgets.Gumballs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What turns a gumball: one of Rhino's alignments, or a plane")]
 public readonly union GumballBasis(GumballAlignment, Plane);
 
-[Description("Where a gumball stands on what it moves. What is left out stays as Rhino has it")]
 public sealed record GumballPlacement {
     public Option<ViewportTarget> Viewport { get; init; }
     public Option<GumballBasis> Basis { get; init; }
 
-    [Description("Turns with the shape of an object, as along a curve, in place of with its own frame")]
     public bool FollowsShape { get; init; }
 
     public Option<Point3d> Pivot { get; init; }
     public bool CentersOnBounds { get; init; }
 
-    [Description("Which of the objects turns the gumball for all of them")]
     public Option<int> ReferenceIndex { get; init; }
 
-    [Description("How far each scale handle stands from the middle, measured on the objects where it is left out")]
     public (Option<double> X, Option<double> Y, Option<double> Z) ScaleGrips { get; init; }
 
     public Option<GumballScaleMode> ScaleMode { get; init; }

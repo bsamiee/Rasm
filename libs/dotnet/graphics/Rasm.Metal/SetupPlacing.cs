@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Shading;
@@ -16,12 +15,11 @@ namespace Rasm.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A setup where it stands in a scene. A white card that faces a lamp of 0 stops sends back a radiance of 1")]
 public sealed record PlacedSetup(
-    [property: Description("Each with the temperature of the body whose spectrum it has, none for a lamp known by its color")] Seq<(EffectLamp Lamp, Option<UnitsNet.Temperature> Body)> Lamps,
+    Seq<(EffectLamp Lamp, Option<UnitsNet.Temperature> Body)> Lamps,
     Seq<LampMask> Cards,
-    [property: Description("Sky and ground, or the room, with up as +z of the scene")] Studio Surroundings,
-    [property: Description("Light on a white card that shows as 1")] Illuminance Illuminance);
+    Studio Surroundings,
+    Illuminance Illuminance);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,7 +27,6 @@ public static class SetupPlacing {
     private static readonly shading_light_daylight s_daylight = LightDaylight.Measured.Parameters();
 
     extension(LightingSetup setup) {
-        [Description("The same light as lamps, cards and a sky alone. The sun of a clear day, the slope and the rim are lamps, each lamp states its own distance, none is mirrored, and the light it is exposed for is a number")]
         public unsafe LightingSetup Plain {
             get {
                 using PinnedMemory pins = new();
@@ -41,7 +38,6 @@ public static class SetupPlacing {
             }
         }
 
-        [Description("Its lamps and cards in a scene. The rows of the stand are the directions to the right, up and toward the camera, each as long as the radius of the subject, and the middle of the subject, as those of the frame of a camera")]
         public unsafe PlacedSetup Placed(Matrix4x4 stand) {
             using PinnedMemory pins = new();
             shading_light[] lamps = new shading_light[setup.Lamps.Count + ShadingTypes.shading_light_rig_added_lamps];
@@ -54,15 +50,12 @@ public static class SetupPlacing {
                 toSeq(cards).Map(LampMask.Of).Strict(), Studio.Of(placed.surroundings), Illuminance.FromLux(placed.illuminance));
         }
 
-        [Description("The setup lit as a photograph is, for any renderer to measure")]
         public Reading<LightingSetup> Following(PixelFrame photograph, int most = 3) {
             Picture picture = Picture.Of(photograph, ColorEncoding.LinearSrgb);
             Picture small = new Picture.Filtered(picture, new ImageFilter.Scale(photograph.Size.Fitted(PixelExtent.Validated(256, 256).ThrowIfFail()), Resampling.Linear));
             return (picture.Read(new Measurement.Lighting()), small.Read(new Measurement.Palette(most))).Apply((light, palette) => setup.Following(light, palette, most)).As();
         }
 
-        [Description("The setup with its key, fill and rim where the lights of a picture stood, in their colors and as bright beside each other, then a lamp for each color of the palette past the widest, up to as many as stated. "
-            + "The setup says what no picture tells: which roles have a lamp, how wide each is and how far away. A picture whose light changes nowhere gives even light alone")]
         public unsafe LightingSetup Following(MeasuredLighting reading, Palette palette, int most = 3) {
             using PinnedMemory pins = new();
             imaging_light light = new() {

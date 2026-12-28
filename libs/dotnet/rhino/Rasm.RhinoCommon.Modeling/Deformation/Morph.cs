@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -22,10 +21,8 @@ public enum PieceFit { Stretched, Sized, Rigid }
 
 public closed record Morph {
     public sealed record Bend(Line Axis, Point3d Through) : Morph {
-        [Description("In radians, on the side of the point. Without it the arc runs through the point")]
         public Option<double> Angle { get; init; }
 
-        [Description("Bends what lies along the axis alone. Otherwise the point decides how far the bend reaches")]
         public bool Straight { get; init; }
 
         public bool Symmetric { get; init; }
@@ -65,7 +62,6 @@ public closed record Morph {
         public Option<Vector3d> Normal { get; init; }
     }
 
-    [Description("Gives the axis a new length. A negative one turns it over")]
     public sealed record Stretch(Line Axis, double Length) : Morph {
         public static Stretch To(Line axis, Point3d end) => new(axis, axis.ClosestParameter(end) * axis.Length);
     }
@@ -79,7 +75,6 @@ public closed record Morph {
     public sealed record Cage(CageShape Shape) : Morph {
         public Seq<CageLocalizer> Localizers { get; init; }
 
-        [Description("Part of the origin the cage moves: one interval of a curve, or one for each direction of a surface")]
         public Seq<Interval> Within { get; init; }
 
         public bool HasOpaqueLocalizers => !Opaque.IsEmpty;
@@ -92,10 +87,8 @@ public closed record Morph {
 
         public Cage WithoutLocalizers() => this with { Localizers = [], Opaque = [] };
 
-        [Description("Control object that lets a person edit this cage in a document")]
         public IO<MorphControl> Control(Conditions conditions) => MorphControls.Create(this, Settings(conditions));
 
-        [Description("Cage a control object or a NURBS cage holds, with the settings of the object. Its curves or surfaces end with the scope")]
         public static IO<(Cage Cage, double Tolerance, bool QuickPreview)> Read(GeometryBase control) => MorphControls.Read(control);
     }
 
@@ -138,7 +131,6 @@ public closed record Morph {
 
     public IO<T> With<T>(Conditions conditions, Func<PreparedMorph, IO<T>> use) => Prepare(conditions).Bind(use).Bracket();
 
-    [Description("Morph a drag or many edits share, held until the scope ends or Release")]
     public IO<PreparedMorph> Prepare(Conditions conditions) {
         Seq<Morph> parts = toSeq(SuperEnumerable.TraverseDepthFirst(this, static part => part is Sequence nested ? nested.Parts : Seq<Morph>()))
             .Filter(static part => part is not Sequence).Strict();
@@ -334,7 +326,6 @@ public sealed class PreparedMorph {
 
     // --- [TANGENTS]
 
-    [Description("Linear part of the morph at each point, which also carries a vector that starts there")]
     public IO<Seq<Transform>> Tangents(Seq<Point3d> at)
         => Points(at.Bind(Probed).Strict())
             .MapFail(static error => Error.Many(error.FoldM(static leaf =>
@@ -362,7 +353,6 @@ public sealed class PreparedMorph {
 
     // --- [PIECES]
 
-    [Description("Move that carries a rigid piece, a block or any other object, by the point it stands on")]
     public IO<Seq<Transform>> Placements(Seq<Point3d> at) => Moves(PieceFit.Rigid, at);
 
     private IO<Seq<Transform>> Moves(PieceFit fit, Seq<Point3d> at)
@@ -386,7 +376,6 @@ public sealed class PreparedMorph {
                 : Scopes.Transfer(held.Map((piece, index) => Operations.Edited(piece, Step.Then<T>(copy => Edited(copy, fit, moves[index])))))
             select Shapes<T>.Corresponding(copies));
 
-    [Description("Edit of one object, so that each object of a document can take a fit of its own")]
     public Step<T> Stepped<T>(PieceFit fit = default) where T : GeometryBase
         => Step.Then<T>(copy => Moves(fit, [copy.GetBoundingBox(accurate: false).Center]).Bind(moves => Edited(copy, fit, moves[0])));
 

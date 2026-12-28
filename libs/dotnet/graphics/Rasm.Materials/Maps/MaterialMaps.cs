@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
@@ -68,7 +67,6 @@ public sealed record MaterialMaps {
                select maps;
     }
 
-    [Description("A window of a raster for parts to be laid on. It holds these values all over, and those of an unformed surface for what the parts will vary")]
     public static Fin<MaterialMaps> Of(PixelExtent extent, Rectangle window, MapPlacement placement, MaterialValues values, Seq<MaterialProperty> varying = default)
         => Fault.Unless(window is { Width: > 0, Height: > 0 } && new Rectangle(0, 0, extent.Width, extent.Height).Contains(window), ImagingReason.Range, (extent, window))
            .Bind(_ => Even(values, extent, window, placement).Holding(values, varying.Distinct().Map(property => PropertyPlane.Even(property, extent, window, material_texel.Unformed.Values(property))).Strict()).Valid);
@@ -114,7 +112,6 @@ public sealed record MaterialMaps {
 
     // --- [PARTS]
 
-    [Description("These maps with a part of the same raster over them: a window of a larger bake, or a brick that was swapped. What lay under the part goes, nothing is copied, and every range is exact again")]
     public Fin<MaterialMaps> With(MaterialMaps part) {
         Seq<MaterialProperty> stated = (Properties + part.Properties).Distinct().Strict();
         Seq<MaterialProperty> alone = stated.Filter(property => Holds(property) != part.Holds(property)).Strict();
@@ -124,7 +121,6 @@ public sealed record MaterialMaps {
                select Holding(shared, [.. stated.Filter(property => property.Channel.Derived || !shared.Includes(property)).AsParallel().Select(property => Covering(property).With(part.Covering(property)))]);
     }
 
-    [Description("Finished maps side by side on a larger raster, each in its window, which maps without a plane fill evenly. A later one lies over an earlier one. Where none lies a property takes the mean of the parts, as a far view averages it in, the largest number where a part holds it, and an identity names nothing")]
     public static Fin<MaterialMaps> Laid(PixelExtent extent, MapPlacement placement, Seq<(Rectangle Window, MaterialMaps Part)> parts) {
         Seq<MaterialMaps> laid = parts.Map(row => new MaterialMaps(extent, row.Window, row.Part.Values, toSeq(row.Part.Planes).Map(plane => plane.At(extent, row.Window.Location)).Strict(), placement)).Strict();
         return from first in laid.Head.ToFin(Fault.Of(ImagingReason.NoSamples, nameof(parts)))
@@ -149,12 +145,10 @@ public sealed record MaterialMaps {
 
     // --- [STATEMENTS]
 
-    [Description("Properties these maps state, varying or the same everywhere. A part of a wider one is listed where the rest of that one is not stated")]
     public Seq<MaterialProperty> Properties => toSeq(Planes).Map(static plane => plane.Property) + toSeq(MaterialListing.Current.Channels)
         .Filter(channel => !channel.Derived && Values.Includes(channel.Property) && (Widest(channel).Property == channel.Property || !Values.Includes(Widest(channel).Property)))
         .Map(static channel => channel.Property);
 
-    [Description("Whether these maps say what a property is. A derived one needs the property it shows, and no other source that was found to vary and is not held here. A source nobody states is as an unformed surface has it")]
     public bool States(MaterialProperty property)
         => Holds(property) || (property.Channel.Derived && MaterialTexels.Derivations[property].Inverse.Head.Exists(row => Holds(row.Property))
             && !property.Sources.Exists(source => source.Floats.Any(Values.Varying.Contains)));

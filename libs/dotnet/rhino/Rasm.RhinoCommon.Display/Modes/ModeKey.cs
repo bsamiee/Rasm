@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
@@ -13,7 +12,6 @@ namespace Rasm.RhinoCommon.Display.Modes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Place of one value in the file Rhino exports a display mode to. Without a section it stands in the mode's own")]
 public sealed record ModeKey(Option<string> Section, string Entry) {
     internal static ModeKey Name { get; } = new(None, nameof(Name));
     internal static ModeKey Order { get; } = new(None, nameof(Order));

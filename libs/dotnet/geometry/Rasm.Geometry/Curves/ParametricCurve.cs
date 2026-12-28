@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.Intrinsics;
 using CommunityToolkit.HighPerformance.Buffers;
@@ -81,15 +80,12 @@ public closed record ParametricCurve {
                from moving in Fault.Unless(divisor > 0L || (drift.IsNonZero && domain.IsSome), GeometryReason.Degenerate, terms)
                select new Harmonic(spectrum, drift, domain.IfNone(() => ParameterSpan.Of(0d, double.Tau / divisor)));
 
-        [Description("Path of a point at the length of an arm from the center of a circle that rolls along a line")]
         public static Fin<Harmonic> Cycloid(int arches, double rollingRadius, double arm)
             => Rolling((arches, 1), rollingRadius, arm).Bind(_ => Cusped(
                 [(0, new(0d, rollingRadius, 0d), default), (1, new(0d, -arm, 0d), new(-arm, 0d, 0d))], new(rollingRadius, 0d, 0d), arches, turns: arches));
 
-        [Description("The same around the outside of another circle, both with as many teeth as stated")]
         public static Fin<Harmonic> Epitrochoid((int Fixed, int Rolling) teeth, double rollingRadius, double arm) => Orbiting(teeth, rollingRadius, arm, sense: -1);
 
-        [Description("The same around the inside of another circle")]
         public static Fin<Harmonic> Hypotrochoid((int Fixed, int Rolling) teeth, double rollingRadius, double arm) => Orbiting(teeth, rollingRadius, arm, sense: 1);
 
         private static Fin<Unit> Rolling((int Fixed, int Rolling) teeth, double rollingRadius, double arm)
@@ -711,7 +707,6 @@ public closed record ParametricCurve {
 
     // --- [INTERLACING]
 
-    [Description("Curves in the plane cut into strands that pass over and under one another in turn, each cut halfway between two crossings. Refused where no such order exists")]
     public static Fin<Seq<(ParametricCurve Strand, bool Over)>> Interlaced(Seq<ParametricCurve> curves, double tolerance) {
         return from extents in curves.Traverse(curve => curve.Extent(tolerance).Bind(box => box.Inflated(tolerance))).As()
                from found in toSeq(from first in Enumerable.Range(0, curves.Count)

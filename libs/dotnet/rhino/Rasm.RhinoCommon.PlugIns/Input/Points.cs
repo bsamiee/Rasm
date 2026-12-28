@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.Units;
@@ -25,29 +24,24 @@ public sealed record ViewFrame(Guid Viewport, Plane ConstructionPlane) {
     };
 }
 
-[Description("Where a person points, on the way there as in the answer, so one function can preview a point and take it. A point typed or taken as the default has no place in a window")]
 public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame> View) {
     private const HeldKey Pressed = HeldKey.Shift | HeldKey.Control | HeldKey.LeftButton | HeldKey.RightButton | HeldKey.MiddleButton;
 
-    [Description("Where Rhino has the point, before it moved onto a face")]
     public Point3d Resolved => RawPoint.IfNone(Point);
 
     internal Option<Point3d> RawPoint { get; init; }
     public Option<Point3d> Base { get; init; }
 
-    [Description("The object under the answer. A point on its way has none")]
     public Option<ObjRef> On { get; init; }
 
     public Option<FaceHit> Face { get; init; }
     public Option<PointSnap> Snap { get; init; }
 
-    [Description("Plane of what the guide keeps the point on, laid through it")]
     public Option<Plane> Frame { get; init; }
 
     public Option<System.Drawing.Point> WindowPoint { get; init; }
     public HeldKey Keys { get; init; }
 
-    [Description("A number typed at the prompt and not entered yet")]
     public Option<double> Typed { get; init; }
 
     public bool GotDefault { get; init; }
@@ -86,7 +80,6 @@ public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame>
 
     // --- [ANSWERS]
 
-    [Description("Uses the viewport the last move was in, a detail included, and otherwise the main one of the view")]
     internal static IO<T> Within<T>(RhinoDoc doc, Option<RhinoView> parent, Option<PointPick> last, Option<System.Drawing.Point> window,
         Func<Option<RhinoViewport>, IO<T>> use)
         => last.Filter(move => window.IsSome && window == move.WindowPoint).Bind(static move => move.View)
@@ -122,7 +115,6 @@ public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame>
                select landed with { Frame = guide.Frame(getter, viewport, landed.Point) };
     }
 
-    [Description("A point typed at a prompt that asks for something else")]
     internal static IO<PointPick> Typing(GetBaseClass getter, RhinoDoc doc)
         => getter is GetPoint point
             ? IO.env.Bind(scope => Of(point, doc, scope, None, None, new Guide()))
@@ -157,20 +149,16 @@ public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame>
             sample.Client.DistanceTo(new Point2d(at.X, at.Y)) <= (viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d));
 }
 
-[Description("Asks for a point in a view, with what guides it, what is drawn meanwhile and what follows the pointer")]
 public sealed record PointRequest : Request<PointPick> {
     public Guide Guide { get; init; } = new();
     public Option<Point3d> Base { get; init; }
     public Option<double> Distance { get; init; }
     public Option<Point3d> Default { get; init; }
 
-    [Description("Takes the point where the button is let go, for a drag, in place of where it is pressed")]
     public bool OnMouseUp { get; init; }
 
-    [Description("Points drawn to while object snaps are on")]
     public Seq<Point3d> SnapPoints { get; init; }
 
-    [Description("Points drawn to even while object snaps are off, such as the joints of a grid of one's own")]
     public Seq<Point3d> ConstructionPoints { get; init; }
 
     public bool RedrawsWholeFrame { get; init; }
@@ -180,16 +168,13 @@ public sealed record PointRequest : Request<PointPick> {
     private Seq<PointHandler> Handlers { get; init; }
     private Option<Func<RhinoDoc, PointRequest, IO<PointRequest>>> Opening { get; init; }
 
-    [Description("Lands on the face under the pointer that is accepted, inside blocks too")]
     public PointRequest OnFaces(Func<FaceHit, bool> accepts) => this with { Faces = Some(accepts) };
 
-    [Description("Completes the request once it is asked, from what the document holds or a resource that ends with the prompt")]
     public PointRequest Opened(Func<RhinoDoc, PointRequest, IO<PointRequest>> open)
         => this with { Opening = Opening.Map<Func<RhinoDoc, PointRequest, IO<PointRequest>>>(prior => (doc, held) => prior(doc, held).Bind(ready => open(doc, ready))) || Some(open) };
 
     // --- [HANDLERS]
 
-    [Description("Told where the pointer is, with its snap, face and keys")]
     public PointRequest OnMouseMove(Func<PointPick, IO<Unit>> handle) => With(new PointHandler { Follows = Some(handle), Hovers = true });
 
     public PointRequest OnMouseMove(Func<GetPointMouseEventArgs, IO<Unit>> handle) => With(PointHandler.Moving((_, _, args) => handle(args)));
@@ -204,7 +189,6 @@ public sealed record PointRequest : Request<PointPick> {
     public PointRequest OnDynamicDraw(Func<GetPointDrawEventArgs, Option<PointPick>, IO<Unit>> handle)
         => With(PointHandler.Drawing((hovered, args) => hovered.ValueIO.Bind(last => handle(args, last))) with { Hovers = true });
 
-    [Description("Draws among the objects of the model in place of over them")]
     public PointRequest OnPostDrawObjects(Func<DrawEventArgs, IO<Unit>> handle) => With(PointHandler.PostDrawing((_, args) => handle(args)));
 
     public PointRequest OnPostDrawObjects(Func<DrawEventArgs, Option<PointPick>, IO<Unit>> handle)
@@ -214,7 +198,6 @@ public sealed record PointRequest : Request<PointPick> {
 
     // --- [FORMS]
 
-    [Description("The same request while these objects follow the pointer by a transform, which the answer states beside the point")]
     public Request<(PointPick Pick, Option<Transform> Moved)> Moving(TransformObjectList objects, Func<RhinoViewport, PointPick, Transform> transform)
         => new MovingRequest(this, objects, transform);
 
@@ -304,7 +287,6 @@ internal sealed class TransformGetter(RhinoDoc document, Guide guide, Func<Rhino
             }));
 }
 
-[Description("What one listener of a prompt needs, and how it is attached")]
 internal sealed record PointHandler {
     internal Option<Func<GetPoint, Atom<Option<PointPick>>, Func<Error, IO<Unit>>, IO<Unit>>> Attach { get; private init; }
     internal Option<Func<PointPick, IO<Unit>>> Follows { get; init; }

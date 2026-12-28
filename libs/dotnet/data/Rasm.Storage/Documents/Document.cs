@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using NodaTime;
 using Rasm.Storage.Serialization;
 using Rasm.Storage.Watching;
@@ -69,7 +68,6 @@ public sealed record DocumentSet<T>(string Name, StoreCodec<T> Codec, SchemaRang
             .As()
             .Reading((target, stated) => target.ListDocumentValues(Name, stated).Map(plan => plan.Map(rows => rows.Map(Interpret).Strict())));
 
-    [Description("The documents as they are now and after each change")]
     public IO<LiveView<Seq<DocumentEntry<T>>>> Live(Store store, Option<Page> page = default, Option<Schedule> reconnect = default)
         => ChangeNotice.Live(store, ListValues(page), Name, page.Bind(static held => held.Prefix), reconnect);
 

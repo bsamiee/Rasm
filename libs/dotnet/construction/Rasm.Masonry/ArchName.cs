@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 
 namespace Rasm.Masonry;
@@ -13,7 +12,6 @@ public enum SourceKind {
 }
 
 [SmartEnum]
-[Description("Where a construction is published. Notes retell a builder's or a teacher's method without naming the page it comes from")]
 public sealed partial class ArchSource {
     public int Year { get; }
     public SourceKind Kind { get; }
@@ -42,7 +40,6 @@ public sealed partial class ArchSource {
     public static readonly ArchSource Barbier = new(1973, SourceKind.Handbook, "Maurice Barbier, Grand dictionnaire terminologique of the Office québécois de la langue française, under arc infléchi");
 }
 
-[Description("A name an arch goes by at one rise of its construction, as a share of the span. Two names at one rise name one curve. A name without a source only says how high the arch stands")]
 public sealed record ArchName(string Title, double Rise = 0d) {
     private const CompareOptions Loose = CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreSymbols;
 
@@ -52,7 +49,6 @@ public sealed record ArchName(string Title, double Rise = 0d) {
 
     public Option<string> Persian { get; init; }
 
-    [Description("Other names and spellings, in any letters")]
     public Seq<string> Spellings { get; init; }
 
     public Option<ArchSource> Source { get; init; }
@@ -69,7 +65,6 @@ public sealed record ArchName(string Title, double Rise = 0d) {
 
     // --- [SEARCH]
 
-    [Description("Arches whose name holds every word, in Persian or Latin letters, the closest first. A name several arches share finds the best and oldest source first, in the order of SourceKind. Hyphens, spaces, vowel marks and Arabic forms of a letter make no difference")]
     public static Seq<(ArchName Name, ArchShape Shape)> Search(string text) {
         Seq<string> words = toSeq(text.Split(default(char[]), StringSplitOptions.RemoveEmptyEntries)).Filter(static word => word.Any(char.IsLetterOrDigit)).Strict();
         return words.IsEmpty ? [] : toSeq(All.Choose(row => row.Name.Rank(text, words).Map(rank => (Row: row, Rank: rank)))

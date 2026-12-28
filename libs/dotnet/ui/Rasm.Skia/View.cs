@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Reflection;
 using LanguageExt.ClassInstances;
@@ -60,7 +59,6 @@ public closed record View {
         public UnitPoint Align { get; init; }
     }
 
-    [Description("Placed by a rule of the caller")]
     public sealed record Arranged(LayoutRule Rule, params Seq<View> Views) : View;
 
     public sealed record Fitted(View First, params Seq<View> Others) : View {
@@ -68,7 +66,6 @@ public closed record View {
     }
 
     public sealed record Overflowing(PhysicalAxis Axis, Seq<View> Views, Func<Seq<Key>, View> Rest) : View {
-        [Description("Views give way from where reading starts. Without it the last ones go first")]
         public bool FromStart { get; init; }
         public UnitPoint Align { get; init; }
         public HashSet<Key> Kept { get; init; }
@@ -104,7 +101,6 @@ public closed record View {
         public Fraction Truncation { get; init; } = Fraction.MaxValue;
         public TextAlignment Alignment { get; init; } = TextAlignment.Auto;
 
-        [Description("Share of the added width that lengthens joined letters on a justified line, the rest widening spaces. None widens spaces by half before a letter is lengthened")]
         public Option<Fraction> KashidaShare { get; init; }
         public Fraction VerticalAlignment { get; init; }
         public Option<string> Placeholder { get; init; }
@@ -120,7 +116,6 @@ public closed record View {
 
     public sealed record Native(Key Control) : View;
 
-    [Description("Drawn by the caller, clipped to its box, and again only when it no longer equals what was drawn. A drawing states what it reads as its own members")]
     public abstract record Canvas : View {
         public abstract void Draw(SKCanvas canvas, SKSize size);
 
@@ -199,7 +194,6 @@ public closed record View {
 
     // --- [RENDERING]
 
-    [Description("Lays the view out without a window. A side that is infinite takes its length from the content")]
     public Fin<ViewRenderer> Renderer(SolvedTheme theme, SKSize offered, Option<Tier> tier = default) => ViewRenderer.Of(this, theme, offered, tier.IfNone(Tier.Body));
 
     // --- [PROJECTIONS]
@@ -250,7 +244,6 @@ public sealed record Positioned(Vector2 At, View View) {
 }
 
 public sealed record BuildContext(SolvedTheme Theme, ViewPhase Phase, Tier Tier, QuantityFormat Format, float Width) {
-    [Description("What the components at one place made, by the function that made it: all of the newest build, and of the build before it until the newest asks again")]
     internal sealed class BuildMemory {
         private sealed record Kept<TInputs, TValue>(TInputs Inputs, Lazy<TValue> Built);
 
@@ -313,7 +306,6 @@ public sealed record BuildContext(SolvedTheme Theme, ViewPhase Phase, Tier Tier,
     public float Width { get => Scope.Fold(field, static (width, scope) => scope.Offered(PhysicalAxis.Horizontal, width)); init; } = Width;
     public float Height { get => Scope.Fold(field, static (height, scope) => scope.Offered(PhysicalAxis.Vertical, height)); init; } = float.PositiveInfinity;
 
-    [Description("What a person folded, pinned, sized and typed in this pane, kept by the session showing it")]
     public Option<Bound<SessionLayout>> Layout { get => Scope.Fold(field, static (layout, scope) => scope.Read(layout)); init; }
 
     public bool RightToLeft => Scope.Map(static held => held.Pass.Mirrors).IfNone(() => Format.Culture.TextInfo.IsRightToLeft);
@@ -328,11 +320,9 @@ public sealed record BuildContext(SolvedTheme Theme, ViewPhase Phase, Tier Tier,
 
     internal float Length(StyleRole role, LengthProperty length) => Cascade.Resolve(role, [])[length];
 
-    [Description("Keeps what a static function made of equal inputs, for as long as the component stays at its place and asks again in each build. One build can ask a function for several inputs")]
     public TValue Remembered<TInputs, TValue>(TInputs inputs, Func<TInputs, TValue> build) where TInputs : notnull where TValue : notnull
         => Scope.Map(scope => scope.Recalled(inputs, build)).IfNone(() => build(inputs));
 
-    [Description("Height a text of this type will take in the width offered, told from its length before it is laid out. An equal width gives the same function")]
     public Func<string, float> Heights(TypeRole role, float reserved = 0f)
         => Remembered((Theme.Host.Fonts, Type: Theme.Typed(role), Sample: role == TypeRole.Code ? "0" : "0n", Format.Culture, Width, Reserved: reserved), static given => {
             SKSize advance = given.Fonts.Layout([given.Sample], given.Type.TextStyle, given.Culture).Size;

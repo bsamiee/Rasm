@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Skia.Text;
@@ -9,7 +8,6 @@ namespace Rasm.Skia.Hosting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("The text field that has the keyboard, for the text input of a system. Text sent on is stamped first, so what was typed into an older state is refused")]
 public sealed record TextSession(Key Pane, Key Field, TextSelection Selection, TextRules Rules) {
     public required SKRect Frame { get; init; }
     public int Revision { get; init; }
@@ -24,7 +22,6 @@ public sealed record TextSession(Key Pane, Key Field, TextSelection Selection, T
     internal IO<Unit> Cancelled { get; init; } = unitIO;
     internal bool PreserveOnBlur { get; init; }
 
-    [Description("The first line of a range in the points of the pane, where an input method puts its window")]
     public SKRect FirstLine(int start, int end) => Geometry.Map(held => held.FirstVisualLine(start, end)).IfNone(Frame);
 
     public CaretAffinity AffinityAt(int offset) => offset == Selection.Focus ? Selection.Affinity : CaretAffinity.Leading;

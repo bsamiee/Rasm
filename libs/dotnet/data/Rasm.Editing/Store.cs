@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Traversals;
@@ -112,7 +111,6 @@ public sealed class Store<T> : IDisposable where T : notnull {
                 select store,
             static store => store.Close());
 
-    [Description("Writes the steps taken so far, as before an undo or once a control loses its focus")]
     public IO<Unit> Flush() => _edits.Run(Drain(closing: false));
 
     private IO<Unit> Closing => IO.lift(() => Interlocked.Exchange(ref _cancelFollowing, value: null) ?? unitIO).Flatten()

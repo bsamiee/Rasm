@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
@@ -14,7 +13,6 @@ namespace Rasm.Imaging.Painting;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed partial record Kuwahara : IEffect<Kuwahara> {
-    [Description("Where the brush is as wide as stated. Elsewhere it takes the least share of that")]
     public Option<Coverage> Widest { get; init; }
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
@@ -24,20 +22,17 @@ public sealed partial record Kuwahara : IEffect<Kuwahara> {
                : Some<EffectResult>(new Picture.Filtered(input, new KuwaharaFilter(this) { Radii = radii.Flatten() }));
 }
 
-[Description("Calm patches along the form of the picture, as a broad dry brush leaves them")]
 public sealed record KuwaharaFilter(Kuwahara Brush) : ImageFilter {
-    [Description("Where the brush is as wide as stated, in red. Elsewhere it takes its least share")] public Option<Picture> Radii { get; init; }
-    [Description("Region of each pixel as a whole number. A brush reads its own alone")] public Option<Picture> Regions { get; init; }
-    [Description("Directions the brush lies along. Those of the picture itself without them")] public Option<Picture> Form { get; init; }
+    public Option<Picture> Radii { get; init; }
+    public Option<Picture> Regions { get; init; }
+    public Option<Picture> Form { get; init; }
 }
 
 public sealed partial record Stipple : IEffect<Stipple>, IDomains<Stipple> {
     public static Seq<DomainRule<Stipple>> Domains { get; } = [DomainRule.Of(static (Stipple state) => state.Stamp, static _ => EffectFiles.Picture)];
 
-    [Description("Shape of a mark in red, drawn toward the right. It stretches along the form as a dot does")]
     public Option<string> Stamp { get; init; }
 
-    [Description("What dots are drawn out along and move with, in place of what the picture shows by itself")]
     public Option<FormGuides> Form { get; init; }
 
     public EffectNeeds Needs => Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None) + new EffectNeeds { Images = Stamp.ToSeq() };
@@ -53,15 +48,13 @@ public sealed partial record Stipple : IEffect<Stipple>, IDomains<Stipple> {
 }
 
 public sealed record StippleFilter(Stipple Dots, Gamut Working) : ImageFilter {
-    [Description("What dots are drawn out along and move with")] public FormLead Lead { get; init; } = new();
-    [Description("Shape of a dot in red over its square, drawn to the right, in place of a disc")] public Option<Picture> Stamp { get; init; }
-    [Description("Places to begin from, as this filter gives them")] public Option<Picture> Start { get; init; }
-    [Description("Gives a texel for each dot in place of the drawing: its place in pixels right and down, below 0 where there is none, and the pixels of full darkness it stands for")]
+    public FormLead Lead { get; init; } = new();
+    public Option<Picture> Stamp { get; init; }
+    public Option<Picture> Start { get; init; }
     public bool Places { get; init; }
 }
 
 public sealed record SprayMask(Coverage Aim) {
-    [Description("Where drops may land after spreading past the aim")]
     public Coverage Stencil { get; init; } = Coverage.Whole;
 
     internal Fin<(Option<Picture> Deposit, Option<Picture> Contact)> Drawn(Picture input, EffectContext context)
@@ -72,7 +65,6 @@ public sealed record SprayMask(Coverage Aim) {
            select (deposit.IsNone && stencil.IsNone ? Some(input.Opaque) : deposit, stencil);
 }
 
-[Description("A picture painted on a sheet in washes, brush strokes and sprays of pigment")]
 public sealed record PaintedSheet : IEffect<PaintedSheet> {
     // --- [PAINTINGS]
 
@@ -90,13 +82,11 @@ public sealed record PaintedSheet : IEffect<PaintedSheet> {
         Sheet = PaintSheet.Rough,
         Steps = [PaintStep.Washed, PaintStep.WorkedUp with { Medium = 2 }, PaintStep.Detailed],
     };
-    [Description("A wash of watercolor under dry brush, touched in with gouache and finished in oil")]
     public static PaintedSheet MixedMedia { get; } = Oil with {
         Media = [PaintMedium.Watercolor, PaintMedium.Gouache, PaintMedium.Oil],
         Sheet = PaintSheet.ColdPressed,
         Steps = [PaintStep.Washed, PaintStep.Scumbled, PaintStep.TouchedIn with { Medium = 2 }, PaintStep.WorkedUp with { Medium = 3 }],
     };
-    [Description("Shell gold flicked over dry gouache on smooth paper")]
     public static PaintedSheet Illumination { get; } = Default with {
         Media = [PaintMedium.Gouache, PaintMedium.Illumination],
         Sheet = PaintSheet.HotPressed,
@@ -115,24 +105,18 @@ public sealed record PaintedSheet : IEffect<PaintedSheet> {
 
     // --- [SETTINGS]
 
-    [Description("Width of the painting, which every other length is measured against")]
     [Range(0.001d, 100d)][Usual(0.1d, 1d)] public UnitsNet.Length Width { get; init; } = UnitsNet.Length.FromCentimeters(30d);
 
     public PaintSheet Sheet { get; init; } = PaintSheet.ColdPressed;
 
-    [Description("Paints it is made with, the first one for steps that name none")]
     public Seq<PaintMedium> Media { get; init; } = [PaintMedium.Watercolor];
 
-    [Description("Washes, marks, sprays and rubbings, each laid over what the last one left")]
     public Seq<PaintStep> Steps { get; init; } = [PaintStep.Washed];
 
-    [Description("Aim and stencil for each drawing named by a spray step, counted from one")]
     public Seq<SprayMask> Sprays { get; init; }
 
-    [Description("Lamp over the finished sheet, all ambient for its color alone")]
     public SheetLight Light { get; init; } = new() { TowardNear = 1f, Ambient = 1f };
 
-    [Description("What strokes turn along, stop at and move with, in place of what the picture shows by itself")]
     public Option<FormGuides> Form { get; init; }
 
     // --- [PAINTING]
@@ -154,13 +138,11 @@ public sealed record PaintedSheet : IEffect<PaintedSheet> {
     }
 }
 
-[Description("Paint on a sheet. The picture and the painting are linear light of Rec.709")]
 public sealed record PaintFilter(PaintedSheet Work) : ImageFilter {
-    [Description("Height of the bare sheet in meters, in place of its tooth")] public Option<Picture> Relief { get; init; }
-    [Description("Region of each pixel as a whole number. Paint stays inside its region")] public Option<Picture> Regions { get; init; }
-    [Description("What strokes turn along, stop at and move with")] public FormLead Lead { get; init; } = new();
-    [Description("Air over the wet sheet, in meters per second to the right and down")] public Option<Picture> Air { get; init; }
-    [Description("Pigment, water, load and coverage, then brush contact. A rubbing reads coverage in alpha and the position across, pressure and heading in contact. A spray takes its aim from the first picture’s alpha and the openings of its stencil from the second’s red")]
+    public Option<Picture> Relief { get; init; }
+    public Option<Picture> Regions { get; init; }
+    public FormLead Lead { get; init; } = new();
+    public Option<Picture> Air { get; init; }
     public Seq<(Option<Picture> Deposit, Option<Picture> Contact)> Strokes { get; init; }
-    [Description("A map for lighting the paint elsewhere, in place of the lit painting")] public Option<PaintMap> Surface { get; init; }
+    public Option<PaintMap> Surface { get; init; }
 }

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -227,7 +226,6 @@ public static unsafe class ObjectGrips {
                 Some: error => Fin.Fail<Seq<Guid>>(Fault.Of(RhinoReason.Declined, result, inner: error)),
                 None: () => result.Updated)))));
 
-    [Description("Writes moved grips into their objects as one undo step. A cage goes last, as it replaces the objects it holds")]
     public static IO<Committed<GripPublication>> Publish(RhinoDoc doc, ObjectTarget owners, GripCommit commit, string name, Option<Redraw> redraw = default)
         => IO.lift(() => Conversions.Known(commit)).Bind(valid => Commits.Record(doc, name, Published(doc, owners, valid, keepStationary: true), redraw));
 

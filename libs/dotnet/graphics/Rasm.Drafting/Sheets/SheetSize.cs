@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using UnitsNet;
 using UnitsNet.Units;
@@ -14,7 +13,6 @@ public sealed record SheetSize {
     public string Name { get; }
     public (UnitsNet.Length Short, UnitsNet.Length Long) Sides { get; private init; }
     public Option<Clause> Source { get; }
-    [Description("Width of the roll this size is cut from, and the lengths it can be cut to")]
     public Option<(UnitsNet.Length Width, UnitsNet.Length Least, UnitsNet.Length Greatest)> Roll { get; private init; }
 
     public bool IsMetric => Sides.Short.Unit is not (LengthUnit.Inch or LengthUnit.Foot);
@@ -79,7 +77,6 @@ public sealed record SheetSize {
     // --- [OFFICE]
 
     [MethodShape]
-    [Description("A size of your own, refused where the binding and border of its practice, ISO without one, leave no room to draw")]
     public static Fin<SheetSize> Validated(string name, UnitsNet.Length width, UnitsNet.Length height, Option<DraftingConvention> convention = default) {
         SheetSize candidate = new(name.Trim(), width, height);
         DraftingConvention practice = convention.IfNone(static () => DraftingConvention.Iso);
@@ -101,7 +98,6 @@ public sealed record SheetSize {
         => Roll.ToFin(Fault.Of(DraftingReason.Missing, nameof(Roll))).Bind(roll => Fault.Unless(length >= roll.Least && length <= roll.Greatest, DraftingReason.Range, length)
             .Map(_ => this with { Sides = length <= roll.Width ? (length, roll.Width) : (roll.Width, length) }));
 
-    [Description("The short side of this ISO size with the long side of a larger one, as A3.1")]
     public Fin<SheetSize> Elongated(SheetSize wide)
         => Fault.Unless(Iso.Exists(Equals) && Iso.Exists(wide.Equals) && wide.Sides.Long > Sides.Long, DraftingReason.Order, (Name, wide.Name))
             .Map(_ => new SheetSize($"{Name}.{wide.Name[1..]}", Sides.Short, wide.Sides.Long, Source));

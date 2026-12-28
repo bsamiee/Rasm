@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Numerics;
 using BitFaster.Caching.Lru;
 using MathNet.Numerics;
@@ -31,7 +30,6 @@ public readonly union ObservationFace(Figure, Func<View>);
 
 public sealed record Observation(Key Key, ObservationFace Face) {
     public Option<string> Name { get; init; }
-    [Description("Role this one is drawn in, before the role of its series")]
     public Option<StyleRole> Role { get; init; }
     public Option<Vector2> At { get; init; }
     public Option<SKRect> Bounds { get; init; }
@@ -221,7 +219,6 @@ public sealed record Series {
     public static Series Hexbins(string name, Seq<Vector2> points, Factor radius)
         => Of(name, (points, radius), static (held, frame) => (Marks)Distributions.Hexbins(frame, held.points, held.radius), points);
 
-    [Description("Areas of a field above each level, or its lines, which stop at the border and take the pen of index contours at major levels. Loops below the least extent in points are left out")]
     public static Series Contours(string name, Figure.Field field, Option<Seq<Tick>> levels = default, bool lines = false, float least = 0f)
         => Of(name, (field, levels: levels.IfNone(() => field.Intensity.IfNone(() => Axis.Over(Scale.Free)(field.Values.Extent).IfFail(AxisRange.Unit)).Ticks(0.4f)), lines, least),
             static (held, frame) => (Marks)Distributions.Contours(frame, held.field, held.levels, held.lines, held.least));

@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.ComponentModel;
 using System.IO.Hashing;
 using Metal;
 using MetalPerformanceShaders;
@@ -20,20 +19,17 @@ namespace Rasm.Metal.Passes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A signal watched as it comes: the stream it goes on by, the frame it is at and the picture that shows")]
 internal sealed class LiveSignal(GraphicsStream stream) : IDisposable {
     private (int Number, UInt128 Digest) _shown;
     private Option<TextureLease> _picture;
 
     internal GraphicsStream Stream => stream;
 
-    [Description("Goes on to a frame, and answers how many went by since the one it was at, and whether that one looked the same")]
     internal (int Gone, bool Same) Passed(int number, UInt128 digest) {
         ((int before, UInt128 looked), _shown) = (_shown, (number, digest));
         return (number - before, digest == looked);
     }
 
-    [Description("Picture of a size that a frame is drawn into and shown from")]
     internal Fin<TextureLease> Picture(TexturePool pool, PixelExtent extent)
         => _picture.Filter(held => held.Shape.Extent == extent).Match(Some: Fin.Succ, None: () => pool.Leased(extent, channels: 4, TargetKind.Written).Map(made => {
             _picture.Iter(static held => held.Dispose());
@@ -50,7 +46,6 @@ internal sealed class LiveSignal(GraphicsStream stream) : IDisposable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Streams {
-    [Description("Work of one picture of a stream. One that keeps goes on from the picture before: a stable one on the stream its renderer has brought there, any other on what its viewer saw last")]
     internal static Work Shown(StreamFrame frame, PixelExtent extent, bool keeps, bool stable)
         => new Work.Render(
             hash => hash.Appended((new XxHash128().Integer(frame.Key), []), (frame.Picture, extent, frame switch {
@@ -72,7 +67,6 @@ internal static class Streams {
                select new Made(image);
     }
 
-    [Description("A signal keeps its own rate however often it is drawn. After a pause one drawing takes the last four frames, the first of them as long as all that went by. One that changes while it stands is drawn again where it stands")]
     private static IO<Made> Watched(CommandScope scope, Node node, PlayedFrame frame, PixelExtent extent) {
         const int Most = 4;
         double period = frame.Period.Map(static held => held.TotalSeconds).IfNone(0d);
@@ -97,7 +91,6 @@ internal static class Streams {
         }
     }
 
-    [Description("A coded picture goes through half floats, as its stream keeps it, so one drawn after a jump equals one played to. A pane or a cut-out on the way to another finds alone what its stream keeps")]
     private static IO<Unit> Drawn(CommandScope scope, StreamFrame frame, PlannedOperation operation, PixelExtent extent, MPSImage shown)
         => frame switch {
             CodedFrame => from kept in scope.Scratch(extent, format: MPSImageFeatureChannelFormat.Float16)
@@ -137,11 +130,9 @@ internal static class Streams {
             (imaging_pose_role.picture, frame.Picture), (imaging_pose_role.objects, frame.Objects), (imaging_pose_role.camera, frame.Camera), (imaging_pose_role.plate, frame.Plate),
         ]);
 
-    [Description("What its plan states of a picture that has the whole state before it at hand, the pictures that decide it among that")]
     internal static Fin<PlannedWindow> Counted(StreamFrame frame, PixelExtent extent)
         => Stated(frame, extent, static picture => Fault.Of(ImagingReason.Unsupported, picture.GetType())).Bind(operation => operation.Asked(extent, kept: ulong.MaxValue));
 
-    [Description("The same over one stream, with the answers of settings that stand still kept, as a jump can ask back to the first picture")]
     internal static Func<StreamFrame, Fin<PlannedWindow>> Counting(PixelExtent extent) {
         ConcurrentDictionary<object, Lazy<Fin<PlannedWindow>>> answers = [];
         return frame => answers.GetOrAdd(frame switch {

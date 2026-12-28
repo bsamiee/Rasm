@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
@@ -29,7 +28,6 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool OutwardDepth { get; init; }
 
-    [Description("Where the neighbors of a row end the ring of this one")]
     internal RingEnds Ends { get; init; } = s_free;
 
     private static readonly RingEnds s_free = new();
@@ -130,10 +128,8 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     internal double Pier => PierAfter(PierBay);
 
-    [Description("Narrowest a pier can be. Along a line the rings of neighbors end on an upright line over it, so the openings alone have to stay apart")]
     internal double PierLimit => Widest(LeastAfter);
 
-    [Description("Width of a pier at which the rings beside it just meet")]
     internal double PierMeeting => Widest(FeetAfter);
 
     internal bool RingsMeet => Row.Rail.IsNone && !Row.Piers.IsEmpty && Piers.Map((pier, bay) => pier < FeetAfter(bay) - RhinoMath.ZeroTolerance).Exists(identity);
@@ -153,7 +149,6 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     private double LeastAfter(int bay) => Row.Rail.IsSome ? FeetAfter(bay) : ReachAt(bay, left: false).Clear + ReachAt(bay + 1, left: true).Clear;
 
-    [Description("How far the opening and then the whole ring reach beyond a foot, including a horseshoe's haunches and a hood's returns")]
     private (double Clear, double Ring) ReachAt(int bay, bool left) {
         ((double Clear, double Ring) before, (double Clear, double Ring) after) = s_reaches.GetValue(Row.OwnAt(bay).IfNone(this), static own => new(() => {
             Bounds clear = own.Shape.Profile.Line.Opening(ArchStone.Drawn, own.Floor).Bounds;
@@ -167,7 +162,6 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
         return left ? before : after;
     }
 
-    [Description("How far out from the foot of a bay the line over a pier beside it stands, none where the rings do not meet. Rings of unlike thickness lose the same share")]
     private Option<double> LineAt(int bay, int pier) {
         (double width, double feet, double least) = (PierAfter(pier), FeetAfter(pier), LeastAfter(pier));
         (double clear, double ring) = ReachAt(bay, bay > pier);
@@ -213,7 +207,6 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     internal Fin<Arch> Matched(int bay) => Bays.Bind(bays => Owning(bays, [(bay, None)]));
 
-    [Description("The pier after an arch moved along the row, as far as its opening grows. The openings on both sides give and take the way, and all others stay")]
     internal Fin<Arch> Shifted(int bay, double by)
         => Varied((bay, arch => arch.Reaching(arch.Length + by, 0d)), (bay + 1, arch => arch.Reaching(arch.Length - by, 1d)));
 

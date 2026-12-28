@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Linq.Expressions;
 using Eto.Forms;
 using Rasm.Editing;
@@ -87,7 +86,6 @@ public static class Picker {
 
     // --- [FORMS]
 
-    [Description("Field that shows a record as text and edits it in a dialog built from its members")]
     public static Field<TState, T> Form<TState, T>(Expression<Func<TState, T>> member, Func<RowScope, StateSource<T>, IO<Mounted>> mount, Func<T, string>? named = null) where TState : notnull where T : notnull
         => Of(member, (value, doc) => IO.lift(() => value.Value.ToFin(Fault.Of(RhinoReason.Missing, value.Name)))
             .Bind(held => StockDialog.Form(value.Name, held, mount, Some(doc))), named);

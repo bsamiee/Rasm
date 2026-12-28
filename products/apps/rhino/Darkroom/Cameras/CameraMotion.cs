@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Linq.Expressions;
 using Darkroom.Grading;
 using Darkroom.Queue;
@@ -36,7 +35,6 @@ internal static class CameraMotion {
 
     internal static Seq<Property<AnimationSeries>> Timing => [Property.Of(static (AnimationSeries series) => series.Sequence.Frames), Property.Of(static (AnimationSeries series) => series.Rate)];
 
-    [Description("What a person sets on a move itself, beside its paths and timing. The panel, the command and a macro read it here")]
     internal static Seq<Property<AnimationSeries>> Settings(AnimationKind kind) {
         return kind switch {
             AnimationKind.Keyframes => [Of(static (AnimationKind.Keyframes keys) => keys.Interpolation)],
@@ -53,7 +51,6 @@ internal static class CameraMotion {
                 .Under(Property.Of(static (AnimationSeries series) => series.Sequence.Kind));
     }
 
-    [Description("What a person sets on one path of a move, beside its points and the ground below it")]
     internal static Seq<Property<AnimationSeries>> Settings(MotionPath path, LengthUnit unit) {
         return [
             .. path.Path is CameraPath.AboveGround ? Seq(
@@ -75,7 +72,6 @@ internal static class CameraMotion {
                 _ => domain, new Key.Named(path.Target ? $"Target{name}" : name)).Member;
     }
 
-    [Description("What a person does to a move in one step, each where the move allows it")]
     internal static Seq<(string Name, Func<AnimationKind, Option<AnimationKind>> Change)> Steps { get; } = [
         ("One Frame Ahead", static kind => kind is AnimationKind.Flythrough { LookAhead.IsSome: true } flight ? Some<AnimationKind>(flight with { LookAhead = None }) : None),
         ("Reverse Orbit", static kind => kind is AnimationKind.Orbit orbit ? Some<AnimationKind>(orbit with { Sweep = -orbit.Sweep }) : None),
@@ -223,7 +219,6 @@ internal static class CameraMotion {
 
     // --- [EDITS]
 
-    [Description("The move of a view, for an editor that shows it and writes each change as one undo step")]
     internal static StateSource<AnimationSeries> Of(RhinoDoc doc, Guid entry) {
         IO<(Workspace Workspace, QueuedRender Entry, AnimationSeries Series)> held =
             from workspace in Workspace.Read(doc)

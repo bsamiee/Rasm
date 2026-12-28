@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using IconPacks.Lucide;
@@ -321,7 +320,6 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Pin, new ViewStyle { States = [(StyleState.Chosen, Filled(s_strong))] }),
     ]);
 
-    [Description("Lines of a dense panel in three ranks, wider as they grow brighter, with full strength left to letters and data")]
     public static StyleSheet Instrument { get; } = new([
         (StyleRole.GridFine, Ranked(0.5f, Fraction.Create(0.34f))),
         (StyleRole.Grid, Ranked(1f, Fraction.Create(0.44f))),

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
@@ -20,9 +19,7 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
     public ControlKind Kind { get; init; } = ControlKind.Pad;
     public Seq<View> Behind { get; init; }
     public Option<double> Neutral { get; init; }
-    [Description("Places a point catches on. Unstated, the middle of the pad")]
     public Option<Seq<Vector2>> Detents { get; init; }
-    [Description("What the point is read as aloud, in place of its two numbers")]
     public Option<string> SpokenValue { get; init; }
 
     public override View Build(BuildContext context) {

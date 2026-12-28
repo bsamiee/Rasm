@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Threading.Channels;
 using NodaTime;
 using Rasm.Traversals;
@@ -42,7 +41,6 @@ public sealed record ChangeNotice(string Channel, string Key, ChangeKind Kind, O
 
     public static Operation<Option<long>> Publish(string channel, string message) => Operation.Write(Replay.Atomic, target => target.Publish(channel, message));
 
-    [Description("Reads now and again after each change the channel reports. A watch that ends is opened again as the schedule says")]
     public static IO<LiveView<T>> Live<T>(Store store, Operation<T> read, string channel, Option<string> prefix = default, Option<Schedule> reconnect = default)
         => IO.lift(() => store.Check(read)).Bind(_ => {
             (IO<T> load, IO<WatchSubscription> watch) = (store.Run(read), store.Run(Subscribe(channel, prefix)));

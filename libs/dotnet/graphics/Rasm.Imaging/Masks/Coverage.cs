@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Reflection;
@@ -22,11 +21,11 @@ public closed record CoverageSource {
 
     // --- [PLACES]
 
-    public sealed record Ramp([property: Description("Coverage rises from 0 at the first point to 1 at the second")] UnitLine Along) : CoverageSource {
+    public sealed record Ramp(UnitLine Along) : CoverageSource {
         public static Ramp Default { get; } = new(new UnitLine(UnitPoint.Top, UnitPoint.Bottom));
     }
 
-    public sealed record Shape(ShapePrimitive Region, [property: Description("Distance in from the outline where coverage is whole")] ShortSideLength Feather) : CoverageSource {
+    public sealed record Shape(ShapePrimitive Region, ShortSideLength Feather) : CoverageSource {
         public static Shape Default { get; } = new(ShapePrimitive.Default, ShortSideLength.Create(0.35f));
     }
 
@@ -42,7 +41,7 @@ public closed record CoverageSource {
     }
 
     public sealed record Scattered(
-        Scatter Elements, [property: Description("0 draws sharp discs, 1 discs that fade from their center")][property: Range(0d, 1d)] float Softness = 1f)
+        Scatter Elements, [property: Range(0d, 1d)] float Softness = 1f)
         : CoverageSource {
         public static Scattered Default { get; } = new(new Scatter(ShortSideLength.Create(0.34f), ShortSideLength.Create(0.075f)) { Density = 0.6f, Sizes = Distribution.PerLevel(1f, 1) });
 
@@ -54,9 +53,8 @@ public closed record CoverageSource {
                select new PopulationLayer(new PointPopulation(placed), white) { Softness = Softness, Window = context.Window };
     }
 
-    [Description("Patches of every size, from specks to the reach stated, which cover a share of the picture as soil and wear do")]
     public sealed record Soil(
-        [property: Description("Distance across the largest patches")] ShortSideLength Reach, [property: Range(0d, 1d)] float Share = 0.2f, int Seed = 0) : CoverageSource {
+        ShortSideLength Reach, [property: Range(0d, 1d)] float Share = 0.2f, int Seed = 0) : CoverageSource {
         public static Soil Default { get; } = new(ShortSideLength.Create(0.09f));
     }
 
@@ -67,10 +65,9 @@ public closed record CoverageSource {
     public sealed record Light(
         EdgeChannel Channel,
         LevelRange Levels,
-        [property: Description("Softness of the coverage transition around each bound")][property: Range(0d, 2d)] float Softness = 1f) : CoverageSource {
+        [property: Range(0d, 2d)] float Softness = 1f) : CoverageSource {
         public static Light Default { get; } = new(EdgeChannel.Luma, new LevelRange(Metering.MiddleGray, float.PositiveInfinity));
 
-        [Description("Increase continuously between two positive luminance bounds, spaced in stops")]
         public bool LuminanceRamp { get; init; }
     }
 
@@ -79,7 +76,6 @@ public closed record CoverageSource {
 
         public static Color GreenScreen { get; } = Screen(Vector3.UnitY).ThrowIfFail();
 
-        [Description("Key the source picture before grading")]
         public bool FromSource { get; init; }
 
         public static Fin<Color> Screen(Vector3 light, float tolerance = 0.18f, float softness = 0.12f) => HueRange.Screen(light, tolerance, softness).Map(static range => new Color(range));
@@ -93,32 +89,25 @@ public closed record CoverageSource {
     }
 
     public sealed record Peaks(
-        [property: Description("Radius of the largest peak")][property: Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] ShortSideLength Size,
-        [property: Description("Stops a peak stands above the ring around it at its own size")][property: Range(0d, 10d)] float Stops,
-        [property: Description("Stops below the brightest light of the picture where peaks end")][property: Range(0d, 10d)] float Within) : CoverageSource {
+        [property: Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] ShortSideLength Size,
+        [property: Range(0d, 10d)] float Stops,
+        [property: Range(0d, 10d)] float Within) : CoverageSource {
         public static Peaks Default { get; } = new(ShortSideLength.Create(0.01f), 1f, 1.5f);
     }
 
-    [Description("Dust, hairs, scratches and dirt that lie on a scan, a print or a film")]
-    public sealed record Dust([property: Description("Stops a speck stands out before it counts")][property: Range(0f, 8f)][property: Usual(0.1d, 2d)] float Threshold = 0.3f) : CoverageSource {
+    public sealed record Dust([property: Range(0f, 8f)][property: Usual(0.1d, 2d)] float Threshold = 0.3f) : CoverageSource {
         public static Dust Default { get; } = new();
 
-        [Description("Half width of the widest speck, hair or scratch")]
         public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(4d));
 
-        [Description("Times the texture around it a speck has to stand out")]
         [Range(0f, 64f)] public float Isolation { get; init; } = 6f;
 
-        [Description("Share in which dark specks count, as dust on a print")]
         [Range(0f, 1f)] public float Dark { get; init; } = 1f;
 
-        [Description("Share in which bright specks count, as dust on a negative and scratches")]
         [Range(0f, 1f)] public float Bright { get; init; } = 1f;
 
-        [Description("Compares a frame of a shot with the ones before and after it, moved onto it, so fine things of the scene stay. A still is compared with itself alone")]
         public bool Frames { get; init; }
 
-        [Description("Places to protect during the search, such as stars, freckles or the print of a fabric")]
         public Option<Coverage> Kept { get; init; }
 
         internal DefectSearch Search(EffectContext context, Option<Picture> kept = default) {
@@ -142,24 +131,23 @@ public closed record CoverageSource {
     // --- [SCENE]
 
     public sealed record Sky(
-        [property: Description("Distance where the sky begins. Where depth is unknown the sky is keyed perceptually from the picture and refined at edges")]
         UnitsNet.Length Beyond) : CoverageSource {
         public static Sky Default { get; } = new(UnitsNet.Length.FromKilometers(1));
     }
 
     public sealed record Distance(
-        [property: Description("Distance where coverage is 0")] UnitsNet.Length Near,
-        [property: Description("Distance where coverage is whole")] UnitsNet.Length Far) : CoverageSource {
+        UnitsNet.Length Near,
+        UnitsNet.Length Far) : CoverageSource {
         public static Distance Default { get; } = new(UnitsNet.Length.FromMeters(5), UnitsNet.Length.FromMeters(50));
     }
 
     public sealed record Elevation(
-        [property: Description("Height where coverage is 0")] UnitsNet.Length Low,
-        [property: Description("Height where coverage is whole")] UnitsNet.Length High) : CoverageSource {
+        UnitsNet.Length Low,
+        UnitsNet.Length High) : CoverageSource {
         public static Elevation Default { get; } = new(UnitsNet.Length.Zero, UnitsNet.Length.FromMeters(10));
     }
 
-    public sealed record Facing(Vector3 Toward, [property: Description("Angle from that direction where coverage ends")] Angle Within) : CoverageSource {
+    public sealed record Facing(Vector3 Toward, Angle Within) : CoverageSource {
         public static Facing Default { get; } = new(Vector3.UnitZ, Angle.FromDegrees(30));
     }
 
@@ -169,14 +157,12 @@ public closed record CoverageSource {
 
     public sealed record Subject : CoverageSource;
 
-    [Description("Regions found in the picture, as the stones of a wall, each covered in one share all over. The share rises with a trait of the region, or with a draw each has for itself")]
     public sealed record Regions(
-        [property: Description("Omit for the draw, which runs from 0 to 1")] Option<RegionTrait> Trait = default,
-        [property: Description("Trait where coverage is 0")] float Low = 0f,
-        [property: Description("Trait where coverage is whole. Equal to the other end it parts the regions in two")] float High = 1f, int Seed = 0) : CoverageSource {
+        Option<RegionTrait> Trait = default,
+        float Low = 0f,
+        float High = 1f, int Seed = 0) : CoverageSource {
         public static Regions Default { get; } = new();
 
-        [Description("Keys of the regions it may cover. All of them when empty")]
         public Seq<uint> Keys { get; init; }
 
         internal Field Share(RegionMap found, HashSeed seed) {
@@ -189,7 +175,6 @@ public closed record CoverageSource {
         }
     }
 
-    [Description("Whether another finds its place the same way, whatever line, range or owners each states. Light counts by the channel it reads")]
     public bool Alike(CoverageSource other)
         => GetType() == other.GetType() && (this is not Light own || other is not Light others || own.Channel == others.Channel);
 
@@ -211,7 +196,6 @@ public closed record CoverageSource {
             Regions => new() { Regions = true },
         };
 
-    [Description("How far finding the place reads around a pixel, none when the whole picture decides it")]
     internal Option<EffectReach> ReachOf(EffectContext context)
         => this switch {
             Ramp or Shape or Soil or Image or Light or Color or Distance or Elevation or Facing or Objects or Materials or Subject or Regions => new EffectReach(0),
@@ -226,7 +210,6 @@ public closed record CoverageSource {
             Dust or Peaks => None,
         };
 
-    [Description("Pixels across the widest thing it covers, none where nothing but the picture tells")]
     internal Option<double> Across(EffectContext context) {
         return this switch {
             Shape { Region: var region } => region.Across(context.Canvas),
@@ -297,7 +280,6 @@ public closed record CoverageSource {
 
     // --- [PLANES]
 
-    [Description("A picture from a file, made smaller first where it is larger than the one it lies over")]
     private static Picture Fitted(PixelFrame frame, PixelExtent canvas) {
         Picture given = Picture.Of(frame.As(new PixelContent.Values()));
         PixelExtent size = PixelExtent.Validated(int.Min(frame.Extent.Width, canvas.Width), int.Min(frame.Extent.Height, canvas.Height)).ThrowIfFail();
@@ -322,7 +304,6 @@ public closed record CoverageSource {
     private static Picture Leveled(Picture plane, Vector3 weights, float low, float high)
         => ProjectedLevel(plane, weights, [new ColorTransform.Range(Some((low, 0f)), Some((high, 1f)))]);
 
-    [Description("One weighted sum of its colors in every channel, taken through what follows")]
     internal static Picture ProjectedLevel(Picture plane, Vector3 weights, Seq<ColorTransform> transforms)
         => new Picture.Transformed(plane, ColorTransform.Of([
             new ColorTransform.Affine(new Matrix4x4(
@@ -346,19 +327,17 @@ public sealed record SkyKeyProfile(Picture Input, float Band = 0.14f, Option<Pic
 
 public sealed record SkyKey(Picture Input, Picture Profile, float ReachRetention = 0.8f, Option<Picture> Matte = default) : PictureGenerator;
 
-[Description("Where the light of a picture stands above its surroundings. The size is the radius of the largest peak in pixels")]
 public sealed record PeakKey(Picture Input, float Size, float Stops, float Within, Gamut Working) : PictureGenerator;
 
-[Description("Takes a backing out of a picture, by how far the backing's own channel stands above the other two. To key in part, mix the result with the picture before it")]
 public sealed record ChromaKey(params Seq<Vector3> Backings) : PositionalOperation {
-    [Description("The backing alone, lit as it is in the shot, at any size. It takes the place of the lights above")] public Option<Picture> Plate { get; init; }
-    [Description("Light the new ground throws on the subject, as a blurred picture of it gives, at any size")] public Option<Picture> Ground { get; init; }
-    [Description("Light it throws the same everywhere, where there is no such picture")] public Vector3 Light { get; init; }
-    [Description("Where everything is subject whatever its color, in red")] public Option<Picture> Core { get; init; }
-    [Description("Where nothing is, in red, as for a rig beyond the edge of the screen")] public Option<Picture> Holdout { get; init; }
-    [Description("0 lets more of the backing through glass and smoke, 1 keeps yellows and cyans whole")] public float Balance { get; init; } = 0.5f;
-    [Description("Shares of the backing at the ends of the matte: all subject up to the first, nothing else from the second")] public LevelRange Bounds { get; init; } = new(0.1f, 0.9f);
-    [Description("Share of the backing's light taken off the subject, which gets as much of the new ground's in its place")] public float Spill { get; init; } = 0.5f;
+    public Option<Picture> Plate { get; init; }
+    public Option<Picture> Ground { get; init; }
+    public Vector3 Light { get; init; }
+    public Option<Picture> Core { get; init; }
+    public Option<Picture> Holdout { get; init; }
+    public float Balance { get; init; } = 0.5f;
+    public LevelRange Bounds { get; init; } = new(0.1f, 0.9f);
+    public float Spill { get; init; } = 0.5f;
 }
 
 public sealed record Coverage(params Seq<CoverageLayer> Layers) {
@@ -389,10 +368,8 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
 
     public static implicit operator Coverage(CoverageSource source) => new([new CoverageLayer(source)]);
 
-    [Description("The layers that find their place as a source does")]
     public Seq<CoverageLayer> Alike(CoverageSource source) => Layers.Filter(layer => layer.Source.Alike(source)).Strict();
 
-    [Description("Changes one of the layers alike a source, or adds one where there are fewer")]
     public Coverage Edited(CoverageSource source, Func<Option<CoverageLayer>, Option<CoverageLayer>> change, int occurrence = 0)
         => Layers.Map((layer, index) => (Layer: layer, Index: index)).Filter(row => row.Layer.Source.Alike(source)).At(occurrence).Match(
             Some: prior => new Coverage(Layers.Map((layer, index) => index == prior.Index ? change(Some(layer)) : Some(layer)).Somes().Strict()),
@@ -402,11 +379,9 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
 
     public EffectNeeds Needs => Layers.Fold(EffectNeeds.None, static (needs, layer) => needs + layer.Source.Needs);
 
-    [Description("How far finding the place reads around a pixel, none when the whole picture decides it")]
     public Option<EffectReach> Reach(EffectContext context)
         => EffectReach.Widest(Layers, layer => layer.Source.ReachOf(context));
 
-    [Description("Pixels across the widest thing it covers, none where nothing but the picture tells")]
     internal Option<double> Across(EffectContext context)
         => Layers.Exists(static layer => layer.Operation == MaskOperation.Add) ? None
             : Layers.Filter(static layer => !layer.Inverted && layer.Operation == MaskOperation.Multiply).Choose(layer => layer.Source.Across(context))
@@ -443,9 +418,9 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
 public sealed record CoverageLayer(CoverageSource Source) {
     private static readonly uint s_stream = HashSeed.Named("mask");
 
-    [Description("How this layer joins the layers above it")] public MaskOperation Operation { get; init; } = MaskOperation.Multiply;
+    public MaskOperation Operation { get; init; } = MaskOperation.Multiply;
     public bool Inverted { get; init; }
-    [Description("Curve the coverage passes through")] public ResponseCurve Response { get; init; } = ResponseCurve.Identity;
+    public ResponseCurve Response { get; init; } = ResponseCurve.Identity;
 
     public static implicit operator CoverageLayer(CoverageSource source) => new(source);
 

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Units;
 using Rasm.RhinoCommon.Widgets.Pictures;
@@ -10,7 +9,6 @@ namespace Rasm.RhinoCommon.Widgets.Drawing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Which edges of a shape are drawn")]
 public sealed record WireframeEdges {
     private WireframeEdges(rhino_geometry_display display, double angle = 0d) => (Display, Angle) = (display, angle);
 
@@ -18,7 +16,6 @@ public sealed record WireframeEdges {
     public static WireframeEdges All { get; } = new(rhino_geometry_display.edges);
     public static WireframeEdges Boundary { get; } = new(rhino_geometry_display.boundary);
 
-    [Description("Open edges, and those where two faces meet at more than an angle in radians")]
     public static WireframeEdges Features(double angle)
         => Fault.Unless(angle is > 0d and <= double.Pi, RhinoReason.OutOfRange, angle).Map(_ => new WireframeEdges(rhino_geometry_display.features, angle)).ThrowIfFail();
 

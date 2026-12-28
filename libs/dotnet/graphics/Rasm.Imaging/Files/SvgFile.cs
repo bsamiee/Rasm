@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Text.RegularExpressions;
@@ -93,7 +92,6 @@ public static partial class SvgFile {
             select drawn with { Unit = Some(user) })
             | @catch(PictureFile.Thrown, error => IO.fail<VectorDrawing>(Fault.Of(ImagingReason.Unreadable, name, inner: error)));
 
-    [Description("Label a drawing program gives a layer or an object, else its id, whose letters that no id takes stand as _x2C_ in it")]
     private static Option<string> Named(SvgElement? element)
         => Optional(element).Filter(static held => held is not SvgDocument).Bind(static held =>
             toSeq(held.CustomAttributes).Find(static row => row.Key.EndsWith(":label", StringComparison.Ordinal)).Map(static row => row.Value)

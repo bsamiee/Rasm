@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Linq.Expressions;
@@ -101,7 +100,6 @@ internal closed record OutputExport {
     internal sealed record Legend(LegendChoice Choice) : OutputExport;
     internal sealed record Proof(ProofPaper Paper) : OutputExport;
 
-    [Description("What the name of its file ends on")]
     internal NamePart Part
         => this switch {
             Lut => NamePart.Create("look"),
@@ -119,7 +117,6 @@ internal closed record OutputExport {
             Legend => None,
         };
 
-    [Description("Whether it is written beside a frame of this camera and moment")]
     internal bool Fits(CameraView camera, EffectChain stack, SequenceNumber moment)
         => this switch {
             StMap => HasLensMap(camera, stack),
@@ -193,7 +190,6 @@ internal closed record OutputExport {
             Legend or Proof => IO.fail<Unit>(Fault.Of(FinishingReason.Missing, this)),
         };
 
-    [Description("What goes beside a frame, from that frame. A caption heads a proof")]
     internal IO<Unit> Encoded(RenderedView print, EffectChain stack, Stream stream, Option<PrintResolution> resolution, Seq<string> caption)
         => this is Proof { Paper: var paper }
             ? ProofSheet.Written(print, stack, stream, resolution, caption, paper)

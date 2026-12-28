@@ -50,7 +50,6 @@ internal sealed record WorkspaceView {
     public Option<PictureTool> Tool { get; init; }
     public UnitPoint Spot { get; init; } = UnitPoint.Center;
     public Option<PicturePreview> Preview { get; init; }
-    [Description("Run with results a person has closed. The results of another open by themselves once it ends")]
     internal Option<Guid> SeenRun { get; init; }
     public Option<Look.Stack> Naming { get; init; }
     public bool CornerHeld { get; init; }
@@ -62,7 +61,6 @@ internal sealed record WorkspaceView {
     internal Option<Guid> DeliveryRun { get; init; }
     public ScopeKind Scope { get; init; } = ScopeKind.Histogram;
     public Option<Guid> Entry { get; init; }
-    [Description("The camera stands at a frame of the move of the chosen view, the one its moment counts")]
     internal bool AtFrame { get; init; }
     internal Option<(Guid Entry, int Frame)> CameraFrame => Entry.Filter(_ => AtFrame).Map(entry => (entry, Moment));
     internal CameraLoop CameraLoop { get; init; }
@@ -71,13 +69,11 @@ internal sealed record WorkspaceView {
     internal Option<(Guid Entry, bool Target)> PlanPath { get; init; }
     internal Option<CameraPlayback> CameraPlayback { get; init; }
     public int Moment { get; init; }
-    [Description("Earlier prints of the chosen view by their moment, shown in place of its newest, with the look they were rendered under")]
     internal Option<(HashMap<int, KeptGeneration> Prints, Option<EffectChain> Grade)> Pinned { get; init; }
     public Option<OutputProof> OutputProof { get; init; }
     public Option<Guid> DismissedStop { get; init; }
     public Option<RenderSize> Size { get; init; }
 
-    [Description("The viewport styles that are compared, a tool like any other. Leaving them leaves another tool open")]
     public Option<ViewportComparison> ViewportComparison {
         get => Held<PictureTool.Styles>().Map(static styles => styles.Comparison);
         init => Tool = value.Map<PictureTool>(static comparison => new PictureTool.Styles(comparison)) || Tool.Filter(static tool => tool is not PictureTool.Styles);
@@ -91,7 +87,6 @@ internal sealed record WorkspaceView {
     internal EffectChain DisplayGrade(EffectChain stack)
         => Plain ? EffectChain.Empty : Proof.Map(preview => preview.Applied(stack)).IfNone(stack);
 
-    [Description("Goes to a moment of a view. Prints pinned for another view are let go")]
     internal WorkspaceView At(Guid entry, int moment, bool atFrame)
         => this with { Entry = Some(entry), Moment = moment, AtFrame = atFrame, Pinned = Pinned.Filter(_ => Entry == Some(entry)) };
 
@@ -112,7 +107,6 @@ internal sealed record Workspace(
 
     // --- [READINGS]
 
-    [Description("The chosen view where it prints with a grade of its own. The panel, the tools in the picture and the commands change that grade then, and else the document's")]
     internal Option<QueuedRender> Own => Chosen.Filter(static entry => entry.Graded);
 
     internal DocumentGrade Worked {
@@ -173,7 +167,6 @@ internal sealed record Workspace(
 
     public bool ShowsSheet => View.Held<PictureTool.Sheet>().IsSome || ShowsResults;
 
-    [Description("The model shows where the page has a picture of it")]
     internal bool ShowsModel(SessionView session)
         => session.Tool == PanelInterface.Views ? View.ShowViewport
             : session.Tool == PanelInterface.Picture && ShowingModel && View.Proof.IsNone
@@ -259,7 +252,6 @@ internal sealed record Workspace(
 
     // --- [EDITS]
 
-    [Description("Opens a tool in place of the one that is open. Results that lie over it count as seen")]
     public Workspace Tooled(Option<PictureTool> tool)
         => this with {
             View = View with {
@@ -276,7 +268,6 @@ internal sealed record Workspace(
 
     public Workspace CloseSheet() => ShowsSheet ? Tooled(View.Tool.Filter(static tool => tool is not (PictureTool.Sheet or PictureTool.Results))) : this;
 
-    [Description("Shows every view beside the others, or closes what lies over the picture")]
     internal Workspace Everywhere() => ShowsSheet ? CloseSheet() : Tooled(Some<PictureTool>(new PictureTool.Sheet()));
 
     public Fin<Workspace> Edited(Guid effect, Func<Effect, Fin<Effect>> edit)
@@ -325,7 +316,6 @@ internal sealed record Workspace(
 
     internal static IO<Unit> Write(RhinoDoc doc, Func<WorkspaceView, WorkspaceView> change) => ViewOf(doc).Write(new Commit<WorkspaceView>("", view => change(view)));
 
-    [Description("Changes what this workspace shows, starting from what it shows by then")]
     internal IO<Unit> Write(Func<Workspace, Workspace> change) => Write(Document, view => change(this with { View = view }).View);
 
     internal static IO<T> PickingCamera<T>(RhinoDoc doc, IO<T> pick)

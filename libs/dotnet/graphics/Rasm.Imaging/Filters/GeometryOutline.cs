@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
@@ -25,15 +24,12 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
     public ContourStroke Outer { get; init; } = ContourStroke.Default;
     public ContourStroke Inner { get; init; } = ContourStroke.Default with { Width = ShortSideLength.Create(PixelExtent.Reference.Share(1.8d)) };
 
-    [Description("Line where a surface ends in front of another")]
     public Option<LineClass> Silhouette { get; init; } = LineClass.Outer;
 
-    [Description("Line where a surface turns by more than the crease angle")]
     public Option<LineClass> Crease { get; init; } = LineClass.Inner;
     public Option<LineClass> Object { get; init; } = LineClass.Outer;
     public Option<LineClass> Material { get; init; }
 
-    [Description("Line around a mask, such as a selection, the sky or a part of the picture, with or without a scene behind it")]
     public Option<MaskOutline> Mask { get; init; }
     public Option<OutlineTaper> Taper { get; init; }
     public Option<Unicolour> Paper { get; init; }
@@ -92,14 +88,12 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
             });
     }
 
-    [Description("One number inside a mask and another outside, parted where it covers half, so a soft edge takes one line")]
     private static Picture.Masked Halved(Picture covered, EffectContext context)
         => new Picture.Masked(covered, [
             new Mask(MaskOperation.Multiply, MaskKey.Lightness(context.Working) with { Levels = Some(new LevelRange(0.5f, float.PositiveInfinity)) }, None, Inverted: false),
         ]);
 }
 
-[Description("Line along the edge of a mask")]
 public sealed record MaskOutline(Coverage Place) {
     public static MaskOutline Default { get; } = new(Coverage.Center);
 
@@ -111,18 +105,14 @@ public sealed record ContourStroke {
     public Unicolour Color { get; init; } = new(ColourSpace.Rgb, 0d, 0d, 0d);
     public Option<UnitsNet.Length> World { get; init; }
 
-    [Description("Maximum drift of the centerline")]
     public Varying<ShortSideLength> Wobble { get; init; } = ShortSideLength.Create(0f);
 
-    [Description("Share of the stroke left as gaps")]
     [Range(0d, 1d)]
     public Varying<float> Breaks { get; init; } = 0f;
 
-    [Description("Share of its width by which the stroke swells and thins, as under a hand")]
     [Range(0d, 1d)]
     public float Unevenness { get; init; }
 
-    [Description("Length over which the stroke drifts, breaks or swells")]
     public ShortSideLength Spacing { get; init; } = ShortSideLength.Create(0.018f);
 
     public int Seed { get; init; }
@@ -144,7 +134,6 @@ public sealed record ContourStroke {
            };
 }
 
-[Description("Lines that thin with their distance, as a share the profile gives for the near distance over their own")]
 public sealed record OutlineTaper(UnitsNet.Length Near) {
     private const int Halvings = 10;
     private const int Steps = 4;

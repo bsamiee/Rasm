@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Events;
@@ -35,12 +34,10 @@ public enum RenderWindowChange { Channels, State, PostEffectProgress, Histogram,
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[Description("What Rhino raises about rendering, a render window and the contents a render is made with. Off a Mac only `SettingsChanged`, `EnvironmentChosen`, `WindowCloned` and `ImageFilesChanged` are heard, and listening to another one fails")]
 public static unsafe class RenderEvents {
 
     // --- [SETTINGS]
 
-    [Description("Off a Mac the changes of dithering, environments, gamma and post effects are not heard")]
     public static DocumentEvent<(RhinoDoc Document, RenderSetting Setting)> SettingsChanged { get; } = NativeEvents.Of(rhino_event_flags.rendering_settings_changed,
             static raised => NativeEvents.Opened(raised->document).Map(document => (Document: document, Setting: (RenderSetting)raised->data.document.setting)),
             static change => Conversions.Serial(change.Document))
@@ -64,7 +61,6 @@ public static unsafe class RenderEvents {
         static raised => Some((Document: NativeEvents.Opened(raised->document), Session: raised->data.render.session, Succeeded: raised->data.render.succeeded)),
         static ended => Serial(ended.Document));
 
-    [Description("True while a render engine works")]
     public static HostEvent<bool> EngineBusy { get; } = NativeEvents.Of(rhino_event_flags.render_engine_state_changed, static raised => Some(raised->data.render.busy));
 
     public static HostEvent<Unit> BakingCompleted { get; } = NativeEvents.Of(rhino_event_flags.asynchronous_baking_completed, static _ => Some(unit));
@@ -79,7 +75,6 @@ public static unsafe class RenderEvents {
     public static HostEvent<RenderWindowClonedEventArgs> WindowCloned { get; } =
         HostEvent.Of<RenderWindowClonedEventArgs>(static h => RenderWindow.Cloned += h, static h => RenderWindow.Cloned -= h);
 
-    [Description("Hears one kind of change in the window of a render session, whatever document it renders")]
     public static HostEvent<Unit> WindowChanged(Guid session, RenderWindowChange change)
         => NativeEvents.Of(change switch {
             RenderWindowChange.Channels => rhino_event_flags.render_window_channel,
@@ -97,7 +92,6 @@ public static unsafe class RenderEvents {
             Before: Native.Text(raised->data.content.before), After: Native.Text(raised->data.content.after))),
         static change => Serial(change.Document));
 
-    [Description("Selection in a content editor, with those of the selected contents it can edit")]
     public static DocumentEvent<(Option<RhinoDoc> Document, Guid Editor, Seq<Guid> Contents, Seq<Guid> Editable)> ContentsSelected { get; } = NativeEvents.Of(
         rhino_event_flags.content_selection,
         static raised => Some((Document: NativeEvents.Opened(raised->document), Editor: raised->data.contents.editor,
@@ -111,7 +105,6 @@ public static unsafe class RenderEvents {
             Contents: NativeEvents.Rows(raised->data.contents.contents, raised->data.contents.content_count), NameLoaded: raised->data.contents.name_loaded)),
         static change => Serial(change.Document));
 
-    [Description("A content Rhino deletes by itself lost its last use, or left that state with a first one. Content editors hide it in between")]
     public static DocumentEvent<(Option<RhinoDoc> Document, Guid Content, bool Entered)> ContentAutoDeletion { get; } = NativeEvents.Of(
         rhino_event_flags.content_auto_deletion,
         static raised => Some((Document: NativeEvents.Opened(raised->document), Content: raised->data.content.content, Entered: raised->data.content.entering)),
@@ -128,13 +121,11 @@ public static unsafe class RenderEvents {
         static raised => Some((Document: NativeEvents.Opened(raised->document), Content: raised->data.content.content, Group: raised->data.content.group, Previous: raised->data.content.previous_group)),
         static change => Serial(change.Document));
 
-    [Description("A material saved by Rhino 4 becomes a render material. `Began` is true before, with the old one. Afterwards the content is the new one, or none where it failed")]
     public static DocumentEvent<(Option<RhinoDoc> Document, Option<Guid> Content, bool Began)> MaterialBlossoming { get; } = NativeEvents.Of(
         rhino_event_flags.content_blossom_begin | rhino_event_flags.content_blossom_end,
         static raised => Some((Document: NativeEvents.Opened(raised->document), Content: Conversions.Present(raised->data.content.content), Began: raised->kind is rhino_event_flags.content_blossom_begin)),
         static change => Serial(change.Document));
 
-    [Description("Raised for each document that shows the environment, where Rhino names none")]
     public static DocumentEvent<(RhinoDoc Document, RenderSettings.EnvironmentUsage Usage, Option<Guid> Content)> EnvironmentChosen { get; } =
         HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.CurrentEnvironmentChanged += h, static h => RenderContent.CurrentEnvironmentChanged -= h)
             .Choose(static args => Optional(args.Document).Match(
@@ -149,7 +140,6 @@ public static unsafe class RenderEvents {
         static raised => NativeEvents.Opened(raised->document).Map(document => (Document: document, Mapping: raised->data.id)),
         static change => Conversions.Serial(change.Document));
 
-    [Description("True as the display starts to follow changed contents, false once it has")]
     public static HostEvent<bool> DisplayUpdating { get; } = NativeEvents.Of(rhino_event_flags.display_update_begin | rhino_event_flags.display_update_ended,
         static raised => Some(raised->kind is rhino_event_flags.display_update_begin));
 

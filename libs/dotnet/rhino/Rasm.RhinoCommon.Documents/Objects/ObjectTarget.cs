@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -61,7 +60,6 @@ public closed record ObjectTarget {
     }
 
     public sealed record Ids(Seq<Guid> Values) : ObjectTarget {
-        [Description("Where the objects stand: the middle of the box around them, in the axes of the world. A change moves them together, in one commit")]
         public StateSource<Plane> Placement(RhinoDoc doc) {
             IO<Seq<Plane>> read = IO.lift(Seq<Plane> () => Values.Choose(id => Optional(doc.Objects.FindId(id)).Filter(static found => !found.IsDeleted)).Strict() switch {
                 { IsEmpty: false } found when RhinoObject.GetTightBoundingBox(found, out BoundingBox box) => Seq(Plane.WorldXY with { Origin = box.Center }),
@@ -116,7 +114,6 @@ public closed record ObjectTarget {
 
     public sealed record Where(ObjectTarget Source, Func<RhinoObject, bool> Predicate) : ObjectTarget;
 
-    [Description("What can stand in a region, by the box Rhino keeps for each object, which can be larger than the object")]
     public static Where InRegion(ObjectEnumeratorSettings settings, BoundingBox region)
         => new(new All(settings), found => found.Geometry?.GetBoundingBox(accurate: false) is { IsValid: true } box && BoundingBox.Intersection(box, region).IsValid);
 

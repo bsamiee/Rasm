@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Text.Json.Serialization;
 using BitFaster.Caching;
@@ -10,7 +9,6 @@ namespace Rasm.Masonry;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Rises an arch can have, as shares of the span, and what a person is told past either end")]
 public sealed record RiseRange(double Low, double High) {
     public Option<MasonryReason> Below { get; init; }
     public Option<MasonryReason> Above { get; init; }
@@ -38,7 +36,6 @@ public sealed record ArchShape {
     public int Lobes { get; }
     public double Rise { get; }
 
-    [Description("Height of the right springing above the left, as a share of the span")]
     public double Slope { get; init; }
 
     [JsonConstructor]
@@ -50,10 +47,8 @@ public sealed record ArchShape {
         Rise = double.CopySign(type.Rises.Map(range => range.Nearest(double.Abs(held))).IfNone(() => ProfileAt(0d).Rise), held);
     }
 
-    [Description("The arch that goes by a name, in Persian or Latin letters")]
     public static Fin<ArchShape> Of(string name) => ArchName.Search(name).Head.Map(static found => found.Shape).ToFin(Fault.Of(MasonryReason.NameUnknown, name));
 
-    [Description("An arch as stated, and as its type usually stands where nothing is. Turned over where the rise is below 0. Refused where its type has no such crown, lobes or rise, in that order, as the rise can follow from the other two")]
     public static Fin<ArchShape> Of(ArchType type, Option<double> rise = default, Option<ArchCrown> crown = default, Option<int> lobes = default, double slope = 0d) {
         (double stated, ArchCrown crowned, int count) = (rise.IfNone(type.Start), crown.IfNone(type.Crowns[0]), lobes.IfNone(type.Lobes.IfNone(1)));
         ArchShape nearest = new(type, crowned, count, stated) { Slope = slope };
@@ -76,12 +71,10 @@ public sealed record ArchShape {
     private ArchProfile ProfileAt(double rise)
         => s_profiles.GetOrAdd((Type, Crown, Lobes, rise, Slope), static key => key.Type.Struck(key.Crown, key.Lobes, key.Rise).Inclined(key.Slope));
 
-    [Description("The same arch as another type, with the crown, lobes and rise that type can take. A rise given is brought to the nearest it can take")]
     public ArchShape Taking(ArchType type, Option<double> rise = default)
         => new(type, Crown, type.Lobes.Exists(_ => Lobes > 1) ? Lobes : type.Lobes.IfNone(1),
             rise.IfNone(() => double.CopySign(type.Rises.Exists(range => range.Holds(double.Abs(Rise))) ? double.Abs(Rise) : type.Start, Rise))) { Slope = Slope };
 
-    [Description("The arch of its family at that rise, or at the nearest the family reaches")]
     public ArchShape Risen(double rise) => new(Type.At(double.Abs(rise)), Crown, Lobes, rise) { Slope = Slope };
 
     public ArchShape Oriented(double sign) => new(Type, Crown, Lobes, double.CopySign(Rise, sign)) { Slope = Slope };
@@ -92,7 +85,6 @@ public sealed record ArchShape {
 
     // --- [NAMES]
 
-    [Description("Arches whose curve lies within a share of the span of this one, the nearest first. An arch set out here has become each one named, and a measured arch takes a wider share")]
     public Seq<(ArchName Name, ArchShape Shape, double Apart)> Named(double within = ArchProfile.Tolerance)
         => Slope is not 0d ? (this with { Slope = 0d }).Named(within).Map(row => (row.Name, row.Shape with { Slope = Slope }, row.Apart))
             : toSeq(ArchName.All.Filter(row => double.Abs(row.Shape.Rise - double.Abs(Rise)) <= within)
@@ -116,7 +108,6 @@ public sealed record ArchShape {
             .IfNone(() => Slope is 0d ? Type.Marking(profile) : SettingOut.Ramp(profile));
     }
 
-    [Description("Arcs and lines the left half is struck by, none where the curve is traced from a string, a chain or a flat arc")]
     public Seq<CompassStroke> Compass() {
         ArchProfile profile = Profile;
         return (profile.Foiled ? profile.Line.Arcs.Map(static (arc, index) => new CompassStroke(arc) { FrontEnds = index is 0 ? Seq(arc.Start) : [] })

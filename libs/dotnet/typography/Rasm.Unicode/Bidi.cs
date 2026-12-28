@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using Meziantou.Framework;
 
@@ -13,7 +12,6 @@ public enum TextDirection {
     RightToLeft,
 }
 
-[Description("Direction of each paragraph and character of a text, by the Unicode Bidirectional Algorithm")]
 public sealed class Bidi {
     private const char PopDirectionalIsolate = '\u2069';
 
@@ -24,7 +22,6 @@ public sealed class Bidi {
     private readonly byte[] _bases;
     private readonly bool _leftToRight;
 
-    [Description("Auto takes the direction of the first letter that has one, and that of the culture where none has. Isolates are parts that keep a direction of their own, in order and apart from each other")]
     public Bidi(string text, CultureInfo culture, TextDirection direction = TextDirection.Auto, Seq<(int Start, int End, TextDirection Direction)> isolates = default) {
         (_text, _levels) = (text, new byte[text.Length]);
         _ends = [.. Enumerable.Range(1, int.Max(0, text.Length - 1))
@@ -75,7 +72,6 @@ public sealed class Bidi {
 
     public byte LevelAt(int offset) => _levels[offset - _start];
 
-    [Description("Levels of one line of a paragraph, where the spaces that end it go to its end")]
     public Bidi Line(int start, int end) {
         if (_leftToRight)
             return this;
@@ -84,7 +80,6 @@ public sealed class Bidi {
         return new(this, start, levels);
     }
 
-    [Description("Parts of a range that share a level, as written. VisualOrder puts them in the order they are drawn")]
     public Seq<(int Start, int End, byte Level)> Runs(int start, int end) {
         List<(int Start, int End, byte Level)> runs = [];
         ReadOnlySpan<byte> levels = _levels.AsSpan((start - _start)..(end - _start));

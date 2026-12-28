@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Skia.Accessibility;
@@ -16,7 +15,6 @@ namespace Rasm.Skia.Layout;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record OpenedView(LayoutNode Owner, View.Opening Opening) {
-    [Description("What the view is kept open under. A view that opens a list and has a menu holds both, each under its own")]
     internal Seq<Key> Identity { get; init; } = Owner.Path;
     internal Key Pane => new Key.Path(Identity);
     internal Seq<Key> Anchor => Owner.Path;

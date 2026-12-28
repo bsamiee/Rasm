@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
@@ -71,7 +70,6 @@ public sealed class SectionStyles : Table<SectionStyle> {
     public static RowSpec<SectionStyle> Standard(RhinoDoc doc, LineGroup lines)
         => Drawn(doc, StyleSets.Sized("ISO 128 section", lines.Stroke(LineRole.HatchedCut).Width), lines, lines.Stroke(LineRole.HatchedCut), HatchPatterns.Name(lines));
 
-    [Description("How a material is cut in these drawings. An object wears one style in every detail, so the style takes the largest scale the material is hatched at, and keeps its name when a scale changes")]
     public static RowSpec<SectionStyle> Standard(RhinoDoc doc, SectionMaterial material, Seq<StyleMetrics> drawings) {
         Seq<StyleMetrics> finest = toSeq(drawings.OrderByDescending(static style => style.Scale)).Strict();
         Option<StyleMetrics> hatched = finest.Find(style => HatchPatterns.Standard(material, style).IsSome);

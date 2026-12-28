@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Pixels;
@@ -11,10 +10,8 @@ namespace Rasm.Metal;
 
 public static class PictureRelief {
     extension(Picture picture) {
-        [Description("Regions of this picture, as the stones of a scanned wall, each with its area, its middle and its axis. Their pictures are drawn once something reads them")]
         public IO<RegionMap> Regions(MetalRenderer renderer, PixelExtent extent, RegionSearch search) => Found(renderer, picture, extent, search, search.Rule.Capacity.IfNone(1 << 12));
 
-        [Description("This picture of heights in meters as storms leave it. Nothing runs until one of the pictures is drawn")]
         public ErodedRelief Eroded(PixelExtent extent, Erosion erosion) {
             Seq<imaging_erosion_role> written = [
                 imaging_erosion_role.ground, imaging_erosion_role.runoff,

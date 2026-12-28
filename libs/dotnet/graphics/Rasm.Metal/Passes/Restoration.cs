@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Metal;
 using Rasm.Imaging;
@@ -15,7 +14,6 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Restoration {
-    [Description("Largest picture a plan is asked about, where its reach is the same for any size")]
     private static readonly PixelExtent s_widest = PixelExtent.Validated(TexturePool.MaximumExtent, TexturePool.MaximumExtent).ThrowIfFail();
 
     // --- [GAINS]
@@ -39,7 +37,6 @@ internal static class Restoration {
 
     // --- [NOISE]
 
-    [Description("Noise of which every size of grain is known, so that nothing has to be measured in the picture")]
     private static Option<NoiseProfile> Known(NoiseReduction filter) => filter.Profile.Filter(static held => !held.Sizes.IsEmpty);
 
     internal static Fin<PlannedOperation> Stated(NoiseReduction filter, Picture input, PixelExtent size)
@@ -47,10 +44,8 @@ internal static class Restoration {
             (imaging_noise_role.picture, input), (imaging_noise_role.profile, profile), (imaging_noise_role.strength, filter.Strength),
         ]) with { Size = size.Fitted(s_widest) });
 
-    [Description("Noise as the row every plan reads it from")]
     private static Fin<Picture> Row(NoiseProfile noise) => Picture.Table([new Vector4(noise.Shot, noise.Read, 0f, 1f), .. noise.Sizes.Map(static size => new Vector4(size.Light, size.Color, 0f, 1f))]);
 
-    [Description("The noise of a picture, its strength and then its power at each size of grain")]
     internal static PlannedOperation Profiled(NoiseReduction filter, PlannedSource input)
         => PlannedOperation.Of(nameof(Planners.imaging_noise_plan), Settings(filter), imaging_noise_role.profile, [(imaging_noise_role.picture, input)]);
 

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using MathNet.Numerics;
@@ -14,15 +13,11 @@ namespace Rasm.Imaging.Patterns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A sun behind a cloud. Its light comes through where the cloud is thin and gathers around the place it stands")]
-public sealed record Backlight([property: Description("Place of the sun in the picture")] UnitPoint Place) {
-    [Description("Light added around the sun, over the light an even spread sends to the eye")]
-    [Range(0d, 64d)] [Usual(0d, 4d)] public float Light { get; init; } = 2f;
+public sealed record Backlight(UnitPoint Place) {
+    [Range(0d, 64d)][Usual(0d, 4d)] public float Light { get; init; } = 2f;
 
-    [Description("How closely that light gathers around the sun")]
-    [Range(-0.99d, 0.99d)] [Usual(0.5d, 0.9d)] public float Gathering { get; init; } = 0.75f;
+    [Range(-0.99d, 0.99d)][Usual(0.5d, 0.9d)] public float Gathering { get; init; } = 0.75f;
 
-    [Description("How far the eye stands before the cloud. A nearer eye sees a smaller glow")]
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public ShortSideLength Distance { get; init; } = ShortSideLength.Create(1f);
 }
 
@@ -130,12 +125,10 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
         SourceHeight = ShortSideLength.Create(0.62f),
     };
 
-    [Description("Mist that the sun behind it shines through")]
     public static NoiseTexture SunlitMist { get; } = Mist with { Sun = new Backlight(new UnitPoint(Fraction.Clamped(0.68f), Fraction.Clamped(0.28f))) };
 
     public NoiseSource Noise { get; init; } = NoiseSource.Default with { ScaleX = ShortSideLength.Create(1f / 5f), ScaleY = ShortSideLength.Create(1f / 5f) };
     public FieldPlacement Placement { get; init; } = FieldPlacement.Default;
-    [Description("Noise whose level the warp moves the pattern by")]
     public NoiseSource Bend { get; init; } = new(
         new WaveNoise { Phase = Angle.FromRadians(-3), DetailScale = 1.3f }, ShortSideLength.Create(1f / 5f), ShortSideLength.Create(1f / 5f)) {
         Octaves = new Octaves { Roughness = 0.186957f }, Distortion = 0.5532f,
@@ -144,23 +137,19 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
         static value => new Unicolour(ColourSpace.RgbLinear, value, value, value, 0.5d * value * value), 0f, 0.5f, 1f);
     [Range(0d, double.PositiveInfinity)] public float Contrast { get; init; } = 1f;
     public Angle Lighting { get; init; } = Angle.FromDegrees(135);
-    [Description("Shadow depth in stops")] public float Shadow { get; init; }
-    [Description("Share of the color that follows the side turned to the light in place of density")]
+    public float Shadow { get; init; }
     [Range(0d, 1d)]
     public float Lit { get; init; }
-    [Description("Share of the color that follows height from base to top")]
     [Range(0d, 1d)]
     public float Risen { get; init; }
-    [Description("Light of the colors in stops")] public float Level { get; init; }
-    [Description("Distance wind has carried the cloud to the right for each distance it rose, as it shears smoke")]
+    public float Level { get; init; }
     [Usual(-2d, 2d)] public float Lean { get; init; }
     public Option<Backlight> Sun { get; init; }
-    [Description("Height over which the cloud thins to clear")] public Option<ShortSideLength> SourceHeight { get; init; }
+    public Option<ShortSideLength> SourceHeight { get; init; }
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public Option<VortexField> VortexShape { get; init; }
     public Option<FieldEnvelope> Envelope { get; init; }
     public Option<Blackbody> Incandescence { get; init; }
-    [Description("Light lost as the glow cools, from constant brightness to the fourth power of absolute temperature")]
     [Range(0d, 1d)]
     public float Cooling { get; init; }
     [Range(0d, double.PositiveInfinity)] public Option<float> Extinction { get; init; }
@@ -168,7 +157,6 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
     public EffectNeeds Needs
         => Noise.Animated || (Warp is not 0f && Bend.Animated) || VortexShape.Exists(static shape => shape.Spin is not 0f) ? Clock.Needs : EffectNeeds.None;
 
-    [Description("A noise drawn at every few pixels of a large picture reads as far as it is laid back smooth from, in windows that start on one of those pixels")]
     public Option<EffectReach> Reach(EffectContext context) => Step(context.Canvas) is > 1 and var step ? new EffectReach(2 * step, step) : new EffectReach(0);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
@@ -178,7 +166,6 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
                this, Clock.At(context).Held.TotalSeconds, context.Frame(Placement), context.Seeded(Seed), colors, glow, context.Encoding,
                Sun.Map(sun => Vector2.Transform(context.Canvas.Point(sun.Place.Vector), Placement.Frame(context.Canvas)))) { Step = Step(context.Canvas) })) { AddsLight = Incandescence.IsSome });
 
-    [Description("Pixels of a picture from one place of the noise that is drawn to the next, by the size of the whole picture and at least 16 to the shorter wave")]
     private int Step(PixelExtent canvas) {
         int rate = canvas.ShortSide / PixelExtent.Reference.ShortSide;
         return Noise.Basis is White || rate < 2 ? 1
@@ -186,8 +173,7 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
     }
 }
 
-[Description("Matter a noise forms, with its colors worked out and the place of a sun behind it in its own lengths")]
 public sealed record DensityLayer(
     NoiseTexture Settings, double Time, Matrix3x2 Frame, HashSeed Seed, RampTable Colors, Option<RampTable> Glow, ColorEncoding Encoding, Option<Vector2> Sun) : PictureGenerator {
-    [Description("Pixels from one place that is drawn to the next, counted from the first. What lies between is laid back smooth")] public int Step { get; init; } = 1;
+    public int Step { get; init; } = 1;
 }

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
@@ -21,19 +20,15 @@ public sealed record FieldPlacement(UnitPoint Center, Angle Rotation) {
 
     public Matrix3x2 Frame(PixelExtent extent) => DistanceField.Frame(extent, extent.Point(Center.Vector), Rotation);
 
-    [Description("The same place for a field, right and down from the middle of the whole picture in shares of its short side")]
     internal field_placement Laid(PixelExtent extent)
         => new() {
             basis = field_basis.side, origin = new Vector3(DistanceField.Point(extent, Center) * new Vector2(1f, -1f), 0f), turn = new Vector3(-(float)Rotation.Radians, 0f, 0f),
         };
 
-    [Description("Way between two places of it, in short sides right and up, running on past both. X is its length and Y its share")]
     public Field Way(PixelExtent extent, Vector2 start, Vector2 end) => Ramp(field_ramp_shape.linear, extent, start, end);
 
-    [Description("Distance from one place of it to any side. X is its length and Y its share of the way to another place")]
     public Field Radius(PixelExtent extent, Vector2 start, Vector2 end) => Ramp(field_ramp_shape.radial, extent, start, end);
 
-    [Description("Turn about a place of it, from 0 on the way to another round to 1")]
     public Field Turn(PixelExtent extent, Vector2 start, Vector2 end) => Ramp(field_ramp_shape.conic, extent, start, end);
 
     private RecordField<field_ramp> Ramp(field_ramp_shape shape, PixelExtent extent, Vector2 start, Vector2 end) {
@@ -57,17 +52,15 @@ public closed record DistanceField {
     public sealed record Empty : DistanceField;
 
     public sealed record Shape(ShapePrimitive Settings, Vector2 Half) : DistanceField {
-        [Description("Rectangle of any size, endless along an axis whose half is infinite")]
         public static Shape Box(Vector2 half, float roundness = 0f) => new(ShapePrimitive.Default with { Kind = ShapeKind.Box, Roundness = roundness }, half);
     }
 
     public sealed record Capsule(Vector2 Start, Vector2 End, float From, float To) : DistanceField;
 
-    [Description("A figure from a picture of distances to its outline in red, below 0 inside, as a scanned mark or a glyph drawn by VectorReading.Distance. It ends at the edges of that picture. One shape reads one such picture, or any layers of one texture array")]
-    public sealed record Traced(Picture Distances, [property: Description("Half the width and height it is laid at")] Vector2 Half) : DistanceField {
-        [Description("Texels of its picture one stored number stands for, 0 for one")] public float Unit { get; init; }
-        [Description("Number its outline lies at")] public float Level { get; init; }
-        [Description("Layer it lies in where its picture is a texture array, counted from 0")] public Option<int> Layer { get; init; }
+    public sealed record Traced(Picture Distances, Vector2 Half) : DistanceField {
+        public float Unit { get; init; }
+        public float Level { get; init; }
+        public Option<int> Layer { get; init; }
     }
 
     // --- [OPERATORS]
@@ -76,18 +69,14 @@ public closed record DistanceField {
 
     public sealed record Inverted(DistanceField Field) : DistanceField;
 
-    [Description("The outline of a field, as a line of this width along its edge")]
     public sealed record Outlined(DistanceField Field, float Width) : DistanceField;
 
-    [Description("Copies of a field at every place two steps lead to. Each point reads the copy whose middle lies nearest, and a step of zero leaves one row of them")]
     public sealed record Repeated(DistanceField Field, Vector2 Along, Vector2 Up, Vector2 Middle = default) : DistanceField;
 
-    [Description("Two fields by one operation, whose amount is the width they blend over, or the progress of a morph")]
     public sealed record Joined(DistanceField First, DistanceField Second, ShapeOperation Operation, float Amount) : DistanceField;
 
     // --- [FIELDS]
 
-    [Description("This shape at a place of a whole picture. X is its distance in short sides, below 0 inside, Y what its figures carry, Z its width and W the share of a pixel it covers")]
     public Fin<Field> Drawn(FieldPlacement placement, PixelExtent extent)
         => from program in DistanceProgram.Of(this, Matrix3x2.CreateScale(1f, -1f))
            let drawn = Field.Of(new field_shape {
@@ -129,18 +118,15 @@ public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, Sh
 
     public float Roundness { get; init; }
     public float Exponent { get; init; } = 2f;
-    [Description("Fractional narrowing of an ellipse or ring at the upper tip, negative at the lower tip")]
     [Range(-1d, 1d)]
     public float Taper { get; init; }
 
-    [Description("Sideways bend at the upper tip of an ellipse or ring, in half widths")]
     public float Bend { get; init; }
 
     public int Sides { get; init; } = 5;
     public float Inset { get; init; }
     public float Apex { get; init; }
 
-    [Description("Measures width and height against the long side of the picture")]
     public bool LongSide { get; init; }
 
     private Vector2 Half(PixelExtent extent) => Scale(extent) * new Vector2(Width, Height);
@@ -158,7 +144,6 @@ public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, Sh
         return Vector2.Distance(origin, DistanceField.Point(extent, Placement.Center)) + outer.Length() + padding;
     }
 
-    [Description("Pixels across its narrow way")]
     internal double Across(PixelExtent extent) {
         Vector2 half = Half(extent);
         return 2d * extent.ShortSide * (Kind == ShapeKind.Polygon || Kind == ShapeKind.Heart ? half.X : float.Min(half.X, half.Y));
@@ -204,14 +189,12 @@ public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
     public Option<ShortSideLength> Feather { get; init; }
     public Option<ShortSideLength> Roughness { get; init; }
 
-    [Description("Noise the roughness tears the edge by. It stands still")]
     public NoiseSource EdgeNoise { get; init; } = new(new Perlin { Fractal = Fractal.RidgedMultifractal, Gain = 5.84f }, ShortSideLength.Create(0.4f), ShortSideLength.Create(0.4f)) {
         Octaves = new Octaves { Detail = 15f, Roughness = 0.9f }, Distortion = 0.532f,
     };
 
     internal float Band(PixelExtent extent) => Feather.Map(feather => DistanceField.Band(feather, extent)).IfNone(1f) / extent.ShortSide;
 
-    [Description("A shape in the middle of a picture in this style, filled, outlined, feathered and torn")]
     public Fin<Field> Painted(DistanceField shape, PixelExtent extent, HashSeed seed)
         => from drawn in shape.Drawn(FieldPlacement.Default, extent)
            let fill = Fill.Map(Field.Light).IfNone(Vector4.Zero)
@@ -221,7 +204,6 @@ public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
                ? (Inverted ? 1f - drawn.W : drawn.W) * fill
                : torn.Through(Edge(fill, Field.Light(Outline)));
 
-    [Description("Colors by the distance from the shape: its fill inside, the outline over that between its two sides, and nothing past both")]
     private Response<Vector4> Edge(Vector4 fill, Vector4 ink) {
         const int Steps = 8;
         float band = float.Max(Feather.Share, float.ScaleB(1f, -16));
@@ -243,10 +225,8 @@ public sealed record ShapeJoin {
     public ShapePrimitive Second { get; init; } = ShapePrimitive.Default with { Kind = ShapeKind.Box, Roundness = 0.3f };
     public ShapeOperation Operation { get; init; } = ShapeOperation.Union;
 
-    [Description("Width over which the two shapes blend where they meet")]
     public Option<ShortSideLength> Smoothing { get; init; }
 
-    [Description("Place of a morph between them, 0 for the first shape and 1 for the second")]
     public float Progress { get; init; }
 
     internal Fin<DistanceField> Joined(DistanceField first, PixelExtent extent)
@@ -284,7 +264,6 @@ public sealed record Shapes(ShapePrimitive First, ShapeStyle Style, int Seed = 0
     public Option<ShapeJoin> Join { get; init; }
     public Option<Scatter> Copies { get; init; }
 
-    [Description("Thickness of a copy over its width, the least a tilted one narrows to")]
     public Fraction CopyThinness { get; init; } = Fraction.Clamped(0.04f);
 
     public EffectClock Clock { get; init; } = EffectClock.Default;

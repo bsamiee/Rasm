@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Eto.Drawing;
 using Eto.Forms;
@@ -15,7 +14,6 @@ namespace Rasm.RhinoCommon.PlugIns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What a person chooses for Rhino's look, for a page or a panel of a plug-in")]
 public sealed record AppearanceOptions : IDomains<AppearanceOptions> {
     public Option<RhinoTheme> Theme { get; init; }
     public bool DarkMode { get; init; }

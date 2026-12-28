@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.IO.Compression;
 using System.IO.Hashing;
@@ -486,7 +485,6 @@ internal sealed class UsdCrate {
 // --- [PACKAGE]
 
 internal static class UsdPackage {
-    [Description("Files lie uncompressed at multiples of 64 bytes, for which the zip writer of .NET has no option")]
     internal static IO<Unit> Write(Stream stream, Seq<(string Name, BlobSource Source)> files)
         => files.FoldM((At: 0L, Directory: Seq<byte>()), (held, file) =>
                 from data in file.Source switch {

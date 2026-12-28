@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Imaging;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
@@ -11,7 +10,6 @@ namespace Rasm.Metal.Passes;
 
 public static class ImageNetworks {
     extension(NetworkLayer layer) {
-        [Description("Weights and biases to supply for this layer, given the number of pictures from the preceding layer")]
         public int WeightCount(int previous = 0)
             => (int)NetworkSizes.imaging_neural_weight_count(NetworkSizes.imaging_neural_pass_after((uint)previous, layer.Parameters()));
 
@@ -22,7 +20,6 @@ public static class ImageNetworks {
         };
     }
 
-    [Description("The four-channel targets of the last layer in order, computed together at the requested size")]
     public static Fin<Seq<Picture>> Evaluated(this ImageNetwork network, PixelExtent extent, params Seq<Picture> guides)
         => network.Layers.Last.ToFin(Fault.Of(ImagingReason.NoSamples, network)).Map(last => {
             Seq<imaging_neural_role> targets = toSeq(Range(0, int.Clamp((int)last.Parameters().targets, 1, InternalMetalTypes.imaging_neural_pictures)))

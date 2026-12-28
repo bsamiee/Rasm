@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using Rasm.Drafting.Linework;
@@ -86,7 +85,6 @@ public sealed record StyleMetrics {
 
     public DimensionMetrics Dimensions { get; }
 
-    [Description("The outline of what lies at a distance behind the cut, in the model, by the depths of the practice")]
     public StrokeStyle Outline(UnitsNet.Length behindCut)
         => behindCut < UnitsNet.Length.Zero
             ? Lines.Stroke(LineRole.InFront)
@@ -123,13 +121,11 @@ public sealed record StyleMetrics {
 
     public SheetBounds Swatch => new(UnitsNet.Length.Zero, UnitsNet.Length.Zero, BaselineSpacing * 4, BaselineSpacing * 2);
 
-    [Description("One row for each name, downward from the origin. Marks state in their key what they show. Give a name in another language to put it in the legend")]
     public DrawingMarks Legend(Seq<(string Name, DrawingMarks Sample)> key)
         => toSeq(key.DistinctBy(static entry => entry.Name, StringComparer.Ordinal)).Map((entry, index) => (entry.Name, entry.Sample, Bottom: BaselineSpacing * 3 * -index - Swatch.Height))
             .Fold(new DrawingMarks(), (rows, row) => rows + row.Sample.Moved(UnitsNet.Length.Zero, row.Bottom) with { Key = [] }
                 + new DrawingMarks(Labels: [new(row.Name, (Swatch.Right + Height, row.Bottom + Swatch.Center.Y), Height, LabelAnchor.Left)]));
 
-    [Description("A bar as long as divisions of 1, 2 or 5 in a unit fit into a length on paper, or of a division you state")]
     public Fin<DrawingMarks> ScaleBar(UnitsNet.Length paperLength, LengthUnit unit, int divisions = 5, Option<UnitsNet.Length> division = default)
         => (Fault.Unless(SheetBounds.Positive(paperLength) && division.ForAll(SheetBounds.Positive), DraftingReason.Range, (paperLength, division)),
             Fault.Unless(divisions >= 1, DraftingReason.Range, divisions))
@@ -148,7 +144,6 @@ public sealed record StyleMetrics {
                         HatchFill.Tinted.Solid, [new SheetBounds(step * at, UnitsNet.Length.Zero, step * (at + 1), height).Outline])));
             }).As();
 
-    [Description("A dimension between two points on paper, its line at a distance to the left of the way from the first to the second. Its text stands level, over a line that lies and beside one that climbs")]
     public DrawingMarks Dimension(
         (UnitsNet.Length X, UnitsNet.Length Y) from, (UnitsNet.Length X, UnitsNet.Length Y) to, UnitsNet.Length offset, string text)
         => Between(from, to, (start, end, along) => {
@@ -163,7 +158,6 @@ public sealed record StyleMetrics {
                 + Ended(Dimensions.Start, first, outside ? -along : along) + Ended(Dimensions.End, last, outside ? along : -along);
         });
 
-    [Description("A radius from its center to the curve, with the arrow on the curve")]
     public DrawingMarks Radius((UnitsNet.Length X, UnitsNet.Length Y) center, (UnitsNet.Length X, UnitsNet.Length Y) to, string text)
         => Between(center, to, (start, end, along) => Lined(start, end, Complex.ImaginaryOne * along * double.CopySign(1d, along.Real), text) + Ended(Dimensions.End, end, -along));
 
@@ -196,7 +190,6 @@ public sealed record StyleMetrics {
 
     // --- [PLACEMENT]
 
-    [Description("Where the arrows and text of one dimension go. Its text reads as the practice says, or as you state for this one")]
     public (bool ArrowsOutside, bool TextOutside, Angle TextAngle, UnitsNet.Length TextOffset, UnitsNet.Length TailExtension) PlaceDimension(
         UnitsNet.Length modelSpan, (UnitsNet.Length Width, UnitsNet.Length Height) paperText, Angle lineAngle, Option<ReadingDirection> reading = default) {
         UnitsNet.Length span = QuantityValue.IsFinite(modelSpan.Value)
@@ -226,7 +219,6 @@ public sealed record StyleMetrics {
             : Dimensions.Start.HasLineExtension || Dimensions.End.HasLineExtension ? Dimensions.ExtensionOverrun : UnitsNet.Length.Zero);
     }
 
-    [Description("Angle at which text along a line reads from the bottom or the right of the sheet")]
     public static Angle ReadableAngle(Angle lineAngle)
         => QuantityValue.IsFinite(lineAngle.Value)
             ? ((lineAngle.Degrees % 360 + 540) % 360 - 180) switch {

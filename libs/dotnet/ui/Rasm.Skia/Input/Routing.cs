@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
@@ -200,7 +199,6 @@ internal static class Routing {
                         : next);
         }
 
-        [Description("Cancel ends a drag, and else puts help away, before it reaches what it was aimed at")]
         private Option<Mount> Interrupted(InputAction act)
             => act != InputAction.Cancel ? None
                 : mount.Pointers.Capture.IsSome && mount.Keys.Entering.IsNone ? Some(mount.Routed(mount.Pointers.Uncaptured))

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Drafting.Linework;
 using Rasm.Editing.Values;
 using Rasm.Skia.Rendering;
@@ -21,19 +20,14 @@ public sealed partial class StrokeAlignment {
 public sealed record Stroke(Paint Paint) {
     private static readonly float s_miter = new SKPaint().Using(static paint => paint.StrokeMiter);
 
-    [Description("Width of this stroke. The stroke length of the style without one")]
     public Option<StyleLength> Width { get; init; }
-    [Description("Side of the edge of a view the stroke lies on. A line in a plot lies on its path")]
     public StrokeAlignment Alignment { get; init; } = StrokeAlignment.Inside;
-    [Description("Distance the stroke keeps from the edge, on the side it lies on")]
     public StyleLength Offset { get; init; } = new();
-    [Description("Effects along the line, first to last. A series takes the row of its ordinal")]
     public Seq<Seq<PathEffect>> Patterns { get; init; }
     public SKStrokeCap Cap { get; init; } = SKStrokeCap.Round;
     public SKStrokeJoin Join { get; init; } = SKStrokeJoin.Round;
     public float MiterLimit { get; init => field = value is >= 0f and < float.PositiveInfinity ? value : s_miter; } = s_miter;
 
-    [Description("A line of a drafting practice at its width on paper, with 72 points to an inch")]
     public static Stroke Of(StrokeStyle style, ColorValue ink) {
         Fraction screening = Fraction.Clamped((float)style.Screening.DecimalFractions.ToDouble());
         ColorValue screened = screening == Fraction.MaxValue ? ink : new ColorValue.Mixed(new ColorValue.Ground(), ink, screening);
@@ -106,11 +100,9 @@ internal sealed record StrokeLine(float Width, SKStrokeCap Cap, SKStrokeJoin Joi
 
 public closed record PathEffect {
     public sealed record Dash : PathEffect {
-        [Description("Marks and gaps in turn, in widths of the stroke")]
         public Seq<float> Rhythm { get; }
         public float Phase { get; init; }
         public float Drift { get; init; }
-        [Description("Stretches the marks and gaps of each line so that it opens and closes on a whole mark, and a closed one holds whole periods")]
         public bool Fits { get; init; }
         internal double Period { get; }
 
@@ -133,7 +125,6 @@ public closed record PathEffect {
         public SKPath1DPathEffectStyle Style { get; init; } = SKPath1DPathEffectStyle.Rotate;
         public float Phase { get; init; }
         public float Drift { get; init; }
-        [Description("Stretches the advance along each line so that a mark stands at both ends, and a closed one repeats without a seam")]
         public bool Fits { get; init; }
     }
 

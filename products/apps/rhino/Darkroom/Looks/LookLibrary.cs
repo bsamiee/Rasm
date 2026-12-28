@@ -165,7 +165,6 @@ internal sealed record LookLibrary {
 
     // --- [APPLYING]
 
-    [Description("Gives a look to the grade a person works on, or to the document for every view that follows it")]
     public static IO<Unit> Apply(RhinoDoc doc, Look look, Option<Guid> target = default, bool everyView = false)
         => from live in Live(doc)
            from prepared in look switch {

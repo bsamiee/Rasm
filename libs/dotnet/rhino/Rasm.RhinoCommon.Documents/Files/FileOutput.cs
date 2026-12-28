@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -149,7 +148,6 @@ public static partial class FileViewer {
             _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, Environment.OSVersion)),
         };
 
-    [Description("Opens a file in the application a person reads its kind with")]
     public static IO<Unit> Open(FilePath file)
         => IO.lift(() => {
             using Process? opened = Process.Start(new ProcessStartInfo(file.To()) { UseShellExecute = true });

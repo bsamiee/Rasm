@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Settings;
@@ -29,17 +28,13 @@ internal static class Provider {
 
 internal sealed record ProviderId<T>(Guid Id) where T : class;
 
-[Description("A view of Rhino's render window: a tab, or a pane on a side of the picture. It is told the picture it stands beside")]
 public sealed record RenderWindowView(Func<IO<Option<RenderFrame>>, HostView.Section> View) {
     public RenderWindowView(HostView.Section view) : this(_ => view) { }
 
-    [Description("Side of the picture a pane stands on. The view is a tab without one")]
     public Option<RenderPanels.ExtraSidePanePosition> Side { get; init; }
 
-    [Description("Whether a pane is open before a person asks for it")]
     public bool Opens { get; init; }
 
-    [Description("Shows whichever renderer draws, in place of this plug-in's alone")]
     public bool EveryRenderer { get; init; }
 
     private unsafe IO<Guid> Engine

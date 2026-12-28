@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Geometry.Meshes;
 using Rasm.Materials;
@@ -22,7 +21,6 @@ namespace Rasm.RhinoCommon.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What was measured on an object. Two numbers stand for what it was measured from, itself alone and among its neighbors. They hold what the model stores and nothing computed of it, so every machine that opens the model has the same ones")]
 public sealed record MeasuredObject(
     Seq<Guid> Path, Transform Placement, Seq<ComponentIndex> Faces, Mesh Mesh, MeasuredSurface Surface, UInt128 Alone, UInt128 Among) : IDisposable {
     public Guid Owner => Path[0];
@@ -33,7 +31,6 @@ public sealed record MeasuredObject(
 
     internal IO<PlacedObject> Current(RhinoDoc doc) => Instances.Current(doc, Owner, Part);
 
-    [Description("What it stood among before, with the values it has now. An edit that moves none of them adds one, and any other leaves none")]
     public Seq<UInt128> Earlier { get; private init; }
 
     internal MeasuredObject After(MeasuredObject earlier, Func<MaterialProperty, float> error) {
@@ -46,7 +43,6 @@ public sealed record MeasuredObject(
 
     // --- [COLORS]
 
-    [Description("Colors walls by what was measured on them, in every view of the model for as long as the scope lasts. Answers the colors with the range they were fitted to")]
     public static IO<ColorScale> Show(RhinoDoc document, Seq<MeasuredObject> walls, MaterialProperty property, ColorScale colors, int lane = 0, float radius = 0f)
         => from drawn in Colored(walls, property, colors, lane, radius)
            from shown in new ViewConduit(document) { Graphics = Atom(Seq(drawn.Graphic)) }.Enable()
@@ -73,20 +69,16 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
 
     private sealed record Unwrapped(Wall Wall, Seq<MaterialProperty> Properties, int Index, Standing Own, AtlasMesh Atlas, MeshShape Shape);
 
-    [Description("Texels along the longest side of an object at most. A larger one is measured in texels twice as wide, or four times, whatever is measured with it")]
     public int Most { get; init; } = 1 << 10;
 
     public ObjectTarget Shelter { get; init; } = ObjectTarget.All.Shaped;
 
     public Option<Guid> Viewport { get; init; }
 
-    [Description("Whether Rhino's ground plane is the ground, where it is on and no other height is stated")]
     public bool GroundPlane { get; init; } = true;
 
-    [Description("Height of the ground over the origin of the model, in place of Rhino's ground plane")]
     public Option<UnitsNet.Length> Ground { get; init; }
 
-    [Description("Height of the ground objects are measured over, in units of the model. None where there is no ground")]
     public IO<Option<double>> Level(RhinoDoc doc)
         => Ground.Match(
             Some: height => IO.lift(() => Some(Quantities.As(height, doc.ModelUnits))),
@@ -104,7 +96,6 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
               select found.Walls.Zip(measured, (wall, held) => (held, wall.Map(stands => Asked(stands, Some(held))).IfNone(Measures.Properties)))
                   .Filter(static row => !row.Item2.IsEmpty).Strict();
 
-    [Description("Disposes what an earlier measurement holds alone. An object that stayed as it was keeps its mesh in the next one")]
     public static IO<Unit> Dropped(Seq<MeasuredObject> measured, Seq<MeasuredObject> kept)
         => IO.lift(() => Calls.Disposed(measured.Filter(wall => !kept.Exists(held => ReferenceEquals(held.Mesh, wall.Mesh)))));
 
@@ -181,7 +172,6 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
             from measured in Scopes.Transfer(scenes.Flatten().Map(row => Measured(row.Wall, row.Scene, row.Drainage)).Strict())
             select measured).Bracket();
 
-    [Description("One scene serves every object. An object asked for twice, by other faces each time, stands in a scene of its own for each, and one that counts as no shelter stands apart from those it would shelter")]
     private static Seq<Seq<Unwrapped>> Apart(Scene found, Seq<Unwrapped> laid) {
         return laid.Fold(Seq<Seq<Unwrapped>>(), (scenes, wall) => toSeq(Range(0, scenes.Count))
             .Find(at => scenes[at].ForAll(held => held.Index != wall.Index && Spares(held, wall) && Spares(wall, held))).Match(
@@ -224,7 +214,6 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
 
     // --- [PLACES]
 
-    [Description("A placement as the stretch that comes first and the turn that follows. Copies of one mesh that differ by the turn alone share one shape")]
     public static Fin<(Transform Stretch, Transform Turn)> Split(Transform placement)
         => placement.IsIdentity ? (Transform.Identity, Transform.Identity)
             : Fault.Unless(placement.DecomposeAffine(out Vector3d _, out Transform turn, out Transform basis, out Vector3d sizes), RhinoReason.Invalid, placement).Map(_ => {
@@ -235,10 +224,8 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
                 }), turn);
             });
 
-    [Description("Leaves out the faces that have no place in the maps of a mesh")]
     internal static int DropUnplaced(Mesh mesh) => mesh.Faces.DeleteFaces([.. Enumerable.Range(0, mesh.Faces.Count).Where(face => mesh.TextureCoordinates[mesh.Faces[face].A].X < 0f)]);
 
-    [Description("A mesh as shapes are made of, in single numbers from its middle. The stretch and the meters of a model unit are in its frame")]
     public static MeshBody Body(Mesh mesh, Transform stretch, double meters) {
         MeshBody body = MeshField.Body(mesh);
         return body with {
@@ -254,7 +241,6 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
         return Level(reach) with { Origin = (around.Center.X * found.Meters, around.Center.Y * found.Meters, altitude * found.Meters) };
     }
 
-    [Description("A square that faces up, as far as the reach on each side of its middle")]
     public static MeshBody Level(float reach)
         => new(new Vector3[] { new(-reach, -reach, 0f), new(reach, -reach, 0f), new(reach, reach, 0f), new(-reach, reach, 0f) }, s_levelTriangles);
 

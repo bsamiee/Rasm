@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Skia.Accessibility;
@@ -68,7 +67,6 @@ public sealed record PresentedPane(Key Key, PanePlane Plane, SKRect Frame, Paint
     public bool Captured { get; init; }
     public Option<(Painting Since, Seq<SKRect> Area)> Damage { get; init; }
     public Seq<BackdropShape> Backdrops { get; init; }
-    [Description("Where the pane takes the pointer, in its own points, for a host that states such a region ahead")]
     public Seq<(SKRect Frame, Corners Corners, Touches Takes)> Touches { get; init; }
     public HashMap<Key, (SKRect Frame, SKRect Clip)> Controls { get; init; }
     public AccessibilityTree Accessibility { get; init; } = AccessibilityTree.Empty;
@@ -79,10 +77,8 @@ public sealed record PresentedPane(Key Key, PanePlane Plane, SKRect Frame, Paint
 
     public SKPoint Staged(SKPoint local) => local + Frame.Location;
 
-    [Description("The part that shows, in the points of the pane")]
     public SKRect LocalClip => SKRect.Create(Local(Clip.Location), Clip.Size);
 
-    [Description("Whether glass or blur in the pane samples what lies behind it")]
     public bool Samples => Backdrops.Exists(static shape => shape.Backdrop is Backdrop.Blur or Backdrop.Glass);
 
     public bool Accepts(SKPoint stage, Touches needed) {
@@ -103,7 +99,6 @@ public sealed record PresentedPane(Key Key, PanePlane Plane, SKRect Frame, Paint
 [Flags]
 public enum Touches { None = 0, Press = 1, Menu = 1 << 1, Scroll = 1 << 2, Magnify = 1 << 3 }
 
-[Description("Where a pane stands: in the panel, over the stage, in a window of its own beyond the panel, or in the model at one of the points in Stage.Targets")]
 [SmartEnum]
 public sealed partial class PanePlane {
     public static readonly PanePlane Docked = new();

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Reflection;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.PlugIns.HostViews;
@@ -61,7 +60,6 @@ public sealed class PlugInBody {
 
     public object? GetPlugInObject() => _definition.Published.ValueUnsafe();
 
-    [Description("Rhino's options load a plug-in only where it states them and nothing beside. A panel in the window loads its plug-in either way, and nothing loads one for a page of object properties")]
     public PlugInLoadTime LoadTime
         => _definition.LoadTime.IfNone(() => _definition switch {
             var host when !host.Startup.IsEmpty || !host.Themes.IsEmpty || !host.Registered.IsEmpty

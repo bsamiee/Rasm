@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Bindings;
@@ -112,14 +111,12 @@ public static class Contents {
         return toSeq((parts.Choose(part => Optional(owner.GetRenderMaterial(part))) + back.ToSeq()).DistinctBy(static material => material.Id));
     }
 
-    [Description("Rows of the material table that stand for these materials, or for one that takes its look from them")]
     internal static Seq<Material> Assigned(RhinoDoc doc, Seq<Guid> materials) {
         FrozenSet<Guid> shown = (materials + Listed<RenderMaterial>(doc).Filter(held => held is IAppearanceContent { Follows: var followed } && followed.Exists(source => materials.Exists(id => id == source)))
             .Map(static held => held.Id)).ToFrozenSet();
         return toSeq(doc.Materials).Filter(row => !row.IsDeleted && !row.IsReference && shown.Contains(row.RenderMaterialInstanceId)).Strict();
     }
 
-    [Description("How many objects and layers wear a material, or one that takes its look from it. It is right as soon as an edit is made, where Rhino counts the uses of a content later. A face painted on its own is not counted")]
     public static IO<int> Uses(RhinoDoc doc, Guid material) => IO.lift(() => Assigned(doc, [material]).Sum(static row => row.UseCount)).OnMainThread;
 
     // --- [CHANGES]
@@ -157,7 +154,6 @@ public static class Contents {
 
     public static IO<Seq<T>> Rows<T>(RhinoDoc doc) where T : RenderContent => IO.lift(() => Listed<T>(doc)).OnMainThread;
 
-    [Description("A row for each content of a document. A content that changes has its own row read again, and the others stay as they were read")]
     public static ReadModel<Seq<(Guid Id, TRow Row)>> Rows<T, TRow>(Func<T, TRow> read) where T : RenderContent where TRow : notnull {
         return new(HostEvent.Empty<uint>(), All) {
             Updates = doc => Changes.In(doc).Choose(change => Conversions.Present(s_tables.Exists(table => table.Kind == change.Kind && table.Serves(typeof(T))), change.Content))
@@ -242,7 +238,6 @@ public static class Contents {
 
     // --- [DOCUMENT]
 
-    [Description("Holds a content no document has yet, and disposes it at the end of the scope unless a document or another content took it in by then")]
     public static IO<T> Pending<T>(IO<T> create) where T : RenderContent
         => Scopes.Acquired(create.Bind(static content => IO.lift(() => (Content: content, Pending: content.DocumentOwner is null && s_pending.TryAdd(content, content))).OnMainThread),
             static held => when(IO.lift(() => held.Pending && s_pending.Remove(held.Content)), IO.lift(held.Content.Dispose)).As().OnMainThread).Map(static held => held.Content);
@@ -252,7 +247,6 @@ public static class Contents {
         return accepted;
     }
 
-    [Description("Prepares the contents of a type before any plug-in renders them. It is told in types all plug-ins share, so the renderer needs no copy of this library")]
     public static IO<Unit> BeforeRender<T>(Func<T, IO<Unit>> prepare) where T : RenderContent
         => DocumentEvents.Each(doc => {
             Rhino.DocObjects.Tables.RuntimeDocumentDataTable data = doc.RuntimeData;
@@ -263,7 +257,6 @@ public static class Contents {
                 IO.lift(() => ignore(ReferenceEquals(data.TryGetValue<Func<RenderContent, CancellationToken, Task>>(key), run) && data.Remove(key))).OnMainThread);
         }, HeadlessSources.All, coalesce: false).Scoped();
 
-    [Description("Makes every picture a render needs. Stated materials take the place of those the model wears")]
     public static IO<Unit> Ready(RhinoDoc doc, Option<Seq<RenderMaterial>> shown = default)
         => RenderSettingsSource.Read(doc, settings => use(() => settings.GroundPlane).Map(ground =>
             (shown.IfNone(() => Worn(doc)).Map<RenderContent>(identity) + Listed<RenderTexture>(doc).Filter(static texture => texture.UseCount() > 0).Map<RenderContent>(identity)
@@ -324,11 +317,6 @@ public static class Contents {
                Step.Set(static (GroundPlane ground) => ground.MaterialInstanceId, Guid.Empty)))).As()
            select unit;
 
-    [Description("""
-        Takes out what nothing in the model shows, of the contents named or of all, in one undo step, and answers which went.
-        Objects, members of blocks, layers, decals, the ground and the environments show a content, and a saved snapshot can bring one back. What another content takes its look from stays with that one.
-        A content that is named goes as soon as the edit that let go of it is made, where Rhino counts uses later. RhinoDoc.Purge overlooks snapshots, and clears the wallpaper of every named view
-        """)]
     public static IO<Seq<Guid>> Purge(RhinoDoc doc, RenderContentKind kinds, Option<Seq<Guid>> among = default)
         => (from shown in Shown(doc, kinds)
             let named = among.Map(static ids => ids.ToFrozenSet())
@@ -408,7 +396,6 @@ public static class Contents {
     public static IO<RenderContent> Replace(RenderContent content, RenderContent by)
         => Calls.Of(() => content.DocumentOwner).Bind(doc => Recorded(doc, content, IO.lift(() => Swapped(doc, content, by)))).OnMainThread;
 
-    [Description("Makes a content of a document one of another type. It keeps the parameters both types have, unless told otherwise")]
     public static IO<RenderContent> ChangeType(RenderContent content, Guid type, bool keepParameters = true)
         => Calls.Of(() => content.DocumentOwner).Bind(doc => Recorded(doc, content, Calls.Of(() => Utilities.ChangeContentType(content, type, keepParameters)))).OnMainThread;
 
@@ -444,7 +431,6 @@ public static class Contents {
                 return RenderNative.rhino_content_selection_set(doc.RuntimeSerialNumber, (rhino_content_kind)kind, ids, (nuint)contents.Count);
         })).Map(static _ => unit).OnMainThread;
 
-    [Description("Content editors and views follow the edits of a body once, at its end")]
     public static unsafe IO<T> Batch<T>(RhinoDoc doc, IO<T> edits, Option<int> expectedChanges = default, bool waitCursor = false)
         => (when(IO.lift(() => Native.Available && expectedChanges != Some(1)), Native.Acquire((expectedChanges, waitCursor), (session, handle) =>
                 RenderNative.rhino_content_hold_add(session, Conversions.Unset(expectedChanges), waitCursor, handle)).Map(static _ => unit)).As()

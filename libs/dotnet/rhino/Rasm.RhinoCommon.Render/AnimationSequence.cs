@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Text.Json.Serialization;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -35,16 +34,12 @@ public sealed record CameraCue(Guid Occurrence, Guid View) {
 }
 
 public sealed record ScheduledCue(CameraCue Cue, int Frame) {
-    [Description("First and last frame the cue can take between the cues beside it")]
     public required (int First, int Last) Between { get; init; }
 }
 
-[Description("A path a motion follows, and the motion with another one in its place")]
 public sealed record MotionPath(CameraPath Path, bool Target, Func<CameraPath, AnimationKind> Replaced) {
-    [Description("The path as it is drawn, without the ground it is walked on")]
     public CameraPath Drawn() => Under(Path);
 
-    [Description("The motion along another drawn path, still walked on its ground")]
     public AnimationKind Redrawn(CameraPath drawn) => Replaced(Over(Path, drawn));
 
     private static CameraPath Under(CameraPath path) => path is CameraPath.AboveGround walk ? Under(walk.Plan) : path;
@@ -55,7 +50,6 @@ public sealed record MotionPath(CameraPath Path, bool Target, Func<CameraPath, A
 public closed record AnimationKind {
     public sealed record Orbit(Point3d Pivot, Vector3d Axis, [property: Unit(AngleUnit.Radian)] double Sweep) : AnimationKind;
 
-    [Description("A whole turn as Rhino recorded it, one eye and one target for each frame. Orbit makes one")]
     public sealed record Turntable(Seq<Point3d> Camera, Seq<Point3d> Target) : AnimationKind;
 
     public sealed record CameraAndTarget(CameraPath Camera, CameraPath Target) : AnimationKind;
@@ -77,7 +71,6 @@ public closed record AnimationKind {
                 Between = (index > 0 ? placed[index - 1] + 1 : 0, index < placed.Count - 1 ? placed[index + 1] - 1 : frames - 1),
             }).Strict());
 
-        [Description("Holds cues at the frames given, each kept between the cues beside it. The rest keep their timing")]
         public Fin<Keyframes> Placed(HashMap<Guid, int> at, int frames)
             => Schedule(frames).Map(schedule => this with {
                 Cues = schedule.Map(held => at.Find(held.Cue.Occurrence).Filter(frame => frame != held.Frame).Map(frame => held.Cue with {
@@ -95,7 +88,6 @@ public closed record AnimationKind {
             Sun => 1,
         };
 
-    [Description("Paths the camera and what it looks at follow, the camera's first. None for a motion without drawn paths")]
     public Seq<MotionPath> Paths()
         => this switch {
             Flythrough flight => [new(flight.Path, Target: false, path => flight with { Path = path, RecordedTargets = None })],
@@ -131,17 +123,13 @@ public closed record AnimationKind {
     }
 }
 
-[Description("A motion with its frames, as a model keeps it for Rhino's own recorder")]
 public sealed record AnimationSequence(AnimationKind Kind, int Frames) : IDomains<AnimationSequence> {
-    [Description("The viewport it starts from. The active one without a name")]
     public Option<string> ViewportName { get; init; }
 
     public AnimationQuality Quality { get; init; } = AnimationQuality.Rendered;
 
-    [Description("Display mode of the frames Rhino captures as a draft")]
     public Option<Guid> DisplayMode { get; init; }
 
-    [Description("Where Rhino saves the frames. Each takes a number behind the name")]
     public Option<FilePath> Output { get; init; }
 
     public static Seq<DomainRule<AnimationSequence>> Domains { get; } = [
@@ -152,7 +140,6 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames) : IDomain
 
     public int Count => Kind is AnimationKind.Sun sun ? sun.Window.Frames.Count : Frames;
 
-    [Description("The sequence with another motion, longer where that one needs more frames")]
     public AnimationSequence With(AnimationKind kind) => this with { Kind = kind, Frames = int.Max(kind.LeastFrames, Frames) };
 
     public AnimationSequence Canonical()

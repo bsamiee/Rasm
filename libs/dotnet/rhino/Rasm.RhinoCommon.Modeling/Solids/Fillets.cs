@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using MathNet.Numerics;
 using Rasm.Editing.Values;
@@ -54,10 +53,6 @@ public sealed record EdgeChain(Brep Brep, Seq<(int Trim, bool Reversed)> Trims) 
                 : leaf)).As()));
 }
 
-[Description("""
-    Rounds each edge by its own radius. One that stays sharp is refused by its number and place: out of range where the radius is longer than the edge,
-    mismatched, at the corners it shares, where it can be rounded alone but not beside those already rounded, and declined where Rhino cannot round it
-    """)]
 public sealed record EdgeFillet(Map<int, Law> Radii) : IOperation<Brep, Shapes<Brep>> {
     private sealed record Arris(int Edge, Point3d Middle, Seq<Point3d> Ends, double Length, Seq<BrepEdgeFilletDistance> Stations) {
         internal double Reach { get; } = Stations.Map(static station => station.FilletDistance).Max(0d);
@@ -65,7 +60,6 @@ public sealed record EdgeFillet(Map<int, Law> Radii) : IOperation<Brep, Shapes<B
 
     private sealed record Rounding(Seq<Arris> Edges, Seq<Brep> Pieces, Seq<(Seq<int> At, Error Error)> Refused);
 
-    [Description("Multiplies every radius by its place in the model")]
     public Option<ScalarField> Scale { get; init; }
     public Option<Spacing> Sampling { get; init; }
     public BlendType Blend { get; init; } = BlendType.Fillet;
@@ -146,7 +140,6 @@ public sealed record EdgeFillet(Map<int, Law> Radii) : IOperation<Brep, Shapes<B
     }
 }
 
-[Description("Shape of a fillet across its rails")]
 public closed record FilletSection {
     public static FilletSection Chamfer { get; } = new Plain(nameof(Chamfer),
         static (engine, railDegree, extend, fillets) => engine.Lines(railDegree, extend, fillets), Brep.FilletSurfaceSettings.CreateChamferSettings);
@@ -162,7 +155,6 @@ public closed record FilletSection {
         public override string ToString() => Name;
     }
 
-    [Description("An arc drawn without weights, whose tangent and inner control points move between -1 and 1")]
     public sealed record Polynomial([property: Range(3, 5)] int Degree) : FilletSection {
         public Option<double> Tangent { get; init; }
         public Option<double> Inner { get; init; }
@@ -201,7 +193,6 @@ public closed record FilletSection {
         };
 }
 
-[Description("How closely the rail of a fillet repeats the degree, spans and control points of the curve it runs along")]
 public enum RailMatching { None, Structure, StructureToTolerance }
 
 public closed record FilletContact {
@@ -233,7 +224,6 @@ public sealed record FilletShapes(params Seq<Brep> Values) : Shapes<Brep>(Values
 
 public sealed record FaceFillet(FilletSection Section) : IOperation<FilletContact, FilletShapes> {
     public int RailDegree { get; init; } = 3;
-    [Description("Equal Bézier surfaces the fillet is divided into along its rail, for a rail that matches no curve")]
     public int Beziers { get; init; }
     public RailMatching Matching { get; init; }
     public bool Extend { get; init; }

@@ -43,7 +43,7 @@ public abstract record StateMember {
     public Option<string> Help { get; init; }
     public bool Identifies { get; init; }
     public Option<(double Low, double High)> Range { get; internal init; }
-    [Description("Ends of the range that are themselves refused")] public (bool Low, bool High) Excluded { get; internal init; }
+    public (bool Low, bool High) Excluded { get; internal init; }
     public Option<(double Low, double High)> Usual { get; internal init; }
     public Option<double> Step { get; internal init; }
     public Option<UnitsNet.UnitKey> Unit { get; internal init; }
@@ -157,7 +157,6 @@ internal abstract record Making(Seq<Argument> Arguments) {
 internal abstract record Making<T>(Seq<Argument> Arguments) : Making(Arguments) {
     internal abstract Fin<T> Run(Seq<(bool Stated, object? Value)> values);
 
-    [Description("A value with no argument set, from which a member reads its own initializer")]
     internal abstract Fin<T> Bare();
 
     internal Fin<T> Made(Seq<Option<object>> values) => Run(values.Map(static value => (value.IsSome, value.ValueUnsafe())));

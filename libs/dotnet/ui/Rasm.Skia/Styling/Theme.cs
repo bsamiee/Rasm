@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing.Values;
 using Rasm.Skia.Media;
@@ -36,7 +35,6 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
             Rules = host.Rules.Combine(StyleSheet.Hueless),
         };
 
-    [Description("Panes that float stand on glass, as high as their tier states")]
     public static Theme Glass(Theme host)
         => host with {
             Tiers = TierStyle.Standard.Union(host.Tiers, static (_, _, stated) => stated)
@@ -46,7 +44,6 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
                 }),
         };
 
-    [Description("Quiet lines on black for a dense panel. Only letters and data reach white")]
     public static Theme Instrument(Theme host)
         => host with {
             ColorScheme = host.ColorScheme with { Ground = Css.Black, Ink = Css.White, Distinction = 0.045d, Fills = (4, 5, 6) },
@@ -272,13 +269,11 @@ public sealed record TierStyle {
     private static readonly Backdrop.Blur s_frost = new(Gap.Margin) { Saturation = 1.8d };
     private static readonly TierStyle s_opaque = new() { Least = Fraction.MaxValue };
 
-    [Description("Panes draw no ground of their own. What stands in them does, as far as its style states one")]
     public static HashMap<Tier, TierStyle> Standard { get; } = [
         (Tier.Panel, s_opaque), (Tier.Card, new TierStyle()), (Tier.Strip, new TierStyle()), (Tier.Tag, new TierStyle()), (Tier.Menu, new TierStyle()),
         (Tier.Modal, s_opaque), (Tier.Body, s_opaque),
     ];
 
-    [Description("Panes that float stand on frosted ground and cast a shadow")]
     public static HashMap<Tier, TierStyle> Raised { get; } = [
         (Tier.Panel, s_opaque),
         (Tier.Card, new TierStyle { Backdrop = s_frost, Elevation = 1f }),
@@ -289,10 +284,8 @@ public sealed record TierStyle {
         (Tier.Body, s_opaque),
     ];
 
-    [Description("What lies beneath the pane, with its ground over it")]
     public Option<Backdrop> Backdrop { get; init; }
 
-    [Description("How high the pane stands, in controls. Its shadow follows the Elevation of the theme")]
     public float Elevation { get; init; }
     public Fraction Least { get; init; }
     public Fraction Most { get; init; } = Fraction.MaxValue;

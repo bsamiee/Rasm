@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
@@ -54,9 +53,7 @@ public closed record Paint {
         internal override Option<SKShader> Shader(PaintTarget target) => _effect.Bound(target, SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top));
     }
 
-    [Description("A hatch of a drafting practice, drawn with a pen on paper of 72 points to an inch. A drawing scale has been applied with HatchFill.At")]
     public sealed record Hatch(ColorValue Color, HatchFill Fill, LineWidth Pen) : Paint {
-        [Description("Lines at an angle clockwise from horizontal, with their spacing and width in points")]
         public static Fin<Hatch> Lines(ColorValue color, float angle, float spacing, float width)
             => (HatchFill.Lined.Parallel(Angle.FromDegrees(-angle), UnitsNet.Length.FromDtpPoints(spacing)), LineWidth.Validated(UnitsNet.Length.FromDtpPoints(width)))
                 .Apply((fill, pen) => new Hatch(color, fill, pen)).As();

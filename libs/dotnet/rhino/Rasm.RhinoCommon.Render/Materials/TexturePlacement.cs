@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -20,7 +19,6 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
 
     private Transform Moved => Local.IfNone(Transform.Identity);
 
-    [Description("The mesh that lays the material, where the mapping has one. It stands in the space of the mapping, and its texture coordinates are not yet divided into repeats")]
     public IO<Option<Mesh>> Sheet => Scopes.Acquired(Calls.Maybe(() => Mapping.TryGetMappingMesh(out Mesh? held) ? held : null));
 
     // --- [OBJECTS]
@@ -47,16 +45,11 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
             RhinoReason.Mismatched, (Mapping.MappingType, Channel)))
             .Bind(_ => Calls.Accepted(() => rhinoObject.SetTextureMapping(Channel, Mapping, Moved) is not 0)).OnMainThread;
 
-    [Description("""
-        How a material lies on an object, for points of the object itself: by the mapping of a channel, or for channel zero by the box of the model, turned with the frame the object was given.
-        None where the channel holds nothing, as Rhino then reads the parameters of the surface. The repeat is in units of the model
-        """)]
     public static IO<Option<TexturePlacement>> Of(PlacedObject placed, int channel, double repeat = 1d)
         => IO.lift(() => Conversions.Rows(placed.Object.GetTextureChannels()).Find(held => held == (channel > 0 ? channel : ObjectAttributes.OCSMappingChannelId)))
             .Bind(found => found.Traverse(held => Read(placed.Object, held)).As())
             .Bind(held => channel > 0 ? IO.pure(held) : Boxed(Frame(held.ToSeq()).IfNone(placed.Placement), repeat).Map(Some)).OnMainThread;
 
-    [Description("The box of the model for points that a frame takes there, as those of a mesh that stands in a block. The repeat is in units of the model")]
     public static IO<TexturePlacement> Boxed(Transform frame, double repeat = 1d) {
         Interval side = new(-1d, 1d);
         return from local in IO.lift(Fin<Transform> () => frame.TryGetInverse(out Transform back) ? back : Fault.Of(RhinoReason.Invalid, frame))
@@ -69,12 +62,10 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
                select laid;
     }
 
-    [Description("Takes points of an object to the frame it was given, where it has one. Rhino keeps a frame as a box from 0 to 1 along each axis, which its mapping takes to -1 to 1")]
     public static Option<Transform> Frame(Seq<TexturePlacement> held)
         => held.Find(static row => row.Channel == ObjectAttributes.OCSMappingChannelId).Bind(static row => Conversions.Present(row.Moved.TryGetInverse(out Transform back),
             Transform.Translation(0.5d, 0.5d, 0.5d) * Transform.Diagonal(0.5d, 0.5d, 0.5d) * row.Mapping.PrimitiveTransform * back));
 
-    [Description("Changes when a material would lie elsewhere. It holds what the model stores, to 9 digits, so every machine that opens the model has the same number")]
     public IO<UInt128> Digest
         => (from sheet in Sheet
             select ContentKeys.Of("TexturePlacement", hash => Seq(Mapping.PrimitiveTransform, Mapping.UvwTransform, Moved).Bind(static motion => toSeq(motion.ToDoubleArray(rowDominant: true)))
@@ -107,7 +98,6 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
                 })))
             select found).Bracket();
 
-    [Description("Texture coordinates at a point of a mesh, as Mesh.NormalAt and Mesh.ColorAt answer for normals and colors")]
     public static Point3d CoordinatesAt(MeshPoint at) {
         MeshFace face = at.Mesh.Faces[at.FaceIndex];
         return toSeq(at.T).Map((share, corner) => (Share: share, At: at.Mesh.TextureCoordinates[face[corner]]))

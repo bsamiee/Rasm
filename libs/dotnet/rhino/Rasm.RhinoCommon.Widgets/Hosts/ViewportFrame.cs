@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Display.Drawing;
@@ -674,7 +673,6 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     private static Seq<Placement> Spaced(Option<ILookup<WidgetPart, Lettering>> spaced, Seq<Placement> rows)
         => spaced.Match(Some: held => rows.Map(row => row with { Spaced = Some(toSeq(held[row.Part]).Strict()) }), None: () => rows);
 
-    [Description("Labels and ruler numbers share places by priority, then nearness. A plate reserves its area for its own words and those standing on it. A label moves when another free place saves more than its height")]
     private ILookup<WidgetPart, Lettering> Spaced(DisplayPipeline pipeline, RhinoViewport viewport, ViewportScreen screen, Seq<Placement> rows) {
         Option<ILookup<WidgetPart, Lettering>> before = pipeline.IsCapturing ? None : _spaced.Find(viewport.Id);
         (Point3d camera, Vector3d gaze) = (viewport.CameraLocation, viewport.CameraDirection);

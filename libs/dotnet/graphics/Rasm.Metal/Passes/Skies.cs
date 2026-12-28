@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -177,7 +176,6 @@ internal static class Atmospheres {
         };
     }
 
-    [Description("What a sky states of its air and lights, seen from a camera in the world")]
     internal static effect_sky_scene Lit(Sky sky, Camera camera)
         => new() {
             air = sky.Air.Parameters(working: Gamut.StandardRgb),
@@ -192,19 +190,15 @@ internal static class Atmospheres {
 
     internal static Vector3 Upright(Vector3 direction) => Vector3.TransformNormal(direction, s_upright);
 
-    [Description("The lamp as a plan reads it in a world with y up")]
     internal static shading_light Upright(EffectLamp lamp) => lamp.Placed(s_upright).Parameters();
 
     internal static shading_light_mask Upright(LampMask mask) => mask.Placed(s_upright).Parameters();
 
-    [Description("The same camera in a world with y up")]
     internal static shading_camera_view Upright(Camera camera) => (camera with { ViewToWorld = camera.ViewToWorld * s_upright }).Metric();
 
-    [Description("Camera of the larger picture this one is a part of, in a world with y up. One without a size where it is whole")]
     internal static shading_camera_view Whole(Camera camera, Option<(PixelExtent Extent, System.Drawing.Point Origin)> window)
         => window.Whole(Upright(camera));
 
-    [Description("The light around a scene for a plan with y up, which takes its map apart from it")]
     internal static shading_light_environment Around(Option<shading_light_environment> given)
         => given.Map(static held => held with {
             radiance = default,
@@ -212,10 +206,8 @@ internal static class Atmospheres {
             turn = Quaternion.Concatenate(Quaternion.CreateFromRotationMatrix(Matrix4x4.Transpose(s_upright)), held.turn),
         }).IfNone(new shading_light_environment { turn = Quaternion.Identity });
 
-    [Description("Turn from the axes of a sky, y up, to those of the world")]
     internal static Vector3 Level(Vector3 direction) => Vector3.TransformNormal(direction, Matrix4x4.Transpose(s_upright));
 
-    [Description("A matrix that takes places of the world, as one that takes those of a world with y up")]
     internal static Matrix4x4 Level(Matrix4x4 taken) => Matrix4x4.Transpose(s_upright) * taken;
 
     private static KernelRows Cataloged(Seq<SkyStar> stars)
@@ -223,7 +215,6 @@ internal static class Atmospheres {
 
     // --- [FOG]
 
-    [Description("A fog with the fields its thickness follows and its colors as a table")]
     private static Fin<(FogLayer Fog, FieldChain Chain, Picture Colors)> Painted(FogLayer fog) {
         float extinction = fog.Density.Value / fog.Extinction.AttenuationLength;
         ReadOnlyMemory<byte> record = MemoryMarshal.AsBytes<effect_sky_fog>([
@@ -258,19 +249,16 @@ internal static class Atmospheres {
 internal static class Starfields {
     private static readonly Vector2 s_down = new(1f, -1f);
 
-    [Description("The stars before black, for a layer that adds its light")]
     internal static Fin<Work> Encode(StarfieldLayer field, PixelExtent extent)
         => DrawnEffect.Of(
             nameof(Planners.effect_star_field_plan), (effect_star_field_role.picture, effect_star_field_role.followed), BoundRecord.Of(bind => Record(field, extent, source => bind(source))),
             Followed(field, extent), DrawnEffect.Inks([.. field.StarColors.Samples, .. field.NebulaColors.Samples]), extent,
             static (effect_star_field drawn, nint _, effect_canvas canvas) => new effect_star_field_scene { field = drawn, canvas = canvas });
 
-    [Description("Way from the middle of the picture to that of the field, in short sides and down")]
     private static Vector2 Center(Starfield sky, PixelExtent extent) => DistanceField.Point(extent, sky.Placement.Center) * s_down;
 
     // --- [RECORD]
 
-    [Description("Light of one star behind a telescope, and the most of it on each ring from the middle out. It is drawn once for each telescope")]
     private static KernelRun Opened(StarInstrument telescope) {
         PixelExtent tile = PixelExtent.Validated(telescope.Resolution, telescope.Resolution).ThrowIfFail();
         PixelExtent rings = PixelExtent.Validated(telescope.Resolution / 2 + 1, 1).ThrowIfFail();

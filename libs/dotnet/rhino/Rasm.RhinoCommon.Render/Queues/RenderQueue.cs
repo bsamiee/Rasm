@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using NodaTime;
@@ -134,7 +133,6 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
 
     public IO<bool> Prioritize(Guid id, int priority) => Released(id, new ReleaseAction.Prioritize(priority));
 
-    [Description("Puts the jobs before all others, in the order given")]
     public IO<bool> MoveToFront(params Seq<Guid> ids)
         => Use(store => Unfinished(store).Bind(open => {
             int most = open.Filter(row => !ids.Exists(id => id == row.Id)).Fold(0, static (top, row) => int.Max(top, row.Priority));

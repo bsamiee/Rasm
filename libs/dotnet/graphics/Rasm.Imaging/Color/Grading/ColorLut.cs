@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color.Views;
@@ -17,11 +16,8 @@ public sealed record ColorLut(Option<string> Lut, LutInput Input) : IEffect<Colo
             (ColorLut state) => state.Lut,
             static _ => new FileRules(FileChoice.Open) { Kinds = [("Color table", toSeq(LutFormat.Items).Map(static format => format.Extension))] })];
 
-    [Description("Share of the picture's own light and dark kept under the look")]
     [Range(0f, 1f)] public float KeptTone { get; init; }
-    [Description("Share of the picture's own color kept under the look")]
     [Range(0f, 1f)] public float KeptColor { get; init; }
-    [Description("Carry light on past both ends of the table, brighter and darker")]
     public bool Extended { get; init; }
 
     public EffectNeeds Needs => new() { Luts = Lut.ToSeq() };

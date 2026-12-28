@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.RhinoCommon.Bindings;
@@ -42,7 +41,6 @@ public static class FrameDrawing {
 
         internal double DotsPerPixel => pipeline.Scale.Pixel * pipeline.Density;
 
-        [Description("In pixels of 1/96 inch on screen, which Rhino multiplies by the scale of the screen itself for pens and points")]
         public Option<double> PixelsOf(DrawnLength length, Point3d at)
             => length switch {
                 DrawnLength.Pixels { Count: var count } => count * pipeline.Scale.Pixel,
@@ -50,7 +48,6 @@ public static class FrameDrawing {
                 DrawnLength.Model { Units: var units } => pipeline.PixelsPerUnit(at).Map(pixels => units * pixels),
             };
 
-        [Description("In pixels of the picture drawn, as Rhino takes them for flat text, pictures, sprites, arrowheads and rectangles")]
         public Option<double> DotsOf(DrawnLength length, Point3d at) => pipeline.PixelsOf(length, at).Map(pixels => pixels * pipeline.Density);
 
         public Option<double> UnitsOf(DrawnLength length, Point3d at)
@@ -82,7 +79,6 @@ public static class FrameDrawing {
 
         // --- [PLACES]
 
-        [Description("Where a flat drawing goes in the picture drawn. The area is stated in pixels of 1/96 inch from the upper left of a view of the size given, so it keeps its place and size on every screen, in a print and across the tiles of a large capture")]
         public RectangleF Placed(Func<SizeF, RectangleF> area) {
             float scale = (float)pipeline.DotsPerPixel;
             Rectangle whole = pipeline.IsInTiledDraw(out Size full, out Rectangle tile) ? new Rectangle(-tile.X, -tile.Y, full.Width, full.Height)

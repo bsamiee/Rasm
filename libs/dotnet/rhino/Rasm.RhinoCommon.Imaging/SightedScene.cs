@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using CommunityToolkit.HighPerformance;
 using Microsoft.VisualStudio.Threading;
@@ -21,7 +20,6 @@ namespace Rasm.RhinoCommon.Imaging;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Depths of a model as it stands, which its pictures share. One that another picture is drawing is waited for, and a model that has changed starts with none")]
 internal sealed class ModelSights(RhinoDoc document) {
     private sealed record Look(Seq<SceneSight> Sights, AsyncLazy<HashMap<SceneSight, (Camera Camera, Picture Depth)>> Drawn) {
         internal bool Shows(SceneSight sight) => Sights.Exists(held => held == sight);
@@ -32,12 +30,10 @@ internal sealed class ModelSights(RhinoDoc document) {
     private readonly Lock _gate = new();
     private Seq<Look> _looks;
 
-    [Description("Those of the model now. Its document holds them until it changes or closes")]
     internal static IO<ModelSights> Of(RhinoDoc doc)
         => IO.lift(() => Optional(doc.RuntimeData.TryGetValue<Atom<ModelSights>>(typeof(ModelSights))))
             .Bind(held => held.Match(Some: IO.pure, None: () => Followed(doc))).Map(static cell => cell.Value).OnMainThread;
 
-    [Description("Lasts as long as the document, whichever picture asked first")]
     private static IO<Atom<ModelSights>> Followed(RhinoDoc doc)
         => from cell in atomIO(new ModelSights(doc))
            from followed in doc.Follow(
@@ -47,14 +43,12 @@ internal sealed class ModelSights(RhinoDoc document) {
                select unit).Scoped()
            select cell;
 
-    [Description("Depths in meters from each place, with the camera that drew them. None for a model without surfaces")]
     internal IO<HashMap<SceneSight, (Camera Camera, Picture Depth)>> Seen(Seq<SceneSight> asked)
         => from caller in IO.env
            from looks in IO.lift(() => Shared(asked, caller)).OnMainThread
            from seen in looks.MapM(row => row.Own ? IO.liftAsync(scope => row.Look.Drawn.GetValueAsync(scope.Token)) : Awaited(row.Look, asked, caller.Token))
            select toHashMap(seen.Bind(static rows => toSeq(rows.AsIterable())).Filter(row => asked.Exists(sight => sight == row.Key)));
 
-    [Description("A look of another picture. It is drawn here where that picture was given up, or where Rhino's thread waits for this one and the other needs it too")]
     private IO<HashMap<SceneSight, (Camera Camera, Picture Depth)>> Awaited(Look look, Seq<SceneSight> asked, CancellationToken cancellation)
         => Session.Waited(look.Drawn)
             | @catch(error => !RhinoResults.NotCancelled(error) && !cancellation.IsCancellationRequested, _ => Seen(asked.Filter(look.Shows).Strict()))
@@ -81,11 +75,9 @@ internal sealed class ModelSights(RhinoDoc document) {
     }
 }
 
-[Description("What stands in a model, drawn as depths from beside its camera, as along the fall of rain or from a lamp")]
 file sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes, BoundingBox Extent, LengthUnit Unit) {
     private const int Side = 1 << 11;
 
-    [Description("Depths in meters from each place, with the camera that drew them. None for a model without surfaces")]
     internal static IO<HashMap<SceneSight, (Camera Camera, Picture Depth)>> Read(RhinoDoc doc, Seq<SceneSight> sights)
         => (from scene in (from placed in Instances.Placed(SceneMember.Placed(doc).Filter(static item => item.Attributes.Space is ActiveSpace.ModelSpace).Strict(),
                     static piece => piece.Shows() && (piece.Object is InstanceObject || (piece.Object.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None) ? BlockEntry.Open : BlockEntry.None)
@@ -95,7 +87,6 @@ file sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes, Bo
             from seen in (scene.Extent.IsValid ? sights : []).MapM(sight => scene.Drawn(sight).Map(seen => (sight, seen)))
             select toHashMap(seen)).Bracket();
 
-    [Description("Whether light goes through all of a piece. Leaves cut out of a card by a picture stay in its way")]
     private static bool IsGlass(PlacedObject piece)
         => Optional(new ReachedSurface(piece, []).Wearer.GetRenderMaterial(ComponentIndex.Unset)).Exists(static material => {
             using Material simulated = material.ToMaterial(RenderTexture.TextureGeneration.Skip);
@@ -114,7 +105,6 @@ file sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes, Bo
         IO<(Camera Camera, Picture Depth)> From(Point3d eye) => Outside(eye).Match(Some: view => Seen(shapes, view), None: () => Around(shapes, eye));
     }
 
-    [Description("A parallel camera over all of the model, which looks against a direction")]
     private CameraView Along(Vector3d back) {
         Plane frame = new(Extent.Center, back);
         BoundingBox box = new(Corners(frame).AsEnumerable());
@@ -123,7 +113,6 @@ file sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes, Bo
         return Placed(frame with { Origin = frame.PointAt(0d, 0d, box.Max.Z + 2d * rim) }, new CameraLens.Parallel(window.ShorterHalf), window, Side);
     }
 
-    [Description("One camera that takes in all of the model from outside of it, none from among its objects")]
     private Option<CameraView> Outside(Point3d eye) {
         const double Widest = 2d;
         Plane frame = new(eye, eye - Extent.Center);
@@ -134,7 +123,6 @@ file sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes, Bo
             : None;
     }
 
-    [Description("Every side of a place at once, longitude across and latitude down, laid together from six cameras. Those overlap by a few pixels, so no light passes between two")]
     private IO<(Camera Camera, Picture Depth)> Around(Seq<GeometryBase> shapes, Point3d eye) {
         const int Half = Side / 2;
         const double Open = 1d + 4d / Half;
@@ -159,7 +147,6 @@ file sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes, Bo
 
     private double Farthest(Point3d eye) => 1.01d * toSeq(Extent.GetCorners()).Map(corner => eye.DistanceTo(corner)).Max(0d);
 
-    [Description("Corners of the model in the axes of a camera, which looks against the third")]
     private Seq<Point3d> Corners(Plane frame) => toSeq(Extent.GetCorners()).Map(corner => Transform.PlaneToPlane(frame, Plane.WorldXY) * corner).Strict();
 
     private CameraView Opened(Plane frame, double near, double far, (double Least, double Most) across, (double Least, double Most) up, int side) {

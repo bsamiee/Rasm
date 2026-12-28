@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
@@ -53,7 +52,6 @@ public closed record OutputVersioning {
     public sealed record Next : OutputVersioning;
 }
 
-[Description("How names are joined and numbered. As text it reads as the end of such a name, _v000.0000 for version 1 and frame 1 as _v001.0001")]
 [ComplexValueObject(DefaultStringComparison = StringComparison.Ordinal)]
 [ValidationError<Fault<StorageReason>>]
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]

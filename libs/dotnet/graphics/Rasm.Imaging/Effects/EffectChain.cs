@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.IO.Hashing;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -37,10 +36,8 @@ public sealed record EffectChain {
     public Seq<StoredEffect> Unread { get; }
     public EffectNeeds Needs { get; }
 
-    [Description("Looks at the scene from beside the camera that its effects read at the moment of a picture, which a host draws into EffectContext.Sights")]
     public Seq<SceneSight> Sights(EffectContext context) => Effects.Bind(effect => effect.Sights(context)).Distinct().Strict();
 
-    [Description("Refuses a chain that would run an entry nothing here can read")]
     public Fin<Unit> Readable => Unread.Find(static stored => stored.Runs).Match<Fin<Unit>>(Some: static stored => stored.Reason, None: static () => unit);
 
     [MethodShape]
@@ -198,7 +195,6 @@ public sealed record EffectChain {
             })
             .Bind(start => IO.lift(EffectGraph.Stepped(new EffectGraph(start, [], input, start) { Chain = Effects }, Effects)));
 
-    [Description("This chain with all its effects measure stated in their settings, so parts of a picture drawn on their own come out as in the whole. An effect measures the picture as it reaches it, which the function draws through the effects before")]
     public IO<EffectChain> Settled(IRenderer renderer, Func<EffectChain, IO<PixelReader>> drawn)
         => Effects.FoldM(this, (chain, effect) => effect.Measuring().Match(
             Some: measuring => from picture in drawn(new EffectChain(chain.Effects.TakeWhile(held => held.Id != effect.Id).Strict(), []))

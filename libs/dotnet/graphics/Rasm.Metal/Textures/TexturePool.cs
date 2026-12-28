@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -34,7 +33,6 @@ internal readonly record struct SpareShape(
 public sealed class TexturePool : IDisposable {
     private readonly record struct Spare(SpareShape Shape, IMTLResource Resource, long Bytes, long Turn);
 
-    [Description("Longest side of a picture, which is as far as the kernels reach")]
     public const int MaximumExtent = ShadingTypes.shading_grid_longest_side;
     private const long IdleTurns = 1L << 4;
     private const MTLTextureUsage Scratch = MTLTextureUsage.ShaderRead | MTLTextureUsage.RenderTarget;
@@ -49,10 +47,8 @@ public sealed class TexturePool : IDisposable {
 
     public IMTLDevice Device { get; }
 
-    [Description("Longest side of a texture on this GPU")]
     public int LargestSide => Device.SupportsFamily(MTLGpuFamily.Apple10) ? 1 << 15 : 1 << 14;
 
-    [Description("Bytes everything on the device may take together. A lease that needs more frees what is idle here, and is refused where that leaves too little")]
     public long Budget {
         get {
             lock (_gate)
@@ -67,7 +63,6 @@ public sealed class TexturePool : IDisposable {
         }
     }
 
-    [Description("Bytes a lease can take now, with what is idle here counted as free")]
     public long Available {
         get {
             lock (_gate)
@@ -75,7 +70,6 @@ public sealed class TexturePool : IDisposable {
         }
     }
 
-    [Description("Room as a native function and the context to call it with, for a library that allocates on this device. Good for as long as the renderer that lent the pool")]
     public unsafe (nint Function, nint Context) NativeRoom => ((nint)(delegate* unmanaged[Cdecl]<void*, ulong, ulong>)&Asked, GCHandle<TexturePool>.ToIntPtr(_native));
 
     internal TextureCache Contents { get; }
@@ -91,7 +85,6 @@ public sealed class TexturePool : IDisposable {
 
     // --- [MEMORY]
 
-    [Description("Frees what is idle here until this many bytes fit, and answers how many can be allocated now. Ask it before taking memory the pool does not lease")]
     public long Room(long bytes) {
         lock (_gate) {
             ignore(Shed(bytes));
@@ -104,10 +97,8 @@ public sealed class TexturePool : IDisposable {
 
     // --- [TEXTURES]
 
-    [Description("Texture private to the GPU")]
     public Fin<TextureLease> Leased(TextureShape shape) => Leased(shape, MTLStorageMode.Private);
 
-    [Description("Texture filled from a frame. Colors are associated with their alpha unless an encoding asks for them straight and converted to it. Whole numbers fill one of 32-bit unsigned integers")]
     public Fin<TextureLease> Leased(PixelFrame frame, Option<ColorEncoding> straight = default)
         => frame.Content is PixelContent.Values { Whole: true }
             ? frame.UInt32Samples.ToFin(Fault.Of(ImagingReason.Missing, nameof(PixelFrame.UInt32Samples)))
@@ -119,13 +110,11 @@ public sealed class TexturePool : IDisposable {
             }).IfNone(() => frame.Digest)))
             .Bind(lease => Filled(lease, texture => Written(texture, frame, straight)));
 
-    [Description("Texture filled from a picture a band at a time, with colors associated with their alpha, so that a large one never stands in memory twice")]
     public IO<TextureLease> Leased(PixelReader pixels, Option<UInt128> digest = default)
         => IO.lift(() => Leased(new TextureShape(pixels.Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), MTLStorageMode.Shared, digest: digest)).Transferring(
             lease => pixels.ReadRows(AlphaConvention.Associated, (top, rows) => Replaced(lease.Texture, top, rows)).Map(_ => lease),
             static lease => IO.lift(lease.Dispose));
 
-    [Description("Texture the CPU reads and writes in place, filled from rows of whole texels")]
     public Fin<TextureLease> Leased<T>(TextureShape shape, ReadOnlySpan2D<T> rows, bool bottomUp = false) where T : unmanaged {
         (int height, long bytes) = (rows.Height, (long)rows.Width * Unsafe.SizeOf<T>());
         Fin<TextureLease> lease = TexelBytes(shape.Format)
@@ -138,10 +127,8 @@ public sealed class TexturePool : IDisposable {
         return lease;
     }
 
-    [Description("Texture the CPU reads and writes in place, holding whatever was there before")]
     public Fin<TextureLease> Mapped(TextureShape shape) => LinearLayout(shape).Bind(layout => Leased(shape, MTLStorageMode.Shared, layout.Stride));
 
-    [Description("Bytes a mapped texture of this shape takes")]
     public Fin<long> MappedBytes(TextureShape shape) => LinearLayout(shape).Map(static layout => layout.Length);
 
     internal Fin<TextureLease> Leased(PixelExtent extent, int channels, TargetKind kind, MTLStorageMode storage = MTLStorageMode.Private)
@@ -172,7 +159,6 @@ public sealed class TexturePool : IDisposable {
 
     // --- [BUFFERS]
 
-    [Description("Buffer of at least this many bytes, holding whatever was there before")]
     public Fin<BufferLease> Leased(nuint length, MTLResourceOptions options = MTLResourceOptions.StorageModePrivate | MTLResourceOptions.HazardTrackingModeTracked) {
         nuint capacity = Device.GetHeapBufferSizeAndAlignWithLength(length, options).Size;
         return Fault.Unless(length <= Device.MaxBufferLength, MetalReason.Oversize, length)
@@ -180,7 +166,6 @@ public sealed class TexturePool : IDisposable {
             .Map(hold => new BufferLease(hold, length));
     }
 
-    [Description("Buffer the CPU reads and writes in place, filled from these values")]
     public Fin<BufferLease> Leased<T>(ReadOnlySpan<T> contents) where T : unmanaged {
         Fin<BufferLease> lease = Leased((nuint)contents.Length * (nuint)Unsafe.SizeOf<T>(), MTLResourceOptions.HazardTrackingModeTracked);
         if (lease is Fin<BufferLease>.Succ({ Buffer: var buffer }))

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using MathNet.Numerics.RootFinding;
 using Rasm.RhinoCommon.Units;
 using Rhino;
@@ -7,7 +6,6 @@ namespace Rasm.RhinoCommon.Modeling.Placement;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Openings along a curve with a pier between each two, both measured straight across, as of an arcade, a row of windows or a colonnade. Openings without a width of their own share alike what the others and the piers leave of the curve")]
 public sealed record CurveBays(Seq<Option<double>> Widths, Seq<double> Piers) {
     private const int Tries = 100;
 
@@ -15,7 +13,6 @@ public sealed record CurveBays(Seq<Option<double>> Widths, Seq<double> Piers) {
 
     private int Sharing => Widths.Count(static width => width.IsNone);
 
-    [Description("The two ends of each opening, or a refusal where the curve is too short for them")]
     public Fin<Seq<Line>> On(Curve curve) {
         Line ends = new(curve.PointAtStart, curve.PointAtEnd);
         return Widths switch {
@@ -63,7 +60,6 @@ public sealed record CurveBays(Seq<Option<double>> Widths, Seq<double> Piers) {
 
     // --- [CURVES]
 
-    [Description("The width at which the last opening ends where the curve does. Measured along the curve the openings are at their widest, as a chord is shorter than what it cuts off")]
     private Fin<double> Fitted(Curve curve, double widest) {
         double tolerance = widest * RhinoMath.SqrtEpsilon;
         return Overshoot(widest).Bind(last => last >= -tolerance ? widest

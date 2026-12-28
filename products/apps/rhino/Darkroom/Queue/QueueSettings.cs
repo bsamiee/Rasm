@@ -57,7 +57,6 @@ internal closed record QueueNotice {
     internal sealed record Estimate(NodaTime.Duration Left, Instant Finish) : QueueNotice;
 
     internal sealed record Complete(int CompletedViews, int TotalViews, Seq<(string View, string Reason)> Skipped, Option<PushAttachment> FirstPrint) : QueueNotice {
-        [Description("Views whose pictures lack an effect")]
         public Seq<(string View, string Reason)> Lacking { get; init; }
     }
 
@@ -68,7 +67,6 @@ internal closed record QueueNotice {
                     : Wording.Write(LocalText.Culture, "Run.Next", ("frame", job.Job.Saved + 1), ("view", job.Entry.Label))));
     }
 
-    [Description("The files of a view cannot be written for now, and the queue waits for it")]
     internal sealed record Held(string View) : QueueNotice;
 
     internal sealed record Failed(Error Reason) : QueueNotice;

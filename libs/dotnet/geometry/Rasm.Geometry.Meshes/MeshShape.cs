@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -48,7 +47,6 @@ public sealed unsafe class MeshShape : IDisposable {
             })
             select shapes).Bracket();
 
-    [Description("Edges between places, and the three edges of each triangle, from each corner to the next")]
     public IO<(ReadOnlyMemory<mesh_edge> Edges, ReadOnlyMemory<uint> Sides)> Edges(Option<IProgress<double>> progress = default)
         => _shape.Walked(progress, (shape, cancelled, share) => {
             mesh_edge* first = null;
@@ -59,19 +57,15 @@ public sealed unsafe class MeshShape : IDisposable {
             return read.Map(_ => ((ReadOnlyMemory<mesh_edge>)edges, (ReadOnlyMemory<uint>)turns));
         });
 
-    [Description("Square meters of the parts of each triangle nearest its first, second and third corner. Summed over the corners at a vertex they are the area around it")]
     public IO<ReadOnlyMemory<Vector3>> Areas(Option<IProgress<double>> progress = default)
         => _shape.Walked(progress, (shape, cancelled, share) => {
             Vector3[] areas = Rows<Vector3>(_corners / 3);
             return Checked(NativeMethods.mesh_shape_areas_read((mesh_shape*)shape, cancelled, share, First(areas)), nameof(Areas)).Map(_ => (ReadOnlyMemory<Vector3>)areas);
         });
 
-    [Description("Lower left corners of the texture tiles the mapping of a material slot covers, by rising v and then u")]
     public Fin<ReadOnlyMemory<Vector2>> Tiles(Option<int> slot = default)
         => _shape.Retained(shape => Listed<Vector2>(nameof(Tiles), (rows, capacity, count) => NativeMethods.mesh_shape_tiles_read((mesh_shape*)shape, Chosen(slot), rows, capacity, count)));
 
-    [Description("Lays one texture tile over the charts of the shape, the one whose lower left corner Tiles gives and the first where it is omitted. "
-        + "The reach is how many texels past the border of a chart show the surface where it goes on, and every slot is laid where none is given")]
     public IO<MeshAtlas> Atlas(Size size, int reach = 0, Option<int> slot = default, Vector2 corner = default, Option<IProgress<double>> progress = default)
         => _shape.Walked(progress, (shape, cancelled, share) => {
             float[] pitch = Rows<float>(1);
@@ -101,12 +95,10 @@ internal static unsafe class MeshCalls {
         public int Count => checked(window.Width * window.Height);
     }
 
-    [Description("Asks the library whether it was built from the headers of these bindings")]
     public static IO<Unit> Loaded
         => IO.lift(() => Checked(NativeMethods.mesh_interface_verify(NativeMethods.InterfaceDigest), typeof(NativeMethods)))
             .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MeshReason.Missing, typeof(NativeMethods), inner: error) : error);
 
-    [Description("The greatest index stands for every one")]
     public static uint Chosen(Option<int> stated) => stated.Match(Some: static index => (uint)index, None: static () => uint.MaxValue);
 
     public static T[] Rows<T>(int count) where T : unmanaged => GC.AllocateUninitializedArray<T>(count, pinned: true);
@@ -118,7 +110,6 @@ internal static unsafe class MeshCalls {
         return rows;
     }
 
-    [Description("Null for rows of no length, which the library takes as not wanted")]
     public static T* First<T>(T[] pinned) where T : unmanaged => pinned.Length is 0 ? null : (T*)Marshal.UnsafeAddrOfPinnedArrayElement(pinned, 0);
 
     public static Fin<Unit> Checked(mesh_status status, object subject, Option<int> index = default)

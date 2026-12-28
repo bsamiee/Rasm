@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Color;
@@ -20,7 +19,6 @@ internal static class Storms {
             .. weather.Surroundings.Map(static around => (effect_precipitation_role.surroundings, new PlannedSource(around.Radiance))).ToSeq(),
         ]);
 
-    [Description("Moves the drops on and shows the scene through them. One on the way to another moves them alone")]
     internal static PlannedOperation Stated(PaneFrame pane, PixelExtent size, double elapsed)
         => PlannedOperation.Of(nameof(NativeMethods.effect_drops_plan), pins => Struck(pane, (float)double.Min(elapsed, pane.Settings.Step.TotalSeconds), size, pins),
             pane.Passing.IsSome ? Seq(effect_drops_role.drops, effect_drops_role.film) : Seq(effect_drops_role.picture),

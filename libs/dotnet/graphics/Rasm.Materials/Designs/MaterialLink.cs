@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Rasm.Editing.Fields;
@@ -11,26 +10,19 @@ namespace Rasm.Materials.Designs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What a stage or field can take from another: a surface to lie on, to join or to read, or the field a control follows")]
-public sealed record MaterialInput([property: Description("As on, with or joints.mortar.roughness")] string Path, string Title) {
-    [Description("Takes the surface a stage made, and no field")]
+public sealed record MaterialInput(string Path, string Title) {
     public bool IsSurface { get; init; }
 
-    [Description("What a person reads of all that holds the control, from the stage inward. Empty for the surface a stage lies on or joins")]
     public Seq<string> Section { get; init; }
 
     public Option<string> Help { get; init; }
 }
 
-[Description("One thing a stage or field takes from another. Both go by the name or place MaterialDesign.Step finds them with")]
 public sealed record MaterialLink(string From, string To, MaterialInput Input) {
-    [Description("Lane of the field a control follows, none where it takes a surface or names the field")]
     public Option<FieldLane> Lane { get; init; }
 }
 
-[Description("Entry of a list of stages: a stage with the branches inside it, or a chain laid there, which takes a surface by its first stage and makes one by its last")]
 internal sealed record StageRow(string List, string Place, Option<string> Name, string Taking, string Making, Seq<string> Stages) {
-    [Description("The surface it names, or the stages of its branch, where it does not lie on the entry before it")]
     internal Option<JsonNode> On { get; init; }
 
     internal bool Lays { get; init; }
@@ -43,10 +35,8 @@ internal sealed record StageRow(string List, string Place, Option<string> Name, 
 
     internal bool Makes(string key) => Name == Some(key) || string.Equals(Making, key, StringComparison.Ordinal);
 
-    [Description("Whether anything of it is left once some stages are gone")]
     internal bool Stays(HashSet<string> gone) => Lays ? !Stages.ForAll(gone.Contains) : !gone.Contains(Making);
 
-    [Description("Every entry of every list of stages, those of a chain after the entries that lay it")]
     internal static Seq<StageRow> Of(MaterialDesign design) {
         Seq<MaterialStep> steps = toSeq(design.Steps.DistinctBy(static step => step.Place, StringComparer.Ordinal)).Strict();
         return toSeq((Seq(StageList.Formed.Place, StageList.Weathered.Place) + steps.Choose(static step => step.Place.LastIndexOf('[') is >= 0 and var start ? Some(step.Place[..start]) : None)).Distinct()
@@ -68,12 +58,10 @@ internal sealed record StageRow(string List, string Place, Option<string> Name, 
     }
 }
 
-[Description("What a design took from what before, what it is to take now, and what leaves it")]
 internal sealed record MaterialRewiring(Seq<(string From, string To, string Input)> Before, Seq<(string From, string To, string Input)> After, HashSet<string> Gone) {
 
     // --- [STAGES]
 
-    [Description("Lays a new stage or field in front of the stage that takes it, else on the one it takes, else where its kind belongs")]
     internal Fin<MaterialDesign> Laid(MaterialDesign design, string name, MaterialDesign added) {
         Seq<StageRow> rows = StageRow.Of(design);
         Option<string> place = After.Filter(link => string.Equals(link.From, name, StringComparison.Ordinal) && MaterialLinks.Orders(link.Input))
@@ -85,7 +73,6 @@ internal sealed record MaterialRewiring(Seq<(string From, string To, string Inpu
             .Bind(part => design.Edit(MaterialEdit.Lay(part, kind, place)));
     }
 
-    [Description("Every stage in an order where it follows what it takes, each naming what it takes where that is not the entry before it")]
     internal Fin<MaterialDesign> Arranged(MaterialDesign design) {
         Seq<StageRow> rows = StageRow.Of(design);
         HashMap<string, HashSet<string>> behind = toHashMap(rows.Map(row => (row.Place, Behind(toHashSet(row.Stages.Add(row.Key))))));
@@ -152,7 +139,6 @@ internal sealed record MaterialRewiring(Seq<(string From, string To, string Inpu
             return (now == held.Now ? held.Edits : held.Edits.Add(MaterialEdit.Move(row.Key, held.Next.Map(static next => next.Key).IfNone(() => $"{row.List}[]"))), now, Some(row));
         }).Edits;
 
-    [Description("Takes stages and fields out from the end, a branch with the stage that holds it and a chain whole where all its stages go")]
     internal Fin<MaterialDesign> Left(MaterialDesign design) {
         Seq<StageRow> gone = StageRow.Of(design).Filter(row => !row.Stays(Gone)).Strict();
         return design.Edit([
@@ -164,10 +150,6 @@ internal sealed record MaterialRewiring(Seq<(string From, string To, string Inpu
 
     // --- [CONTROLS]
 
-    [Description("""
-        Lets each control follow what it is to, as picking it in the row of the control does. One that loses its field goes back to its number and keeps the field for later,
-        unless that leaves too
-        """)]
     internal Fin<MaterialDesign> Followed(MaterialDesign design) {
         Seq<(string From, string To, string Input)> ended = Before.Filter(link => !MaterialLinks.Orders(link.Input) && !Gone.Contains(link.To)
             && !After.Exists(other => (other.To, other.Input) == (link.To, link.Input))).Strict();
@@ -214,7 +196,6 @@ internal static class MaterialLinks {
     internal const string Lies = "on";
     internal const string Joins = "with";
 
-    [Description("Whether an input takes the surface that decides where a stage stands among the others")]
     internal static bool Orders(string input) => input is Lies or Joins;
 
     // --- [READING]
@@ -285,7 +266,6 @@ internal static class MaterialLinks {
                select laid;
     }
 
-    [Description("Lays stages under one of a design, on what it lay on until then")]
     private static Fin<MaterialDesign> Under(MaterialDesign design, MaterialDesign part, string taker) {
         Seq<StageRow> rows = StageRow.Of(part).Filter(static row => string.Equals(row.List, StageList.Formed.Place, StringComparison.Ordinal) || string.Equals(row.List, StageList.Weathered.Place, StringComparison.Ordinal)).Strict();
         return from row in StageRow.Of(design).Find(row => row.Takes(taker)).ToFin(Fault.Of(MaterialReason.Absent, new MaterialRefusal(taker)))
@@ -301,13 +281,11 @@ internal static class MaterialLinks {
 
     private static Seq<(string From, string To, string Input)> Joints(MaterialDesign design) => Of(design).Map(static link => (link.From, link.To, link.Input.Path)).Strict();
 
-    [Description("Entries of the lists of stages that have no name, each with what a name for it can be made of")]
     private static Seq<(string Place, string Wanted)> Nameless(MaterialDesign design)
         => StageRow.Of(design).Filter(static row => row.Name.IsNone && !row.Inner).Map(row => (row.Place, Wanted: design.Step(row.Making).Map(static step => step.Kind).IfNone(row.Place))).Strict();
 
     private static Fin<MaterialDesign> Naming(MaterialDesign design, HashMap<string, string> names) => design.Edit([.. names.AsIterable().Select(static name => MaterialEdit.Rename(name.Key, name.Value))]);
 
-    [Description("A name for each place, like the one wanted there and unlike every one taken")]
     private static HashMap<string, string> Renamed(Seq<(string Place, string Wanted)> places, Func<string, bool> taken)
         => places.Fold(HashMap<string, string>(), (names, at) => names.Add(at.Place, MaterialDesign.Unused(at.Wanted, name => taken(name) || names.Exists(held => string.Equals(held, name, StringComparison.Ordinal)))));
 }

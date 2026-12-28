@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Views;
@@ -21,12 +20,10 @@ public sealed record SurfaceTool(Func<FaceHit, bool> Accepts, Func<FaceHit, Held
 
     private Option<Func<FaceHit, Option<FaceHit>, EditPhase, IO<Unit>>> Dragged { get; init; }
 
-    [Description("Takes a drag from one accepted face, with the accepted face under the pointer where there is one. Preview comes as it moves, Commit where it is let go, Cancel on Escape or once the button came up unheard")]
     public SurfaceTool Dragging(Func<FaceHit, Option<FaceHit>, EditPhase, IO<Unit>> dragged) => this with { Dragged = Some(dragged) };
 
     private IO<Unit> Drag(FaceHit from, Option<FaceHit> over, EditPhase phase) => Dragged.Map(run => run(from, over, phase)).IfNone(unitIO);
 
-    [Description("Follows something carried over the views, such as an item lifted from a panel. Hovered hears what lies under it, and Picked where it is let go")]
     public Func<EditPhase, IO<bool>> Carried(RhinoDoc doc) {
         Ref<(Option<FaceHit> Hit, HeldKey Keys)> hovered = Ref((Hit: Option<FaceHit>.None, Keys: HeldKey.None));
         return phase => IO.lift(() => Session.Run(

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Placement;
@@ -15,7 +14,6 @@ public sealed record Taper(double Angle) {
     public Option<Plane> Reference { get; init; }
 }
 
-[Description("Carries sections around an axis, along one rail or between two. A straight extrusion is GeometryEdit.Extrude")]
 public closed record Sweep : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
     public sealed record Revolved(Line Axis) : Sweep {
         public Interval Angles { get; init; } = new(0d, double.Tau);

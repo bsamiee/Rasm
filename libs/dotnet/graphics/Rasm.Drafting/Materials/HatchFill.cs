@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using MathNet.Numerics;
 using Rasm.Drafting.Linework;
@@ -41,7 +40,6 @@ public sealed record LineFamily(
             drawn >= QuantityValue.One ? [] : [period * drawn, period * (drawn - 1)]);
     }
 
-    [Description("One family for each course of lines that were measured over a tile. A line takes the nearest direction from corner to corner of a few tiles, and runs that touch are one, past the edge of the tile too")]
     internal static Fin<Seq<LineFamily>> Measured(
         (UnitsNet.Length Width, UnitsNet.Length Height) tile, Seq<((UnitsNet.Length X, UnitsNet.Length Y) From, (UnitsNet.Length X, UnitsNet.Length Y) To)> lines, UnitsNet.Length tolerance) {
         const int Steepest = 4;
@@ -106,9 +104,7 @@ public closed record HatchFill {
 
         public Seq<LineFamily> Families { get; }
         public UnitsNet.Length Pitch { get; }
-        [Description("Lengths are those of what is drawn, as courses of brick, and follow the scale. Without it they are lengths on paper")]
         public bool TrueSize { get; }
-        [Description("Pen the lengths on paper are stated for, which widen with a wider one. At a scale, the pen it is drawn with")]
         public Option<LineWidth> Pen { get; }
 
         [MethodShape]
@@ -123,7 +119,6 @@ public closed record HatchFill {
             => Fault.Unless(SheetBounds.Positive(spacing), DraftingReason.Range, spacing)
                 .Map(_ => new Lined(Ruled(angle, spacing, [(UnitsNet.Length.Zero, dashes)]).Families, spacing, trueSize));
 
-        [Description("Lines of one tile that come round again. Those that were measured take a tolerance, within which they lie straight, on one course or end to end")]
         public static Fin<Lined> Repeating(
             (UnitsNet.Length Width, UnitsNet.Length Height) tile, UnitsNet.Length pitch,
             Seq<((UnitsNet.Length X, UnitsNet.Length Y) From, (UnitsNet.Length X, UnitsNet.Length Y) To)> lines, bool trueSize = false, Option<LineWidth> pen = default, Option<UnitsNet.Length> tolerance = default)
@@ -162,7 +157,6 @@ public closed record HatchFill {
                 pen: pen);
         }
 
-        [Description("The lines of both in one hatch. Lengths of the other count as this one states its own, on paper or at true size and for its pen")]
         public Lined Combine(Lined other) => new(Families + other.Families, UnitMath.Min(Pitch, other.Pitch), TrueSize, Pen);
 
         internal Lined Resolved(DrawingScale scale, LineWidth pen)
@@ -208,7 +202,6 @@ public closed record HatchFill {
 
     // --- [LINES]
 
-    [Description("Lines of this fill cut to closed outlines, dots as lines of no length. An outline within another is a hole. A figure runs along the longest side and ends at the edge. A tint has none")]
     public Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> Lines(params Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> outlines) {
         Seq<(Complex From, Complex To)> sides = outlines.Bind(Sides).Strict();
         Seq<Seq<Complex>> lines = this switch {

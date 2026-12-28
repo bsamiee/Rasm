@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using CoreAnimation;
 using CoreGraphics;
 using Foundation;
@@ -152,7 +151,6 @@ internal sealed class AppKitPaneLayer : IDisposable {
 
     // --- [PRESENTATION]
 
-    [Description("Work of one frame for a layer that is stale, on the drawable its link supplied or the next one")]
     internal Fin<Option<GraphiteDevice.FrameWork>> Prepared(
         GraphiteDevice device, Option<ICAMetalDrawable> supplied, Func<bool, PaneRenderer> renderer, Func<PaneBackdrop> backdrop, Action settled) {
         Option<ICAMetalDrawable> acquired = supplied;

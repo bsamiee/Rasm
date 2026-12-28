@@ -210,14 +210,12 @@ internal sealed class BodyLayout {
 
     // --- [KEYBOARD]
 
-    [System.ComponentModel.Description("Return on the one selected object. Grasshopper leaves that key free on its canvas, where Tab goes on through its window")]
     private bool Entered(Canvas canvas)
         => _attributes.Owner.FoundingObject is { Selected: true } owner
             && canvas is { FocusObject: null or ResponseHooks, Document: { } document, AllowedActions.AllowObjectResponse: true }
             && toSeq(document.Objects.SelectedObjects.Take(2)) is [var only] && ReferenceEquals(only, owner)
             && Session.Run(IO.lift(() => canvas.ActiveResponsive is null && Opened(canvas))).IfFail(alternative: false);
 
-    [System.ComponentModel.Description("The Edit menu asks the active object alone, so while a field has the keyboard and its object is not the active one, Delete removes the object")]
     private bool Opened(Canvas canvas) {
         canvas.ActiveResponsive = _responder;
         bool taken = _layout.Value.Slots.Choose(static row => row.Face.Responder).Exists(held => Takes(held.Responder));
@@ -333,7 +331,6 @@ internal sealed class BodyLayout {
         });
     }
 
-    [System.ComponentModel.Description("The box grows on both sides of its center, so a dragged edge moves it by twice as much")]
     private static Option<SizeF> Widened(SizeF size, Layout layout)
         => Some(Fit(new SizeF(size.Width + (size.Width - layout.Size.Width), size.Height).Round(), layout.Minimum, layout.Maximum)).Filter(desired => desired != layout.Size);
 

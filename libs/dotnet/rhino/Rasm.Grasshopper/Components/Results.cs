@@ -119,7 +119,6 @@ public sealed record SolveNotice(MessageLevel Level, string Text) {
     private static SolveNotice Notice(Error leaf, MessageLevel absent)
         => new(leaf.Only(RhinoReason.Missing) ? absent : MessageLevel.Error, leaf.Message) { Details = leaf.Inner.Map(static cause => cause.Message) };
 
-    [System.ComponentModel.Description("Says what failed at its object. A function that gave up by itself, as after a time of its own, failed too, and the solution goes on. One that ends with its solution has nothing to say")]
     internal static Unit Reported(IDataAccess access, Error error, MessageLevel absent = MessageLevel.Error)
         => when(!access.Solution.Token.IsCancellationRequested, error.FoldM(leaf => Seq((Leaf: leaf, Notice: Notice(leaf, absent)))).As()
             .Iter(row => when(row.Leaf.IsExceptional, IO.lift(() => Session.Failed(row.Leaf))).As() >> IO.lift(() => row.Notice.Sent(access)))

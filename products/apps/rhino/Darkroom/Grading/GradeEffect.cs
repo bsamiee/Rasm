@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Darkroom.Looks;
@@ -50,12 +49,10 @@ internal sealed record DocumentGrade(EffectChain Stack, Option<Guid> ActiveLook)
             from active in IO.lift(() => Active.Read(settings))
             select new DocumentGrade(stack, active.Flatten())).OnMainThread;
 
-    [Description("The grade a person works on: that of the chosen view where it has one of its own, and else this one")]
     internal DocumentGrade For(Option<QueuedRender> view, LookLibrary looks)
         => view.Filter(static entry => entry.Graded)
             .Bind(entry => entry.Stack(looks, Stack).ToOption().Map(stack => new DocumentGrade(stack, entry.Look))).IfNone(this);
 
-    [Description("The grade a person works on, to read, follow and change as one undo step: that of the chosen view where it has one of its own, and else the document's")]
     internal static StateSource<DocumentGrade> Worked(RhinoDoc doc) {
         StateSource<DocumentGrade> document = Of(doc);
         StateSource<ViewList> queue = ViewList.Of(doc);

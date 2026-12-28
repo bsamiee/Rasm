@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Metal;
 using Rasm.ClangSharp;
@@ -16,9 +15,6 @@ namespace Rasm.Metal;
 
 public static class PlantedGround {
     extension(GroundPlanting planting) {
-        [Description("Draws the plants into the frame of a renderer of one's own, once its scene is drawn and before what stands in front of all of it. They are hidden behind the scene and hide what lies behind them. "
-            + "The picture is linear light and a render target. The clip takes a place in the world, in meters, to the clip space of the depth buffer, which the scene was drawn into with the same comparison. "
-            + "Encode the run into the Metal 3 commands of that frame, or submit it in order with its Metal 4 queue")]
         public KernelRun Into(IMTLTexture picture, IMTLTexture depth, Matrix4x4 clip, Vector3 eye, MTLCompareFunction comparison = MTLCompareFunction.LessEqual)
             => PlannedOperation.Of(nameof(NativeMethods.effect_ground_cover_plan), pins => Stated(planting, clip, eye, comparison, pins), effect_ground_cover_role.picture, [
                 (effect_ground_cover_role.depth, Lent(depth)), (effect_ground_cover_role.terrain, PlannedSource.Of(planting.Terrain)),

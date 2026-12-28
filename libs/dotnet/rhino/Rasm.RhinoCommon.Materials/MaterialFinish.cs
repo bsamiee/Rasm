@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Imaging.Color;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
@@ -24,7 +23,6 @@ namespace Rasm.RhinoCommon.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A design with its scale, how it lies and how finely it forms, as an object wears it")]
 public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance {
     private const long HeldTexels = 1L << 24;
     private const int FinestSide = 1 << 13;
@@ -64,7 +62,6 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
         },
     };
 
-    [Description("The same material with so many of its repeats in one, where they lay, each formed as finely as far as 8,192 texels on a side go. What is drawn over it has that much more room before it comes round")]
     public MaterialFinish Widened(int repeats)
         => this with {
             Placed = Some(Width * repeats),
@@ -80,11 +77,6 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
         => IO.liftAsync(env => File.ReadAllTextAsync(file.To(), env.Token))
             .Bind(text => IO.lift(() => MaterialDesign.From(text).Map(design => new MaterialFinish(design.At(file.Folder.To()))))).OffMainThread;
 
-    [Description("""
-        A finished print as a material: the sheet once in each repeat at its true size, margins included, and nothing around it, with a texel for each of its pixels.
-        Its lower left corner lies where a placement starts, so a panel of its size takes it whole from that corner.
-        A renderer draws the supplied picture graph once. Use the picture and press overload for a sheet that can also be printed on the processor
-        """)]
     public static IO<MaterialFinish> Of(string name, PrintedSheet print)
         => (from opened in IO.lift(static () => DesignMaterial.Forming.Bind(static forming => forming.Renderer.ToFin(Fault.Of(RhinoReason.Unsupported, nameof(IRenderer)))))
             from renderer in opened
@@ -93,7 +85,6 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
             from finish in Printed(edit, view)
             select finish).Bracket().OffMainThread;
 
-    [Description("Prints a picture at its physical size, with the press and the paper size stated in meters, on the available renderer or the processor")]
     public static IO<MaterialFinish> Of(string name, PixelFrame picture, Preset<PrintProof> press, System.Numerics.Vector2 size, System.Numerics.Vector2 paper) {
         WholeSheet stock = press.Value.Sheet.Sized(UnitsNet.Length.FromMeters(Quantities.Exact(paper.X)), UnitsNet.Length.FromMeters(Quantities.Exact(paper.Y)));
         PrintedSheet print = new(Picture.Of(picture, ColorEncoding.LinearSrgb), picture.Extent, size, press.Value with { Sheet = stock });
@@ -122,7 +113,6 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
 
     // --- [LAYING]
 
-    [Description("Coordinates of the finish at the corners of flat triangles of an object, counted in repeats. Each is read inside its borders, as two that share an edge can lie in different places of the material")]
     public IO<Seq<Point3d>> Repeats(RhinoDoc doc, PlacedObject placed, Seq<Point3d> triangles) {
         if (triangles.Count % 3 is not 0) return IO.fail<Seq<Point3d>>(Fault.Of(RhinoReason.Mismatched, triangles.Count));
         const double Inset = 0.1d;
@@ -143,7 +133,6 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
                 }).Strict()).Bracket();
     }
 
-    [Description("Meshes of surfaces with the coordinates of the finish on them, counted in repeats, to lay a picture of one repeat over whatever wears it")]
     public IO<Seq<Mesh>> Repeated(RhinoDoc doc, Seq<ReachedSurface> surfaces)
         => surfaces.MapM(surface =>
             from shape in surface.Placed.Object.Geometry.DuplicateFaces(surface.Faces)
@@ -160,10 +149,6 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
             }))
             select mesh).OnMainThread;
 
-    [Description("""
-        Takes each flat part of an object to the design it wears, as a layout counts its faces: meters with x along the courses, y up and z into the wall.
-        Parts are in the coordinates of the object itself. None where the finish bends over a part by more than one of its texels
-        """)]
     public IO<Seq<Option<Transform>>> Lying(RhinoDoc doc, PlacedObject placed, Seq<Rectangle3d> parts) {
         Seq<int> halves = [0, 1, 3, 2, 3, 1];
         double repeat = Formed.Meters.ToDouble();
@@ -189,10 +174,8 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
 
     // --- [FORMING]
 
-    [Description("One repeat of the design at its true size, as every map of it is formed")]
     public MaterialDomain.Tile Tile(PixelExtent extent) => new(extent) { Width = Some(Formed) };
 
-    [Description("Properties of one repeat, so many texels on a side, or all where none is named. A repeat past 16 million texels lies in a file that is read where it is looked at")]
     public IO<MaterialMaps> Maps(int texels, Seq<MaterialProperty> properties = default, Option<RhinoDoc> document = default)
         => from extent in IO.lift(PixelExtent.Validated(texels, texels))
            from source in Source(document)
@@ -209,7 +192,6 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
                    ? IO.lift(static () => MaterialBake.Files).Bind(files => files.Maps(library, design, Tile(extent), properties))
                    : use(library.Compile(design)).Bind(program => program.Bake(Tile(extent), properties)).Bracket()));
 
-    [Description("Writes one repeat to an EXR while it forms, for repeats too large to hold")]
     public IO<Unit> Write(Stream stream, int texels, Option<RhinoDoc> document = default)
         => (from design in DesignMaterial.Resolve(Design, document)
             from forming in IO.lift(static () => DesignMaterial.Forming)
@@ -227,10 +209,8 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
         => MaterialBake.Stages(this).Map(texels => MaterialBake.Of(this with { Texels = texels }, Some(doc)).Bind(bake => use(static () => new Material())
             .Bind(made => IO.lift(() => bake.Written(made, doc, this)).Map(_ => made)).OnMainThread)).Strict();
 
-    [Description("A Physically Based material that shows this design in any Rhino. It keeps the design, to be edited again")]
     public IO<RenderMaterial> Physical(RhinoDoc doc, Option<string> name = default) => MaterialBake.Of(this, Some(doc)).Bind(bake => bake.Physical(doc, this, name));
 
-    [Description("Raises the mesh of objects by the relief of this design, at its true height")]
     public IO<Unit> Displace(RhinoDoc doc, Seq<Guid> objects) => MaterialBake.Of(this, Some(doc)).Bind(bake => bake.Displace(doc, this, objects));
 
     // --- [RHINO_MATERIALS]
@@ -252,7 +232,6 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
             from stated in held.Binding.Change(_ => filed)
             select unit).OnMainThread;
 
-    [Description("The same finish with every picture it holds in memory in a file of this machine, for a design that leaves this process as text")]
     public IO<MaterialFinish> Filed
         => Design.Images.Exists(static image => image.Picture.IsSome)
             ? (from folder in IO.lift(MaterialBake.Store)

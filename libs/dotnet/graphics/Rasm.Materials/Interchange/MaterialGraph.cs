@@ -56,7 +56,6 @@ internal sealed record MaterialExpression(Seq<XAttribute> Attributes, Seq<XEleme
 
     internal static string Name(XElement element) => element.Attribute("name")?.Value ?? throw new InvalidDataException(element.Name.LocalName);
 
-    [Description("Definition of a node as USD names it, by its own name or by that of a definition here")]
     internal static Option<XElement> Described(string identifier) => Optional(s_named.GetValueOrDefault(identifier)) || toSeq(s_categories[identifier.Split('_')[0]]).Head;
 
     internal static Option<string> Category(string definition) => Optional(s_named.GetValueOrDefault(definition)).Bind(static node => Optional((string?)node.Attribute("node")));
@@ -71,7 +70,6 @@ internal sealed record MaterialExpression(Seq<XAttribute> Attributes, Seq<XEleme
     private static Option<XElement> Typed(Seq<XElement> definitions, XElement node)
         => definitions.Find(definition => definition.Elements("output").Any(output => string.Equals((string?)output.Attribute("type"), (string?)node.Attribute("type"), StringComparison.Ordinal))) || definitions.Head;
 
-    [Description("The same document with every node that a graph defines put in as that graph, by a definition of its own or of the libraries")]
     internal static XDocument Expanded(XDocument document, Func<string, bool> known) {
         (Seq<XElement> definitions, Seq<XElement> graphs) = (toSeq(document.Descendants("nodedef")).Strict(), Implementations(document.Root));
         return new(Whole(document.Root!));
@@ -325,7 +323,6 @@ internal sealed class MaterialGraph {
                 _ => Option<Signal>.None,
             };
 
-    [Description("A node nobody here knows hands on the first of its inputs that has its own type, so what it changes is still read")]
     private Option<Signal> Output(XElement node, string output) => node.Name.LocalName switch {
         "nodegraph" => Outlet(node, output).Bind(Source),
         "swizzle" => (Input(node, "in"), Port(node, "channels").Map(Written).Bind(static input => Optional((string?)input.Attribute("value")))).Apply(static (signal, channels) => signal.Map(value => Swizzled(value, channels))).As(),
@@ -381,7 +378,6 @@ internal sealed class MaterialGraph {
         Option<WrapMode> Edge(string port) => Port(node, port).Map(Written).Bind(static input => Optional((string?)input.Attribute("value"))).Bind(static text => MaterialExr.Address(text).ToOption());
     }
 
-    [Description("Whether it shifts, turns or scales a picture, for which a tile of maps has no place")]
     private bool Moves(XElement node)
         => node.Name.LocalName is "place2d" or "UsdTransform2d" or "tiledimage" && Definition(node).ToSeq().Bind(static definition => toSeq(definition.Elements("input")))
             .Filter(static port => Name(port) is "scale" or "rotate" or "rotation" or "offset" or "translation" or "uvtiling" or "uvoffset")

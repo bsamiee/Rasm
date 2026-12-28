@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
@@ -35,7 +34,6 @@ public sealed partial record DisplayView {
     static Option<string> INamedValues<DisplayView>.Described(DisplayView value)
         => Presets.Find(preset => preset.Value with { Ambient = value.Ambient } == value).Map(static preset => preset.Title);
 
-    [Description("This view of a display, in a room bright enough to see one that gives no light")]
     public DisplayView For(Display display)
         => (display.Cells.Emission, Gamut.StandardRgb.Linear(display.Cells.Reflector)) switch {
             (0f, var returned) when float.Max(float.Max(returned.X, returned.Y), returned.Z) is > 0f and var brightest => this with { Ambient = float.Max(Ambient, 1f / brightest) },
@@ -45,7 +43,6 @@ public sealed partial record DisplayView {
 
 // --- [PLAYBACK]
 
-[Description("A picture sent through a camera, wires, tapes and a set, shown on a display and looked at. A tube behind a path draws the lines, fields and rate of the signal")]
 public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
     public static Seq<DomainRule<PlayedVideo>> Domains { get; } = [
         DomainRule.Of(static (PlayedVideo state) => state.View, static state =>
@@ -56,34 +53,29 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
 
     public static PlayedVideo Default { get; } = new() { Path = VideoPath.Vhs, Display = Video.Display.Television27Inch };
 
-    [Description("Every path, every display and every view by itself. One put over a video in use leaves its other parts as they are")]
     public static Seq<Preset<PlayedVideo>> Presets { get; } =
         VideoPath.Presets.Map(static preset => preset.Map(static path => new PlayedVideo { Path = path }))
         + Video.Display.Presets.Map(static preset => preset.Map(static display => new PlayedVideo { Display = display }))
         + DisplayView.Presets.Map(static preset => preset.Map(static view => new PlayedVideo { View = view }));
 
-    [Description("Camera, wires, tapes and set the picture passes, with what bends the signal between them. Omit to hand the picture to the display as it is")]
     public Option<VideoPath> Path { get; init; }
 
-    [Description("Tube, panel, LED wall, sheet of electronic paper or projector that shows it. Omit for the light of the set alone")]
     public Option<Display> Display { get; init; }
 
-    [Description("Eye or camera before the display, its shutter and the light of the room. Omit to see the whole picture straight on")]
     public Option<DisplayView> View { get; init; }
 
-    [Description("Gives the face the shape of the picture, off to keep the size of the display")]
     public bool Fitted { get; init; } = true;
 
-    [Description("Time each picture stands on the face, which wears it")] [Unit(DurationUnit.JulianYear)] [Range(0d, 1000d)] [Usual(0d, 1d)]
+    [Unit(DurationUnit.JulianYear)]
+    [Range(0d, 1000d)]
+    [Usual(0d, 1d)]
     public float Wear { get; init; }
 
-    [Description("Clips or pictures that drive links, each by the number a link names")] [MaxLength(4)]
+    [MaxLength(4)]
     public Seq<Clip> Drives { get; init; }
 
-    [Description("Wall a projector shines on, seen as the view sees it")]
     public Option<string> Wall { get; init; }
 
-    [Description("One tile of the mask, the share of each color it passes, in place of the openings of the display")]
     public Option<string> Tile { get; init; }
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
@@ -106,13 +98,11 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
 
     private Option<VideoRaster> Interlaced => Raster.Filter(static raster => raster.Active.Fields > 1);
 
-    [Description("Pictures its stream takes in a second of the shot: one for each frame of the signal, and of the shot where no signal leads to the display")]
     private double Rate(Shot shot) => Raster.Map(raster => double.Abs(Clock.Pace) / ((float)raster.Line.TotalSeconds * (double)raster.Lines)).IfNone(shot.Rate);
 
     public EffectNeeds Needs
         => Drives.Fold(Clock.Needs with { Images = Wall.ToSeq() + Tile.ToSeq(), Shot = Interlaced.IsSome || Clock.Needs.Time }, static (needs, clip) => needs + EffectNeeds.FromSettings(clip));
 
-    [Description("A signal holds no more than the small copy of the whole picture beside a window, so a window needs nothing around it. A display without one can show more, and is drawn whole")]
     public Option<EffectReach> Reach(EffectContext context) => Raster.Map(static _ => new EffectReach(0));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
@@ -158,7 +148,6 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
         StreamFrame Filmed(PlayedFrame frame) => View.Exists(static view => view.Shutter > NodaTime.Duration.Zero) ? frame with { Since = Clock.At(context).Held - frame.Held } : frame;
     }
 
-    [Description("One frame of the whole picture on its way, to be drawn in the window of another context. What it hands on has the size of the whole view, so one on the way to another shows a single pixel")]
     private Fin<PlayedFrame> Frame(Picture input, EffectContext context, EffectContext drawn) {
         ColorEncoding light = ColorEncoding.LinearSrgb;
         (NodaTime.Duration time, NodaTime.Duration held, _) = Clock.At(context);
@@ -182,7 +171,6 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
                 None: () => new Picture.Transformed(held.Covering(0, context.Extent), new ColorTransform.Affine(Matrix4x4.CreateScale(0f)))));
     }
 
-    [Description("Picture every field of an interlaced frame but the first shows, where the shot has moved on by then. The last frame of a shot shows all its fields")]
     private Fin<Option<Picture>> Following(EffectContext context, ColorEncoding light)
         => (from raster in Interlaced
             from now in context.Time
@@ -191,21 +179,15 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
             select then).Traverse(context.Neighbor).As().Map(found => found.Flatten().Map(next => next.Input.Converted(next.Context.Encoding, light)));
 }
 
-[Description("A picture on its way through a video, in linear Rec.709, with what plays beside it. Phosphor, slow cells, the locks of the set and links that feed on the display go on from the one before")]
 public sealed record PlayedFrame(PlayedVideo Settings, Picture Picture) : StreamFrame(Picture) {
-    [Description("Time since the clip began and the display was switched on, as noise and faults see it")]
     public NodaTime.Duration Held { get; init; }
 
-    [Description("Time from there to the moment a camera films it, which moves the bar its shutter leaves on a tube")]
     public NodaTime.Duration Since { get; init; }
 
-    [Description("Time a frame of the signal stands, where a video is watched as it comes. A drawing takes the frames that went by since the one before, each with the picture in hand, and shows the last again where none did")]
     public Option<NodaTime.Duration> Period { get; init; }
 
-    [Description("Picture a field later, which every field but the first shows")]
     public Option<Picture> Later { get; init; }
 
-    [Description("The whole view, and the first pixel of the part that is drawn. None draws all of it")]
     public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
 
     public Seq<Picture> Drives { get; init; }

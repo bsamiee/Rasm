@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
@@ -181,7 +180,6 @@ internal static partial class NativeFiles {
     internal static bool CaseSensitive(FolderPath folder)
         => !OperatingSystem.IsWindows() && (!OperatingSystem.IsMacOS() || PathConf(Mounted(folder), DarwinCaseSensitive) > 0);
 
-    [Description("Whether other machines write to the folder too. Windows alone reports what they change")]
     internal static bool Shared(FolderPath folder) => !OperatingSystem.IsWindows() && new DriveInfo(Mounted(folder)).DriveType is DriveType.Network;
 
     private static string Mounted(string folder)
@@ -192,7 +190,6 @@ internal static partial class NativeFiles {
 
     // --- [IDENTITY]
 
-    [Description("Whether both are one file, also after a restart or seen from another machine, each of which numbers a volume anew")]
     internal static bool Same(Option<(ulong VolumeId, ulong FileId)> left, Option<(ulong VolumeId, ulong FileId)> right)
         => left.Exists(held => right.Exists(other => other.FileId == held.FileId));
 
@@ -211,7 +208,6 @@ internal static partial class NativeFiles {
             _ => Identified(StatxHandle(handle, "", AtEmptyPath, StatxBasicMask, out LinuxStatx stat), stat, subject, missingAllowed: false),
         };
 
-    [Description("Identity of the file the name leads to on the server, as a network drive answers a status by name from memory for seconds")]
     internal static Fin<Option<(ulong VolumeId, ulong FileId)>> Reopened(FilePath path) {
         using SafeFileHandle handle = Opened(path).Handle;
         return handle.IsInvalid ? Option<(ulong VolumeId, ulong FileId)>.None : Identity(handle, path);

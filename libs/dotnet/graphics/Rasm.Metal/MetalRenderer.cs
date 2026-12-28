@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Drawing;
@@ -28,25 +27,18 @@ namespace Rasm.Metal;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record GpuSupport {
-    [Description("Largest picture a renderer draws. A texture may be larger on some GPUs")]
     public required PixelExtent Largest { get; init; }
 
-    [Description("Whether the renderer was given a denoiser, which no GPU brings by itself")]
     public bool Denoising { get; internal init; }
 
-    [Description("Enlargement of one picture on its own")]
     public required Option<(float Least, float Most)> SpatialScaling { get; init; }
 
-    [Description("Enlargement of a moving view from its depth and motion")]
     public required Option<(float Least, float Most)> TemporalScaling { get; init; }
 
-    [Description("Enlargement of a noisy moving view that is cleaned on the way")]
     public required Option<(float Least, float Most)> DenoisedScaling { get; init; }
 
-    [Description("Whether a frame can be made between two others")]
     public required bool FrameInterpolation { get; init; }
 
-    [Description("What a renderer on this GPU can run, asked without opening one. A GPU no renderer runs on is refused")]
     public static Fin<GpuSupport> Of(IMTLDevice device)
         => from runs in Fault.Unless(device.SupportsFamily(MTLGpuFamily.Metal4), MetalReason.Unsupported, device.Name)
            from largest in PixelExtent.Validated(TexturePool.MaximumExtent, TexturePool.MaximumExtent)
@@ -129,22 +121,18 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     public IMTLCommandQueue Queue => _shared.Queue;
     public TexturePool Textures => _shared.Textures;
 
-    [Description("Draws pictures into render passes of the caller's own")]
     public FramePresenter Presenter => new(_shared.Pipelines, _shared.Textures);
 
     public GpuSupport Support { get; }
     public PixelExtent Largest => Support.Largest;
 
-    [Description("Pixels to render for a moving view, rounded up so that no side is enlarged past what this GPU allows. An enlargement of 3 renders a third of each side")]
     public unsafe Fin<PixelExtent> RenderExtent(PixelExtent output, float enlargement) {
         reconstruction_size size = NativeMethods.reconstruction_render_size((void*)(nint)Device.Handle, new() { width = (uint)output.Width, height = (uint)output.Height }, enlargement);
         return PixelExtent.Validated((int)size.width, (int)size.height);
     }
 
-    [Description("Pace of renders and measurements. A frame states its own")]
     public WorkPace Pace { get; }
 
-    [Description("Compiled pipelines of the graphics library this renderer draws with. State a file a product ships through With, on top of these")]
     public PipelineFiles Pipelines { get; }
 
     internal Fin<IDenoiser> Denoiser => _denoiser.Value;
@@ -162,15 +150,12 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     // --- [OWNERSHIP]
 
-    [Description("A renderer of the caller's own on the default GPU")]
     public static IO<MetalRenderer> Default
         => IO.lift(static () => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(MetalReason.Missing, nameof(MTLDevice.SystemDefault)))).Bind(For);
 
-    [Description("A renderer of the caller's own on this GPU. Renderers on one GPU share its queue, pipelines and textures, which close with the last of them, so hold one for as long as you draw")]
     public static IO<MetalRenderer> For(IMTLDevice device)
         => On(device, WorkPace.Shared, new PipelineFiles { Folder = Path.Join(PipelineArchive.Folder().FullName, nameof(GraphicsSession)) }, None);
 
-    [Description("Another renderer on the same GPU, with a denoiser of its own that opens at its first use, another pace or other compiled pipelines. What is left out is as here")]
     public IO<MetalRenderer> With(Func<IMTLDevice, Fin<IDenoiser>>? denoiser = null, WorkPace? pace = null, PipelineFiles? pipelines = null)
         => IO.lift(Held).Using(_ => On(Device, pace ?? Pace, pipelines ?? Pipelines, Optional(denoiser) || _denoising), static held => IO.lift(held.Dispose));
 
@@ -180,7 +165,6 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                 return new MetalRenderer(device, s_devices.Acquire(device.RegistryId, _ => new SharedDevice(device)), support, pace, pipelines, denoising);
         }));
 
-    [Description("What a package keeps on this GPU: opened once for each key on the queue its native library is to use, and closed after the last renderer")]
     public Fin<T> Opened<TKey, T>(TKey key, Func<IMTL4CommandQueue, Fin<T>> open) where TKey : notnull where T : class, IDisposable
         => Held().Bind(held => {
             using (held)
@@ -190,35 +174,25 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     private Fin<Lifetime<Owned>> Held()
         => _owned.TryCreateLifetime(out Lifetime<Owned>? held) ? held : Error.New(new ObjectDisposedException(nameof(MetalRenderer)));
 
-    [Description("Closes this renderer to new work. What it has submitted runs to its end")]
     public void Dispose() => _owned.Dispose();
 
     // --- [FRAMES]
 
-    [Description("Whether this renderer can draw the picture, found before anything is recorded")]
     public Fin<Unit> Accepts(Picture picture) => Graph(picture, [], None).Map(static _ => unit);
 
-    [Description("Draws a picture into a caller's textures and returns once the work is committed, in order with a Metal 4 queue where the frame states one. Refused, failed or cancelled before that, the target keeps what it held")]
     public IO<Submission> Submit(Picture picture, FrameTextures frame, Seq<KernelResource> readings = default, Option<IProgress<double>> progress = default)
         => Submitted(frame, picture, readings.Distinct().Strict(), progress);
 
-    [Description("Runs a kernel or a plan for what it writes into textures and buffers its caller holds, in order with a Metal 4 queue where one is stated. Without an order it goes at the pace of this renderer")]
     public IO<Submission> Submit(KernelRun run, FrameOrder? order = null) => Submitted(order ?? Paced(), run);
 
-    [Description("Makes ready all that a picture needs in a host's commands, away from the calling thread: compiles and measures its steps and loads its files and tables. It draws nothing. Call it while a scene loads, when the picture changes, and where a frame is refused, as one of another size can take other steps. What no commands of a host can take is refused here too, and is submitted instead")]
     public IO<Unit> Prepare(Picture picture, FrameTextures frame) => Rehearsed(frame with { Settled = false }, picture);
 
-    [Description("Makes ready all that a run needs in a host's commands, as for a picture. What its caller holds keeps its content")]
     public IO<Unit> Prepare(KernelRun run, FrameOrder? order = null) => Rehearsed(order ?? Paced(), run);
 
-    [Description("Records a picture into a host's own Metal 3 command buffer, after what it holds and with no encoder of the host open. It commits nothing and never waits: a step that was not prepared, or needs a command of its own, is refused by name. The target then keeps what it held, and the host can go on with its frame. What the picture reads is held until the buffer ends or is disposed of without having been committed. "
-        + "A history starts afresh where its last frame stands in a buffer neither enqueued nor committed by now, as that one counts as dropped. A Metal 4 host submits the picture and states its queue in the frame")]
     public Fin<Unit> Encode(Picture picture, FrameTextures frame, IMTLCommandBuffer commands) => Lent(frame with { Settled = false }, picture, commands);
 
-    [Description("Records a run into a host's own Metal 3 command buffer, as for a picture, so it can write into the textures and buffers of the host in the middle of its frame. A run of several steps refused at a later one keeps what the earlier ones wrote")]
     public Fin<Unit> Encode(KernelRun run, IMTLCommandBuffer commands, FrameOrder? order = null) => Lent(order ?? Paced(), run, commands);
 
-    [Description("Copies a texture into another on this GPU, converted to that one's format and color")]
     public IO<Submission> Copy(FrameTexture source, FrameTexture destination, Option<Rectangle> region = default,
         Option<(PixelContent Source, PixelContent Destination)> color = default)
         => Submitted(WorkPace.Frame, stream => IO.lift(() =>
@@ -372,7 +346,6 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
             PixelSource.Deferred deferred => deferred.Key,
         };
 
-    [Description("A caller's texture as a lease that states what it holds now, so pictures made from it are kept for reuse. What writes it must have ended")]
     public IO<TextureLease> Identified(IMTLTexture texture) => Digest(texture).Bind(digest => IO.lift(() => TextureLease.Lent(texture, Some(digest))));
 
     private unsafe IO<UInt128> Digest(IMTLTexture texture)
@@ -388,7 +361,6 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     public IO<PixelFrame> Rendered(Picture picture, FramePixels frame)
         => Rendered(picture, Some(frame)).Bind(read => IO.lift(Fault.Unless(read.Extent == frame.Extent, MetalReason.Mismatch, (read.Extent, frame.Extent)).Map(_ => read)));
 
-    [Description("Renders a picture at the size it has on its own")]
     public IO<PixelFrame> Rendered(Picture picture) => Rendered(picture, None);
 
     private IO<PixelFrame> Rendered(Picture picture, Option<FramePixels> supplied)
@@ -399,7 +371,6 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     public IO<T> Measured<T>(Reading<T> reading) => Measured(reading, Pace);
 
-    [Description("Takes every measurement of the reading as the next frame of a clip, so one held steady goes on from the frames before. A cut begins it again")]
     public IO<T> Measured<T>(Reading<T> reading, TemporalHistory history, bool cut = false) => Measured(reading, Pace, Some(new FrameOrder { Pace = Pace, History = Some(history), Reset = cut }));
 
     private IO<T> Measured<T>(Reading<T> reading, WorkPace pace, Option<FrameOrder> order = default)
@@ -415,7 +386,6 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                         from value in IO.lift(() => collect(stream, pending))
                         select value).Bracket());
 
-    [Description("A lease the CPU can read in place. A texture private to the GPU is copied once all it was submitted for has ended")]
     public IO<TextureLease> Mapped(TextureLease source)
         => source.Texture is { Buffer.StorageMode: MTLStorageMode.Shared }
             ? IO.lift(() => source.Retain().ToFin(Fault.Of(MetalReason.Missing, source.Shape)))

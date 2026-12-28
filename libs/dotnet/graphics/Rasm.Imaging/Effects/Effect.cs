@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.IO.Hashing;
 using System.Linq.Expressions;
@@ -48,21 +47,16 @@ public interface IEffect<TSelf> : IEffect where TSelf : class, IEffect<TSelf> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context);
 
-    [Description("These settings where they take the place of others. A look of one part alone leaves the other parts as they were")]
     public TSelf Over(TSelf held) => this is TSelf whole ? whole : held;
 
     public EffectContext After(float mix, EffectContext context) => context;
 
-    [Description("Looks at the scene from beside the camera that the effect reads at the moment of a picture. It goes without one no host gives")]
     public Seq<SceneSight> Sights(EffectContext context) => [];
 
-    [Description("How far the effect reads around a pixel once what it measures is stated, none when it needs the whole picture")]
     public Option<EffectReach> Reach(EffectContext context) => None;
 
-    [Description("Takes what the effect measures in all of the picture that reaches it and states it in the settings, so parts drawn on their own share it. None where nothing is left to measure")]
     public Option<Func<PixelReader, IRenderer, IO<TSelf>>> Measuring() => None;
 
-    [Description("Setting the effect around the hue of a light, none where it acts on no hue")]
     public Option<Func<Vector3, Fin<TSelf>>> AroundHue() => None;
 
     Option<Effect> IEffect.Placed(EffectCatalog catalog, Guid id)
@@ -84,12 +78,12 @@ public sealed record EffectLook<T>(string Key, T State) where T : class, IEffect
 
 public closed record EffectResult {
     public sealed record Replacement(Picture Pass) : EffectResult {
-        [Description("Way the planes of the scene go along with the picture, as where a glitch tears it")] public Option<Warp> Moves { get; init; }
+        public Option<Warp> Moves { get; init; }
     }
 
     public sealed record Layer(Picture Pass) : EffectResult {
         public Option<Picture> Backdrop { get; init; }
-        [Description("Adds its light to the picture in place of covering it")] public bool AddsLight { get; init; }
+        public bool AddsLight { get; init; }
     }
 
     public sealed record Movement(Warp Warp) : EffectResult {
@@ -130,7 +124,6 @@ public closed record EffectResult {
         Picture Mixed(Picture under, Picture over) => effect.Blend.Mixed(Light(under), Light(over), effect.Mixed, masks, space).Map(Shown).IfNone(under);
     }
 
-    [Description("Way the planes of the scene follow the picture. None where it still shows them in place")]
     internal Fin<Option<Warp>> Followed(Picture input, Effect effect, EffectContext context)
         => (this switch {
             Movement { Finish.IsSome: true, Warp: var warp } => Some(warp),
@@ -168,17 +161,17 @@ public sealed partial class EffectFamily {
     public string Caption { get; }
 }
 
-public abstract record EffectKind([property: Description("Name of the kind in a saved chain, which also sets its random patterns")] string Key, EffectStage Stage, EffectFamily Family) {
+public abstract record EffectKind(string Key, EffectStage Stage, EffectFamily Family) {
     private const string Discriminator = "$type";
     private static readonly Property<Effect> s_mix = Property.Of(static (Effect held) => held.Mix.Value);
 
-    [Description("Works on single pixels, so only a picture at its full size shows it")] public bool Fine { get; init; }
+    public bool Fine { get; init; }
     public Seq<string> Synonyms { get; init; }
     public bool Mixes { get; init; } = true;
     public bool Initial { get; init; }
     public Option<float> Exposure { get; init; }
     public Option<Property<Effect>> Main { get; init; }
-    [Description("Settings a person moves first, where the others are for those who know the subject")] public Seq<Property<Effect>> Controls { get; init; }
+    public Seq<Property<Effect>> Controls { get; init; }
     public Option<string> Preset { get; init; }
     public Coverage Where { get; init; } = Coverage.Whole;
 
@@ -198,7 +191,6 @@ public abstract record EffectKind([property: Description("Name of the kind in a 
 
     private protected Guid FirstId => new(XxHash128.Hash(Encoding.UTF8.GetBytes(Key)), bigEndian: true);
 
-    [Description("Setting that says how strong the effect is, its own main one or how far it mixes in. None for a kind that has neither")]
     public Option<Property<Effect>> Strength => Main || Some(s_mix).Filter(_ => Mixes);
 
     public virtual Seq<Effect> Around(Effect effect, int count) => Main.IfNone(s_mix).Across(effect, count);
@@ -260,7 +252,7 @@ public abstract record Effect(Guid Id) {
 
     public bool On { get; init; } = true;
     [Unit(RatioUnit.DecimalFraction)] public Varying<float> Mix { get; init; } = 1f;
-    [Description("Stops of light a drawn layer gains before it joins the picture")][Range(-10d, 10d)] public float Exposure { get; init; }
+    [Range(-10d, 10d)] public float Exposure { get; init; }
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
     public bool Logarithmic { get; init; }
     public Coverage Where { get; init; } = Coverage.Whole;
@@ -303,7 +295,6 @@ public abstract record Effect(Guid Id) {
 
     public abstract EffectKind Kind { get; }
 
-    [Description("Names what the effect draws at all times, whatever share of it is mixed in and where")]
     internal UInt128 Named => EffectChainJson.Digest(this with { Mix = 1f, Exposure = 0f, Blend = BlendingMode.Normal, Logarithmic = false, Where = Coverage.Whole });
 
     public abstract EffectNeeds Needs { get; }
@@ -381,7 +372,6 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
            })).As()
            select step;
 
-    [Description("What is known of a frame as this effect reads it. From one frame of the shot it reaches every other, at the same size unless it asks for another")]
     private EffectContext Reading(EffectContext held, Func<int, UInt128> key, Func<int, Option<PixelExtent>, Fin<(Picture Input, EffectContext Context)>> ahead)
         => held with {
             Stream = Of.Stream,

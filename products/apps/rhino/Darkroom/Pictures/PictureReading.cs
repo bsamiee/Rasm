@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -40,10 +39,8 @@ namespace Darkroom.Pictures;
 internal sealed record PictureReading(Option<GradedFrame> Frame) {
     private sealed record Subject(Guid Id, Option<KeptGeneration> Kept, Option<Guid> Session, bool Final);
 
-    [Description("What the tones of a picture are measured of: the light of a revision, through the chain of the document and the one that shows")]
     private sealed record Grade(long Revision, EffectChain Stack, EffectChain Shown, bool Stops, Option<VideoScope> Plot);
 
-    [Description("What was asked for last, worked out beside the reads that ask. They go on with the last answer, which is let go once the next has arrived. A question that is replaced has a moment to end, so answers keep coming while a slider is dragged, and is given up after it. After a failure the next read asks again")]
     private sealed class Answers<TKey, T>(EnvIO lifetime, IO<Unit> arrived) where TKey : notnull {
         private sealed record Question(TKey Key) {
             internal CancellationTokenSource Ends { get; } = new();
@@ -76,7 +73,6 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 | @catch(static _ => true, error => IO.lift(() => Session.Failed(error)) >> _asked.SwapIO(held => held.Filter(last => last != question)).Map(unit));
     }
 
-    [Description("What is on its way to the reads of a document: answers that arrived, and the grade a viewport drew since the last read, which runs ahead of the stored one while a slider is dragged")]
     private sealed class Arrivals {
         internal Conduit<Unit, Unit> Posts { get; } = Conduit.make(Buffer<Unit>.Newest(1));
         private readonly Ref<(EffectChain Stored, EffectChain Drawn)> _grades = Ref((EffectChain.Empty, EffectChain.Empty));
@@ -137,7 +133,6 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     public Option<string> LiveCameraName { get; init; }
     public Option<string> LiveStyle { get; init; }
 
-    [Description("Viewport that shows the picture: the one whose styles are compared, else one that stands at the camera of the picture, else the active one")]
     public Option<(Guid Viewport, CameraView Camera)> Viewer { get; init; }
     public Option<DocumentStamp> SceneStamp { get; init; }
     internal (long Model, long Cameras) PlanRevision { get; init; }
@@ -148,9 +143,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     public Option<Angle> Accent { get; init; }
     public HashMap<Guid, PictureDifference> Reaches { get; init; }
     public Option<LevelsReading> Levels { get; init; }
-    [Description("The levels are of an earlier grade, and those of this one are on their way")]
     internal bool Measuring { get; init; }
-    [Description("Another picture is on its way. Until it is here the reading keeps the one before it")]
     internal bool Opening { get; init; }
     public DocumentChanges Changes { get; init; } = DocumentChanges.Empty;
     public Option<(Guid Id, RenderSessionState State)> Stopped { get; init; }
@@ -200,7 +193,6 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     public static StateReading<PictureReading> Of(RhinoDoc doc, StateSource<WorkspaceView> view)
         => s_readings.GetValue(doc, target => Followed(target, view, PictureCache.Of(target)));
 
-    [Description("Measures the grade a viewport has just drawn, so the levels follow a slider while it is dragged")]
     internal static IO<Unit> Drew(RhinoDoc doc, EffectChain stack) => s_arrivals.GetOrCreateValue(doc).Drew(stack);
 
     private static StateReading<PictureReading> Followed(RhinoDoc doc, StateSource<WorkspaceView> view, PictureCache cache) {
@@ -400,7 +392,6 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                     select (kind, fields, places)))).As();
         });
 
-    [Description("Tones of a picture as a viewport shows it, for the ink of what lies over it")]
     internal static Reading<Option<ToneField.Grid>> Legible(Picture shown) => Toned(shown.Converted(ColorEncoding.Srgb, s_linearDisplay), s_legible).ToOption();
 
     private static Reading<ToneField.Grid> Toned(Picture picture, Measurement.Tones tones)

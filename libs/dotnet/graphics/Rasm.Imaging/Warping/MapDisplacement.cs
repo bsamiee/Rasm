@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Text.Json;
 using Rasm.Imaging.Analysis;
@@ -26,15 +25,13 @@ public sealed partial class MapReading {
 }
 
 public sealed record MapDisplacement(
-    [property: Description("What a picture says: slopes or levels of its light, ways to move, places as an ST map holds them, the motion of a clip, or how far back in time each place shows")]
     MapReading Reading) : IEffect<MapDisplacement> {
     public Option<string> Source { get; init; }
-    [Description("Clip whose motion moves the picture, or whose earlier pictures a delay shows. A delay without one shows the shot itself")] public Option<Clip> Clip { get; init; }
-    [Description("How far back a delay shows where the field is whole")] public NodaTime.Duration Span { get; init; } = NodaTime.Duration.FromMilliseconds(500);
+    public Option<Clip> Clip { get; init; }
+    public NodaTime.Duration Span { get; init; } = NodaTime.Duration.FromMilliseconds(500);
 
-    [Description("Light that moves the picture where no source is named, and the picture's own where this is whole")]
     public Coverage Field { get; init; } = Coverage.Whole;
-    [Description("Short sides a whole step of light moves the picture, or times the motion of a clip moves it")] public Vector2 Amount { get; init; }
+    public Vector2 Amount { get; init; }
     public Angle Rotation { get; init; } = Angle.Zero;
     public ShortSideLength Softness { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(28.8d));
     public Option<ShortSideLength> TileSize { get; init; }

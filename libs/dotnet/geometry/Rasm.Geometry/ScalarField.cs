@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Geometry.Curves;
@@ -93,7 +92,6 @@ public closed record ScalarField {
         public override Option<Bounds> BoundsAt(double level = 0d) => Extent.Inflated(double.Max(level, 0d)).ToOption();
     }
 
-    [Description("Every point within a radius of the line between two ends, a sphere where they meet")]
     public sealed record Capsule : ScalarField {
         private readonly Vector3D<double> _segment;
         private readonly double _lengthSquared;
@@ -400,7 +398,6 @@ public closed record ScalarField {
 
     public static Fin<Capsule> Sphere(Vector3D<double> center, double radius) => Capsule.Validated(center, center, radius);
 
-    [Description("Tube around a curve")]
     public static Fin<Combined> Along(ParametricCurve path, double radius, double chordTolerance)
         => from samples in path.Sample(chordTolerance)
            from links in samples.Zip(samples.Tail).Filter(static link => (link.Second.Position - link.First.Position).IsNonZero)

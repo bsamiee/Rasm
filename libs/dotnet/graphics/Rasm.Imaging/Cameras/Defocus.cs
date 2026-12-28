@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
@@ -17,7 +16,6 @@ namespace Rasm.Imaging.Cameras;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed partial record LensPupil {
-    [Description("Farthest light lands from the middle of a blur, over its radius")]
     public double Reach => CameraTypes.imaging_lens_reach(new imaging_lens_pupil {
         iris = new imaging_iris { squeeze = Iris.Squeeze, circumradius = Iris.Circumradius }, coma = Coma, astigmatism = Astigmatism,
     });
@@ -27,18 +25,15 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
     public sealed record Uniform : Defocus;
 
     public sealed record Depth : Defocus {
-        [Description("Focus distance. When unset, uses the selected lens or camera focus")]
         public Option<UnitsNet.Length> FocusDistance { get; init; }
 
-        [Description("Real lens the scene is seen through. Its focus states the blur, and its opening and its glass follow its f-number, in place of those stated here. Omit to blur by the radius")]
         public Option<Lens> Lens { get; init; }
 
-        [Description("Camera-space normal of the plane through the focus distance")]
         public Option<Vector3> FocusNormal { get; init; }
     }
 
     public sealed record Curvature(
-        [property: Description("Width over height of its sharp area, 0 for a band")][property: Range(0d, double.PositiveInfinity)] float Aspect = 1f) : Defocus {
+        [property: Range(0d, double.PositiveInfinity)] float Aspect = 1f) : Defocus {
         public FieldPlacement Placement { get; init; } = FieldPlacement.Default;
         public ShortSideLength Extent { get; init; } = ShortSideLength.Create(0.15f);
         public ShortSideLength Feather { get; init; } = ShortSideLength.Create(0.25f);
@@ -61,15 +56,10 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
     public static Defocus Swirling { get; } = new Curvature { Pupil = LensPupil.Round with { Barrel = 0.55f, Swirl = Angle.FromDegrees(45) }, Highlights = 2f };
 
     public Varying<ShortSideLength> Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.02f));
-    [Description("Opening of the lens and the errors that shape its blur")]
     public LensPupil Pupil { get; init; } = LensPupil.Round;
-    [Description("What the glass takes from the light on its way through the opening")]
     public LensGlass Glass { get; init; } = LensGlass.Default;
-    [Description("Stops by which clipped white was brighter than the picture holds")]
-    [Range(0d, 12d)] [Usual(0d, 4d)] public float Highlights { get; init; }
-    [Description("Picture hung in the opening, by which light passes, so that every blur takes its shape")]
+    [Range(0d, 12d)][Usual(0d, 4d)] public float Highlights { get; init; }
     public Option<string> Opening { get; init; }
-    [Description("Leaves the grain of a scan as it is and blurs the light without it, as grain lies on the film and not in the scene")]
     public bool GrainKept { get; init; }
 
     public bool Idle => (float)Radius.Value is 0f || Pupil.Iris.Obstruction is 1f;
@@ -114,40 +104,28 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
     }
 }
 
-[Description("Light as a lens out of focus spreads it. Radius is the blur in pixels where nothing else states one, and the widest any place takes")]
 public sealed record DefocusFilter(LensPupil Pupil, double Radius) : ImageFilter {
-    [Description("Meters to what each place shows, in red, which the lens turns into a blur")]
     public Option<Picture> Depth { get; init; }
-    [Description("Focus of the lens and the view it looks through")]
     public Option<(LensFocus Focus, LensProjection View)> Lens { get; init; }
-    [Description("Smallest f-number of the lens, at which its opening and its glass are stated and from which they follow that of the focus. 0 where they are stated at the one it has")]
     public float Widest { get; init; }
-    [Description("Shape and turn of its blades from stop to stop, where they were measured")] public IrisClosing Closing { get; init; } = new() { Stops = [] };
-    [Description("Blur of each place in pixels, in red and below 0 in front of the focus, measured elsewhere")]
+    public IrisClosing Closing { get; init; } = new() { Stops = [] };
     public Option<Picture> Radii { get; init; }
-    [Description("Share of the blur at each place, from 0 to 1 in red")]
     public Option<Picture> Share { get; init; }
-    [Description("Picture this filter made of what the scene hides. The alpha of the scene is then the share of a pixel it holds")]
     public Option<Picture> Behind { get; init; }
-    [Description("Distances before and behind the focus that stay sharp")]
     public (UnitsNet.Length Before, UnitsNet.Length Behind) Zone { get; init; }
-    [Description("Factors on the blur in front of the focus and behind it")]
     public Vector2 Strength { get; init; } = Vector2.One;
     public Vector4 ChannelScale { get; init; } = Vector4.One;
     public LensGlass Glass { get; init; } = LensGlass.Default;
-    [Description("Picture hung in the opening, by which light passes")] public Option<Picture> Opening { get; init; }
-    [Description("Stops by which clipped white was brighter than the picture holds")] public float Highlights { get; init; }
-    [Description("Most pixels from the middle of a blur to its rim")] public float Detail { get; init; } = 8f;
-    [Description("The same for a light so bright that its blur shows by itself")] public float HighlightDetail { get; init; } = 32f;
+    public Option<Picture> Opening { get; init; }
+    public float Highlights { get; init; }
+    public float Detail { get; init; } = 8f;
+    public float HighlightDetail { get; init; } = 32f;
     public WrapMode Border { get; init; } = WrapMode.Clamp;
-    [Description("Size of the whole picture and the first pixel of this part in it. The radius and the view of the lens are those of the whole")]
     public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
-    [Description("Light that spreads wide on either side of the focus and the blur of it, as this filter gives them of the whole picture. A part then reads what is near to it alone")]
     public HashMap<(bool Front, bool Radius), Picture> Far { get; init; }
-    [Description("Times the whole picture was halved to that light")] public int Halvings { get; init; }
-    [Description("Gives one of those pictures in place of the blurred one")] public Option<(bool Front, bool Radius)> Gives { get; init; }
+    public int Halvings { get; init; }
+    public Option<(bool Front, bool Radius)> Gives { get; init; }
 
-    [Description("Every picture of far light it reads")]
     internal Seq<(bool Front, bool Radius)> Spreading {
         get {
             bool stated = Depth.IsSome || Radii.IsSome;
@@ -164,7 +142,6 @@ public sealed record DefocusFilter(LensPupil Pupil, double Radius) : ImageFilter
 internal static class Bokeh {
     // --- [WINDOWS]
 
-    [Description("How far a window reads. Light that spreads wide comes from the whole picture, so it is what is near to the window alone")]
     internal static Option<EffectReach> Reach(EffectContext context, Varying<ShortSideLength> radius, Func<Picture, EffectContext, Fin<Option<DefocusFilter>>> blurred)
         => from places in radius.Follows.Traverse(place => place.Reach(context)).As()
            from reads in context.Reads
@@ -172,7 +149,6 @@ internal static class Bokeh {
            from reach in lens.Match(Some: blur => Spread(blur, context).Map(static held => held.Near) || reads(blur).ToOption(), None: static () => Some(new EffectReach(0)))
            select reach + places.IfNone(new EffectReach(0));
 
-    [Description("A picture through a lens. None where nothing blurs")]
     internal static Fin<Option<EffectResult>> Drawn(Picture input, EffectContext context, Func<Picture, EffectContext, Fin<Option<DefocusFilter>>> blurred) {
         return blurred(input, context).Map(lens => lens.Map(blur => {
             DefocusFilter part = blur with { Window = context.Window };
@@ -187,7 +163,6 @@ internal static class Bokeh {
                 .Map(far => held.Lens with { Far = toHashMap(held.Lens.Spreading.Zip(far)) });
     }
 
-    [Description("The lens of a window that has its far light, how far it reads then and how far that light reads. None where no light spreads that wide")]
     private static Option<(DefocusFilter Lens, EffectReach Near, EffectReach Far)> Spread(DefocusFilter blur, EffectContext context)
         => from reads in context.Reads
            from size in EffectContext.OverviewOf(context.Canvas).ToOption()
@@ -199,7 +174,6 @@ internal static class Bokeh {
 
     // --- [LENSES]
 
-    [Description("A lens whose blur a share holds back. None where nothing blurs")]
     internal static Option<DefocusFilter> Blurring(this DefocusFilter lens, VaryingNumber radius, Func<Option<Picture>, Option<Picture>>? shared = null, double headroom = 1d) {
         float widest = radius.Magnitude;
         return widest is 0f || lens.Pupil.Iris.Obstruction is 1f ? None : lens with { Radius = headroom * widest, Share = shared is null ? radius.Shares : shared(radius.Shares) };

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Text.Json.Serialization;
 using Darkroom.Looks;
 using Darkroom.Output.Delivery;
@@ -44,19 +43,15 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
     public static OutputCapture Default { get; } = new([new OutputTarget.Flat(ImageFormat.Png)], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
     public Seq<NameField> Naming { get; init; } = [NameField.View];
     public OutputConvention Numbering { get; init; } = OutputConvention.Default;
-    [Description("Writes the files of each view as it renders, with nobody there to deliver them")]
     public bool Delivers { get; init; }
     public bool ExportLut { get; init; }
     public bool ExportStMap { get; init; }
 
-    [Description("The paper of a sheet to print beside each still, and beside the first frame of a film")]
     public Option<ProofPaper> Proof { get; init; }
 
-    [Description("What is written beside the pictures of a frame")]
     internal Seq<OutputExport> Beside
         => Conversions.Present<OutputExport>(ExportStMap, new OutputExport.StMap()).ToSeq() + Proof.Map<OutputExport>(static paper => new OutputExport.Proof(paper)).ToSeq();
 
-    [Description("The numbering as a person writes it, by the end of a name")]
     internal static Property<OutputCapture, string> Numbers
         => Property.Of(static (OutputCapture held) => held.Numbering).Mapped(static held => held.ToValue(),
             static text => OutputConvention.From(text).MapFail(static error => Wording.Example(OutputConvention.Default.ToValue(), error)),
@@ -84,7 +79,6 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
                     ? Seq<NamePart>() : Seq(NamePart.Ordinal(index + 1)))).Strict();
             });
 
-    [Description("The files of one frame: each format, and what goes beside it")]
     internal Fin<Seq<StagedFile>> Files(RenderedView print, EffectChain stack, Option<PrintResolution> resolution, Seq<string> caption, SequenceNumber moment)
         => from parts in Parts
            from pictures in parts.Traverse(part => part.Target.Staged(print, stack, part.Parts, resolution)).As()
@@ -97,7 +91,6 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
         ? target with { Recipe = ContentKeys.Of(nameof(OutputCapture), hash => hash.Integer(index)).Id }
         : target).Strict();
 
-    [Description("The file of the model, what it is called, and the output each view is written to")]
     public IO<(Option<FilePath> Document, string Title, Func<QueuedRender, Fin<FileOutput>> Name)> Scoped(RhinoDoc doc, LookLibrary looks, Option<Guid> activeLook,
         EffectChain docStack, Option<LocalDate> date = default, Option<FilePath> original = default)
         => from model in IO.lift(() => (File: original || doc.SavedFile, Title: doc.Name)).OnMainThread

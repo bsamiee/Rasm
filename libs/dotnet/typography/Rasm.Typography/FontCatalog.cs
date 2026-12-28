@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using BitFaster.Caching;
@@ -100,7 +99,6 @@ public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManage
 
     // --- [LAYOUT]
 
-    [Description("Text set in lines no wider than the width. The same text is shaped once for as long as a layout of it is held")]
     public TextLayout Layout(Seq<TextRun> runs, TextStyle textStyle, CultureInfo culture, ParagraphStyle? style = null, float width = float.PositiveInfinity) {
         using Scope scope = Borrow();
         (Seq<TextRun> Runs, TextStyle TextStyle, CultureInfo Culture, ParagraphStyle Style) written = (runs.Strict(), textStyle, culture, style ?? s_plain);

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Editing.Values;
@@ -15,26 +14,23 @@ namespace Rasm.Metal.Passes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("One element of a scatter, in the coordinates of its population")]
 public readonly record struct PopulationElement {
     private readonly effect_population_element _element;
 
     internal PopulationElement(effect_population_element element) => _element = element;
 
-    [Description("Identity the element keeps throughout its life")] public uint Key => _element.key;
+    public uint Key => _element.key;
     public Vector2 Site => _element.site;
     public float Radius => _element.size;
-    [Description("Light or weight")] public float Gain => _element.gain;
-    [Description("Each unit quarters the share of elements ranked above this one")] public float Magnitude => _element.magnitude;
-    [Description("Presence from 0 to 1 as the element appears, fades or thins out")] public float Share => _element.share;
-    [Description("Fraction of its life elapsed")] public float Age => _element.age;
-    [Description("Level of cells that holds it")] public float Depth => _element.depth;
-    [Description("Size of its layer relative to the nearest layer")] public float Scale => _element.scale;
+    public float Gain => _element.gain;
+    public float Magnitude => _element.magnitude;
+    public float Share => _element.share;
+    public float Age => _element.age;
+    public float Depth => _element.depth;
+    public float Scale => _element.scale;
 
-    [Description("Four uniform draws from 0 to 1. The first two follow rank as far as the population ties tint and phase to it")]
     public Vector4 Draws => new Vector4(_element.draw[0] & ushort.MaxValue, _element.draw[0] >> 16, _element.draw[1] & ushort.MaxValue, _element.draw[1] >> 16) / ushort.MaxValue;
 
-    [Description("Rotation out of the plane facing the viewer")]
     public Quaternion Turn {
         get {
             uint packed = _element.attitude;
@@ -52,7 +48,6 @@ public readonly record struct PopulationElement {
     }
 }
 
-[Description("Scatter artwork of unit radius. Guides cover the square, with density in red, directions in red and green and signed distances in pixels")]
 public sealed record VectorScatter(PointPopulation Population, float Side, Vector2 Center) {
     public Option<Picture> Density { get; init; }
     public Option<Picture> Directions { get; init; }
@@ -77,7 +72,6 @@ public static class Populations {
 
     // --- [PICTURES]
 
-    [Description("The elements over nothing. What is behind them is laid under the picture this makes")]
     internal static unsafe Fin<Work> Encode(PopulationLayer layer, PixelExtent extent)
         => Outline(layer).Bind(outline => DrawnEffect.Of(
             nameof(Planners.effect_population_layer_plan), (effect_population_layer_role.picture, effect_population_layer_role.followed),
@@ -123,7 +117,6 @@ public static class Populations {
             },
         };
 
-    [Description("The same places in a picture whose rows run down, about a middle in short sides from that of the picture, up")]
     internal static effect_population_scatter Downward(effect_population_scatter population, Vector2 center) {
         return population with { elements = Placed(population.elements), clusters = Placed(population.clusters) };
 
@@ -137,7 +130,6 @@ public static class Populations {
 
     // --- [FIELDS]
 
-    [Description("Coverage, gain, draw and age of the top element. Within gives the place along its axes in radii, its draw and radius. The field clock adds to the time already on the scatter")]
     public static Field Drawn(this PointScatter scatter, bool within = false, float softness = 0f, Vector2 drift = default, Option<Field> clock = default) {
         RecordField<field_scatter> scattered = Field.Of<field_scatter>(bind => new() {
             elements = Downward(new effect_population_scatter { elements = scatter.Parameters(picture => bind(picture)) }, Vector2.Zero).elements,
@@ -150,7 +142,6 @@ public static class Populations {
         return clock.Fold(scattered, static (held, time) => held.Reading(static (ref row) => ref row.clock, time));
     }
 
-    [Description("The graph with what the density, radius, light and pull of a scatter follow, each read at the place of an element. The scatter starts so many bytes into the record")]
     internal static FieldGraph Followed(FieldGraph graph, PointScatter places, int start)
         => graph.Following(places.Density, static (ref shading_scatter_settings held) => ref held.density, start, FieldReach.Element)
             .Following(places.Size, static (ref shading_scatter_settings held) => ref held.size, start, FieldReach.Element)
@@ -159,11 +150,9 @@ public static class Populations {
 
     // --- [PLACES]
 
-    [Description("Places of a tile that repeats, pushed apart round by round")]
     internal static PlannedOperation Stated(ScatterSites sites)
         => PlannedOperation.Of(nameof(Planners.effect_population_sites_plan), sites.Relaxation.Parameters(sites.Seed), effect_population_sites_role.sites);
 
-    [Description("Elements a population stands for. Their number is found first, for a buffer of exact room, and the places it was found by serve the elements too")]
     private static IO<ReadOnlyMemory<T>> Emitted<T>(MetalRenderer renderer, effect_population_emission emission, effect_population_role result,
         effect_population_marks marks = default, Seq<(effect_population_role Role, PlannedSource Source)> guides = default) where T : unmanaged {
         return (from extent in IO.lift(PixelExtent.Validated((int)emission.tiles, (int)emission.tiles))

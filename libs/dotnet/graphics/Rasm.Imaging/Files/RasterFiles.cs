@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
@@ -54,7 +53,6 @@ internal static class RasterFiles {
         },
     };
     private static readonly EgamiContext s_cameras = s_context.WithRaw();
-    [Description("How a file is read unless a caller states more. A film scan gives the light it recorded")]
     private static readonly DpxReaderOptions s_basis = new() { Linearize = true };
     private static readonly Lazy<SixLabors.ImageSharp.Configuration> s_unlimited = new(static () => {
         SixLabors.ImageSharp.Configuration configuration = SixLabors.ImageSharp.Configuration.Default.Clone();
@@ -62,7 +60,6 @@ internal static class RasterFiles {
         return configuration;
     });
 
-    [Description("How a format is written: its coder, the options a file sets on it, and the color it can state. A coder takes rows as they come, or every pixel at once")]
     private sealed record Coder(FormatInfo Format, Func<PictureFile.Raster, bool, WriterOptions> Options, Func<ColorEncoding, Option<DateTimeOffset>, Fin<Option<IccProfile>>> Tag) {
         public bool Whole { get; init; }
     }
@@ -106,7 +103,6 @@ internal static class RasterFiles {
 
     private static Option<string> Text(RasterMetadata image, ExifKey key) => Tagged(image, key).Map(static entry => entry.AsString());
 
-    [Description("When a film frame was scanned, as its header states it")]
     private static Option<string> Scanned(RasterMetadata image)
         => (image.FormatDetails switch {
             DpxDetails { CreationTime: { Length: >= 19 } stamp } => Some($"{stamp[..10]} {stamp[11..19]}"),
@@ -114,7 +110,6 @@ internal static class RasterFiles {
             _ => Option<string>.None,
         }).Filter(static stamp => FileMetadata.Local(stamp).IsSome);
 
-    [Description("What the header of a film scan tells of its frame, each under its own name")]
     private static Seq<(string Key, string Value)> Framed(RasterMetadata image) {
         Seq<(string Key, Option<string> Value)> stated = image.FormatDetails switch {
             DpxDetails film => [
@@ -130,10 +125,8 @@ internal static class RasterFiles {
         return stated.Choose(static row => row.Value.Map(static text => text.ReplaceLineEndings(" ").Trim()).Filter(static text => text.Length > 0).Map(text => (row.Key, text)));
     }
 
-    [Description("A level of a file, where 0 stands for one that is not known")]
     private static Option<UnitsNet.Luminance> Nits(double? level) => Optional(level).Filter(static nits => nits > 0d).Map(static nits => UnitsNet.Luminance.FromNits(nits));
 
-    [Description("Levels and display as a file holds them, none where neither is stated")]
     internal static Option<HdrMetadata> Levels(FileMetadata metadata)
         => Some(new HdrMetadata {
             MaxContentLightLevel = (metadata.Peak | metadata.Average.Map(static _ => UnitsNet.Luminance.Zero)).Map(static level => level.Nits.ToDouble()).ToNullable(),
@@ -148,7 +141,6 @@ internal static class RasterFiles {
         return new(new(at[0], at[1]), new(at[2], at[3]), new(at[4], at[5]), new(at[6], at[7]));
     }
 
-    [Description("Writes what stands beside the pixels of a raster or a file. A file with texts of its own keeps its fields there, apart from the EXIF description")]
     private static Fin<RasterMetadata> Described(RasterMetadata image, FileMetadata metadata, PixelContent content,
         Func<ColorEncoding, Option<DateTimeOffset>, Fin<Option<IccProfile>>> tag, bool texts = false)
         => (texts ? Fielded(metadata.Fields) : metadata.Description, content.Encoding.Traverse(encoding => tag(encoding, metadata.Created)).As()).Apply((description, profile) => {
@@ -187,7 +179,6 @@ internal static class RasterFiles {
     internal static IO<OpenedImage> Image(ImageBytes bytes, string path, Option<AlphaConvention> declared = default, ReaderOptions? stated = null)
         => Opened(bytes, path, s_context, declared, stated ?? s_basis);
 
-    [Description("A picture developed from what a camera recorded, with the white balance, color and lens corrections its file states, on a system that develops none itself")]
     internal static IO<OpenedImage> Developed(ImageBytes bytes, string path)
         => Opened(bytes, path, s_cameras, None, new RawReaderOptions { ConvertColorTo = ColorProfile.DisplayP3, DefaultToneCurve = true });
 
@@ -259,7 +250,6 @@ internal static class RasterFiles {
         static Vector3 Channels(GainMapValues values) => new((float)values.Red, (float)values.Green, (float)values.Blue);
     }
 
-    [Description("Colors of a file, with the peak it states as their headroom where its encoding reaches past white")]
     private static PixelContent.Colors Colored(AlphaConvention alpha, ColorEncoding encoding, RasterMetadata metadata)
         => new PixelContent.Colors(alpha, encoding) {
             Headroom = encoding.Transfer switch {
@@ -271,7 +261,6 @@ internal static class RasterFiles {
     private static IEnumerable<PixelDamage> Noted(RasterMetadata metadata, int known, Rectangle area)
         => metadata.Warnings.Skip(known).Select(warning => new PixelDamage(area, Error.New(warning.Message)));
 
-    [Description("Color of a picture as it is read: that it is developed into, or the one its file states")]
     private static Fin<Option<ColorEncoding>> EncodingOf(Source source) => source.Basis.ConvertColorTo is { } developed ? EncodingOf(developed) : EncodingOf(source.Metadata);
 
     private static Option<ColorEncoding> EncodingOf(ColorProfile profile)
@@ -328,7 +317,6 @@ internal static class RasterFiles {
 
     // --- [LAYERS]
 
-    [Description("Layers of a PSD or a PSB with their pixels and masks. Those of inks and of Lab come in sRGB. Effects, adjustments, vector masks and soft edges of a mask show in the merged picture alone")]
     private static IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>> Layered(Source source, PsdDetails details) {
         return from depth in IO.lift(PictureFile.Document.Depths.Find(held => held.Bits == details.BitsPerChannel).ToFin(Fault.Of(ImagingReason.Unsupported, details.BitsPerChannel)))
                from stated in IO.lift(details.ColorMode is PsdColorMode.Cmyk or PsdColorMode.Lab ? Some(ColorEncoding.Srgb) : EncodingOf(source))
@@ -375,7 +363,6 @@ internal static class RasterFiles {
         }
     }
 
-    [Description("Pixels of a raster that outlive it, on a canvas and turned into numbers at their first read. A layer without any is one clear pixel")]
     private static Fin<PixelReader> Kept<TPixel>(Option<Raster<TPixel>> raster, System.Drawing.Point at, PixelExtent canvas, PixelContent content, Func<TPixel, Vector4> read) where TPixel : unmanaged, IPixelType<TPixel> {
         return from size in PixelExtent.Validated(int.Max(1, raster.Map(static held => held.Width).IfNone(0)), int.Max(1, raster.Map(static held => held.Height).IfNone(0)))
                from bounded in Fault.Unless((long)size.Width * size.Height <= PixelExtent.MaximumPixels, ImagingReason.Oversize, (size.Width, size.Height))
@@ -435,7 +422,6 @@ internal static class RasterFiles {
         });
     }
 
-    [Description("Light as a lossy file stores it, as even steps of light band: by the sRGB curve in 8 bits, and by PQ in more, where 1 shows at the white BT.2408 states")]
     private static PixelReader Curved(PixelReader pixels, OutputDepth depth) {
         return pixels.Content.Encoding.Filter(static encoding => encoding.Transfer is Transfer.Linear).Map(static encoding => encoding.Gamut).Match(
             Some: gamut => depth == OutputDepth.UInt8 ? pixels.Converted(new ColorEncoding(gamut, Transfer.Gamma.Srgb)) : Bright(gamut, gamut.Cicp.IsSome ? gamut : Gamut.Rec2020),
@@ -451,7 +437,6 @@ internal static class RasterFiles {
         }
     }
 
-    [Description("A file its format writes only from every pixel at once")]
     private static IO<Unit> Whole<TPixel>(PixelReader pixels, OutputDepth depth, FormatInfo format, WriterOptions options, Func<RasterMetadata, Fin<RasterMetadata>> tag,
         FileMetadata metadata, Stream stream) where TPixel : unmanaged, IPixelType<TPixel> {
         (PixelReader metered, IO<FileMetadata> levelled) = pixels.Metered(metadata);
@@ -467,7 +452,6 @@ internal static class RasterFiles {
                 select saved).Bracket();
     }
 
-    [Description("A file written as its rows are read. Light levels stand before the rows in a PNG, so they are put there at the end, or from a first reading where the stream cannot go back")]
     private static IO<Unit> Streamed<TPixel>(PixelReader pixels, OutputDepth depth, FormatInfo format, WriterOptions options, RasterMetadata described,
         FileMetadata metadata, Stream stream) where TPixel : unmanaged, IPixelType<TPixel> {
         (PixelReader metered, IO<FileMetadata> levelled) = pixels.Metered(metadata);
@@ -496,7 +480,6 @@ internal static class RasterFiles {
                 select completed).Bracket();
     }
 
-    [Description("Puts light levels into the chunk of a PNG that already stands for them")]
     private static void Restated(Stream stream, long start, HdrMetadata levels) {
         const int Lead = 2 * sizeof(uint);
         const int Signature = 8;
@@ -530,7 +513,6 @@ internal static class RasterFiles {
         depth.Encode(samples.Span, row);
     }
 
-    [Description("A JPEG by the one coder that takes every sampling and color")]
     private static IO<Unit> Sampled(PictureFile.Raster file, FileMetadata metadata, Stream stream)
         => (from described in IO.lift(Described(new RasterMetadata(), metadata, file.Pixels.Content, (encoding, created) => file.Color.Tag(encoding, created)))
             from image in use(() => new SixLabors.ImageSharp.Image<Rgb24>(s_unlimited.Value, file.Pixels.Extent.Width, file.Pixels.Extent.Height))

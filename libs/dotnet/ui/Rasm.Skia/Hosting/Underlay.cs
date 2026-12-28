@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Skia.Media;
 using Rasm.Skia.Rendering;
@@ -9,14 +8,12 @@ namespace Rasm.Skia.Hosting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A view of the application that panes float over, by its native handle. Its areas are in its own points from the top left corner")]
 public sealed record CoveredView(Key Key, nint View) {
     public Option<SKRect> Part { get; init; }
     public Seq<SKRect> Occupied { get; init; }
     public Seq<SKRect> Subjects { get; init; }
 }
 
-[Description("Light and dark below the panes over a view, and the picture there, in the points of that view. It owns the picture")]
 public sealed class Underlay(Option<ToneField> tones = default, Option<(ImageSource Source, SKRect Frame)> picture = default) : IDisposable {
     private Option<(PaintDevice Device, SKImage Image)> _opened;
 
@@ -24,11 +21,9 @@ public sealed class Underlay(Option<ToneField> tones = default, Option<(ImageSou
 
     public bool Pictured => picture.IsSome;
 
-    [Description("The tones on the stage, where the view stands at this point")]
     public Option<ToneField> TonesFrom(SKPoint view)
         => Tones.Map(field => field is ToneField.Grid grid ? grid with { Bounds = SKRect.Create(grid.Bounds.Location + view, grid.Bounds.Size) } : field);
 
-    [Description("The picture that glass and blur of a pane sample, where the view stands at this point of the stage")]
     public Option<(SKImage Picture, SKRect Frame)> Behind(PresentedPane pane, SKPoint view, PaintDevice device) {
         SKRect clip = pane.LocalClip;
         return from held in picture

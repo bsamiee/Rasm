@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -68,7 +67,6 @@ public sealed partial record Messages(Func<CultureInfo, string, Option<string>> 
 
     public static Messages Of(Assembly assembly) => s_catalogs.GetValue(assembly, static held => held == typeof(Messages).Assembly ? s_library : Read(held) | s_library);
 
-    [Description("Languages an assembly has words of its own in")]
     public static Seq<CultureInfo> Languages(Assembly assembly)
         => toSeq(assembly.GetManifestResourceNames().Select(static name => Resource.Match(name)).Where(static match => match.Success)
             .Select(static match => CultureInfo.GetCultureInfo(match.Groups["culture"].Value)).Distinct()).Strict();
@@ -134,10 +132,8 @@ public static class NativeDigits {
     private static readonly string[] s_plain = NumberFormatInfo.InvariantInfo.NativeDigits;
 
     extension(CultureInfo culture) {
-        [Description("Writes a number or a date in the digits of the culture, as ۳ for 3. The runtime takes its separators from a culture and never its digits")]
         public string Figure(IFormattable value, string? format = null) => culture.WithDigits(value.ToString(format, culture));
 
-        [Description("Puts the digits of the culture in place of plain ones")]
         public string WithDigits(string text) {
             string[] digits = culture.NumberFormat.NativeDigits;
             return digits.AsSpan().SequenceEqual(s_plain) ? text

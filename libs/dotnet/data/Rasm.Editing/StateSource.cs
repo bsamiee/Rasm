@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using LanguageExt.ClassInstances;
@@ -37,15 +36,12 @@ public sealed record StateSource<T>(IO<Seq<Entry<T>>> Targets, Source<Unit> Chan
     internal bool Positional { get; init; }
     public bool Atomic { get; init; }
 
-    [Description("Writes what a deferred source holds back, and ends what a revertible one could still restore")]
     public IO<Unit> Accept { get; init; } = unitIO;
 
-    [Description("Drops what a deferred source holds back, and restores what a revertible one has written")]
     public IO<Unit> Discard { get; init; } = unitIO;
 
     public IO<HashSet<Key>> Locked { get; init; } = IO.pure(HashSet<Key>());
 
-    [Description("Opens an editor over this state, with its drafts, previews and refusals")]
     public IO<Store<T>> Open(QuantityFormat format) => Store<T>.Opened(this, format);
 
     public IO<Seq<T>> Read => Targets.Map(static targets => targets.Map(static target => target.Value).Strict());
@@ -53,7 +49,6 @@ public sealed record StateSource<T>(IO<Seq<Entry<T>>> Targets, Source<Unit> Chan
     public StateSource<T> Displayed(Func<T, IO<T>> present)
         => this with { Targets = Targets.Bind(targets => targets.MapM(target => present(target.Value).Map(value => target with { Value = value }))) };
 
-    [Description("Holds every write back until Accept, and shows the state as it will then be")]
     public StateSource<T> Deferred() {
         Atom<Seq<Commit<T>>> pending = Atom(Seq<Commit<T>>());
         Broadcast<Unit> drafted = new();
@@ -84,7 +79,6 @@ public sealed record StateSource<T>(IO<Seq<Entry<T>>> Targets, Source<Unit> Chan
         };
     }
 
-    [Description("Writes at once, and restores on Discard what each target held before")]
     public StateSource<T> Revertible() {
         Atom<HashMap<Key, (T Before, T After)>> journal = Atom(HashMap<Key, (T Before, T After)>());
         SerialGate gate = new(typeof(T));
@@ -220,7 +214,6 @@ internal sealed class SerialGate {
         });
 }
 
-[Description("Sources a dialog has open, accepted or discarded together")]
 public sealed class Settlements {
     private readonly Atom<Seq<(Guid Id, IO<Unit> Accept, IO<Unit> Discard)>> _open = Atom(Seq<(Guid Id, IO<Unit> Accept, IO<Unit> Discard)>());
 

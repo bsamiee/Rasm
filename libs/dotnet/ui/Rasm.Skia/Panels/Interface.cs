@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -19,18 +18,13 @@ namespace Rasm.Skia.Panels;
 public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TState : notnull {
     public Seq<Pane<TState>> Panes { get; init; }
     public Seq<Row<TState>> Commands { get; init; }
-    [Description("Takes what is dropped or pasted anywhere on the panes and no control took. SkiaReason.Unfit refuses a kind it does not take")]
     public Option<Func<TState, DataTransfer, Fin<IO<Unit>>>> Dropped { get; init; }
     public Option<Key> Start { get => field || Tools.Head.Map(static tool => tool.Key); init; }
     public SessionLayout InitialLayout => new(Start.IfNone(Slots.Tools));
     public PanelArrangement Docked { get; init; } = new(new Place.Panel());
-    [Description("Panel floating over the view, in place of its dock")]
     public PanelArrangement Undocked { get; init; } = new(new Place.Floating(UnitPoint.Center) { Movable = true, Region = Region.Active });
-    [Description("What stands in for the panel once it is collapsed. Without it the panel never collapses")]
     public Option<CollapsedPanel> Collapsed { get; init; } = new CollapsedPanel.Handle();
-    [Description("Rows among the icons of a collapsed panel, given the tools as one group. Unstated, the commands follow the tools")]
     public Option<Func<Group<TState>, Seq<Row<TState>>>> Bar { get; init; }
-    [Description("Look of the panel while it edits a state")]
     public Func<Snapshot<TState>, ElementStyle> Style { get; init; } = static _ => StyleRole.Panel;
     public Place NoticesAt { get; init; } = new Place.Floating(UnitPoint.Top);
     public Option<Fraction> WhileHeld { get; init; }
@@ -45,7 +39,6 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public IO<InterfaceSession<TState>> Open(IPaneHost host, Store<TState> store, StateSource<SessionLayout> layout, TimeProvider clock)
         => InterfaceSession<TState>.Opened(host, store, layout, this, clock);
 
-    [Description("Opens the interface over a state in the format of its host. Unless a source keeps the layout, it lasts as long as the session")]
     public IO<InterfaceSession<TState>> Open(IPaneHost host, StateSource<TState> state, TimeProvider clock, Option<StateSource<SessionLayout>> layout = default)
         => InterfaceSession<TState>.Opened(host, state, layout.IfNone(() => StateSource.Held(InitialLayout)), this, clock);
 
@@ -71,7 +64,6 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
 
     // --- [PLACES]
 
-    [Description("Layout showing a tool where the panel is now, or bringing the panel back for it")]
     public SessionLayout Opened(SessionLayout layout, Key tool) {
         PanelState back = Icons.IsSome ? PanelState.Flyout : PanelState.Docked;
         return layout with {
@@ -104,7 +96,6 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
 }
 
 public static class Interface {
-    [Description("One view with nothing around it. Assistive technology reads the name")]
     public static Interface<TState> Of<TState>(Func<TState, View> view, string name = "") where TState : notnull
         => new(new Tool<TState>(name) {
             Key = Slots.Tools,

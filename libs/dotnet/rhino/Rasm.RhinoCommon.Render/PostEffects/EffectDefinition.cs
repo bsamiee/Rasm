@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using System.Runtime.Versioning;
@@ -20,7 +19,6 @@ namespace Rasm.RhinoCommon.Render.PostEffects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What an effect of Rhino's render window draws, reads and shows a person. Its state is saved with the document")]
 public sealed record EffectDefinition<TState>(TState Default) where TState : notnull {
     private readonly Option<TState> _start;
 
@@ -29,7 +27,6 @@ public sealed record EffectDefinition<TState>(TState Default) where TState : not
         init => _start = Some(value);
     }
 
-    [Description("Draws on the GPU, finishes before it answers, and answers whether it drew")]
     [SupportedOSPlatform("macos")]
     [field: MaybeNull]
     public Fin<Func<TState, EffectFrame, EffectChannels<IMTLTexture>, IO<bool>>> Gpu {
@@ -73,7 +70,6 @@ public sealed record EffectFrame(Rectangle Region, Size Extent, PipelinePosition
 
     void IProgress<double>.Report(double value) => ignore(Report(value).RunSafe());
 
-    [Description("Commits a command buffer unless it is committed already, waits for it, and refuses one the GPU gave up on")]
     [SupportedOSPlatform("macos")]
     public IO<bool> Finished(IMTLCommandBuffer command)
         => IO.lift(() => {
@@ -86,9 +82,9 @@ public sealed record EffectFrame(Rectangle Region, Size Extent, PipelinePosition
 }
 
 public sealed record PipelinePosition(PostEffectType Stage) {
-    [Description("Gamma the pixels hold already")] public Option<float> Applied { get; init; }
-    [Description("Gamma an effect after this one applies")] public Option<float> Pending { get; init; }
-    [Description("Tone mapper that runs in the pipeline")] public Option<Guid> ToneMapper { get; init; }
+    public Option<float> Applied { get; init; }
+    public Option<float> Pending { get; init; }
+    public Option<Guid> ToneMapper { get; init; }
 
     public static Fin<PipelinePosition> Of(PostEffectType stage, Guid effect, Seq<Guid> order, Option<float> gamma, Option<Guid> toneMapper) {
         int at = order.AsSpan().IndexOf(PostEffectUuids.Gamma);

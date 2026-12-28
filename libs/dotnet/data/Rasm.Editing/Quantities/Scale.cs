@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using MathNet.Numerics;
 using Rasm.Editing.Values;
 using UnitsNet;
@@ -9,7 +8,6 @@ namespace Rasm.Editing.Quantities;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct Limit(double At, Option<Error> Refusal = default) {
-    [Description("Whether the limit itself is refused, as 0 is for a width that divides")]
     public bool Excluded { get; init; }
 
     public static Limit Of<TReason>(double at, TReason reason) where TReason : IFaultReason => new(at, Fault.Of(reason, subject: null));
@@ -125,7 +123,6 @@ public sealed record Scale(Notation Notation) {
                 ends.Filter(static limit => double.IsFinite(limit.End)).Map(limit => (limit.Name, (MessageValue)format.Write(Notation, limit.End))));
     }
 
-    [Description("A refused number stops at the limit it passed, or one step inside a limit that is itself refused. With no step such a limit stays refused")]
     public Limit Nearest(double value)
         => !double.IsFinite(value)
             ? new(double.IsNegative(value) ? Stated.Low : Stated.High, Some<Error>(Fault.Of(EditingReason.Range, value)))
@@ -239,7 +236,6 @@ public sealed record Scale(Notation Notation) {
             .Map(value => centered ? Bounded(value) : Caught(Settled(value, grain)))).IfNone([]);
     }
 
-    [Description("Samples around a value at the given spacing, shifting the window at either limit and keeping the value in its nearest slot")]
     public Seq<double> Around(double value, double spacing, int count) {
         return count switch {
             <= 0 => [],

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -35,7 +34,6 @@ public closed record ColorRamp {
     public Option<Unicolour> Under { get; init; }
     public Option<Unicolour> Over { get; init; }
 
-    [Description("Multiplies the alpha of the colors across the ramp. The colors below and above it keep their own alpha")]
     public Option<ResponseCurve> Opacity { get; init; }
 
     private ColorRamp(Seq<RampStop> stops) => Stops = stops;
@@ -125,7 +123,6 @@ public closed record ColorRamp {
     public Option<Seq<(Fraction At, Unicolour Color)>> Dense(ColourSpace target = TableSpace)
         => Dense(static color => color, (low, high, actual, at) => PerceptualFit(low, high, actual, at, target, premultiplyAlpha: false), linear: (_, space) => space == target);
 
-    [Description("A ramp for a host that takes RGB stops alone. Each stop includes the opacity at its place")]
     public Option<Smooth> Flattened()
         => this is Smooth { Space: TableSpace, Opacity.IsNone: true } smooth
             && smooth.Easing.X1.Equals(smooth.Easing.Y1) && smooth.Easing.X2.Equals(smooth.Easing.Y2)
@@ -133,7 +130,6 @@ public closed record ColorRamp {
                 : Dense(static color => color, static (low, high, actual, at) => PerceptualFit(low, high, actual, at, TableSpace, premultiplyAlpha: true))
                     .Map(stops => new Smooth(stops.Map(static stop => new RampStop(stop.Color, stop.At))) { Space = TableSpace, Under = Under, Over = Over });
 
-    [Description("Stops so close that a straight mix between two of them fits, in the colors a target holds. A blend given for two ends can encode what lies between them otherwise, and a space the target mixes in needs no further stops")]
     public Option<Seq<(Fraction At, TColor Color)>> Dense<TColor>(Func<Unicolour, TColor> encode, Func<TColor, TColor, TColor, double, bool> fits,
         Func<TColor, TColor, Func<Unicolour, TColor>>? between = null, Func<Unicolour, ColourSpace, bool>? linear = null) {
         return Opacity.Match(Some: Faded, None: Plain);
@@ -236,7 +232,6 @@ public closed record ColorRamp {
 
 public sealed record RampStop(Unicolour Color, Fraction At);
 
-[Description("A color as linear red, green, blue and alpha in the default configuration, whatever its own is")]
 internal sealed class UnicolourJson : JsonConverter<Unicolour> {
     public override Unicolour Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         => JsonSerializer.Deserialize<double[]>(ref reader, options) is [var red, var green, var blue, var alpha]
@@ -247,7 +242,6 @@ internal sealed class UnicolourJson : JsonConverter<Unicolour> {
         => JsonSerializer.Serialize<double[]>(writer, [.. value.ConvertToConfiguration(Configuration.Default).RgbLinear.Triplet.ToArray(), value.Alpha.A], options);
 }
 
-[Description("A published colour map by its name. One of a studio's own takes a converter the studio lists")]
 internal sealed class ColourmapJson : JsonConverter<Colourmap> {
     internal static Seq<(string Identifier, object Item)> Published { get; } = toSeq(typeof(Colourmaps).GetFields(BindingFlags.Public | BindingFlags.Static))
         .Choose(static field => field.GetValue(obj: null) is Colourmap map ? Some((field.Name, (object)map)) : None).Strict();

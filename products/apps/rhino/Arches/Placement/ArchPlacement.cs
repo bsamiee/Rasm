@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Arches.Viewport;
 using Arches.Viewport.Controls;
 using Arches.Viewport.Drawing;
@@ -34,7 +33,6 @@ internal static class ArchPlacement {
 
     // --- [OPTIONS]
 
-    [Description("A setting of the arch as it is offered while one is placed. What is typed waits until the arch stands far enough to take it")]
     private sealed record Dimension(PropertyHandle<ArchState> Handle) : IShapeReader<Property<PlacementSession>> {
         public bool Offered(PlacementSession placing) => Handle.Offered(placing.Settled) && (Handle.Value.Key != ArchParameters.Depth.Key || placing.Cut.IsNone);
 

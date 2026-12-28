@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Modeling.Booleans;
 using Rasm.RhinoCommon.Modeling.Surfaces;
@@ -19,7 +18,6 @@ public enum FaceBreaks {
     Poles = 1 << 3,
 }
 
-[Description("What only a solid or a sheet of joined faces has. Every other change is a GeometryEdit")]
 public closed record BrepEdit : GeometryEdit {
 
     // --- [CLEANING]
@@ -42,7 +40,6 @@ public closed record BrepEdit : GeometryEdit {
     // --- [FACES]
 
     public sealed record RebuildEdges(Seq<int> Faces) : BrepEdit {
-        [Description("Takes the place of the surface under each face before its edges are drawn on it")]
         public Option<Surface> Surface { get; init; }
         public bool RebuildSharedEdges { get; init; } = true;
         public bool RebuildVertices { get; init; } = true;
@@ -56,7 +53,6 @@ public closed record BrepEdit : GeometryEdit {
 
     public sealed record Shrink(Seq<int> Faces) : BrepEdit {
         public BrepFace.ShrinkDisableSide Keep { get; init; } = BrepFace.ShrinkDisableSide.ShrinkAllSides;
-        [Description("Ends the surface at the outermost edge itself, on every side")]
         public bool ToEdge { get; init; }
 
         internal Fin<Unit> Shrunk(BrepFace face, int at)
@@ -106,21 +102,14 @@ public closed record BrepEdit : GeometryEdit {
                    select (joined, fit.Deviation)).Bracket();
     }
 
-    [Description("Divides every face at its kinks, at its tangents, where it closes on itself or between its poles")]
     public sealed record SplitFaces(FaceBreaks At) : BrepEdit {
-        [Description("Takes out what the division leaves unused")]
         public bool Compact { get; init; } = true;
-        [Description("Divides also at tangents a face hardly shows")]
         public bool Aggressive { get; init; } = true;
-        [Description("Least degree of a closed face that is divided, so 2 keeps one of straight pieces whole")]
         public int MinimumDegree { get; init; } = 1;
     }
 
-    [Description("Moves a face by a distance along its outward normal")]
     public sealed record PushPull(int Face, double Distance) : BrepEdit {
-        [Description("Turns or shifts the face before the distance is added")]
         public Transform Placement { get; init; } = Transform.Identity;
-        [Description("Extends the neighbors until they meet the moved face, which Rhino does between planes alone. Otherwise the body the face passes through is added or taken away")]
         public bool ExtendNeighbors { get; init; } = true;
 
         internal IO<Brep> Pushed(Conditions conditions, Brep brep) {
@@ -159,15 +148,12 @@ public closed record BrepEdit : GeometryEdit {
     // --- [EDGES]
 
     public sealed record ReplaceEdges(Seq<int> Edges, BrepReplaceEdgeMethod Method) : BrepEdit {
-        [Description("What takes the place of the edges where the method is a curve")]
         public Option<Curve> Path { get; init; }
     }
 
     public sealed record JoinEdges(Seq<(int First, int Second)> Pairs) : BrepEdit;
 
-    [Description("Makes one vertex of each group of vertices, and one edge of each group of edges")]
     public sealed record Combine(Seq<Seq<int>> Vertices, Seq<Seq<int>> Edges) : BrepEdit {
-        [Description("Refuses a result in which some group stayed apart")]
         public bool Complete { get; init; } = true;
 
         internal static Fin<Seq<int>> Marked(Brep brep, ComponentIndexType kind, int count, Seq<Seq<int>> groups)

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Documents.Events;
@@ -22,12 +21,10 @@ public sealed record QueuePolicy(bool RespectDisplayAttributes, bool NotifyChang
     public bool OriginalObjects { get; init; }
     public Option<ChangeQueue.BakingFunctions> Bake { get; init; }
 
-    [Description("Pixels a texture is baked at, told the object and the material that wear it")]
     public Option<Func<Option<RhinoObject>, Option<RenderMaterial>, TextureType, IO<int>>> BakingSize { get; init; }
 
     internal Func<ViewInfo, uint> Frame { get; init; } = static _ => 0u;
 
-    [Description("A viewport follows its display mode, and the model while it is live. A window renders the model as it is")]
     public static QueuePolicy Of(RenderTarget target)
         => new(RespectDisplayAttributes: target is RenderTarget.Viewport, NotifyChanges: target is RenderTarget.Viewport { ForCapture: false });
 }
@@ -59,7 +56,6 @@ public sealed class SceneQueue : ChangeQueue {
 
     private SceneQueue(Guid plugIn, CreatePreviewEventArgs request, QueuePolicy policy, Option<IO<Unit>> wake) : base(plugIn, request) => (_policy, _wake) = (policy, wake);
 
-    [Description("Reads a document as a view shows it, until the scope ends. `wake` runs whenever changes can be taken")]
     public static IO<SceneQueue> Of(RhinoDoc doc, ViewInfo view, QueuePolicy policy, Option<DisplayPipelineAttributes> attributes = default, Option<IO<Unit>> wake = default)
         => from product in IO.lift(static () => Session.Product)
            from queue in use(() => new SceneQueue(product, doc, view, policy, attributes, wake), static held => IO.lift(held.Dispose).OnMainThread)
@@ -69,7 +65,6 @@ public sealed class SceneQueue : ChangeQueue {
                .PerTurn().Within(_ => queue.Rehashed(doc) >> queue.Drain)).As()
            select queue;
 
-    [Description("Reads the scene of a preview Rhino asks a renderer for")]
     public static IO<SceneQueue> Of(CreatePreviewEventArgs request, QueuePolicy policy, Option<IO<Unit>> wake = default)
         => IO.lift(static () => Session.Product).Bind(product => use(() => new SceneQueue(product, request, policy, wake)));
 
@@ -86,10 +81,6 @@ public sealed class SceneQueue : ChangeQueue {
             from handed in taken.Handed.IterM(static hand => hand)
             select taken.Pending).Uninterrupted;
 
-    [Description("""
-        Reads what changes name, as the content behind a hash, on Rhino's thread: at once for those that wait, and from then on before any other can be taken.
-        It answers what hands the reading over, which runs as its changes are taken. A pass takes no turn on that thread, as Rhino holds it until a capture has its picture
-        """)]
     public IO<Unit> Reads(Func<SceneChanges, IO<IO<Unit>>> read)
         => (from kept in _reading.SwapIO(_ => Some(read))
             from waiting in IO.lift(() => _batches.Value.ToFin(Errors.Cancelled))
@@ -117,11 +108,9 @@ public sealed class SceneQueue : ChangeQueue {
 
     // --- [CONTENT]
 
-    [Description("Content by the hash a material, a light, the ground or an environment names")]
     public IO<(Option<RenderMaterial> Material, Option<RenderTexture> Texture, Option<RenderEnvironment> Environment)> Content(uint hash)
         => IO.lift(() => (Optional(MaterialFromId(hash)), Optional(TextureForId(hash)), Optional(EnvironmentForid(hash))));
 
-    [Description("Content by its id in the document")]
     public IO<(Option<RenderMaterial> Material, Option<RenderTexture> Texture, Option<RenderEnvironment> Environment)> Content(Guid id)
         => IO.lift(() => _viewed.Bind(viewed => Optional(RenderContent.FromId(viewed.Document, id))))
         .Map(original => (
@@ -129,7 +118,6 @@ public sealed class SceneQueue : ChangeQueue {
                Optional(TextureFromOriginalInstanceId(id)) | original.Bind(static held => Optional(held as RenderTexture)),
                Optional(EnvironmentFromOriginalInstanceId(id)) | original.Bind(static held => Optional(held as RenderEnvironment))));
 
-    [Description("Contents of the document behind a hash")]
     public IO<Seq<Guid>> Users(uint hash)
         => IO.lift(() => (Conversions.Rows(OriginalInstanceIdsFromMaterialId(hash))
                 + Conversions.Rows(OriginalInstanceIdsFromTextureId(hash))

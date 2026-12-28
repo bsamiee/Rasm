@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Blocks;
@@ -25,7 +24,6 @@ public sealed record FileImport(FilePath Path, ReadFormat Format = default) {
 
     public bool Dialogs { get; init; }
 
-    [Description("Reads what is left of a damaged 3dm file, which is refused otherwise")]
     public bool AllowDamage { get; init; }
 
     public static implicit operator FileImport(FilePath path) => new(path);
@@ -76,7 +74,6 @@ public static class DocumentFiles {
     extension(FilePath path) {
         internal IO<FilePath> Existing => IO.lift(() => Fault.Unless(File.Exists(path), RhinoReason.Missing, path).Map(_ => path));
 
-        [Description("Answers why Rhino cannot read a file before it is asked to. Rhino refuses a newer one with a message a person has to close, and opens what is left of a damaged one as if it were whole")]
         internal IO<FilePath> Readable(bool allowDamage)
             => (from present in path.Existing
                 let model = ModelFormat.Accepts(path)
@@ -86,7 +83,6 @@ public static class DocumentFiles {
     }
 
     extension(RhinoDoc doc) {
-        [Description("File the document was opened from or last saved to")]
         public Option<FilePath> SavedFile => Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption());
 
         public IO<Seq<Guid>> Read(FileImport file)
@@ -180,11 +176,6 @@ public static class DocumentFiles {
            from free in IO.lift(Fault.Unless(staged || target.IsNone || file.Path.IsNone || mode is FileWriteMode.Overwrite, RhinoReason.Taken, path))
            select new PlannedFile(file, path, lowered.Write, model, staged);
 
-    [Description("""
-        Converts one model after another. Each arrives with all of its files or none, and a person at Rhino gets a turn between two.
-        `stop` ends the run after the model at hand and answers with every model done. A cancellation takes the model at hand back and fails.
-        A model whose writer is cancelled in Rhino fails alone, and so does one that would replace a file an earlier model of the run wrote
-        """)]
     public static IO<Seq<Fin<Seq<DocumentSave>>>> Convert(
         Seq<FileConversion> items, Func<ConversionProgress, IO<Unit>>? report = null, bool continueOnFailure = true, Option<HostEvent<Unit>> stop = default) {
         return (from stopped in atomIO(value: false)

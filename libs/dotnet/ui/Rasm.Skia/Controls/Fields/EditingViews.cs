@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using Rasm.Editing;
@@ -71,7 +70,6 @@ public static class EditingViews {
                 Content<T>.Failed => [StyleState.Refused],
             };
 
-        [Description("Why there is nothing to show, an error nobody foresaw included")]
         internal Option<string> Reason => content is Content<T>.Failed failed ? Some(failed.Error.Message) : content.Message;
 
         public View Drawn(Func<T, View> ready)
@@ -89,7 +87,6 @@ public static class EditingViews {
     extension(Search search) {
         public Seq<Span> Marked(string text, CultureInfo culture) => search.Marked(text, [text], [], culture);
 
-        [Description("Marks what is found over spans already written, above other marks. A mark covers whole characters, and what it covers keeps its own role below")]
         public Seq<Span> Marked(string text, Seq<Span> runs, Seq<(System.Range At, Option<StyleRole> Role, HashSet<StyleState> States)> under, CultureInfo culture) {
             Seq<int> characters = text.AsSpan().ContainsAnyExceptInRange('\0', '\u007f') ? TextBoundaries.Graphemes(text) : [];
             Seq<(int Start, int End, Option<StyleRole> Role, HashSet<StyleState> States)> marks = (under
@@ -177,7 +174,6 @@ public static class EditingViews {
     }
 
     extension<T>(Bound<T> value) where T : notnull {
-        [Description("A track of stops with its tools beside it, as a ramp or a response has")]
         internal View Tracked(View track, Seq<View> tools)
             => new View.Flex(PhysicalAxis.Horizontal, track.Grown().Cons(tools)) {
                 Gap = Gap.Row,
@@ -186,7 +182,6 @@ public static class EditingViews {
                 Accessibility = new() { Role = AccessibilityRole.Group },
             }.Showing(value);
 
-        [Description("A stop on a track, which opens the editor of what it holds")]
         internal View Stopped<TStop>(Key key, View marker, Func<T, Key, Option<TStop>> read, Func<T, Key, TStop, T> write, Func<Bound<TStop>, View> editor) where TStop : notnull {
             View stop = marker with { Style = StyleRole.Stop };
             return !value.Settable ? stop : new View.Opening(stop, () => editor(value.Focused(held => read(held, key), (held, next) => write(held, key, next)) with {
@@ -204,7 +199,6 @@ public static class EditingViews {
     }
 
     extension<T>(Interaction.Drag<T> drag) where T : notnull {
-        [Description("Reads aloud what a grip holds, in place of where it stands")]
         internal Interaction.Drag<T> Speaking(Func<Key, Option<string>> value)
             => drag with {
                 Face = (key, at) => {

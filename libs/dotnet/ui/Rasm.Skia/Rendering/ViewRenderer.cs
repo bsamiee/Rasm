@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.Editing;
 using Rasm.Editing.Values;
@@ -16,7 +15,6 @@ namespace Rasm.Skia.Rendering;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Views drawn without a window, as they stand at one moment")]
 public sealed record ViewRenderer {
     private static readonly Key s_pane = new Key.Named(nameof(ViewRenderer));
     private static readonly SKSurfaceProperties s_scaled = new(SKSurfacePropsFlags.UseDeviceIndependentFonts, SKPixelGeometry.Unknown);
@@ -30,9 +28,7 @@ public sealed record ViewRenderer {
 
     public SKRect Bounds { get; }
     public Seq<PresentedPane> Panes { get; }
-    [Description("Picture that glass and blur sample")]
     public Option<SKImage> Behind { get; init; }
-    [Description("Blends in linear light, on pixels of half floats")]
     public bool Linear { get; init; }
 
     public SKSize Size => Bounds.Size;
@@ -57,12 +53,10 @@ public sealed record ViewRenderer {
 
     // --- [TRANSITIONS]
 
-    [Description("What the views show after these events, and the work the events ask for")]
     public (ViewRenderer Next, IO<Unit> Work) Send(params Seq<InputEvent> events)
         => events.Fold((Next: this, Work: unitIO), static (held, input) => held.Next.Stepped(
             held.Next._mount.Received(held.Next._shown, input, held.Next._mount.Laid.LastTick), held.Work));
 
-    [Description("What the views show at this time, for the frames of a moving view")]
     public (ViewRenderer Next, IO<Unit> Work) At(NodaTime.Duration time) => Stepped(_mount.Advance(time), unitIO);
 
     private (ViewRenderer Next, IO<Unit> Work) Stepped((Mount Next, Dispatch Dispatch) step, IO<Unit> before)
@@ -145,7 +139,6 @@ public sealed record ViewRenderer {
                     : PaneRenderer.Painted(canvas, cache, resources, Seq(pane), Bounds, Behind, scale)).As());
         });
 
-    [Description("Draws with the top left corner at the origin of the canvas, which may belong to a window, a picture or a document")]
     public IO<Unit> Draw(SKCanvas canvas, SKImageInfo format = default) => Rendered(format, 1f, (_, cache, resources) => Drawn(canvas, cache, resources));
 
     private IO<T> Rendered<T>(SKImageInfo format, float scale, Func<SKImageInfo, PaintCache, ResourceLease, Fin<T>> render, bool detached = true) {

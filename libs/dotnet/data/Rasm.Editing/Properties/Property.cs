@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -43,10 +42,8 @@ public abstract record Property<TState>(Key Key, string Name) where TState : not
 
     public abstract Property<TOuter> Under<TOuter>(Property<TOuter, TState> owner) where TOuter : notnull;
 
-    [Description("The same property with its scale changed, where it has one")]
     public abstract Property<TState> Scaled(Func<Scale, Scale> change);
 
-    [Description("The same property with the value it has in another state as its default")]
     public abstract Property<TState> Defaulted(Func<TState, TState> rest);
 
     public abstract Seq<Difference<TState>> Differences(TState start, TState end);
@@ -331,7 +328,6 @@ public static class Property {
     }
 
     extension<TState, T>(Property<TState, Alternatives<T>> property) where TState : notnull where T : notnull {
-        [Description("The chosen case as a setting, where each case returns with what it was set to")]
         public Property<TState, T> Chosen
             => new Property<Alternatives<T>, T>(new Key.Path([]), "", static held => Some(held.Value)) {
                 Write = Some<Func<Alternatives<T>, T, Fin<Alternatives<T>>>>(static (held, value) => held.With(value)),

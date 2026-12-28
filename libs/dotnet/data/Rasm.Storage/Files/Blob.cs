@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using NodaTime;
 using Rasm.Storage.Digests;
 using Rasm.Traversals;
@@ -24,7 +23,6 @@ public sealed record BlobHeaders(Option<string> ContentType = default, Option<st
 
 public sealed record BlobMeta(string Key, long ByteCount, Option<ContentDigest> Digest, Revision Revision, Instant UpdatedAt, BlobHeaders Headers);
 
-[Description("What is read of a blob, all of it unless told otherwise. Verified checks the whole against its digest, also what the reader left")]
 public sealed record BlobRead(long Offset = 0L, Option<long> Length = default, bool Verified = false) {
     public bool IsPart => Offset > 0L || Length.IsSome;
 
@@ -67,7 +65,6 @@ public closed record BlobSource {
         public PathOutput Output { get; init; }
     }
 
-    [Description("Bytes of a stream that is opened when they are written, and closed after")]
     public static BlobSource Reading(Func<IO<Stream>> open) => new Writer(Copy(open));
 
     internal Fin<Unit> SingleFile => Fault.Unless(this is not PathWriter { Output: PathOutput.WithSiblings }, StorageReason.Unsupported, this);
@@ -106,7 +103,6 @@ public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Diges
                      None: static () => IO.pure(value: false)))),
         });
 
-    [Description("Receipts of the files that still hold what was written, one per file")]
     public static IO<Seq<FileReceipt>> Standing(Store store, Seq<FileReceipt> receipts)
         => receipts.Distinct().MapM(receipt => store.Run(receipt.Confirm()).Map(found => found ? Some(receipt) : None))
             .Map(static rows => toSeq(rows.Somes().DistinctBy(static receipt => receipt.Key, StringComparer.Ordinal)).Strict());

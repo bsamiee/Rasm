@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -17,7 +16,6 @@ public sealed partial class EditPhase {
 }
 
 public sealed record Edit<T>(EditPhase Phase, Func<T, Fin<T>> Change) where T : notnull {
-    [Description("Puts one value in place of what is there")]
     public Edit(EditPhase phase, T value) : this(phase, _ => value) => (Value, Replaces) = (value, true);
 
     public Func<T, Fin<T>> Change {

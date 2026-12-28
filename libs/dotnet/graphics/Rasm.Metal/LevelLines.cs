@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Geometry.Curves;
@@ -11,16 +10,14 @@ namespace Rasm.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Lines on which a picture takes a value, as paths to draw, cut or print again: the outline of a mask at 0.5, the contours of a height, the edge of a scanned drawing")]
 public sealed record LevelLines(Picture Field, PixelExtent Extent, Seq<float> Levels) {
-    [Description("Share of each channel in the value that is traced")] public Vector4 Channels { get; init; } = Vector4.UnitX;
-    [Description("Pixels of the picture to units of the paths")] public Matrix3x2 Transform { get; init; } = Matrix3x2.Identity;
-    [Description("Straight lines at 0, curves along the level at 1")] public float Smoothness { get; init; } = 1f;
-    [Description("Values this far apart are the same, as those of an angle. None where all differ")] public Option<float> Period { get; init; }
-    [Description("Length in units of the paths under which a closed line is left out, as the outline of a speck")] public float LeastLoop { get; init; }
-    [Description("Change of the value to the next pixel, on the right in red and below in green, where the values are rows solved along a form")] public Option<Picture> Slopes { get; init; }
+    public Vector4 Channels { get; init; } = Vector4.UnitX;
+    public Matrix3x2 Transform { get; init; } = Matrix3x2.Identity;
+    public float Smoothness { get; init; } = 1f;
+    public Option<float> Period { get; init; }
+    public float LeastLoop { get; init; }
+    public Option<Picture> Slopes { get; init; }
 
-    [Description("Each line with its value, the higher values on its right. A line that meets the border of the picture or a pixel without a finite value ends there")]
     public IO<Seq<(float Level, VectorPath Path)>> Traced(MetalRenderer renderer) => Traced(renderer, [.. Levels.Order()], curves: 1 << 16, paths: 1 << 12);
 
     private IO<Seq<(float Level, VectorPath Path)>> Traced(MetalRenderer renderer, float[] levels, int curves, int paths) {

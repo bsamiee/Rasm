@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.IO.Hashing;
 using Rasm.Editing.Properties;
@@ -14,7 +13,6 @@ namespace Rasm.Imaging.Effects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record EffectStep(Effect Effect, Picture Input, EffectResult Result, Picture Mixed, EffectContext Context) {
-    [Description("How far the step reads around a pixel, none when it needs the whole picture")]
     public Option<EffectReach> Reach { get; internal init; }
 
     internal Option<ColorTransform> PointColor
@@ -41,10 +39,8 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
         }
     }
 
-    [Description("How far the whole chain reads around a pixel, none while one of its effects needs the whole picture. EffectChain.Settled states what its effects measure before a part is drawn")]
     public Option<EffectReach> Reach => Steps.Traverse(static step => step.Reach).As().Map(static reaches => reaches.Fold(new EffectReach(0), static (sum, reach) => sum + reach));
 
-    [Description("Effects that need the whole picture and keep the chain from being drawn in windows")]
     public Seq<Effect> Unbounded => Steps.Filter(static step => step.Reach.IsNone).Map(static step => step.Effect);
 
     public Picture Colored(Picture input) => Colors.Fold(input, static (held, step) => held.Graded(step.Color, step.Mix));
@@ -87,19 +83,15 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
             .As()
             .Map(static graph => graph with { Through = StageOf(graph.Context) });
 
-    [Description("What is known of the picture as the next effect finds it")]
     private EffectContext Found => Context with { Surveyed = Surveyed, Swept = (key, sweep) => Start.Sweeps.Map(draw => draw(this, key, sweep)) };
 
-    [Description("The same with what is solved for that effect")]
     private EffectContext Supplied(Effect effect) {
         EffectContext found = Found with { Depth = Context.DisplayReferred ? Start.Depth : None, Key = Named(effect), Supply = new() };
         return Start.Solved.Find(effect.Id).Bind(static made => made.ToOption()).Map(made => made(found)).Fold(found, static (context, given) => context with { Supply = given });
     }
 
-    [Description("The effects that have led here")]
     internal EffectChain Before => new(Applied, []);
 
-    [Description("The picture of a frame as the next effect finds it, the drawn one among them")]
     internal Fin<(Picture Input, EffectContext Context)> Standing(int frame) => frame == Context.Number ? (Root, Found) : At(frame, None);
 
     private Func<int, UInt128> Named(Effect reader) {
@@ -130,7 +122,6 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
            from graph in Stepped(new EffectGraph(start, [], opened.Input, start), Applied)
            select (graph.Root, graph.Found);
 
-    [Description("The overview of the picture a window is drawn from, as the next effect finds it")]
     private Fin<Option<(Picture Input, EffectContext Context)>> Surveyed()
         => Start.Overview.Traverse(whole => {
             EffectContext start = whole.Context with {

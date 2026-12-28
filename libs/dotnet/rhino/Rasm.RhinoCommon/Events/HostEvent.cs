@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Rasm.RhinoCommon.Bindings;
@@ -9,10 +8,6 @@ namespace Rasm.RhinoCommon.Events;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("""
-    When a reaction runs: `Raised` on the main thread while the event lasts, `Posted` in the next turn of the main loop, `Started` off the main thread.
-    `Latest` runs off the main thread too, once for all events of a turn, and a newer event ends the reaction before it. Such a reaction reads the document, as the events it was started for can be gone with it
-    """)]
 public enum Delivery { Raised, Posted, Started, Latest }
 
 [Flags]
@@ -35,13 +30,11 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
 
     public static HostEvent<TArgs> operator +(HostEvent<TArgs> left, HostEvent<TArgs> right) => left.Combine(right);
 
-    [Description("Hears the second event where Rhino cannot raise the first, as on Windows for most of what a render raises. An empty event there means silence")]
     public static HostEvent<TArgs> operator |(HostEvent<TArgs> first, HostEvent<TArgs> other)
         => new(first.Label, deliver => Scopes.Attached(first.Subscribe(deliver)) | @catch(RhinoResults.NotCancelled, _ => other.Subscribe(deliver)));
 
     // --- [FILTERS]
 
-    [Description("Runs while Rhino raises the event. What Rhino lends for that long alone, such as the old state of a layer, is read here and not in a later reaction")]
     public HostEvent<TOut> Choose<TOut>(Func<TArgs, Option<TOut>> pick) => new(Label, deliver => Subscribe(args => pick(args).Iter(deliver)));
 
     public HostEvent<TOut> Choose<TOut>(Func<TArgs, Seq<TOut>> pick) => new(Label, deliver => Subscribe(args => pick(args).Iter(deliver)));
@@ -129,7 +122,6 @@ public sealed record DocumentEvent<TArgs>(string Label, Func<HeadlessSources, Op
     public DocumentEvent(string label, Func<Action<TArgs>, IO<Unit>> subscribe, Func<TArgs, Option<uint>> document)
         : this(label, (_, wanted, deliver) => subscribe(args => Conversions.Present(wanted.IsNone || document(args) == wanted, args).Iter(deliver)), document) { }
 
-    [Description("Hears the second event where Rhino cannot raise the first")]
     public static DocumentEvent<TArgs> operator |(DocumentEvent<TArgs> first, DocumentEvent<TArgs> other)
         => new(first.Label, (headless, wanted, deliver) => Scopes.Attached(first.Watch(headless, wanted, deliver))
             | @catch(RhinoResults.NotCancelled, _ => other.Watch(headless, wanted, deliver)), first.Document);
@@ -139,7 +131,6 @@ public sealed record DocumentEvent<TArgs>(string Label, Func<HeadlessSources, Op
         return new(Label, (_, _, deliver) => Watch(HeadlessSources.All, Some(serial), deliver), _ => Some(serial));
     }
 
-    [Description("Adds documents no window shows. Rhino raises the events of documents, objects and undo for them, and those of tables and attributes for documents in a window alone")]
     public DocumentEvent<TArgs> WithHeadless(HeadlessSources sources = HeadlessSources.All) => new(Label, (_, wanted, deliver) => Watch(sources, wanted, deliver), Document);
 
     public HostEvent<uint> Marks() => Choose(Document);

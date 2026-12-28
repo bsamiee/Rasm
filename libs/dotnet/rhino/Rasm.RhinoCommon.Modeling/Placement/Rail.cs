@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Surfaces;
@@ -14,7 +13,6 @@ public closed record Rail(Curve Path) {
 
     public sealed record Roadlike(Curve Path, Vector3d Up) : Rail(Path);
 
-    [Description("Stands square to what the path runs on, whether that is a mesh, a surface or a solid. A sweep keeps to a surface beside a trim alone")]
     public sealed record Surface(Curve Path, GeometryBase On) : Rail(Path);
 
     public static implicit operator Rail(Curve path) => new Freeform(path);

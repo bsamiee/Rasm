@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using MathNet.Numerics;
@@ -12,7 +11,7 @@ namespace Rasm.Masonry;
 
 public sealed record ArchProfile(
     ProfileLine Line,
-    [property: Description("The plain arch around a foiled line, which its beds follow")] Option<ProfileLine> Enclosing = default,
+    Option<ProfileLine> Enclosing = default,
     Option<PlanarCircle> FoilCenters = default) {
     public const double Tolerance = 1e-9;
 
@@ -131,7 +130,6 @@ public closed class ProfileLine {
         }
     }
 
-    [Description("A flat arc, level where it has no rise")]
     public sealed class Camber(double rise) : ProfileLine {
         private readonly double _turn = 2d * double.Atan(2d * rise);
 
@@ -199,7 +197,6 @@ public closed class ProfileLine {
         private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) => _measure.At(share);
     }
 
-    [Description("An ellipse that stands plumb on the foot. With its center past the crown, its two halves meet in a point")]
     public sealed class Ellipse : ProfileLine {
         private readonly ArcLength _measure;
 
@@ -211,7 +208,6 @@ public closed class ProfileLine {
 
         public double HalfHeight { get; }
 
-        [Description("Angle a half turns from its foot to the crown")]
         public double Turn { get; }
 
         public Ellipse(double rise, double center = 0d) {
@@ -266,7 +262,6 @@ public closed class ProfileLine {
     public virtual ProfileLine Level => this;
     public virtual double Slope => 0d;
 
-    [Description("Length from the left foot to the crown")]
     public abstract double Length { get; }
     public virtual double TotalLength => 2d * Length;
 
@@ -316,11 +311,9 @@ public closed class ProfileLine {
             .OrderBy(at => direction * at))).Add(to).Strict();
     }
 
-    [Description("The line between two stations as straight and circular sides that follow it to the tolerance")]
     public Seq<ArcVertex> Traced(double from, double to, double tolerance)
         => ArcPolygon.Traced(At, Broken(from, to, Stations.Add(1d) + Stations.Map(static station => 2d - station)), tolerance);
 
-    [Description("Clear opening under the line, down to a floor")]
     public ArcPolygon Opening(double tolerance, double floor = 0d) {
         double sill = Floor(floor);
         return new(Seq(At(0d), At(2d)).Filter(foot => foot.Imaginary > sill + ArchProfile.Tolerance)

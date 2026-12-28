@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -23,53 +22,35 @@ namespace Rasm.Skia.NodeGraphs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("""
-    Edits a graph by pointer, by keyboard and with assistive technology. Every edit goes to the snapshot under a name an undo can show, and one it refuses is told where it was tried.
-    Arrow keys go from node to node, Command moves one, Space chooses, Delete deletes, and the menu key lists the rest.
-    With a port or wire and then a node chosen, or a wire let go over a node, a list shows every input of the node that takes it
-    """)]
 public sealed record NodeGraph(Snapshot<Graph> State, Interaction.Navigate Navigation) : View.Component {
     public GraphLayout Layout { get; init; } = new();
 
-    [Description("Solves the layout beside the interface. Without one it is solved as the graph is drawn")]
     public Option<GraphLayoutSession> Session { get; init; }
 
-    [Description("Keys of the nodes, frames, wires and ports a person chose. The last is what a new node goes on, and the last port or wire is what a port is joined to")]
     public Option<Bound<Selection>> Chosen { get; init; }
 
     public Option<Bound<Option<PortKey>>> Hovered { get; init; }
 
-    [Description("Draws the inside of a node, in place of its title and the names of its ports")]
     public Func<GraphNode, Option<View>> Body { get; init; } = static _ => None;
 
-    [Description("Colors of port types, in place of those the theme deals out")]
     public HashMap<Key, ColorValue> Colors { get; init; }
 
-    [Description("Every input a node can take, with those it does not show, as the many controls of a stage that follow nothing yet. One that is joined shows on the node")]
     public Func<GraphNode, Seq<Port>> Inputs { get; init; } = static _ => [];
 
-    [Description("What Copy takes of the nodes a person chose")]
     public Option<Func<Seq<Key>, IO<DataTransfer>>> Copied { get; init; }
 
-    [Description("What a person pastes or drops on the graph, with the node, frame, wire or port they chose last")]
     public Option<Func<DataTransfer, Option<Key>, Fin<IO<Unit>>>> Pasted { get; init; }
 
-    [Description("Nodes a person can add to a graph, under keys it has not used. Those that fit the wire or port chosen last are listed")]
     public Func<Graph, Seq<GraphNode>> Offered { get; init; } = static _ => [];
 
-    [Description("How a node is listed to be added")]
     public Func<GraphNode, Item<GraphNode>> Face { get; init; } = static node => new(node.Title);
 
-    [Description("Whether a person adds, joins and deletes nodes and wires")]
     public bool Rewires { get; init; } = true;
 
-    [Description("Whether a person places nodes and frames them")]
     public bool Arranges { get; init; } = true;
 
-    [Description("Whether nodes and frames have a chevron that collapses them")]
     public bool Collapsible { get; init; } = true;
 
-    [Description("The shape a drag between the nodes draws around them. Without one it moves the view")]
     public Option<Marquee> Marquee { get; init; }
 
     public bool Minimap { get; init; }
@@ -363,7 +344,6 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
 
     // --- [JOINING]
 
-    [Description("Ports of a node that take a wire from another port, or give one to it")]
     private Seq<(Port Port, bool Receives)> Fitting(GraphNode node, (PortKey Port, Option<Key> Wire) lifted)
         => (from held in Graph.FindSlot(lifted.Wire.Bind(Graph.FindWire).Map(static wire => wire.From).IfNone(lifted.Port)).Filter(slot => slot.Node.Key != node.Key)
             let inputs = held.Emits ? toSeq((node.Inputs + Editor.Inputs(node)).DistinctBy(static port => port.Key)).Filter(port => Graph.Schema.Accepts(held.Port, port).IsSucc
@@ -371,7 +351,6 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
             let outputs = held.Receives ? node.Outputs.Filter(port => Graph.Schema.Accepts(port, held.Port).IsSucc) : []
             select inputs.Map(static port => (Port: port, Receives: true)) + outputs.Map(static port => (Port: port, Receives: false))).IfNone([]).Strict();
 
-    [Description("The list of all a node can take from the port or wire chosen before it")]
     internal Option<View> Joining(Option<Bound<SessionLayout>> layout)
         => from lifted in Joinable.Filter(_ => Editor.Rewires)
            from node in Lead.Bind(Graph.FindNode)

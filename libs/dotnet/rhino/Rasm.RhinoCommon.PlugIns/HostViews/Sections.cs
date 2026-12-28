@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using Eto.Forms;
 using Rasm.RhinoCommon.Documents;
@@ -13,7 +12,6 @@ namespace Rasm.RhinoCommon.PlugIns.HostViews;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Shows a section's rows, header buttons and height in a section class of your own. The rows are built on first sight and let go while it is excluded")]
 public sealed class HostedSection : IDisposable {
     private sealed class Buttons(Control section, Seq<CommandItem<IO<Unit>>> actions) : IHeaderButtonHandler {
         public bool ButtonDetails(int index, ref Bitmap iconOut, ref string sToolTipOut) {

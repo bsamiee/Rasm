@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 
 namespace Rasm.Traversals;
 
@@ -101,7 +100,6 @@ public static class Effects {
 
 public static class IOResources {
     extension<T>(K<IO, T> body) {
-        [Description("Keeps what the body acquires until the result is disposed of")]
         public IO<IDisposable> Retained
             => IO.lift(env => {
                 EnvIO scope = EnvIO.New(token: env.Token);
@@ -110,7 +108,6 @@ public static class IOResources {
 
         public IO<T> Uninterrupted => IO.liftVAsync(scope => RunUncancelledAsync(body, scope));
 
-        [Description("Gives the body, and all it starts, a value of its own in an ambient cell")]
         public IO<T> Holding<TValue>(AsyncLocal<TValue?> cell, TValue value)
             => IO.liftVAsync(async scope => {
                 TValue? prior = cell.Value;

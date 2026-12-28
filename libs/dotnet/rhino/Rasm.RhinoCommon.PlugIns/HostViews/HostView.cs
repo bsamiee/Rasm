@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Eto;
 using Eto.Drawing;
@@ -76,7 +75,6 @@ public closed record HostView {
     public sealed record Section : HostView {
         public Seq<CommandItem<IO<Unit>>> Actions { get; init; }
 
-        [Description("Section for a holder of Rhino's, such as its render settings. The scope is read from the section once it shows. None on a platform the view leaves out")]
         public Option<EtoCollapsibleSection> Built(Func<EtoCollapsibleSection, IO<RowScope>> scope)
             => Conversions.Present(Presentation.Platforms.IsCurrent, this).Map<EtoCollapsibleSection>(view => new DefinedSection(view, scope));
     }
@@ -84,14 +82,12 @@ public closed record HostView {
     public sealed record Page : HostView {
         public OptionsDialogPage.PageType Kind { get; init; }
 
-        [Description("On Windows a change shows at once and Cancel takes it back. A Mac's settings have no Cancel, so there it stays")]
         public CommitMode Commit { get; init; } = OperatingSystem.IsMacOS() ? CommitMode.Immediate : CommitMode.Revertible;
 
         public bool NavigationBold { get; init; }
         public Option<System.Drawing.Color> NavigationColor { get; init; }
         public Seq<Page> SubPages { get; init; }
 
-        [Description("Page with its subpages for a dialog of Rhino's. None on a platform the view leaves out, or while its Visible rule hides it")]
         public IO<Option<OptionsDialogPage>> Built(Option<RhinoDoc> document)
             => (Presentation.Platforms.IsCurrent ? Condition.Applies(Visible, new RowScope(Identity, document)) : IO.pure(value: false)).Bind(shown => shown
                 ? SubPages.ChooseM(page => page.Built(document)).Map(children => {
@@ -108,7 +104,6 @@ public closed record HostView {
         public bool AllObjectsMustBeSupported { get; init; }
         public bool SupportsSubObjects { get; init; }
 
-        [Description("Kinds of viewport a page of type View shows for. None stands for every kind")]
         public Seq<ViewportType> ViewportTypes { get; init; }
 
         public int Index { get; init; } = -1;
@@ -194,7 +189,6 @@ public enum CommitMode { Immediate, Revertible, Deferred }
 public sealed record RowScope(Type Identity, Option<RhinoDoc> Document) {
     public CommitMode Mode { get; init; }
 
-    [Description("Edits a dialog or a page still holds, for its OK, Apply and Cancel")]
     public Settlements Held { get; init; } = new();
 
     public IO<Seq<RhinoObject>> Objects { get; init; } = IO.pure(Seq<RhinoObject>());

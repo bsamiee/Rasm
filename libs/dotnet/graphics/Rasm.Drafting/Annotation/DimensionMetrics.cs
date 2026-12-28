@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Sheets;
 using UnitsNet;
@@ -63,7 +62,6 @@ public sealed record DimensionRule {
         => (Terminator, Reading, ExtensionLineWidths, FirstOffset, Spacing) = (terminator, reading, extensionLineWidths, firstOffset, spacing);
 
     public Terminator Terminator { get; }
-    [Description("An aligned text stands along and above its line, a unidirectional one reads from the bottom of the sheet and breaks it")]
     public ReadingDirection Reading { get; }
     public QuantityValue ExtensionLineWidths { get; }
     public Option<UnitsNet.Length> FirstOffset { get; }
@@ -87,7 +85,6 @@ public sealed record DimensionRule {
             .Apply((_, _, _) => new DimensionRule(terminator, reading, extensionLineWidths, firstOffset, spacing)).As();
 }
 
-[Description("Lengths on paper of the dimensions of one style. A style refuses a negative one")]
 public sealed record DimensionMetrics(
     Terminator Start, Terminator End, Terminator Leader, UnitsNet.Length ArrowLength, UnitsNet.Length LeaderArrowLength, UnitsNet.Length TextGap,
     UnitsNet.Length ExtensionOffset, UnitsNet.Length ExtensionOverrun, UnitsNet.Length FirstOffset, UnitsNet.Length BaselineSpacing, UnitsNet.Length LeaderLanding) {

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Settings;
@@ -12,7 +11,6 @@ namespace Rasm.RhinoCommon.Display.Viewport;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
-[Description("What a viewport shows beside the model, whatever its display mode")]
 public sealed partial class ViewportLook {
     public static readonly ViewportLook Grid = new(
         static viewport => viewport.ConstructionGridVisible, static (viewport, shown) => IO.lift(() => { viewport.ConstructionGridVisible = shown; }));
@@ -40,7 +38,6 @@ public sealed partial class ViewportLook {
     public Preference<bool> Of(RhinoDoc doc, ViewportTarget target) => Viewports.Member(doc, target, viewport => IO.lift(() => Read(viewport)), Write);
 }
 
-[Description("How a view is drawn while something runs, and as before once it has ended")]
 public sealed record ViewportDrawing {
     public Option<ObjectTarget> Objects { get; init; }
 

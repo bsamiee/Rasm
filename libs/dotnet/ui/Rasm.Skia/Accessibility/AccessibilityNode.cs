@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Quantities;
 using Rasm.Skia.Hosting;
@@ -14,7 +13,6 @@ namespace Rasm.Skia.Accessibility;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What assistive technology asks of an element: an action, a command of its menu, a number or a text for its value, a selection in its text, or a change of what its list holds selected")]
 public readonly union AccessibilityAction(InputAction, Key, double, string, TextSelection, SelectionChange);
 
 public sealed record AccessibilityNode(Key Key, AccessibilityProperties Properties, Seq<InputAction> Actions, ViewPhase Phase, SKRect Frame, Seq<AccessibilityNode> Children) {
@@ -52,7 +50,6 @@ public sealed record AccessibilityNode(Key Key, AccessibilityProperties Properti
 
     public bool Offers(InputAction act) => act == InputAction.Focus ? Focusable : Enabled && Actions.Exists(act.Equals);
 
-    [Description("The input that asks for an action, where the element offers it")]
     public Option<InputEvent> Act(AccessibilityAction action)
         => Some<InputEvent>(new InputEvent.Act(FullPath, action)).Filter(_ => action switch {
             InputAction act => Offers(act),

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Numerics.Tensors;
@@ -15,11 +14,9 @@ namespace Rasm.Skia.Figures;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct DataPoint(int Index, Vector2 Value) {
-    [Description("The value that colors it")]
     public Option<float> Intensity { get; init; }
 }
 
-[Description("A column of values, with NaN where one is missing")]
 public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
     private const int Shift = 6;
     private readonly Lazy<ImmutableArray<float>> _items;
@@ -31,7 +28,6 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
 
     public ImmutableArray<float> Items => _items.Value;
 
-    [Description("The function the values are read from, where there is one")]
     public Option<Func<float, float>> Function => _source.Map(static source => source.Read);
 
     public Samples(ReadOnlyMemory<float> values) : this(Canonicalized(values.ToArray()), None) { }
@@ -57,10 +53,8 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
         });
     }
 
-    [Description("A column of any numbers, such as one value of each record")]
     public static Samples Of<T>(IEnumerable<T> values) where T : INumberBase<T> => Owned([.. values.Select(static value => float.CreateSaturating(value))]);
 
-    [Description("One level for every row")]
     public static implicit operator Samples(float level) => Owned([level]);
 
     private static Samples Owned(float[] values) => new(Canonicalized(values), None);

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Modeling.Curves;
@@ -17,29 +16,23 @@ namespace Rasm.RhinoCommon.Modeling.Intersections;
 
 public enum ContactKind { Transverse, Tangent, Overlap }
 
-[Description("Place of a contact on one side: an interval of a curve's parameters, intervals of a surface, a curve in the parameters of a surface, or a face of a mesh")]
 public readonly union ContactPlace(Interval, (Interval U, Interval V), Curve, int);
 
-[Description("One place two shapes share. The kind is missing where Rhino does not say whether they cross or touch")]
 public sealed record Contact(Option<ContactKind> Kind, Point3d Start, Point3d End) {
     internal Contact(Option<ContactKind> kind, Point3d at) : this(kind, at, at) { }
 
     internal Contact(Option<ContactKind> kind, Curve along) : this(kind, along.PointAtStart, along.PointAtEnd) => Curve = along;
 
-    [Description("Position of the shape among the subjects")]
     public int Subject { get; init; }
 
-    [Description("Position of the shape it meets, among the others or among the subjects where there are no others")]
     public int Other { get; init; }
 
-    [Description("What they share, where it is more than a point. Two planes share a line without ends, of which this is a unit. Two equal planes have no such curve")]
     public Option<Curve> Curve { get; init; }
 
     public Option<ContactPlace> OnSubject { get; init; }
 
     public Option<ContactPlace> OnOther { get; init; }
 
-    [Description("Part of the subject's parameters the contact covers, where the subject is a curve")]
     public Option<Interval> Span => OnSubject.Bind(static place => place is Interval span ? Some(span) : None);
 }
 
@@ -72,7 +65,6 @@ public sealed record CrossingShapes : Shapes<Curve> {
     internal CrossingShapes Swapped()
         => new(Contacts.Map(static contact => contact with { Subject = contact.Other, Other = contact.Subject, OnSubject = contact.OnOther, OnOther = contact.OnSubject }).Strict()) { OverlapMeshes = OverlapMeshes, Findings = Findings, Refused = Refused };
 
-    [Description("Place they share nearest to a point, with the parameter there on the curve they share, or on the subject where that is a curve they meet at a point")]
     public Fin<(Contact Contact, Option<double> Parameter, Point3d Point)> Nearest(Point3d to)
         => from valid in Fault.Unless(to.IsValid, RhinoReason.Invalid, to)
            let places = Contacts.Choose(contact => contact.Curve.Match(
@@ -82,27 +74,19 @@ public sealed record CrossingShapes : Shapes<Curve> {
            select nearest;
 }
 
-[Description("""
-    Where shapes of any kind meet. Every subject is held to every other shape. Without others the subjects meet each other, and a curve or a mesh alone meets itself.
-    A mesh meets a surface or a solid by the mesh of that one, within the tolerance
-    """)]
 public sealed record Crossing(Option<Operand> Other = default) : IOperation<Operand, CrossingShapes> {
     public Crossing(Operand other) : this(Some(other)) { }
 
-    [Description("Part of each subject that counts, an interval of a curve or a region of a surface")]
     public (Option<Interval> U, Option<Interval> V) Within { get; init; }
 
     public (Option<Interval> U, Option<Interval> V) WithinOther { get; init; }
 
-    [Description("Joins the curves two solids share where they continue each other")]
     public bool Join { get; init; } = true;
 
-    [Description("Counts faces of two meshes that lie on each other as well as those that cross")]
     public bool Overlaps { get; init; }
 
     public bool OverlapMesh { get; init; }
 
-    [Description("Distance within which a curve or a surface counts as lying on the other")]
     public Option<double> OverlapTolerance { get; init; }
 
     public Option<double> FittingTolerance { get; init; }
@@ -379,7 +363,6 @@ public sealed record Crossing(Option<Operand> Other = default) : IOperation<Oper
 
     private static Seq<Contact> Traced(ContactKind kind, Polyline[]? lines) => Conversions.Rows(lines).Map(line => new Contact(kind, new PolylineCurve(line))).Strict();
 
-    [Description("Which of them meet or come within the clearance, with one contact for each two and no curves. A shape that is no mesh is held to its mesh")]
     public IO<Seq<Contact>> Pairs(Conditions conditions, Operand subject, double clearance = 0d, Option<int> most = default)
         => IO.lift(Fault.Unless(clearance is >= 0d and < double.PositiveInfinity && most.ForAll(static count => count > 0), RhinoReason.OutOfRange, (clearance, most)))
             .Bind(_ => clearance > 0d ? Near(conditions, subject, clearance, most) : Predicate(conditions, subject, (first, second, log, token) => (

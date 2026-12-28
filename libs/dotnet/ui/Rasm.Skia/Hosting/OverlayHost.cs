@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.Editing;
 using Rasm.Skia.Accessibility;
@@ -14,29 +13,22 @@ namespace Rasm.Skia.Hosting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("One pane in a view of its window system")]
 public interface IPaneView {
-    [Description("The pane as last shown")]
     public PresentedPane Pane { get; }
 
-    [Description("Draws ahead of a frame, on the device this pane is drawn with")]
     public Option<PaneRenderer> Renderer { get; }
 
-    [Description("Takes over what the pane shows and where it stands")]
     public void Show(PresentedPane pane);
 
-    [Description("Places the controls, and tells assistive technology what changed")]
     public IO<Unit> Fill(Seq<AccessibilityNotice> notices);
 
     public void Invalidate();
 
-    [Description("Hears that the picture below a pane that samples it is another one")]
     public void Underlaid();
 
     public IO<Unit> Closed { get; }
 }
 
-[Description("A host that also floats panes over views of the application, with what every window system does alike. It compares what it is given with what it shows, and forgets a pane that failed, so the next try opens it anew. A system opens its own views, measures them, and gives them the keyboard")]
 public abstract class OverlayHost(HostThread thread) : IPaneHost {
     private readonly CancellationTokenSource _prefetching = new();
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
@@ -53,7 +45,6 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
 
     protected HashMap<Key, IPaneView> Panes { get; private set; }
 
-    [Description("The key codes held down, with the pane that took each")]
     protected HashMap<int, (Option<Key> Pane, KeyEquivalent Name)> HeldKeys { get; private set; }
 
     protected bool Disposed { get; private set; }
@@ -72,7 +63,6 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
 
     private IO<Unit> Acting(Func<Fin<Unit>> work) => IO.lift(() => thread.Run(Fin<Unit> () => Disposed ? unit : work()));
 
-    [Description("Makes changes to several views one change, and then runs what was deferred meanwhile")]
     protected virtual T Changing<T>(Func<T> change) {
         _changing++;
         try {
@@ -86,7 +76,6 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
         }
     }
 
-    [Description("Runs work now, or once after the change under way")]
     protected Unit Deferred(Action work) {
         if (Disposed) return unit;
         if (_changing is 0) work();
@@ -104,7 +93,6 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
 
     protected abstract Stage Measured();
 
-    [Description("Hears that something the stage is measured from has changed, and calls Staged now or soon")]
     protected abstract Unit Restaged();
 
     protected Unit Staged() {
@@ -114,7 +102,6 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
         return ignore(Sent(next));
     }
 
-    [Description("Reads how the system looks, and tells of it")]
     protected Unit Restyled() => Observed(Appearance.Bind(read => IO.lift(() => ignore(Sent(read)))).RunSafe());
 
     // --- [COVERED_VIEWS]
@@ -128,10 +115,8 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
 
     protected abstract Fin<Unit> Covered(Seq<CoveredView> views);
 
-    [Description("Where the top left corner of a covered view stands on the stage")]
     protected abstract Option<SKPoint> Origin(Key region);
 
-    [Description("Takes the picture over, and disposes it once another stands in its place")]
     public IO<Unit> Beneath(Key view, Underlay underlay)
         => IO.lift(() => thread.Run(() => {
             if (Disposed) return fun(underlay.Dispose)();
@@ -146,7 +131,6 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
 
     protected Option<ToneField> Tones(Key region) => _underlays.Find(region).Bind(held => Origin(region).Bind(held.TonesFrom));
 
-    [Description("The picture that glass and blur of a pane sample")]
     protected Option<(SKImage Picture, SKRect Frame)> Behind(PresentedPane pane, PaintDevice device)
         => from key in pane.Region
            from held in _underlays.Find(key)
@@ -204,15 +188,12 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
 
     protected abstract IO<IPaneView> Opened(PresentedPane pane);
 
-    [Description("Puts the views in the order Shown has them")]
     protected virtual void Stacked() { }
 
-    [Description("Gives the keyboard to its owner in Shown, or back to the application. Asked tells that the panes want it anew, where it otherwise stays with whoever took it since")]
     protected abstract void Focused(bool asked);
 
     protected abstract void Pointed();
 
-    [Description("Starts or ends the frames of a display, as Shown and what is drawn need")]
     protected abstract void Paced();
 
     // --- [REQUESTS]
@@ -223,19 +204,16 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
 
     // --- [KEYS]
 
-    [Description("The pane that took a key as it went down")]
     protected Option<Key> Holder(int code) => HeldKeys.Find(code).Bind(static held => held.Pane).Filter(Known);
 
     private bool Known(Key pane) => Panes.ContainsKey(pane) || Shown.KeyboardOwner == Some(pane);
 
-    [Description("Sends a press. Without a code the system tells of no release, so none is waited for")]
     protected bool Struck(Option<int> code, Option<Key> pane, (KeyEquivalent Key, KeyModifiers Modifiers) stroke, bool repeated) {
         bool taken = Sent(new InputEvent.Pressed(stroke.Key) { Modifiers = stroke.Modifiers, Repeated = repeated, Pane = pane });
         code.Filter(_ => taken).Iter(held => HeldKeys = HeldKeys.AddOrUpdate(held, (pane, stroke.Key)));
         return taken;
     }
 
-    [Description("Lets go of one key, or without a code of all, and answers whether a pane had taken any")]
     protected bool Released(KeyModifiers modifiers, Option<int> code = default) {
         HashMap<int, (Option<Key> Pane, KeyEquivalent Name)> released = HeldKeys.Filter((key, _) => code.ForAll(held => held == key));
         HeldKeys = HeldKeys.RemoveRange(released.Keys);
@@ -245,7 +223,6 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
 
     // --- [CLEANUP]
 
-    [Description("Lets go of what the system holds beside its panes")]
     protected abstract Seq<IO<Unit>> Ended { get; }
 
     public void Dispose() {

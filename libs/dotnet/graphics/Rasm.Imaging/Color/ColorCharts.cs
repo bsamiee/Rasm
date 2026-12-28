@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Numerics.Tensors;
@@ -75,7 +74,6 @@ public sealed partial class ChartSamples {
             .Apply((_, _) => new ChartSamples(chart, gamut, values)).As();
     }
 
-    [Description("Mix of channels that takes these patches to the target's, how far it magnifies an error of measurement, and the same change as an exposure and a mixer")]
     public Fin<(ColorTransform.Affine Transform, double Condition, Fin<(SceneExposure Exposure, ChannelMixer Mixer)> Grade)> Fitted(ChartSamples target)
         => from _ in Fault.Unless(Chart == target.Chart, ImagingReason.Mismatch, (Chart, target.Chart))
            from enough in Fault.Unless(Patches.Count >= 3, ImagingReason.Degenerate, Patches.Count)
@@ -117,7 +115,6 @@ public sealed record ChartPlacement {
     public FrameQuad Quad { get; }
     public float Footprint { get; }
 
-    [Description("View the chart is placed in, taken out of a picture that goes all the way around. None places it in the picture itself")]
     public Option<(PanoramaView View, LensProjection.Rectilinear Lens)> Panorama { get; init; }
 
     [MethodShape]
@@ -150,7 +147,6 @@ public sealed record ChartPlacement {
         }
     }
 
-    [Description("What speaks against the placement: a mirrored chart, its corner angles where one lies further from a right angle than the skew allowed, and the patches beyond the frame")]
     public (bool Mirrored, Option<(Angle Smallest, Angle Largest)> Skewed, Seq<int> Outside) Findings(PixelExtent frame, Angle skew) {
         Seq<Vector2> corners = [Quad.TopLeft, Quad.TopRight, Quad.BottomRight, Quad.BottomLeft];
         Seq<Angle> angles = corners

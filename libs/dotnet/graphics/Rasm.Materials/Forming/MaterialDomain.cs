@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using Rasm.ClangSharp;
@@ -17,28 +16,21 @@ namespace Rasm.Materials.Forming;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Texels of an object unwrapped onto a plane. It owns its textures. A raster planned from it keeps them for as long as it lives")]
 public sealed record MaterialAtlas(
-    [property: Description("Points in meters, with coverage in alpha. An alpha below 0 past the border of a chart gives the point the surface goes on at, so both sides of a seam agree")]
     SurfaceTexture Positions,
-    [property: Description("Width of one texel on the object")] UnitsNet.Length Pitch) : IDisposable {
+    UnitsNet.Length Pitch) : IDisposable {
     private const uint Reach = 8u;
 
-    [Description("Integer texture numbering the chart each texel lies in or past the border of. The top bit is set where the picture of a chart lies mirrored over the surface, seen from outside, and tells which side is out. Turn it over for positions of a body whose placement mirrors. Omit where all texels join and none is mirrored")]
     public Option<SurfaceTexture> Charts { get; init; }
 
-    [Description("Integer texture naming the material of each texel, and the one to form. Omit to form every covered texel")]
     public Option<(SurfaceTexture Names, uint Slot)> Slots { get; init; }
 
-    [Description("Where the surface goes on past the border of each chart, by the rows a MeshAtlas continues with. The water of a storm runs on there with all it carries. Refused without Charts. Omit to end it at the border")]
     public ReadOnlyMemory<imaging_continuation> Continuations { get; init; }
 
     public Option<string> UvMap { get; init; }
 
-    [Description("Texels each chart extends past its edge")]
     public uint Padding { get; init; } = Reach;
 
-    [Description("Lays a texture over a mesh by its texture coordinates. Where charts meet at a seam each holds the surface the other goes on with, so a pattern crosses it unbroken")]
     public static IO<MaterialAtlas> Of(MaterialLibrary library, MeshBody mesh, PixelExtent extent, uint padding = Reach)
         => use(IO.lift(mesh.Pin)).Bind(pinned => MaterialLibrary.Apart(_ => Laid(library, pinned.Body,
             new mesh_raster { slot = uint.MaxValue, width = (uint)extent.Width, height = (uint)extent.Height, reach = padding }))).Bracket();
@@ -67,22 +59,14 @@ public sealed record MaterialAtlas(
     public void Dispose() => ignore(Textures.Iter(static texture => texture.Dispose()));
 }
 
-[Description("""
-    Map of what is known of a surface. Every stage and field reads it as it reads what a stage left. Where it holds no number, or 0 for a name, nothing is known.
-    Of two for one property and radius the later lies over the earlier. A storm run elsewhere is the finished height, loose, water, washed and runoff it left
-    """)]
 public sealed record MaterialSupply(SurfaceTexture Texture,
-    [property: Description("What each channel holds, of properties the surface record stores. A lane of coverage is the share of the place the others hold on. A normal map with y up comes alone, and gives the relief where no height does. A region, an element or another name is a whole number")]
     params Seq<TextureLane> Lanes) {
-    [Description("Radius a convexity or a sky was measured within. Omit for one of no size. A stage that asks for a size between two reads between them, and past the last it reads the last")]
     public Option<UnitsNet.Length> Radius { get; init; }
 
-    [Description("Finished for the surface as its maker leaves it, in place of measuring it: a scanned color lies on what the stages laid, and a height is the face itself. Object for the object alone, from which the first stage goes on: a height starts the relief, and its sky and convexity are joined with those of the relief")]
     public MaterialSupplyBasis Basis { get; init; }
 
     public MaterialSupply(SurfaceTexture texture, MaterialProperty property) : this(texture, MaterialPlane.Every(property)) { }
 
-    [Description("What was measured on an object, in a texture that holds its values")]
     public MaterialSupply(SurfaceTexture texture, MeasuredPlane plane) : this(texture, plane.Property)
         => (Radius, Basis) = (Some(UnitsNet.Length.FromMeters(plane.Radius)), MaterialSupplyBasis.Object);
 
@@ -96,36 +80,26 @@ public sealed record MaterialSupply(SurfaceTexture Texture,
     }
 }
 
-[Description("Unit the caller drew, as a slab, a cobble or a letter")]
 public sealed record DrawnUnit(
-    [property: Description("Outline on the face with the holes in it, in meters of the material with y up. It may touch another unit and never overlap it")] VectorPath Outline) {
-    [Description("Number everything the unit draws starts from. Omit for its place among the units, counted from 1")]
+    VectorPath Outline) {
     public Option<uint> Element { get; init; }
 
     public Option<LayoutPlace> Place { get; init; }
 
-    [Description("Apply placement tolerance and firing shrinkage to the drawing and find the unit across each joint")]
     public bool Unfired { get; init; }
 
-    [Description("What a finish or a kiln looks for, as LayoutEntry.Of(\"shaded\") for a piece dipped in hot sand")]
     public Option<LayoutEntry> Kind { get; init; }
 
-    [Description("What it is made of, as the wood of a piece in a marquetry: LayoutEntry.Of(\"satinwood\")")]
     public Option<LayoutEntry> Lot { get; init; }
 
-    [Description("Place in its batch, as from the bottom of a kiln at -0.5 to its top at 0.5")]
     public double Standing { get; init; }
 
-    [Description("Distance its face stands out from the wall, below 0 where it is set back")]
     public UnitsNet.Length Projection { get; init; } = UnitsNet.Length.Zero;
 
-    [Description("Meters each side extends outward at the back from its place at the face, negative where it draws in. Left to right follows Along, foot to head a quarter turn counterclockwise")]
     public (double Left, double Right, double Foot, double Head) Splay { get; init; }
 
-    [Description("Middle, direction and sides in meters of the whole unit it was cut from. Omit to take them from the area of the outline")]
     public Option<(Complex Middle, Complex Along, (double Length, double Height, double Depth) Size)> Whole { get; init; }
 
-    [Description("The unit a wall was found to hold, to be formed as it is or after an edit of its outline. A path cannot say which side was sawn, so each side counts as molded")]
     public static DrawnUnit Of(MaterialPiece piece) => new(VectorPath.Of(piece.Outline)) {
         Element = piece.Element, Place = piece.Place, Kind = piece.Kind, Lot = piece.Lot, Standing = piece.Standing,
         Projection = UnitsNet.Length.FromMeters(piece.Projection), Splay = piece.Splay, Whole = (piece.Middle, piece.Along, piece.Size),
@@ -146,36 +120,24 @@ public sealed record DrawnUnit(
     }
 }
 
-[Description("Units the caller drew, which every stage takes as units of its own")]
 public closed record GivenOutline {
-    [Description("Picture of the units, covered inside each")]
     public sealed record Mask(SurfaceTexture Texture) : GivenOutline {
         public uint Channel { get; init; }
 
-        [Description("Coverage at the edge of a unit")]
         public float Level { get; init; } = 0.5f;
 
-        [Description("Joins texels that touch at a corner alone")]
         public bool Diagonal { get; init; }
 
-        [Description("Most units. Omit for one in every 16 texels")]
         public Option<uint> Capacity { get; init; }
     }
 
-    [Description("Outlines of the units, whose edges stay exact at any size")]
     public sealed record Drawing(params Seq<DrawnUnit> Units) : GivenOutline {
         public VectorFillRule Rule { get; init; }
 
-        [Description("Most an edge may leave its curve by. Omit for the finest a drawing holds")]
         public Option<UnitsNet.Length> Flatness { get; init; }
 
-        [Description("Words of its pieces that nothing in the design looks for. A piece so named shows what the design lays where no name fits")]
         public Seq<string> Unmatched { get; private init; }
 
-        [Description("""
-            Pieces named as a drawing or its layers name them: what each is made of, then what a finish looks for, as satinwood and shaded. One word stands for both, and case and spaces do not count.
-            What lies inside follows the even-odd rule. Each is cut from a place of its own in the stock, as far from the others as the whole is wide, and another seed cuts them elsewhere
-            """)]
         public static Drawing Of(MaterialDesign design, Seq<(VectorPath Outline, Seq<string> Words)> pieces, uint seed = 0u) {
             static SortKey KeyOf(string name) => CultureInfo.InvariantCulture.CompareInfo.GetSortKey(name, CompareOptions.IgnoreCase | CompareOptions.IgnoreSymbols);
             FrozenDictionary<SortKey, string> names = design.Names.DistinctBy(KeyOf).ToFrozenDictionary(KeyOf);
@@ -189,7 +151,6 @@ public closed record GivenOutline {
             LayoutEntry Entry(string word) => LayoutEntry.Of(known[word].IfNone(word));
         }
 
-        [Description("A tile the drawing fills, at its size and ending at its edges, with so many texels along the longer side")]
         public Fin<MaterialDomain.Tile> Tile(int texels)
             => from box in Around(Units.Map(static unit => unit.Outline)).ToFin(Fault.Of(MaterialReason.Invalid, nameof(Units)))
                let texel = double.Max(box.Size.X, box.Size.Y) / texels
@@ -218,7 +179,6 @@ public closed record GivenOutline {
         }
     }
 
-    [Description("Where in the raw block each unit is cut from, and how it is laid")]
     public RegionStock Stock { get; init; } = new();
 
     internal unsafe material_outline Parameters(MaterialLibrary library, PinnedMemory pins)
@@ -230,25 +190,19 @@ public closed record GivenOutline {
         };
 }
 
-[Description("Matter that water carries down the relief, as rust or dirt. Fields and stages read it as what washed over a place")]
 public sealed record MaterialWash(
-    [property: Description("What it carries off, as oxide or deposit")] MaterialProperty Property, ReliefMeasure.Downhill Way,
-    [property: Description("Path covered where the way has length 1, below 0 to carry uphill")] UnitsNet.Length Distance) {
+    MaterialProperty Property, ReliefMeasure.Downhill Way,
+    UnitsNet.Length Distance) {
     private const float Unlimited = 1e6f;
 
-    [Description("Which number of the property, from 0")]
     public int Lane { get; init; }
 
-    [Description("Turn from the way. A quarter turn follows the contours")]
     public UnitsNet.Angle Turn { get; init; }
 
-    [Description("Distance over which the load falls to 1/e. Omit for one that loses nothing")]
     public Option<UnitsNet.Length> Decay { get; init; }
 
-    [Description("Samples along the path. Omit for the usual count")]
     public Option<int> Steps { get; init; }
 
-    [Description("Takes the highest value on the path, or the lowest. Omit for the mean")]
     public Option<bool> Highest { get; init; }
 
     internal material_wash Parameters => new() {
@@ -261,34 +215,25 @@ public sealed record MaterialWash(
     };
 }
 
-[Description("What is known of a surface before it forms, what weathers it, and how the rest is measured. Every map spans the domain, at a size of its own")]
 public sealed record MaterialSurroundings {
-    [Description("At most 32")]
     public Seq<MaterialSupply> Supplies { get; init; }
 
     // --- [WEATHERING]
 
-    [Description("Erosion and deposition. Omit for a sheltered surface")]
     public Option<ReliefErosion> Erosion { get; init; }
 
-    [Description("Matter that water carries down the relief")]
     public Option<MaterialWash> Wash { get; init; }
 
     // --- [MEASURES]
 
-    [Description("Search for the sky, with a radius of 0 for a sixteenth of the width the design shows itself at. Omit for the usual one, made where something reads the sky")]
     public Option<ReliefMeasure.Sky> SkyView { get; init; }
 
-    [Description("Size of the finest convexity measured. Omit for the usual one, a 1,024th of the shorter side")]
     public Option<UnitsNet.Length> Finest { get; init; }
 
-    [Description("Cycles that settle the heights found from a map of normals, up to 32, and 0 for what its slopes add up to. Omit for the usual 2")]
     public Option<int> HeightCycles { get; init; }
 
-    [Description("Areas that become regions: a property of the surface, and what makes one region of it. The channel is a lane of that property")]
     public Option<(MaterialProperty Property, RegionRule Rule)> Grouping { get; init; }
 
-    [Description("Drawn units, which every stage takes as units of its own")]
     public Option<GivenOutline> Outline { get; init; }
 
     internal Seq<SurfaceTexture> Textures
@@ -317,38 +262,29 @@ public sealed record MaterialSurroundings {
     }
 }
 
-[Description("Texels to form, where they lie in the material, and what surrounds them")]
 public closed record MaterialDomain {
-    [Description("Rectangle of the material. Its sides can differ and each edge can repeat or end")]
     public sealed record Tile(PixelExtent Extent) : MaterialDomain {
-        [Description("Omit for the width at which the material shows itself")]
         public Option<UnitsNet.Length> Width { get; init; }
 
         public (WrapMode Across, WrapMode Down) Edges { get; init; } = (WrapMode.Periodic, WrapMode.Periodic);
 
-        [Description("Distance over which a repeating tile may cut from one end of the surface to the other. Omit for an eighth of its shorter side")]
         public Option<UnitsNet.Length> Overlap { get; init; }
 
-        [Description("Distance the surfaces blend over along that cut")]
         public Option<UnitsNet.Length> Feather { get; init; }
 
-        [Description("Largest share by which a regular spacing may change to close the tile. A pattern past it keeps its spacing and the tile is cut there. Omit to let every pattern close")]
         public Option<float> Stretch { get; init; }
     }
 
     public sealed record Object(MaterialAtlas Atlas) : MaterialDomain;
 
-    [Description("Point of the material under the first corner")]
     public Vector3 OriginMeters { get; init; }
 
-    [Description("Rotation from the domain into the material")]
     public Quaternion Turn { get; init; } = Quaternion.Identity;
 
     public MaterialInstance Instance { get; init; } = new();
 
     public MaterialSurroundings Surroundings { get; init; } = new();
 
-    [Description("Every texture it reads, which whatever is planned from it keeps")]
     internal Seq<SurfaceTexture> Textures => (this is Object { Atlas: var atlas } ? atlas.Textures : []) + Surroundings.Textures;
 
     internal unsafe material_domain Parameters(MaterialProgram program, PinnedMemory pins) {

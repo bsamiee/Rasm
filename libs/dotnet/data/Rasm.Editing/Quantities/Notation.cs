@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
@@ -185,7 +184,6 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
         ["tau"] = double.Tau,
     }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
-    [Description("How a host writes a number, in plain digits with a point. The digits and the decimal mark of the language are put in afterwards")]
     public Func<Notation, double, Option<(string Figure, Option<string> Unit)>> Written { get; init; } = static (_, _) => None;
     public Func<Notation, string, Option<Fin<double>>> Parsed { get; init; } = static (_, _) => None;
 

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using MathNet.Numerics;
 
@@ -81,7 +80,6 @@ public sealed record PlanarCircle(Complex Center, double Radius) {
     }
 }
 
-[Description("Arc of a circle, or a line as an arc whose radius is infinite and whose center lies at infinity")]
 public sealed record CircularArc {
     private const double Flat = 1e-12d;
     private const double Collapsed = 1e-9d;
@@ -94,10 +92,8 @@ public sealed record CircularArc {
 
     public Complex End { get; }
 
-    [Description("Radians turned from the start, positive to the left and 0 along a line")]
     public double Sweep { get; }
 
-    [Description("Tangent of a quarter of the turn, by which drawing files state an arc between two points")]
     public double Bulge { get; }
 
     public CircularArc(Complex center, Complex start, double sweep)
@@ -105,7 +101,6 @@ public sealed record CircularArc {
 
     private CircularArc(Complex center, Complex start, Complex end, double sweep, double bulge) => (Center, Start, End, Sweep, Bulge) = (center, start, end, sweep, bulge);
 
-    [Description("Line between two points, or the arc between them with that bulge")]
     public static CircularArc Between(Complex start, Complex end, double bulge = 0d)
         => double.Abs(bulge) > Flat
             ? new((start + end) / 2d + Complex.ImaginaryOne * (end - start) * ((1d - bulge) * (1d + bulge) / (4d * bulge)), start, end, 4d * double.Atan(bulge), bulge)
@@ -121,7 +116,6 @@ public sealed record CircularArc {
 
     public double Curvature => Radius is > 0d and < double.PositiveInfinity && !IsLine ? double.Sign(Sweep) / Radius : 0d;
 
-    [Description("Height of the arc over the line between its ends")]
     public double Sagitta => IsLine ? 0d : 2d * Radius * double.Pow(double.Sin(Sweep / 4d), 2d);
 
     public double SignedSegmentArea
@@ -138,14 +132,12 @@ public sealed record CircularArc {
 
     public Complex At(double t) => t is 1d ? End : IsLine ? Start + (End - Start) * t : Start + Turned(Start - Center, t * Sweep);
 
-    [Description("Way travelled as t rises by one at the pace held at t, the whole line where it is one")]
     public Complex Velocity(double t) => IsLine ? End - Start : Complex.ImaginaryOne * Sweep * (At(t) - Center);
 
     public Complex Tangent(double t) => Velocity(t) / Length;
 
     public Complex Normal(double t) => Complex.ImaginaryOne * Tangent(t);
 
-    [Description("Lines that lie along one another or run on from one another drawn as one, no further apart than the tolerance, and every arc as it is")]
     public static Seq<CircularArc> Joined(Seq<CircularArc> lines, double tolerance) {
         const double Turn = 1e-3d;
         (Seq<CircularArc> straight, Seq<CircularArc> others) = lines.Partition(static line => line is { IsLine: true, Length: > 0d });
@@ -174,7 +166,6 @@ public sealed record CircularArc {
 
     internal double Distance(Complex at) => double.Abs(IsLine ? Tangent(0d).Cross(at - Start) : Circle.Distance(at));
 
-    [Description("Length along the arc or past its ends from one place to another, the shorter way round")]
     internal double Travel(Complex from, Complex to)
         => IsLine ? Tangent(0d).Dot(to - from) : ((to - Center) / (from - Center)).Phase * double.Sign(Sweep) * Radius;
 
@@ -214,7 +205,6 @@ public sealed record CircularArc {
             from second in other.ParametersAt(at, tolerance)
             select (First: first, Second: second, Point: at)).Strict();
 
-    [Description("Where the whole circles or lines of both meet, past the ends of the arcs too")]
     internal Seq<Complex> Meets(CircularArc other, double tolerance)
         => other.IsLine ? Meets(other.Start, other.End - other.Start, tolerance)
             : IsLine ? other.Meets(Start, End - Start, tolerance)
@@ -231,7 +221,6 @@ public sealed record CircularArc {
 
     public CircularArc Reversed() => new(Center, End, Start, -Sweep, -Bulge);
 
-    [Description("The arc moved to its left by the distance about the same center, none where nothing of it is left")]
     public Option<CircularArc> Offset(double distance)
         => double.IsFinite(distance) && Length is > 0d and < double.PositiveInfinity && (IsLine || Radius - double.Sign(Sweep) * distance > Collapsed * Radius)
             ? Some(new CircularArc(Center, Start + distance * Normal(0d), End + distance * Normal(1d), Sweep, Bulge)) : None;
@@ -243,7 +232,6 @@ public sealed record CircularArc {
     internal CircularArc Part(double from, double to)
         => (from, to) is (0d, 1d) ? this : new(Center, At(from), At(to), Sweep * (to - from), double.Tan(Sweep * (to - from) / 4d));
 
-    [Description("The arc in pieces short enough for a bulge or a path to state, itself where it turns no more than three quarters of a circle")]
     internal Seq<CircularArc> Pieces {
         get {
             double halves = double.Abs(Sweep) / double.Pi;
@@ -257,7 +245,6 @@ public sealed record CircularArc {
         return toSeq(Range(0, count)).Map(step => At((double)step / count));
     }
 
-    [Description("The same circle or line from one place on it to another, turning as nearly as it can as far as now")]
     internal CircularArc Spanning(Complex from, Complex to) {
         double sweep = IsLine ? 0d : Sweep + double.Ieee754Remainder(((to - Center) / (from - Center)).Phase - Sweep, double.Tau);
         return new(Center, from, to, sweep, double.Tan(sweep / 4d));

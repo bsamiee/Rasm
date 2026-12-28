@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using NodaTime;
 using Rasm.Imaging.Skies;
@@ -11,27 +10,20 @@ namespace Rasm.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A place on Earth at a time, with the sun, moon and stars that stand over it then, within 0.02 degrees from 1900 to 2100")]
 public sealed record SkyPlace(
-    Instant Time, [property: Description("North of the equator above 0")] Angle Latitude, [property: Description("East of Greenwich above 0")] Angle Longitude) {
-    [Description("Height of the ground above sea level")]
+    Instant Time, Angle Latitude, Angle Longitude) {
     public UnitsNet.Length Elevation { get; init; }
 
-    [Description("Way north lies in the world, turned from its second axis toward the first")]
     public Angle North { get; init; }
 
-    [Description("Pressure of the air there, which lifts what stands near the horizon. 0 for none")]
     public Pressure Pressure { get; init; } = Pressure.FromKilopascals(101d);
 
     public UnitsNet.Temperature Temperature { get; init; } = UnitsNet.Temperature.FromKelvins(283d);
 
-    [Description("Vertical optical depth of aerosols at 500 nm. 0 follows the place and month")]
     public float Haze { get; init; }
 
-    [Description("Time the turning Earth has fallen behind even time. 69.2 seconds since 2017")]
     public NodaTime.Duration Delay { get; init; } = NodaTime.Duration.FromSeconds(69.2d);
 
-    [Description("The sky there for a person to bend: air over its ground, sun and moon where they stand, the stars turned to it, and a white that suits their light")]
     public unsafe Sky Sky {
         get {
             effect_sky_place place = new() {

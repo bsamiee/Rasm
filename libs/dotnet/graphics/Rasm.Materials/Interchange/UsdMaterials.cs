@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -18,7 +17,6 @@ namespace Rasm.Materials.Interchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("USD for film tools, viewers and phones: a layer with its pictures beside it, or a package that holds both")]
 public sealed record UsdMaterials : MaterialFormat {
     private const string Package = ".usdz";
     private const string Text = ".usda";
@@ -27,7 +25,6 @@ public sealed record UsdMaterials : MaterialFormat {
 
     public Option<MaterialShape> Shape { get; init; }
 
-    [Description("States the material as OpenPBR in MaterialX nodes too, for renderers that know more than the preview surface")]
     public bool OpenPbr { get; init; } = true;
 
     public override string Name => "USD";

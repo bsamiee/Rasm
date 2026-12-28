@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -92,10 +91,8 @@ public sealed record PropertyHandle<TState, T>(Property<TState, T> Member, Func<
 public sealed record Handle(WidgetPart Grip) {
     public Seq<Graduation> Graduations { get; init; }
     public Func<Primitive.Ruler, Primitive.Ruler> Rule { get; init; } = static ruler => ruler;
-    [Description("Axis the handle moves along, whose color it takes where no paint is stated")]
     public Option<Axes> Axis { get; init; }
     public Option<WidgetPaint> Paint { get; init; }
-    [Description("Colors along the line the handle moves on, the first one on its grip where no paint is stated")]
     public Seq<GradientStop> Ramp { get; init; }
     public (ColorBinding Captured, ColorBinding Refused) Feedback { get; init; } = (WidgetStyleSheet.Captured, WidgetStyleSheet.Refused);
     public Readout Follows { get; init; } = new();
@@ -304,7 +301,6 @@ public static class Handles {
     // --- [MOTIONS]
 
     extension<TState, T>(Property<TState, T> setting) where TState : notnull where T : notnull {
-        [Description("Lets a setting be dragged along a line of its object, or along a curve of it from the lowest value to the highest")]
         public PropertyHandle<TState, T> Along(Func<TState, Either<Ray3d, Curve>> line, double share = 1d)
             => new(setting, (value, state) => [Along(value, line(state.Value), share)]);
     }
@@ -419,7 +415,6 @@ public static class Handles {
         => spot.Direction.Length / double.Max(double.Cos(share * spot.Angle.Radians.ToDouble()), 0.02d);
 
     extension(WidgetState<LightState> light) {
-        [Description("Grips that place and aim the light over its outline, with those of its radius, sides and beam where it is sized")]
         public Widget Grips(Plane facing, bool sized = true) {
             LightShape shape = light.Value.Spec.Shape;
             double least = light.Units.Tolerances.Absolute;

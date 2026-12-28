@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing.Properties;
 
@@ -55,7 +54,6 @@ public sealed record Item<T>(string Name) where T : notnull {
         };
 }
 
-[Description("What a list reads of every item it holds. It makes the item itself once that comes into view, so thousands stay quick")]
 public sealed record IndexEntry(Seq<string> Texts) {
     public Option<string> Section { get; init; }
     public bool Pinned { get; init; }
@@ -68,7 +66,6 @@ public static class Item {
         => StateShape.Of<T>().Named(value).Match(Some: static name => new Item<T>(name), None: () =>
             new Item<T>(string.Create(CultureInfo.InvariantCulture, $"{value}")) { Format = Some<Func<CultureInfo, string>>(culture => string.Create(culture, $"{value}")) });
 
-    [Description("How the member of a type that carries a key names its values")]
     public static Option<Func<T, Key>> Identifier<T>() where T : notnull => Item<T>.Identifier;
 
     public static Key KeyOf(object value) => value is Key key ? key : new Key.Named(string.Create(CultureInfo.InvariantCulture, $"{value}"));

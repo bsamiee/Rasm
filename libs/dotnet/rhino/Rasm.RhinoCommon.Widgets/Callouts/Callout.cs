@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
@@ -88,12 +87,10 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
     public Fin<Option<CalloutPlacement>> Place<TState>(WidgetState<TState> widget, RhinoViewport? viewport) where TState : notnull
         => Arrange([this], widget, viewport).Bind(static rows => rows[0]);
 
-    [Description("Places callouts in turn, each clear of those before it. One that fails leaves the others where they are")]
     public static Fin<Seq<Fin<Option<CalloutPlacement>>>> Arrange(Seq<Callout> callouts, RhinoViewport? viewport, SolvedTheme theme)
         => viewport is { } view ? Arrange(callouts, view, CalloutViewport.Of(view), None, theme, WidgetPresence.Shown, Recall.Still, [])
             : Absent(callouts);
 
-    [Description("The same for a widget, whose callouts glide to a new place. Whoever has read the view already, or drawn in it, states both")]
     public static Fin<Seq<Fin<Option<CalloutPlacement>>>> Arrange<TState>(Seq<Callout> callouts, WidgetState<TState> widget, RhinoViewport? viewport,
         CalloutViewport? screen = null, Seq<SKRect> occupied = default) where TState : notnull
         => viewport is not { } view || callouts.IsEmpty || !widget.Presence.Visible ? Absent(callouts)

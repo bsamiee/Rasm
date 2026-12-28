@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
@@ -347,11 +346,9 @@ internal static class ArchParts {
 
     private static Primitive.Path Bar(double at, double half) => new(new Point3d(at, -half, 0d), new Point3d(at, half, 0d));
 
-    [Description("A grip on a ring, shown once it stands clear of those beside it")]
     private static Handle Spare(Handle handle, Arch arch, RingSection section, string tooltip)
         => Quiet(handle.Gripped(grip => grip with { Role = WidgetRole.Axis, Tooltip = tooltip, Shown = Some(Fits(grip, arch, section.Length / 8d, 28d)) }), 3, 12d, 95d);
 
-    [Description("A grip that draws orders out of a ring where they stand. It rests where none of them would stand and moves a pace for each, both in the measure of the ring")]
     private static Handle Pulled(Bound value, Arch arch, RingSection section, double station, (double Offset, double Pace) reach, string tooltip, params Seq<Primitive> drawn) {
         Point3d inside = arch.At(section.Inner(station));
         Vector3d thickness = (arch.At(section.Outer(station)) - inside) / section.Ring.Crown;

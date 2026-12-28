@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
@@ -61,7 +60,6 @@ public sealed class Preference<T> where T : notnull {
 
     public IO<T> Read { get; }
 
-    [Description("The stored values this version cannot read or holds outside their limits, each with its reason. Read has the default in their place")]
     public IO<Seq<(Key Setting, Error Reason)>> Refused { get; }
 
     internal Func<T, IO<Unit>> Store { get; }
@@ -120,7 +118,6 @@ public sealed class Preference<T> where T : notnull {
             None: () => layers);
 }
 
-[Description("A setting that stands for one member of a larger value")]
 public sealed record PreferenceMember<TState> {
     internal PreferenceMember(Key key, Func<TState, IO<TState>> recall, Func<TState, IO<IO<Unit>>> keep, HostEvent<Unit> changed) => (Key, Recall, Keep, Changed) = (key, recall, keep, changed);
 
@@ -178,7 +175,6 @@ public static class Preference {
         return new(joined.Read, joined.Store, joined.Signal, fallback: Some(fallback), refused: Some(joined.Refused));
     }
 
-    [Description("One value of settings kept apart, each under a member of it. A setting that cannot be read leaves its member as it starts")]
     public static Preference<TState> Joined<TState>(TState start, params Seq<PreferenceMember<TState>> members) where TState : notnull {
         IO<(TState State, Seq<(Key Setting, Error Reason)> Refused)> recalled = members.FoldM((State: start, Refused: Seq<(Key Setting, Error Reason)>()), static (held, member) =>
             member.Recall(held.State).Map(state => (state, held.Refused))
@@ -241,7 +237,6 @@ public static class Preference {
                           select (read.State, read.Refused),
             None: () => RhinoJson.Options.Restored<T>(node).Map(static read => (read.State, read.Refused)).MapFail(error => Fault.Of(RhinoReason.Unreadable, name, inner: error))));
 
-    [Description("A value as text that states its version, beside the names of a newer version in the text it takes the place of")]
     internal static string Encoded<T>(string name, T held, Option<string> stored, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull {
         JsonNode? node = RhinoJson.Options.Stored(held, stored.Bind(text => Migrated(name, text, migrations).ToOption()));
         return (migrations.IsEmpty ? node : new JsonObject([
@@ -250,7 +245,6 @@ public static class Preference {
         ]))?.ToJsonString(RhinoJson.Options) ?? "null";
     }
 
-    [Description("The text of an earlier version, taken through each step that followed it. Text that states no version comes from before the first step")]
     private static Fin<JsonNode> Migrated(string name, string text, Seq<Func<JsonNode, Fin<JsonNode>>> migrations)
         => RhinoJson.Decoded(name, () => JsonNode.Parse(text)).BindFail(Fin<JsonNode> (error) => migrations.IsEmpty ? error : JsonValue.Create(text))
             .Bind(node => RhinoJson.Decoded(name, () => {

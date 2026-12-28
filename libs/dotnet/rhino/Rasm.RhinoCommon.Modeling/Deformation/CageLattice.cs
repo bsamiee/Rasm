@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -159,7 +158,6 @@ public readonly union LocalizerShape(Point3d, Line, BoundingBox, Plane, Seq<Plan
     internal Seq<Plane> Sides => this is Seq<Plane> sides ? sides : [];
 }
 
-[Description("Region a cage acts in, fading out over the falloff. Without a shape it follows the geometry of the cage itself")]
 public sealed record CageLocalizer(
     [property: Range(0d, double.MaxValue)] double SupportDistance,
     [property: Range(0d, double.MaxValue, MinimumIsExclusive = true)] double FalloffDistance,
@@ -189,7 +187,6 @@ public sealed record CageLocalizer(
 
 // --- [SHAPES]
 
-[Description("What a cage moves with: a lattice of points, a curve, surface or mesh from its place at rest to where it is now, or a control object of Rhino")]
 public readonly union CageShape(CageLattice, (Curve Origin, Curve Target), (Surface Origin, Surface Target), (Mesh Origin, Mesh Target), MorphControl) {
     internal Seq<GeometryBase> Guides => this switch {
         ValueTuple<Curve, Curve>(var origin, var target) => [origin, target],

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using Darkroom.Cameras;
 using NodaTime;
@@ -98,7 +97,6 @@ internal static partial class QueueRun {
 
     internal static IO<Unit> Use(RhinoDoc doc, KeptGeneration frame) => Shown(doc, frame).Bind(job => RenderPreview.Use(doc, frame, job));
 
-    [Description("Makes the render before the newest one the view's own. Once more brings back the one it replaced")]
     internal static IO<Unit> UseEarlier(RhinoDoc doc, Guid entry)
         => KeptFrames.Pair(entry, 0).Bind(pair => IO.lift(pair.Previous.ToFin(Fault.Of(FinishingReason.NoEarlierRender, entry)))).Bind(kept => Use(doc, kept));
 
@@ -149,7 +147,6 @@ internal static partial class QueueRun {
            from selected in panel.Arrange(static layout => layout with { Tool = PanelInterface.Views })
            select unit;
 
-    [Description("Renders views again that failed or lost their pictures. One goes on from the frame it stopped at while its settings, the model and the place of its files are as they were, and else starts over")]
     internal static IO<Unit> Retry(RhinoDoc doc, params Seq<Guid> entries)
         => from reading in Read(doc)
            from run in IO.lift(reading.Work.Filter(_ => entries.Exists(reading.CanRetry)).ToFin(Fault.Of(FinishingReason.Missing, entries)))
@@ -191,7 +188,6 @@ internal static partial class QueueRun {
            }
            select unit;
 
-    [Description("The views as they are queued, with their files in one folder whichever Mac writes them")]
     private static IO<ViewSet> Stated(RhinoDoc doc, ViewList views)
         => from set in ViewSet.Of(doc, views)
            from folder in IO.lift(!set.Output.Delivers ? set.Output.Folder : set.Output.Folder.Of(set.Document).Map<OutputFolder>(static held => new OutputFolder.Absolute(held)))
@@ -225,7 +221,6 @@ internal static partial class QueueRun {
 
     public static IO<Unit> Follow => ViewRendering.Follow >> IO.lift(static () => ignore(Session.StartAsync(Offered)));
 
-    [Description("The folder another Rhino started this one to render. It renders that one alone, then quits")]
     internal static IO<Option<FolderPath>> Assigned
         => IO.lift(static () => Variable(FolderVariable).ToOption().Bind(static key => Conversions.Present(Environment.GetEnvironmentVariable(key))).Traverse(FolderPath.From).As());
 

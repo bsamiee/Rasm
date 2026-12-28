@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -76,7 +75,6 @@ internal sealed record CollectionContents<T>(Func<T, Item<T>> Face, Func<T, Key>
         }
     }
 
-    [Description("Folds stay open where nothing keeps which of them a person opened")]
     private bool Opens(Key key) => !Asked.Terms.IsEmpty || Unfolded.ForAll(held => held.Keys.Contains(held.Owner.Map(key.Under).IfNone(key)));
 }
 
@@ -86,14 +84,11 @@ internal sealed class CollectionRows<T>(Seq<CollectionSection<T>> sections) wher
     internal Seq<CollectionSection<T>> Sections { get; } = sections;
     internal Seq<OutlineRow<CollectionItem<T>>> Rows { get; } = sections.Bind(static section => section.Rows).Strict();
     internal Seq<Key> Keys => field = field.IsEmpty ? Rows.Map(static row => row.Key).Strict() : field;
-    [Description("The choice every build starts from, which keeps the set of its keys")]
     internal Interaction.Choose Choice => field ??= new(Keys);
-    [Description("Whether a search or a column decides the order, so that a drag cannot")]
     internal bool Ranked { get; init; }
     internal HashMap<Key, (OutlineRow<CollectionItem<T>> Row, int Index)> ByKey
         => field = field.IsEmpty ? Keyed.Index(Rows.Map(static (row, index) => (row.Key, (row, index)))) : field;
 
-    [Description("Every item that answers, in folded sections too")]
     internal Seq<T> Found => Sections.Bind(static section => section.Found);
 
     internal Option<T> Find(Key key) => ByKey.Find(key).Map(static entry => entry.Row.Item.Item);
@@ -127,7 +122,6 @@ internal sealed record OutlineRow<T>(T Item, Key Key, Option<bool> Expanded) whe
     internal Seq<View> Indented(Func<Key, Option<IO<Unit>>> toggle, Option<string> label = default)
         => toSeq(Enumerable.Repeat(Buttons.Disclosure(None), Depth)).Add(Buttons.Disclosure(Expanded, toggle(Key), Key, label));
 
-    [Description("Changes or drops the items the paths lead to, and hands their parents the children that are left")]
     internal static Fin<Seq<T>> Rewritten(Seq<T> items, Seq<Seq<Key>> paths, Func<T, Key> key, Option<(Func<T, Seq<T>> Read, Func<T, Seq<T>, Fin<T>> Write)> children, Func<T, Fin<Option<T>>> change) {
         ILookup<Key, Seq<Key>> branches = paths.Choose(static path => path.Head.Map(head => (head, path.Tail))).ToLookup(static branch => branch.head, static branch => branch.Tail);
         return items.Traverse(item => {

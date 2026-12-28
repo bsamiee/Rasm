@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using MathNet.Numerics;
 using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
@@ -27,7 +26,6 @@ public sealed partial class PlantStatus {
 
     internal StrokeStyle Stroke(StyleMetrics style, LineWeight weight) => new(Type, style.Lines.Width(weight));
 
-    [Description("A hedge along the longest side of a closed outline in the model")]
     public DrawingMarks Hedge(Seq<(UnitsNet.Length X, UnitsNet.Length Y)> outline, StyleMetrics style)
         => Along(outline.Map(at => (style.Scale.ToPaper(at.X), style.Scale.ToPaper(at.Y))), style) with { Key = [($"hedge, {Name}", Along(style.Swatch.Outline, style))] };
 
@@ -41,7 +39,6 @@ public sealed partial class PlantStatus {
         ], repeat: 2d);
 }
 
-[Description("A specimen or nursery stock. Crown and stem are diameters. The clear stem runs from the ground to the underside of the crown")]
 public sealed record Plant(string Kind, PlantSymbol Symbol, PlantStatus Status, UnitsNet.Length Height, UnitsNet.Length Crown, UnitsNet.Length Stem, UnitsNet.Length ClearStem) {
     public Fin<DrawingMarks> Plan(StyleMetrics style)
         => Symbol.Marks(Crown, Status, style, Stem).Map(marks => marks with { Key = [Key(style)] });
@@ -70,9 +67,7 @@ public sealed record PlantSymbol {
 
     public string Name { get; }
     public Seq<(Option<DrawingScale> Above, Seq<Seq<(double X, double Y)>> Rims, Seq<Seq<(double X, double Y)>> Limbs, Option<HatchFill> Fill)> Forms { get; }
-    [Description("Share of the crown the trunk is drawn at, where its diameter is not measured or not given")]
     public double StemShare { get; }
-    [Description("The trunk of a plant that stands is drawn at its measured diameter")]
     public bool StemMeasured { get; }
     public bool StemSolid { get; }
     public Option<Clause> Source { get; private init; }
@@ -137,12 +132,10 @@ public sealed record PlantSymbol {
 
     // --- [MARKS]
 
-    [Description("One plant about the origin, from the diameters of its crown and trunk in the model")]
     public Fin<DrawingMarks> Marks(UnitsNet.Length crown, PlantStatus status, StyleMetrics style, Option<UnitsNet.Length> trunk = default)
         => (Fault.Unless(SheetBounds.Positive(crown), DraftingReason.Range, crown), Fault.Unless(trunk.ForAll(SheetBounds.Positive), DraftingReason.Range, trunk))
             .Apply((_, _) => Drawn(style.Scale.ToPaper(crown), trunk.Map(style.Scale.ToPaper), status, style) with { Key = [Key(status, style)] }).As();
 
-    [Description("Name and status of this plant with its sample for a legend, as the marks of a plant state it")]
     public (string Name, DrawingMarks Sample) Key(PlantStatus status, StyleMetrics style)
         => ($"{Name}, {status.Name}", Drawn(style.Swatch.Height, None, status, style).Moved(style.Swatch.Center.X, style.Swatch.Center.Y));
 

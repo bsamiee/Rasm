@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Reflection;
@@ -234,7 +233,6 @@ public closed partial record StateShape {
 
     public Type Type => Source.Type;
 
-    [Description("The record that offers named values, or the one an optional value may hold")]
     internal Option<IDomains> Naming
         => this switch {
             Record when !Implemented(Type, typeof(INamedValues<>)).IsEmpty => Seeded().Bind(static held => held is IDomains named ? Some(named) : None),

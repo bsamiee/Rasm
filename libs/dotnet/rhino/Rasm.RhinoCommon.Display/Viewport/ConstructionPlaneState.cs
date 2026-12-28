@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.States;
@@ -14,7 +13,6 @@ namespace Rasm.RhinoCommon.Display.Viewport;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A construction plane the document keeps with its grid, and the plane any viewport works on")]
 public sealed record ConstructionPlaneState(string Name) : NamedState(Table, Name) {
     public static NamedTable Table { get; } = new(StringComparer.OrdinalIgnoreCase, static doc => IO.lift(() =>
         Conversions.Rows(doc.NamedConstructionPlanes).Map<NamedState>(static plane => new ConstructionPlaneState(plane.Name)).Strict())) {
@@ -24,12 +22,10 @@ public sealed record ConstructionPlaneState(string Name) : NamedState(Table, Nam
                 (plane, scaling) => Moved(plane, scaling) >> Written(doc, plane.Name, plane))),
     };
 
-    [Description("Saves the plane of this viewport. With neither a source nor a plane, the stored plane is saved again")]
     public Option<ViewportTarget> Source { get; init; }
 
     public Option<Plane> Plane { get; init; }
 
-    [Description("Changes the plane and its grid before they are stored")]
     public Func<ConstructionPlane, IO<Unit>> Stage { get; init; } = static _ => unitIO;
 
     public ViewportSet Targets { get; init; } = ViewportTarget.Active;
@@ -57,13 +53,11 @@ public sealed record ConstructionPlaneState(string Name) : NamedState(Table, Nam
 
     protected override IO<DocumentHold> Hold(RhinoDoc doc) => Held(doc, Targets);
 
-    [Description("Moves, turns or scales the stored plane and its grid")]
     public IO<Unit> TransformBy(RhinoDoc doc, Transform xform)
         => Edited(doc, Read(doc).Bind(plane => Moved(plane, xform) >> Written(doc, Name, plane)), new Redraw.AllViews(Deferred: true));
 
     // --- [READING]
 
-    [Description("Finds the named plane a viewport works on")]
     public static IO<Option<ConstructionPlaneState>> Current(RhinoDoc doc, ViewportTarget viewport)
         => Viewports.With(doc, viewport, row =>
             from plane in IO.lift(row.Viewport.ConstructionPlane)
@@ -73,7 +67,6 @@ public sealed record ConstructionPlaneState(string Name) : NamedState(Table, Nam
 
     public IO<ConstructionPlane> Read(RhinoDoc doc) => Stored(doc, Name).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, Name)))).OnMainThread;
 
-    [Description("The plane of a viewport with its grid, and which parts of the grid it shows")]
     public static IO<ConstructionPlane> Read(RhinoViewport viewport) => use(() => new ViewInfo(viewport)).Bind(static view => Read(view)).Bracket().OnMainThread;
 
     public static IO<ConstructionPlane> Read(ViewInfo view)

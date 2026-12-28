@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Editing.Values;
@@ -13,19 +12,16 @@ namespace Rasm.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Strokes spaced in pixels, lit from a direction across, down and above the map")]
 public sealed record Hachures(float Spacing, VectorStroke Stroke, Vector3 Light) {
-    [Description("Least share of the width on ground facing the light")] public Fraction Minimum { get; init; }
-    [Description("Pixels from joint to joint")] public float Step { get; init; } = 1f;
-    [Description("Most steps down the slope")] public int Steps { get; init; } = 64;
+    public Fraction Minimum { get; init; }
+    public float Step { get; init; } = 1f;
+    public int Steps { get; init; } = 64;
 
     internal Seq<viewport_hachure> Starts(VectorPath path, float level, float fall)
         => path.Placements(Spacing).Map(mark => new viewport_hachure { place = mark.Place, tangent = mark.Tangent, level = level, fall = fall });
 }
 
-[Description("Lines of a height picture in its pixel coordinates. Cell gives meters across and down a pixel and Rise the meters per unit of height")]
 public sealed record TerrainLines(Picture Heights, PixelExtent Extent, Vector2 Cell, float Rise = 1f) {
-    [Description("Lines over the water, numbered from one. First and growth are the distance to the first and the increase between gaps, in meters")]
     public LevelLines Water(float shore, float first, float growth, int count) {
         viewport_water_lines water = new() { cell = Cell, shore = shore, first = first, growth = growth };
         Picture field = PlannedOperation.Of(nameof(Planners.viewport_water_lines_plan), water, viewport_water_role.field, [(viewport_water_role.heights, Heights)])
@@ -33,7 +29,6 @@ public sealed record TerrainLines(Picture Heights, PixelExtent Extent, Vector2 C
         return new(field, Extent, toSeq(Range(1, count)).Map(static number => (float)number));
     }
 
-    [Description("Strokes from contour to contour, descending the stated number of intervals even where levels are unevenly spaced")]
     public IO<VectorDrawing> Downhill(MetalRenderer renderer, Hachures pen, Seq<float> levels, int rings) {
         float[] ordered = [.. levels.Distinct().Order()];
         return rings > 0 && rings < ordered.Length
@@ -42,7 +37,6 @@ public sealed record TerrainLines(Picture Heights, PixelExtent Extent, Vector2 C
             : IO.fail<VectorDrawing>(Fault.Of(ImagingReason.Range, rings));
     }
 
-    [Description("Strokes across ledges, starting at the height of each placement and descending by the given fall")]
     public IO<VectorDrawing> Across(MetalRenderer renderer, Hachures pen, Seq<VectorPath> ledges, float fall)
         => fall is > 0f and < float.PositiveInfinity ? Drawn(renderer, pen, ledges.Bind(path => pen.Starts(path, float.NaN, fall)))
             : IO.fail<VectorDrawing>(Fault.Of(ImagingReason.Range, fall));

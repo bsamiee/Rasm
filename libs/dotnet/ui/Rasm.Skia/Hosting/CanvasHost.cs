@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.ComponentModel;
 using System.Reactive.Concurrency;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -13,7 +12,6 @@ namespace Rasm.Skia.Hosting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Puts an interface on a canvas that is drawn already. Send it a Stage before the first Draw, with a Panel where Tab leaves at the last stop, or a Window where the canvas fills one")]
 public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : IPaneHost {
     private readonly int _thread = Environment.CurrentManagedThreadId;
     private readonly SynchronizationContextScheduler? _scheduler = SynchronizationContext.Current is { } context ? new(context) : null;
@@ -28,19 +26,14 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
     private bool _drawing;
     private bool _disposed;
 
-    [Description("What stands on the canvas, with the cursor to show and the text field that has the keyboard")]
     public Presentation Shown { get; private set; } = Presentation.Empty;
 
     public bool Dragging => _dragged.IsSome;
 
-    [Description("Runs each time something new stands on the canvas, for its cursor and the text input of its system")]
     public Action<Presentation> Presented { get; init; } = static _ => { };
-    [Description("Asks for the next Draw")]
     public Action Invalidated { get; init; } = static () => { };
     public Action<Error> Faulted { get; init; } = static _ => { };
-    [Description("Does what a canvas cannot: copy, paste, choose a file, speak and tap")]
     public Func<HostRequest, IO<Unit>> Requested { get; init; } = static _ => unitIO;
-    [Description("Keeps a drag among the panes. Without it Requested gets the drag")]
     public bool DragsInside { get; init; } = true;
     public PaintDevice Device { get; init; } = new PaintDevice.Raster();
     public SKImageInfo Format { get; init; } = new(0, 0, SKImageInfo.PlatformColorType, SKAlphaType.Premul);
@@ -58,7 +51,6 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
 
     private IO<bool> Sent(HostSignal signal) => IO.lift(() => _answer).Bind(answer => answer(signal));
 
-    [Description("Tells the panes of an input, a new size or scale, or a new look. The answer tells whether they took the input")]
     public IO<bool> Send(HostSignal signal)
         => signal switch {
             InputEvent input => IO.lift(() => Routed(input)).Bind(routed => Sent(routed.Event).Map(taken => taken || routed.Dropping)),
@@ -90,7 +82,6 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
 
     // --- [DRAWING]
 
-    [Description("Draws the panes at the origin of the canvas, on the picture behind them that glass and blur sample")]
     public IO<Unit> Draw(SKCanvas canvas, Option<SKImage> behind = default)
         => IO.lift(() => {
             _drawing = true;

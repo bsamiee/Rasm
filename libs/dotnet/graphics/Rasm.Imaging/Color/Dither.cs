@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
@@ -14,9 +13,7 @@ namespace Rasm.Imaging.Color;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What decides between two levels at each pixel")]
 public closed record DitherPattern {
-    [Description("Thresholds that repeat over the picture")]
     public sealed record Ordered : DitherPattern {
         public ReadOnlyMemory2D<float> Thresholds { get; }
 
@@ -29,12 +26,10 @@ public closed record DitherPattern {
         }
     }
 
-    [Description("Random thresholds, spread evenly over a tile that repeats, or drawn for each pixel alone without one")]
     public sealed record Noise(Option<(PixelExtent Extent, NoiseMask Mask)> Tile = default) : DitherPattern {
         public Option<Picture> Values => Tile.Map(static Picture (tile) => new Picture.Generated(tile.Extent, tile.Mask with { Domain = NoiseMaskDomain.Uniform }));
     }
 
-    [Description("Passes what each pixel loses on to the pixels still to be written")]
     public sealed record Diffusion(ErrorDiffusion Errors) : DitherPattern;
 
     public static Noise BlueNoise { get; } = new(Some((PixelExtent.Validated(64, 64).ThrowIfFail(), new NoiseMask())));
@@ -95,21 +90,18 @@ public sealed partial class Dither {
 }
 
 public closed record QuantizationScheme {
-    [Description("Every channel rounds to levels of its own")]
     public sealed record Uniform(Quantizer Levels, DitherPattern Pattern, float Amount, uint Period = 0u) : QuantizationScheme {
         public Transfer Encoding { get; init; } = new Transfer.Linear();
-        [Description("0 keeps the mean light of every level, 1 gives every level noise of equal strength")] public float Evenness { get; init; }
-        [Description("Share of the hue that rounding single channels may not turn")] public float PreserveHue { get; init; }
-        [Description("Side in pixels of the square that shares one threshold")] public float Cell { get; init; } = 1f;
-        [Description("Pixel of the whole picture that the first one is, so windows drawn apart round alike")] public Point First { get; init; }
+        public float Evenness { get; init; }
+        public float PreserveHue { get; init; }
+        public float Cell { get; init; } = 1f;
+        public Point First { get; init; }
     }
 
-    [Description("Every color becomes one of a palette, which holds a number of the picture's own or the lights of another picture")]
     public sealed record Palettized(Either<int, Picture> Colors, DitherPattern Pattern, float Strength, uint Period = 0u) : QuantizationScheme {
-        [Description("Pixel of the whole picture that the first one is, so windows drawn apart round alike")] public Point First { get; init; }
+        public Point First { get; init; }
     }
 
-    [Description("A picture in display code values as JPEG files give it back, each saved from the one before")]
     public sealed record Jpeg(Seq<Video.JpegSave> Saves) : QuantizationScheme;
 
     internal Option<EffectReach> Reach(EffectContext context)
@@ -120,10 +112,9 @@ public closed record QuantizationScheme {
         };
 }
 
-public sealed record OutputDither(Dither Method, [property: Range(0f, 2f)] [property: Usual(0d, 2d)] float Amount = 1f) : IEffect<OutputDither> {
+public sealed record OutputDither(Dither Method, [property: Range(0f, 2f)][property: Usual(0d, 2d)] float Amount = 1f) : IEffect<OutputDither> {
     public static OutputDither Default { get; } = new(Dither.BlueNoise);
 
-    [Description("0 keeps the mean light of every level, 1 gives every level noise of equal strength")]
     public float Evenness { get; init; }
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
@@ -143,13 +134,12 @@ public sealed record OutputDither(Dither Method, [property: Range(0f, 2f)] [prop
 }
 
 public sealed record Posterize(
-    [property: Description("Levels each color channel rounds to")][property: Range(2d, double.PositiveInfinity)] [property: Usual(2d, 24d)] int Levels = 9,
-    [property: Description("0 posterizes each channel alone, 1 keeps the hue of each light")][property: Range(0f, 1f)] float RetainHue = 0f,
-    [property: Description("Ordered dither added before rounding, in steps of one level")][property: Range(0d, double.PositiveInfinity)] [property: Usual(0d, 1d)] float DitherStrength = 0f)
+    [property: Range(2d, double.PositiveInfinity)][property: Usual(2d, 24d)] int Levels = 9,
+    [property: Range(0f, 1f)] float RetainHue = 0f,
+    [property: Range(0d, double.PositiveInfinity)][property: Usual(0d, 1d)] float DitherStrength = 0f)
     : IEffect<Posterize> {
     public static Posterize Default { get; } = new();
 
-    [Description("Side of one ordered dither cell, one pixel unless set")]
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public Option<ShortSideLength> DitherCell { get; init; }
 
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);

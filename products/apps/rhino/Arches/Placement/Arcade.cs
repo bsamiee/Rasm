@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Text.Json.Serialization;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Modeling.Placement;
@@ -14,7 +13,6 @@ internal sealed record Arcade(int Bays = 1) {
     public Seq<double> Piers { get; init; }
     public Option<ArcadeRail> Rail { get; init; }
 
-    [Description("Over a pier too narrow for the rings beside it, one stone at the foot serves both")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool SharesSpringers { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -23,14 +21,12 @@ internal sealed record Arcade(int Bays = 1) {
     [JsonIgnore]
     public int Lead => toSeq(Range(0, Bays)).Find(bay => OwnAt(bay).IsNone).IfNone(0);
 
-    [Description("Arches of the row altered on their own")]
     internal Seq<int> Altered => toSeq(Range(0, Bays)).Filter(bay => OwnAt(bay).IsSome).Strict();
 
     internal Seq<Option<double>> Widths => toSeq(Range(0, Bays)).Map(bay => OwnAt(bay).Map(static own => own.Length)).Strict();
 
     public Option<Arch> OwnAt(int bay) => Own.At(bay).Flatten();
 
-    [Description("Where each arch of the row stands. Along a curve, those without a width of their own can take what the others leave of it")]
     public Fin<Seq<ArchSpan>> Spans(Arch arch, bool filling = false) {
         return from valid in Fault.Unless(Bays > 0, ArchReason.NoArch, Bays)
                from bounded in Fault.Unless(Bays <= arch.RowCapacity, ArchReason.TooManyArches, Bays)

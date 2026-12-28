@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
@@ -165,7 +164,6 @@ public closed record ColorTransform {
         public float KeptColor { get; init; }
         public bool Extended { get; init; }
 
-        [Description("Colors at every node, red first")]
         public static Fin<Cube> From(
             int size, ReadOnlyMemory<float> samples, Vector3 domainMinimum, Vector3 domainMaximum, LutInterpolation interpolation = LutInterpolation.Tetrahedral)
             => Lut1D.Checked(samples.Span, domainMinimum, domainMaximum)
@@ -178,7 +176,6 @@ public closed record ColorTransform {
 
     public sealed record ChannelCurve(Lut1D Table, bool HueAdjust = false) : ColorTransform {
         public Lut1D Table { get; } = Table;
-        [Description("Entries each channel runs between without a flat end, and whether it rises, for a curve read backward")]
         public Option<Seq<(bool Rising, int Start, int End)>> Inversion { get; internal init; }
     }
 
@@ -212,33 +209,28 @@ public closed record ColorTransform {
     public sealed record Primary(
         Vector3 Offset, float Anchor, Vector3 Scale, float Black, float White, Vector3 Power, float Saturation, float Vibrance, float ClampBlack, float ClampWhite, Gamut Working)
         : ColorTransform {
-        [Description("Light added to black, which fades out toward 1")] public Vector3 Lift { get; init; }
-        [Description("Share of the hue a power on each channel keeps")] public float PreserveHue { get; init; }
+        public Vector3 Lift { get; init; }
+        public float PreserveHue { get; init; }
     }
 
     public sealed record Tone(GradingStyle Style, ToneZones Zones) : ColorTransform;
 
-    [Description("Curves by their knots, each its place, its value and the slope there")]
     public sealed record RgbCurve(GradingStyle Style, Arr<Vector3> Red, Arr<Vector3> Green, Arr<Vector3> Blue, Arr<Vector3> Master, float PreserveHue) : ColorTransform;
 
-    [Description("Curves by their knots, as those of the channels. One with a Period goes on past both ends")]
     public sealed record HueCurve(GradingStyle Style, Gamut Working, HashMap<HueCurveKind, Arr<Vector3>> Curves) : ColorTransform;
 
-    [Description("Grades the colors of a range")]
     public sealed record HueRange(Grading.HueRange Qualifier, GradingStyle Style, Gamut Working) : ColorTransform {
-        [Description("Turns the hue moves")] public float Shift { get; init; }
+        public float Shift { get; init; }
         public float Saturation { get; init; } = 1f;
         public float Gain { get; init; } = 1f;
-        [Description("Shows every other color in gray, and no change of the range")] public bool Isolated { get; init; }
-        [Description("Light the range is mixed toward, with its share as the last component")] public Vector4 Tint { get; init; }
-        [Description("Dye added to the color's own, 1 for twice as much and -1 for none")] public float Density { get; init; }
-        [Description("Turns the hue and scales the chroma in Oklab, where a hue stays itself as chroma rises")] public bool Perceived { get; init; }
+        public bool Isolated { get; init; }
+        public Vector4 Tint { get; init; }
+        public float Density { get; init; }
+        public bool Perceived { get; init; }
     }
 
-    [Description("Oklab colors carried from one place to another, each with its reach in lightness, in chroma and across hue. A color carried to itself holds")]
     public sealed record Moves(Seq<(Vector3 From, Vector3 To, Vector3 Reach)> Colors, float Share = 1f) : ColorTransform;
 
-    [Description("Conversion between primaries that shrinks chroma at constant Oklab hue, from the edge of the source to the edge of the target")]
     public sealed record GamutFit(Gamut Source, Gamut Target, float Onset = 0.8f, float Peak = 1f, bool Inverted = false) : ColorTransform;
 
     public sealed record SelectiveColor(InkFamilies Inks, Vector3 Response, float Monochrome, Gamut Working) : ColorTransform;
@@ -248,15 +240,13 @@ public closed record ColorTransform {
     public sealed record Night(NightSight Sight, Gamut Working) : ColorTransform;
 
     public sealed record Ramp(RampTable Colors, Gamut Working, ColorTransform TableEncoding) : ColorTransform {
-        [Description("Lightness, the cube root of luminance, at the first and last color")] public LevelRange Lightness { get; init; } = new(0f, 1f);
+        public LevelRange Lightness { get; init; } = new(0f, 1f);
     }
 
     public sealed record ToneCurve(ToneCurveShape Shape, float PreserveHue, Gamut Working, bool Inverted = false) : ColorTransform;
 
-    [Description("ACES 2 output transform for a display's peak and the gamut it shows")]
     public sealed record Aces(Luminance Peak, Gamut LimitingGamut, bool Inverted = false) : ColorTransform;
 
-    [Description("BT.2390 roll-off of light mastered to one peak and shown at another, over the luminance of a level of 1")]
     public sealed record Eetf(Luminance Source, Luminance Peak, Luminance White, float Black, float KneeOffset) : ColorTransform;
 
     public sealed record Photoreceptor(float Intensity, Option<float> Contrast, float Light, float Chromatic, Gamut Working) : ColorTransform;

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Grasshopper2.Components;
 using Grasshopper2.Doc;
 using Grasshopper2.Extensions;
@@ -157,7 +156,6 @@ public sealed partial class Relationship {
 
     internal static Seq<IDocumentObject> Found(Document document, Seq<Guid> ids) => Conversions.Rows(ids.Distinct().Map(document.Objects.Find));
 
-    [Description("Grasshopper draws no wire from a Shout to what listens to it, and its connectivity has none either")]
     private static Option<Guid> Heard(IDocumentObject member)
         => member is Listen { DependencyIndex: Listen.Dependency.Local, ShoutId: var shout } ? Conversions.Present(shout) : None;
 

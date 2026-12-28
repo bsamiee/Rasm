@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -153,7 +152,6 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
         }
     }
 
-    [Description("What pressing the row does, where one press does it")]
     private Option<CommandState<TState>> Stated(Row<TState> row)
         => row switch {
             Command<TState> command => CommandState.Resolve(command, State),

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging.Shading;
 
@@ -6,8 +5,7 @@ namespace Rasm.Imaging.Patterns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A shape as the steps a shader walks, where a join takes what the steps before it left")]
-public sealed record DistanceProgram(Seq<field_instruction> Steps, [property: Description("Shapes held at once")] int Depth) {
+public sealed record DistanceProgram(Seq<field_instruction> Steps, int Depth) {
     private readonly record struct Outline(
         Seq<(Seq<field_instruction> Copies, field_instruction Step)> Steps, int Depth, Seq<(Picture Picture, bool Layered)> Pictures = default) {
         internal Trampoline<Outline> Joined(shading_distance_field operation, float amount = 0f, Outline over = default) {
@@ -18,12 +16,10 @@ public sealed record DistanceProgram(Seq<field_instruction> Steps, [property: De
         }
     }
 
-    [Description("Picture of distances its traced figures are read from, with a figure in each layer where it is a texture array")]
     public Option<(Picture Picture, bool Layered)> Distances { get; init; }
 
     public field_program Header => new() { count = (uint)Steps.Count, depth = (uint)Depth };
 
-    [Description("The steps of a shape over points a frame turns into its lengths, up along the second axis")]
     public static Fin<DistanceProgram> Of(DistanceField field, Matrix3x2 frame) {
         Outline outline = Lowered(field, frame, []).Run();
         Seq<field_instruction> steps = outline.Steps

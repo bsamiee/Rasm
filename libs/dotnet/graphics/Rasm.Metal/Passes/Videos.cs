@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Metal;
 using Rasm.ClangSharp;
@@ -16,7 +15,6 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Videos {
-    [Description("Display values, which an effect hands over in the transfer of its display. Native takes them as they stand")]
     private static readonly shading_color_pixel s_codes = new() { encoding = new() { transfer = shading_color_transfer.srgb }, alpha = shading_color_alpha.premultiplied };
 
     // --- [PLAYBACK]
@@ -27,7 +25,6 @@ internal static class Videos {
             .. played.Drives.Map(static (drive, index) => (imaging_video_role.first_drive + (uint)index, new PlannedSource(drive))),
         ]).Asking(beside: [imaging_video_role.later, imaging_video_role.wall, imaging_video_role.tile]);
 
-    [Description("What the picture is given as: what the camera sees, or what the display shows where no path leads there")]
     private static imaging_video_role Given(PlayedFrame played)
         => played.Settings.Path.Exists(static path => path.Standard.Raster.Lines > 0) ? imaging_video_role.picture : imaging_video_role.shown;
 

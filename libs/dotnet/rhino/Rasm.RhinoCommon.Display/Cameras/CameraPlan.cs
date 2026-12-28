@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
@@ -24,13 +23,11 @@ namespace Rasm.RhinoCommon.Display.Cameras;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Draws cameras on a view from above: where each stands, which way it looks and how much it sees, with their paths, marks, a scale and a north")]
 public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Key, CameraView Camera)> Cameras) : View.Component {
     private sealed record Placement(Key Key, CameraView Camera, Vector2 Position, Vector2 Direction, Seq<Vector2> Field, GradientShape Fade);
 
     private const float Directed = 1f / 8f;
 
-    [Description("Border of a plan that keeps the direction of every camera on it")]
     public const double Border = 1d / (1d - 2d * Directed);
 
     private const float Reach = 8f;
@@ -53,15 +50,12 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
 
     public Option<ImageSource> Model { get; init; }
 
-    [Description("Paths over the plan. The one of an aim is dashed")]
     public Seq<(Seq<Point3d> Points, bool Aim)> Traces { get; init; }
 
     public Seq<(Key Key, Point3d At)> Marks { get; init; }
 
-    [Description("Points of a path a person drags over the plan, each at the height it has")]
     public Option<Bound<Seq<Point3d>>> Stations { get; init; }
 
-    [Description("Draws all a camera sees up to its target, in place of its direction alone")]
     public bool Fields { get; init; }
 
     public bool Interactive { get; init; } = true;
@@ -80,7 +74,6 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
 
     // --- [PROJECTION]
 
-    [Description("The view straight down on a space, along the axes of a plane")]
     public static Fin<CameraView> Above(Rhino.Geometry.Plane orientation, BoundingBox bounds, Size pixels, LengthUnit units, double minimumSpan, double border = Border)
         => from valid in Fault.Unless(orientation.IsValid && bounds.IsValid && pixels is { Width: > 0, Height: > 0 }
                 && minimumSpan is > 0d and < double.PositiveInfinity && border is >= 1d and < double.PositiveInfinity,

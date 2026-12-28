@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
@@ -17,15 +16,15 @@ namespace Rasm.Imaging.Patterns;
 public enum GradientKind {
     Linear,
     Radial,
-    [Description("Around the center, from the left counterclockwise")] Angular,
+    Angular,
     Box,
 }
 
 public sealed record GradientFill(
     GradientKind Kind,
     FieldPlacement Placement,
-    [property: Description("Distance across from the center where the ramp ends, half the span of a linear ramp")][property: Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)][property: Usual(0.1d, 1.5d)] ShortSideLength Width,
-    [property: Description("Distance down from the center where a radial or box ramp ends")][property: Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] ShortSideLength Height,
+    [property: Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)][property: Usual(0.1d, 1.5d)] ShortSideLength Width,
+    [property: Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] ShortSideLength Height,
     ColorRamp Colors) : IEffect<GradientFill> {
     public static GradientFill Default { get; } = new(GradientKind.Linear, FieldPlacement.Default, ShortSideLength.Create(0.5f), ShortSideLength.Create(0.5f),
         Ramps.Threshold(new Unicolour(ColourSpace.Rgb, 0.39d, 0.58d, 0.93d, 0.3d), Fraction.MinValue, Fraction.MaxValue, eased: true));
@@ -50,7 +49,6 @@ public sealed record CornerGradient(Unicolour TopLeft, Unicolour TopRight, Unico
         new Unicolour(ColourSpace.Rgb, 0.86d, 0.57d, 0.39d, 0.28d), Ramps.Clear,
         new Unicolour(ColourSpace.Rgb, 0.38d, 0.63d, 0.8d, 0.24d), Ramps.Clear);
 
-    [Description("Share of quintic easing in the blend between corners")]
     public Fraction Ease { get; init; } = Fraction.MaxValue;
 
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
@@ -75,8 +73,8 @@ public sealed record ColorPoint(UnitPoint Position, Unicolour Color) {
 }
 
 public sealed record ColorField(Seq<ColorPoint> Points,
-    [property: Description("Strength of the Gaussian falloff per squared short side")][property: Range(0d, double.PositiveInfinity)][property: Usual(0d, 20d)] float Falloff = 5f,
-    [property: Description("Dither amplitude in 8-bit code steps")][property: Range(0d, double.PositiveInfinity)] float Grain = 0.8f,
+    [property: Range(0d, double.PositiveInfinity)][property: Usual(0d, 20d)] float Falloff = 5f,
+    [property: Range(0d, double.PositiveInfinity)] float Grain = 0.8f,
     int Seed = 0) : IEffect<ColorField> {
     public static ColorField Default { get; } = new([
         new ColorPoint(new UnitPoint(Fraction.Clamped(0.2f), Fraction.Clamped(0.2f)), new Unicolour(ColourSpace.Rgb, 0.96d, 0.62d, 0.34d, 0.32d)),
@@ -87,7 +85,6 @@ public sealed record ColorField(Seq<ColorPoint> Points,
         Points = Default.Points.Map(static (point, index) => point with { Drift = new Vector2(0.04f, -0.025f) * (index is 0 ? 1f : -1f) }),
     };
 
-    [Description("Direction and extra radius in short sides from the first two lanes of a field")]
     public Option<Field> Streak { get; init; }
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
@@ -104,12 +101,11 @@ public sealed record ColorField(Seq<ColorPoint> Points,
                layer => layer.Converted(ColorEncoding.LinearSrgb, context.Encoding)));
 }
 
-[Description("Colors that run together from points, each by its place as a share of the picture and its light beside its alpha. Linear Rec.709")]
 public sealed record ColorFieldLayer(Seq<(Vector2 At, Vector4 Light)> Points, float Falloff, float Grain, HashSeed Seed) : PictureGenerator {
     public Option<Field> Streak { get; init; }
     public float Time { get; init; }
 
-    [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

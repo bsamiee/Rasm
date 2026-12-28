@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Arches.Placement;
 using Arches.Viewport.Controls;
@@ -81,7 +80,6 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
         => toSeq(shape.Named().Filter(static row => row.Name.Source.IsSome).Map(static row => Called(row.Name)).Distinct()) is { IsEmpty: false } names
             ? string.Join(" · ", names) : LocalText.Of(shape.Type.Title).Local;
 
-    [Description("The name in the letters of Rhino's language, as its builders write it where one is recorded")]
     internal static string Called(ArchName name)
         => (LocalText.Culture.TwoLetterISOLanguageName is "fa" ? name.Persian : None).IfNone(() => LocalText.Of(name.Title).Local);
 
@@ -145,7 +143,6 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
                 .Choose(target => target.Value.Bay(bay).ToOption().Map(one => target with { Value = one })).Strict()), row.Changed,
             commit => row.Write(new Commit<ArchState>(commit.Name, (target, state) => state.Touched ? state.Within(target, commit, [bay]) : state))) { Atomic = row.Atomic };
 
-    [Description("The row, where what is written goes to the arches altered on their own as well")]
     public static StateSource<ArchState> EveryBay(StateSource<ArchState> row)
         => row with {
             Write = commit => row.Write(new Commit<ArchState>(commit.Name, (target, state) => commit.Change(target, state)

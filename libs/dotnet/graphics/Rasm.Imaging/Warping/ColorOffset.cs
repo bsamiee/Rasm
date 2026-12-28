@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Imaging.Cameras;
@@ -13,14 +12,10 @@ namespace Rasm.Imaging.Warping;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed partial record ColorOffset : IEffect<ColorOffset> {
-    [Description("Blur of a distant point. With a measured lens this limits the blur its focus gives")]
     public ShortSideLength Radius { get; init; } = Defocus.Portrait.Radius.Value;
-    [Description("Distance where the colors meet. Uses the focus of the lens or camera when omitted")]
     public Option<UnitsNet.Length> FocusDistance { get; init; }
     public Option<Cameras.Lens> Lens { get; init; }
-    [Description("Camera-space normal of the plane where the colors meet")]
     public Option<Vector3> FocusNormal { get; init; }
-    [Description("Where the colors travel the full distance")]
     public Coverage Share { get; init; } = Coverage.Whole;
 
     private bool Focused => Focus is not 0f && (float)Radius is not 0f;
@@ -56,7 +51,6 @@ public sealed partial record ColorOffset : IEffect<ColorOffset> {
            select lens.Map(held => held with { Window = context.Window });
 }
 
-[Description("Colors displaced in linear light by signed blur radii and motion over a span of seconds")]
 public sealed record SeparatedColors(ColorOffset Settings) : ImageFilter {
     public Option<DefocusFilter> Blur { get; init; }
     public Option<(Picture Vectors, float Span)> Motion { get; init; }

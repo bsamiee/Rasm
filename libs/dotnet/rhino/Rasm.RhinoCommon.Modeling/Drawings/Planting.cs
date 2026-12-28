@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Geometries.Prepared;
 using NetTopologySuite.Geometries.Utilities;
@@ -19,7 +18,6 @@ public sealed record Planting(Plane Ground, LengthUnit Units, params Seq<(Point3
     public Seq<(Plant Plant, int Count)> Schedule
         => toSeq(Specimens.GroupBy(static row => row.Plant).Select(static group => (group.Key, group.Count()))).Strict();
 
-    [Description("Touching crowns share an outline. Each visible part keeps its pen. Each stem, fill and symbol remains")]
     public Fin<DrawingMarks> Plan(StyleMetrics style, bool merge = true)
         => Marks(style, Ground, static (plant, pen) => plant.Plan(pen)).Map(rows => {
             DrawingMarks all = rows.Fold(new DrawingMarks(), static (held, next) => held + next);
@@ -64,7 +62,6 @@ public sealed record Planting(Plane Ground, LengthUnit Units, params Seq<(Point3
         }
     }
 
-    [Description("Elevation silhouettes facing the eye, their feet at the planting sites. Sources name the specimen for each face")]
     public IO<Shapes<Brep>> Cards(Tolerances tolerances, StyleMetrics style, Point3d eye)
         => from drawings in IO.lift(Calls.Each(Specimens, (row, index) => row.Plant.Elevation(style).Map(marks => {
             Vector3d across = Vector3d.CrossProduct(Ground.ZAxis, eye - row.At);
@@ -81,7 +78,6 @@ public sealed record Planting(Plane Ground, LengthUnit Units, params Seq<(Point3
 
     // --- [SCATTER]
 
-    [Description("Density gives the share to keep at a model point. Each site fits a crown of twice its radius. Neighbours in the Delaunay triangulation take different kinds")]
     public static IO<Planting> Scatter(Tolerances tolerances, PlanarFigure region, LengthUnit units, Rasm.Geometry.PointDistribution distribution,
         Seq<Plant> stock, Func<Point3d, double> density, UnitsNet.Length clearance, float contact = 1f)
         => from shape in region.Polygonal(tolerances)

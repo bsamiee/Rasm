@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.ComponentModel;
 using Rasm.Imaging.Masks;
 
 namespace Rasm.Imaging.Color;
@@ -10,12 +9,12 @@ public enum AlphaComposition { SrcOver, Src, SrcAtop, SrcIn, SrcOut, Dest, DestA
 
 public closed record BlendingSpace(Gamut Working) {
     public sealed record SceneLinear(Gamut Working) : BlendingSpace(Working) {
-        [Description("Share of the reference white a source reflects when it leaves the backdrop unchanged")] public float Grey { get; init; } = Metering.MiddleGray;
+        public float Grey { get; init; } = Metering.MiddleGray;
     }
 
     public sealed record Logarithmic(Gamut Working) : BlendingSpace(Working) {
-        [Description("Share of the reference white at half the signal")] public float Grey { get; init; } = Metering.MiddleGray;
-        [Description("Stops from grey to the full signal")] public float Latitude { get; init; } = 10f;
+        public float Grey { get; init; } = Metering.MiddleGray;
+        public float Latitude { get; init; } = 10f;
     }
 
     public sealed record Display(Gamut Working) : BlendingSpace(Working);
@@ -25,7 +24,7 @@ public closed record BlendingSpace(Gamut Working) {
     public static BlendingSpace Scene { get; } = new SceneLinear(Gamut.StandardRgb);
     public static BlendingSpace Stored { get; } = new Signal(Gamut.StandardRgb);
 
-    [Description("Pixel value of the reference white, 1 for relative light and 203 for candelas per square meter")] public float White { get; init; } = 1f;
+    public float White { get; init; } = 1f;
 }
 
 [SmartEnum<string>]

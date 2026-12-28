@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Eto.Drawing;
 using Eto.Forms;
@@ -21,10 +20,8 @@ namespace Rasm.Grasshopper.Canvases;
 public closed record ObjectPlacement {
     public sealed record Align(Orientation Axis, float Edge, Option<float> Coordinate = default) : ObjectPlacement;
 
-    [Description("Evens the space between objects and leaves the outer two where they are")]
     public sealed record Distribute(Orientation Axis) : ObjectPlacement;
 
-    [Description("Sets objects one gap apart, the gap of the snapping settings unless stated")]
     public sealed record Stack(Orientation Axis, Option<int> Gap = default) : ObjectPlacement;
 
     public sealed record Level : ObjectPlacement;
@@ -95,7 +92,6 @@ public closed record ObjectPlacement {
         return toSeq(document.Objects.Forwards).Filter(item => chosen.Contains(item.InstanceId) || Docked(item).Exists(blocks.Contains)).Strict();
     }
 
-    [Description("Sliders and other inputs docked to each other. Grasshopper stacks them under the top one, so they move together or not at all")]
     private static Option<Guid> Docked(IDocumentObject item) => Conversions.Present(item.CustomValues.Get("Attr.Platoon", Guid.Empty));
 
     private static float Alignment(Align align, Seq<(PointF Pivot, RectangleF Bounds)> boxes) {

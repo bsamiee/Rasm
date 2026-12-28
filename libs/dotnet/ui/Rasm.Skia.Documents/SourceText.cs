@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Text;
 using Rasm.Editing;
@@ -78,12 +77,10 @@ internal sealed class SourceText {
 }
 
 internal sealed record Folding(HashMap<int, int> Folds, HashMap<int, int> Closed, Func<int, Option<IO<Unit>>> Toggle) {
-    [Description("Rows in sight, going from the first row of a closed fold to the one after its last")]
     internal static Seq<int> Shown(int count, HashMap<int, int> closed)
         => toSeq(LanguageExt.List.unfold(0, row => row < count ? Some((row, closed.Find(row).IfNone(row + 1))) : Option<(int, int)>.None)).Strict();
 }
 
-[Description("What a file, a comparison and a page share: words to find, a selection and folds, each kept by the session where the caller holds none")]
 internal sealed class Reader {
     private static readonly Messages s_words = Messages.Of(typeof(CodeView).Assembly);
 
@@ -110,7 +107,6 @@ internal sealed class Reader {
             Value = bound.Value.Filter(held => string.Equals(held.Text, content, StringComparison.Ordinal)) || Some(new TextSelection(content, 0, 0)),
         });
 
-    [Description("A line as written. Spans that lost or changed a letter of it are left out, so what a person reads is what they copy")]
     internal Seq<Span> Written(string source, Seq<Span> spans, Seq<LineMark> marks)
         => Find.Marked(source, string.Equals(string.Concat(spans.Map(static span => span.Text)), source, StringComparison.Ordinal) ? spans : [source],
             marks.Choose(static mark => (mark.Range || mark.Role.Map(static _ => System.Range.All)).Map(at => (at, mark.Role, mark.States))).Strict(), Culture);

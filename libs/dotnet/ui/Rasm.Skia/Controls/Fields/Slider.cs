@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
@@ -41,9 +40,7 @@ public sealed record SliderStyle : Monoid<SliderStyle> {
     public Option<bool> ShowsArrows { get; init; }
     public Option<AxisRange> Band { get; init; }
     public Option<BoxSizing> Thumb { get; init; }
-    [Description("How the track, the span, the handles and the marks of a slider look, by their roles. Other controls that draw with these roles keep their look")]
     public StyleSheet Rules { get; init; } = StyleSheet.Empty;
-    [Description("What changes for a slider with pictures behind its track, such as a taller one that shows them")]
     public Option<SliderStyle> OverPictures { get; init; }
 
     public SliderStyle Combine(SliderStyle rhs)
@@ -83,7 +80,6 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
         => Kind == ControlKind.Scrub || ((Kind == ControlKind.Bar || Kind == ControlKind.Dial)
             && Resolved(context).Caption.Exists(static place => place.ShowsName));
 
-    [Description("What the sheet around it says of a slider, then of one over pictures, then what this one says itself")]
     private SliderStyle Resolved(BuildContext context) {
         SliderStyle sheet = context.Style<SliderStyle>();
         SliderStyle stated = sheet.OverPictures.Filter(_ => !Behind.IsEmpty).Fold(sheet, static (held, over) => held.Combine(over)).Combine(Style.Rules.Of<SliderStyle>());

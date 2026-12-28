@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -18,10 +17,8 @@ public sealed record PositionState(string Name) : NamedState(Table, Name) {
         Hold = static (doc, _) => IO.lift(() => Conversions.Rows(doc.NamedPositions.Ids).Bind(id => Conversions.Rows(doc.NamedPositions.ObjectIds(id)))).Bind(objects => Placed(doc, objects)),
     };
 
-    [Description("Saves these objects, or those the state already holds when none are named")]
     public Option<ObjectTarget> Objects { get; init; }
 
-    [Description("Refuses to restore while an object made by history would stay where it is, as Rhino leaves those out")]
     public bool FailOnSkipped { get; init; }
 
     // --- [STATES]
@@ -59,7 +56,6 @@ public sealed record PositionState(string Name) : NamedState(Table, Name) {
 
     // --- [OBJECTS]
 
-    [Description("Lists each object with where the state puts it, and whether Rhino leaves it out of a restore")]
     public IO<Seq<(Guid ObjectId, Transform Placement, bool Skipped)>> Placements(RhinoDoc doc)
         => Located(doc).Bind(id => IO.lift(() => Calls.Each(Conversions.Rows(doc.NamedPositions.Objects(id)), (found, index) => {
             Transform placement = Transform.Unset;
@@ -91,10 +87,8 @@ public sealed record SelectionState(string Name) : NamedState(Table, Name) {
         Hold = static (doc, _) => SelectionSet.Read(doc).Map(held => new DocumentHold(held.Select(doc, SelectionChange.Replace))),
     };
 
-    [Description("Saves these members, or what is selected when none are named")]
     public Option<SelectionSet> Members { get; init; }
 
-    [Description("Replaces, adds to or takes from the stored members on a save, and from the current selection on a restore")]
     public SelectionChange Change { get; init; } = SelectionChange.Replace;
 
     // --- [STATES]

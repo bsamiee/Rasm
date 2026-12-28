@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
@@ -13,17 +12,13 @@ namespace Rasm.Materials.Interchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A picture and what it was taken for")]
-public sealed record TextureMatch(string Source, [property: Description("Pictures with one name make one material")] string Material) {
+public sealed record TextureMatch(string Source, string Material) {
     private const string Archive = ".zip";
 
-    [Description("Layer of a file that holds several")]
     public Option<string> Layer { get; init; }
 
-    [Description("What its channels hold, none where nothing tells")]
     public Option<TextureFile> Format { get; init; }
 
-    [Description("Told by its pixels alone, so worth a look")]
     public bool IsMeasured { get; init; }
 
     internal FileMetadata Metadata { get; init; } = FileMetadata.Empty;
@@ -139,10 +134,9 @@ internal sealed record TexturePicture(TextureMatch Match, PixelFrame Values) {
     }
 }
 
-internal sealed record TextureKnown(TextureFile File, Seq<TextureLane> Assumed, [property: Description("Letters that each stand for a channel, 0 where a word or capitals say it")] int Letters, string Material) {
+internal sealed record TextureKnown(TextureFile File, Seq<TextureLane> Assumed, int Letters, string Material) {
     internal required int First { get; init; }
     internal required int End { get; init; }
-    [Description("What the name says from here to its end")]
     internal required string Ending { get; init; }
 }
 
@@ -175,7 +169,6 @@ internal sealed partial record TextureName(Seq<(string Text, int Start, bool Alo
 
     internal static bool PointsDown(TextureFile file) => s_down.Contains(Bare(file));
 
-    [Description("Kinds of file the words of the name tell, the nearest to its end first")]
     internal Seq<TextureKnown> Kinds(ILookup<string, string> following) {
         return toSeq(from first in Enumerable.Range(0, Words.Count)
                      from count in Enumerable.Range(1, Words.Count - first)
@@ -276,7 +269,6 @@ internal static class PictureReading {
         return float.Abs(share) > 0.02f ? Some(share < 0f) : None;
     }
 
-    [Description("Height from black to white in repeats, from a normal map of the same surface")]
     internal static Option<float> Relief(Seq<TexturePicture> pictures)
         => (pictures.Find(static picture => picture.Match.Holds(MaterialProperty.GeometryNormal)), pictures.Find(static picture => picture.Match.Holds(MaterialProperty.Height))).Apply(static (normals, heights) => {
             bool down = normals.Match.Lanes.Exists(static lane => lane.Inverted);

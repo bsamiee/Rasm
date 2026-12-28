@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -30,7 +29,6 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
     public static PixelReader Declared(PixelExtent extent, PixelContent content)
         => new(extent, new Rectangle(0, 0, extent.Width, extent.Height), content, static region => IO.fail<PixelFrame>(Fault.Of(ImagingReason.NoSamples, region)));
 
-    [Description("Pixels a file decodes into place, a region at a time, with the areas it could not fill")]
     internal static PixelReader Decoded(PixelExtent extent, PixelContent content, string path, bool partial, Func<Rectangle, Memory2D<Vector4>, CancellationToken, IEnumerable<PixelDamage>> fill)
         => Declared(extent, content) with {
             Read = region => IO.lift(Fin<PixelFrame> (environment) => PixelExtent.Validated(region.Width, region.Height).Bind(size => {
@@ -70,34 +68,29 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
 
     internal PixelReader As(PixelContent content) => this with { Content = content, Read = region => Read(region).Map(frame => frame.As(content)) };
 
-    [Description("A picture whose first region reads all of it, kept for the regions after")]
     internal static PixelReader Whole(PixelExtent extent, Rectangle window, PixelContent content, IO<PixelFrame> read) {
         Atom<Option<PixelFrame>> kept = Atom(Option<PixelFrame>.None);
         return new(extent, window, content, _ => kept.ValueIO.Bind(held => held.Match(
             Some: IO.pure, None: () => read.Bind(frame => kept.SwapIO(_ => Some(frame)).Map(_ => frame)))));
     }
 
-    [Description("The picture upright, from the orientation its file states. One stored turned is read whole")]
     internal PixelReader Turned(int orientation) {
         PixelExtent upright = orientation >= 5 ? Extent.Transposed : Extent;
         return orientation is < 2 or > 8 ? this
             : Whole(upright, new Rectangle(0, 0, upright.Width, upright.Height), Content, Read(Window).Map(frame => frame.Turned(orientation)));
     }
 
-    [Description("The same picture in another encoding, each part converted as it is read")]
     public PixelReader Converted(ColorEncoding target)
         => Content.Encoding == Some(target) ? this : this with { Content = Content.Converted(target), Read = region => Read(region).Bind(frame => IO.lift(() => frame.Converted(target))) };
 
     // --- [REGIONS]
 
-    [Description("The pixels of one region, or of the whole window")]
     public IO<PixelFrame> Cut(Option<Rectangle> region = default)
         => region.Map(asked => Rectangle.Intersect(Window, asked)).IfNone(Window) switch {
             { Width: > 0, Height: > 0 } held => Read(held).Bind(frame => IO.lift(frame.Cut(held))),
             _ => IO.fail<PixelFrame>(Fault.Of(ImagingReason.NoSamples, region)),
         };
 
-    [Description("The part of the picture its window holds, as a picture of its own")]
     public Fin<PixelReader> Rebased()
         => Fills ? this : PixelExtent.Validated(Window.Width, Window.Height).Map(extent => Declared(extent, Content) with {
             Integers = Integers,
@@ -105,7 +98,6 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
                 frame.Placed(new Point(frame.Origin.X - Window.X, frame.Origin.Y - Window.Y), extent)),
         });
 
-    [Description("The same picture at a smaller size, read a strip at a time. A pixel is the mean of what it covers, or the one in its middle where values must not mix")]
     public Fin<PixelReader> Reduced(PixelExtent size, bool averaged = true) {
         return Extent == size ? this :
             from whole in Fault.Unless(Fills && !Integers, ImagingReason.Unsupported, (Window, Integers))
@@ -132,7 +124,6 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
                 (int)(((long)strip.Right * Extent.Width + size.Width - 1L) / size.Width), (int)(((long)strip.Bottom * Extent.Height + size.Height - 1L) / size.Height));
     }
 
-    [Description("Squares of the picture at its own size, spread evenly and laid side by side, for what looks at single pixels of a picture too large to hold. There are no more of them across or down than stated")]
     public IO<PixelFrame> Sampled(int side, int most) {
         int held = int.Clamp(side, 1, Extent.ShortSide);
         (int columns, int rows) = (int.Clamp(most, 1, Extent.Width / held), int.Clamp(most, 1, Extent.Height / held));
@@ -186,7 +177,6 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
         private static int Middle(int at, int full, int size) => (int)((2L * at + 1L) * full / (2L * size));
     }
 
-    [Description("The same picture, and what its file states once each row has been read, with the light levels of those rows where PQ or HLG leaves them out")]
     internal (PixelReader Pixels, IO<FileMetadata> Metadata) Metered(FileMetadata stated) {
         return Content.Encoding.Map(static encoding => encoding.Transfer)
             .Filter(transfer => transfer is Transfer.Pq or Transfer.Hlg && (stated.Peak.IsNone || stated.Average.IsNone))
@@ -211,7 +201,6 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
 
     // --- [BANDS]
 
-    [Description("Hands over whole rows from the top, many at a time, with the index of the first. The next are read once these have been taken")]
     public IO<Unit> ReadRows(AlphaConvention alpha, Action<int, ReadOnlySpan<Vector4>> rows, Option<ColorEncoding> encoding = default)
         => Bands([this], 1, (_, band, frame) => IO.lift(() => frame.Read(band.Top, band.Bottom, alpha, rows, encoding)));
 

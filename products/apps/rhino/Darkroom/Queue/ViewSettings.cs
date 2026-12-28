@@ -19,7 +19,6 @@ namespace Darkroom.Queue;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[Description("What a person sets on a view. The panel asks for one of them at a time, the command and a macro list them all")]
 internal static class ViewSettings {
     internal static Field<QueuedRender, Option<Guid>> Look(LookLibrary looks)
         => Held("Views.Look", Property.Of(static (QueuedRender entry) => entry.Look) with {
@@ -78,7 +77,6 @@ internal static class ViewSettings {
 
     // --- [LENS]
 
-    [Description("How much the lens of a view takes in: a measure its camera has, and the value of it. The camera is the one the view is framed with")]
     internal static Seq<Field<(QueuedRender Entry, CameraView Camera)>> Framing { get; } = [
         (Row.Of<(QueuedRender Entry, CameraView Camera), CameraMeasure>("Framing", static held => Some(Measured(held)),
             static (held, measure) => measure.Of(held.Camera).ToFin(Fault.Of(RhinoReason.Unsupported, measure)).Bind(value => Framed(held, new CameraFraming(measure, value))),

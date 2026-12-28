@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -6,17 +5,14 @@ namespace Rasm.RhinoCommon.Widgets.Drawing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Chart that stands in a view. Its points light up with the parts they are linked to, and those parts with them")]
 public sealed record ViewportPlot(PartFrame Frame, params Seq<(ScalarPoint At, Seq<(WidgetPart Target, Readout Caption)> Links)> Points) {
     private readonly record struct Engagement(Scalar Active, Scalar Strength);
 
-    [Description("How near the pointer comes to a point to light it, in points, and whether nearness to a linked part counts as well. None lights a point only while the pointer is on its part")]
     public Option<(double Radius, bool TrackTargets)> Nearby {
         get;
         init => field = value.Map(static near => Fault.Unless(near.Radius is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, near.Radius).Map(_ => near).ThrowIfFail());
     } = (40d, true);
 
-    [Description("Strength of a lit point, by the distance of the pointer from 0 to 1")]
     public Func<Scalar, Scalar> Emphasis { get; init; } = static distance => 1d - 0.5d * distance;
     public Option<WidgetStyle> Trace { get; init; }
     public Option<Func<WidgetPart, Scalar, WidgetPart>> Marker { get; init; }
@@ -41,7 +37,6 @@ public sealed record ViewportPlot(PartFrame Frame, params Seq<(ScalarPoint At, S
         return (Size: new Vector2d(width, height), Body: plot, Labels: labels);
     }
 
-    [Description("Draws each point from its place, its index and how strongly it is lit, from 0 to 1")]
     public Widget Draw(Func<ScalarPoint, int, Scalar, Seq<WidgetPart>> marks) {
         Seq<(WidgetPart Target, Readout Caption)> links = toSeq(Points.Bind(static point => point.Links).DistinctBy(static link => link.Target.Identity)).Strict();
         (Seq<Engagement> states, Seq<WidgetPart> labels) = Nearby.Match(Some: near => InRange(links, near.Radius, near.TrackTargets), None: () => OnTargets(links));

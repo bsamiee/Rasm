@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.Versioning;
 using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Documents.Settings;
@@ -14,13 +13,11 @@ namespace Rasm.RhinoCommon.Display.Capture;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A printer of this machine by its name, with the papers it takes and what is printed on it")]
 public sealed record Printer(string Name) {
     public int Copies { get; init; } = 1;
 
     public static IO<Seq<Printer>> Installed => IO.lift(static () => Conversions.Rows(HostUtils.GetPrinterNames()).Map(static name => new Printer(name)).Strict());
 
-    [Description("Each paper upright and turned, with the part the printer reaches")]
     public IO<Seq<PrintPaper>> Papers
         => IO.lift(() => Conversions.Rows(HostUtils.GetPrinterFormNames(Name)).Bind(form => toSeq(SheetOrientation.Items).Choose(turned =>
             HostUtils.GetPrinterFormSize(Name, form, out double width, out double height)
@@ -29,7 +26,6 @@ public sealed record Printer(string Name) {
                     Millimeters(left), Millimeters(top), Millimeters(right), Millimeters(bottom)))
                 : None)).Strict());
 
-    [Description("Dots per inch across and up")]
     public IO<(double Across, double Up)> Resolution
         => IO.lift(() => {
             (double across, double up) = (HostUtils.GetPrinterDPI(Name, horizontal: true), HostUtils.GetPrinterDPI(Name, horizontal: false));
@@ -37,7 +33,6 @@ public sealed record Printer(string Name) {
                 .Map(_ => (Across: across, Up: up));
         });
 
-    [Description("Page sizes a person can choose for a PDF in Rhino. Hold a longer list to offer more of them for a while")]
     public static Preference<Seq<PrintedPageDefinition>> PdfPages { get; } = Preference.Of(
         IO.lift(static () => toSeq(FilePdf.GetCustomPages()).Strict()).OnMainThread, static pages => IO.lift(() => FilePdf.SetCustomPages([.. pages])).OnMainThread,
         same: Some<Func<Seq<PrintedPageDefinition>, Seq<PrintedPageDefinition>, bool>>(static (left, right) => left.Map(Stated) == right.Map(Stated)));
@@ -52,7 +47,6 @@ public sealed record Printer(string Name) {
 
     // --- [PRINTING]
 
-    [Description("Prints the pages in their order, each on its own paper, and refuses what this machine can't print before the first sheet")]
     public IO<Unit> Print(RhinoDoc doc, params Seq<PageCapture> pages)
         => (from counted in IO.lift(Fault.Unless(Copies > 0, RhinoReason.OutOfRange, Copies))
             from sheets in pages.MapM(page => page.Pages(doc)).Map(static found => found.Flatten().Strict())
@@ -67,7 +61,6 @@ public sealed record Printer(string Name) {
            from printed in AppKitPrinting.Print(ink.ToArray(), Name, Copies)
            select printed;
 
-    [Description("Finds what a printer cannot draw true on each layout, including layouts printed as pictures under marks on Windows")]
     public static IO<Seq<PrintPreflight>> Preflight(RhinoDoc doc, PageCapture capture, Option<UnitsNet.Length> finest = default)
         => capture.Pages(doc).Bind(sheets => sheets.MapM(sheet => sheet.Layout.Traverse(layout =>
             from prepared in sheet.Prepared

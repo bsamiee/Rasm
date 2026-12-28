@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.Versioning;
@@ -34,14 +33,12 @@ namespace Rasm.RhinoCommon.Imaging;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Where a picture shows, by the light, the distance or the place of its pixels")]
 public closed record FrameKey {
     public sealed record Light(float Stops = 0f) : FrameKey;
     public sealed record Distance(UnitsNet.Length Within) : FrameKey;
     public sealed record Line(UnitLine Across) : FrameKey;
 }
 
-[Description("What a frame shows: its light through a chain of effects, one of its channels, or the light of another frame")]
 public readonly union FramePicture(EffectChain, RenderChannel, GradedFrame);
 
 [SupportedOSPlatform("macos")]
@@ -120,7 +117,6 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     public Option<NodaTime.Duration> Time => _run.Time;
     public PixelExtent Extent => Source.Light.Size;
     public Gamut Working => _run.Working;
-    [Description("Width of the whole picture on paper, which halftones, ink and film marks measure against")]
     public Option<UnitsNet.Length> PrintWidth => _printWidth.Value;
     private StackRun Grading => _run with { PrintWidth = PrintWidth };
     private StackRun Shown(EffectChain stack) => Grading with { Stack = stack, Live = true };
@@ -162,7 +158,6 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                when(run.Rendering, frame.Follow(session).Scoped(Some(frame._scope))).As().Map(frame))
            select graded;
 
-    [Description("A finished or saved frame, held for as long as the scope lasts")]
     public static IO<GradedFrame> Open(StackRun run, RenderedView view)
         => FrameSource.Capture(view.Frame, run.Working, window: view.Window, document: Some(view.Document))
             .Bind(source => Made(run.Over(view) with { Working = source.Working }, view.Camera, source, view.Stamp));
@@ -211,18 +206,15 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     // --- [PAPER]
 
-    [Description("Gives the picture another width on paper, and says it changed when it did")]
     public IO<Unit> Print(Option<UnitsNet.Length> width)
         => _printWidth.Exchange(_ => width).Bind(prior => when(prior != width, _changes.Post(unit)).As());
 
     // --- [PICTURES]
 
-    [Description("Draws a picture of the frame, or as much of it as a key lets through, over another picture or over nothing")]
     public IO<TextureLease> Run(FramePicture picture, PixelExtent size, MTLPixelFormat format = MTLPixelFormat.RGBA16Float, Option<Rectangle> crop = default,
         Option<ColorEncoding> output = default, Option<(FrameKey Key, Option<FramePicture> Under)> keyed = default)
         => Run(picture, size, static _ => Reading.Pure(unit).As(), format, crop, output, keyed).Map(static ran => ran.Picture);
 
-    [Description("Draws the same, and reads what it measures of the drawn picture in the same pass")]
     public IO<(TextureLease Picture, T Value)> Run<T>(FramePicture picture, PixelExtent size, Func<Picture, Reading<T>> read, MTLPixelFormat format = MTLPixelFormat.RGBA16Float,
         Option<Rectangle> crop = default, Option<ColorEncoding> output = default, Option<(FrameKey Key, Option<FramePicture> Under)> keyed = default)
         => Stable(frame => {
@@ -258,7 +250,6 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                Some: held => BlendingMode.Normal.Composite(held.Pass.Converted(held.Encoding, linear), root, 1f, [mask]),
                None: () => BlendingMode.Normal.Composite(root, root.Opaque, 1f, [mask], AlphaComposition.DestIn));
 
-    [Description("Draws what is chosen from the graph of a chain, and reads what it measures in the same pass")]
     public IO<(TextureLease Picture, T Value)> Run<T>(
         Func<EffectGraph, Fin<(Picture Output, Reading<T> Reading)>> choose, EffectChain stack, PixelExtent size,
         MTLPixelFormat format = MTLPixelFormat.RGBA16Float, Option<Rectangle> crop = default, EffectNeeds? needs = null)
@@ -268,7 +259,6 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                            from ran in Targeted(frame, chosen.Output, extent, size, chosen.Reading, format, crop)
                            select ran);
 
-    [Description("A part of the graded frame at any size, drawn from its own pixels as it is in the whole frame and in a saved one")]
     public IO<TextureLease> Part(EffectChain stack, Rectangle area, PixelExtent size, ColorEncoding output)
         => from view in IO.lift(() => Rendered)
            from drawn in (Grading with { Stack = stack }).Streams(view with { Window = Some(area) }, graph =>

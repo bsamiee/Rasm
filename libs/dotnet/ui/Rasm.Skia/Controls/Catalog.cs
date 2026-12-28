@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -180,7 +179,6 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
 
 internal static class ViewChildren {
     extension(View view) {
-        [Description("The view with every view that stands in it changed. What it opens and what a component builds stay as they are")]
         internal View Mapped(Func<View, View> change)
             => view switch {
                 View.Flex flex => flex with { Views = flex.Views.Map(change).Strict() },

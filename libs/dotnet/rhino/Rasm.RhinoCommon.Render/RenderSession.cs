@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Display.Cameras;
@@ -38,13 +37,11 @@ public enum SessionControl {
 }
 
 public sealed record RenderSessionState(RenderStatus Status, bool Canceled, Guid Renderer, NodaTime.Duration Elapsed, bool Valuable, bool CanPause) {
-    [Description("Whether the render has begun and has not ended, a paused one included")]
     public bool Runs => Status is RenderStatus.Initializing or RenderStatus.Rendering or RenderStatus.Paused or RenderStatus.Waiting;
 
     internal bool Open => Runs || Status is RenderStatus.Quiescent;
 }
 
-[Description("One render, from its start until its window is closed: the picture so far, how far it is, and the job it draws")]
 public sealed unsafe record RenderSession {
     private readonly uint _document;
 
@@ -54,7 +51,6 @@ public sealed unsafe record RenderSession {
     public RenderFrame Frame { get; }
     public Rectangle DataWindow { get; init; }
 
-    [Description("The job this is a render of. None for one that Rhino or another plug-in started")]
     public Option<RenderJob> Job { get; init; }
 
     internal Option<CameraView> SourceCamera { get; init; }

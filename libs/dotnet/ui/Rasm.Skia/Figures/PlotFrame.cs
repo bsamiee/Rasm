@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Skia.Input;
@@ -75,7 +74,6 @@ public sealed record PlotFrame {
         Matrix.MapPoints(points, points);
     }
 
-    [Description("A line straight along the axes. One of two points that is straight on the screen too stands on whole pixels")]
     internal SKPoint[] Edge(Vector2[] fractions, bool closed, Pen pen)
         => fractions switch {
             [var from, var to] when !closed && Plane.Separable => pen.Snapped(Projected(from), Projected(to)),

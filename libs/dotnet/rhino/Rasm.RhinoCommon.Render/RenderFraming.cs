@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Display.Cameras;
@@ -17,7 +16,6 @@ namespace Rasm.RhinoCommon.Render;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("The view a render draws, as the render settings of a model name it")]
 public sealed record RenderView(RenderSettings.RenderingSources Source, string Name = "") {
     public static RenderView Active { get; } = new(RenderSettings.RenderingSources.ActiveViewport);
 
@@ -46,7 +44,6 @@ public sealed record RenderView(RenderSettings.RenderingSources Source, string N
             };
         }));
 
-    [Description("The camera Rhino's Render command draws with now")]
     public static IO<CameraView> Rendering(RhinoDoc doc)
         => (from source in use(() => new RenderSourceView(doc))
             from view in use(Calls.Of(source.GetViewInfo))
@@ -60,7 +57,6 @@ public sealed record RenderView(RenderSettings.RenderingSources Source, string N
             RenderSettings.RenderingSources.SnapShot => RenderSettingsSource.Within(doc, [Chosen], Rendering(doc)),
         };
 
-    [Description("The viewport the view is drawn in. A named view and a snapshot borrow the active one")]
     public ViewportTarget Target => Source is RenderSettings.RenderingSources.SpecificViewport ? Name : ViewportTarget.Active;
 
     public IO<Size> ViewportSize(RhinoDoc doc)
@@ -89,7 +85,6 @@ public sealed record PrintResolution(double PerInch, UnitSystem Unit) {
             _ => None,
         };
 
-    [Description("Pixels that cover a paper of this size")]
     public Size Pixels((UnitsNet.Length Width, UnitsNet.Length Height) paper) {
         return new(Dots(paper.Width), Dots(paper.Height));
 
@@ -97,11 +92,9 @@ public sealed record PrintResolution(double PerInch, UnitSystem Unit) {
     }
 }
 
-[Description("Pixels of a picture, those of its view where none are stated, and how densely it prints")]
 public sealed record RenderSize(Option<Size> Pixels = default) {
     public Option<PrintResolution> Print { get; init; }
 
-    [Description("The size Rhino's Render command draws at now")]
     public static ReadModel<Size> Rendering { get; } = new(
         DocumentEvents.PropertiesChanged.Marks() + DocumentEvents.UndoRedone.Marks(),
         static doc => IO.lift(() => RenderPipeline.RenderSize(doc, fromRenderSources: true)));
@@ -125,7 +118,6 @@ public sealed record RenderSize(Option<Size> Pixels = default) {
     };
 }
 
-[Description("A part of a view: one of Rhino's safe frames, a share of the picture or pixels of the viewport")]
 public closed record RenderRegion {
     public sealed record SafeFrameArea(bool IsTitle) : RenderRegion;
     public sealed record Share(UnitRect Area) : RenderRegion;

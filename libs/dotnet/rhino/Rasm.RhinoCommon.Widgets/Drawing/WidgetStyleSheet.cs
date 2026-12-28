@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents.Settings;
@@ -233,7 +232,6 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
             _ => s_combined.GetOrAdd(this, static _ => []).GetOrAdd(other, over => new(Styles.Union(over.Styles, Merge: static (_, under, held) => under.Combine(held)))),
         };
 
-    [Description("Handles, lines, ticks, previews, labels and measures in one color, kept readable over the ground of each viewport")]
     public WidgetStyleSheet Tinted(ColorBinding paint)
         => Combine(new WidgetStyleSheet(toHashMap(
             Seq(WidgetRole.Handle, WidgetRole.Line, WidgetRole.Trace, WidgetRole.Guide, WidgetRole.Tick, WidgetRole.Preview)
@@ -241,7 +239,6 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
             + Seq(WidgetRole.TickLabel, WidgetRole.Label, WidgetRole.Measure)
                 .Map(role => Row(role, new WidgetStyle { Ink = Some<WidgetPaint>(paint.With(Legible(4.5d))) })))));
 
-    [Description("Labels and measures in one text size in points, with ticks and readouts smaller and larger in proportion")]
     public WidgetStyleSheet Sized(Scalar points)
         => Combine(new WidgetStyleSheet(toHashMap(toSeq(WidgetRole.Items).Choose(role =>
             from size in role.Style.FontSize

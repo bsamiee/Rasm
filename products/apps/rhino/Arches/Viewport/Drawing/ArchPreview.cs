@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Arches.Placement;
 using Arches.Viewport.Controls;
 using Arches.Viewport.Inspection;
@@ -221,7 +220,6 @@ internal static class ArchPreview {
 
     private static bool Apart(double from, double to) => double.Abs(from - to) > RhinoMath.ZeroTolerance;
 
-    [Description("What the last edit changed: the first of its settings, as it was and as it is, over the arch as it stood")]
     public static Widget Echo(ArchState before, ArchState after) {
         (ArchSpan was, ArchSpan now) = (before.Arch.Span, after.Arch.Span);
         bool left = was.Start.DistanceTo(now.Start) > was.End.DistanceTo(now.End);

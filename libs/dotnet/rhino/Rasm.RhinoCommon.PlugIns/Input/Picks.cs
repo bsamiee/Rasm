@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Bindings;
@@ -16,7 +15,6 @@ namespace Rasm.RhinoCommon.PlugIns.Input;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A place on a face of the model, with the plane that touches the face there, its normal outward")]
 public sealed record FaceHit(RhinoObject Object, ComponentIndex Face, Plane Frame) {
     internal const ObjectType Faced = ObjectType.Brep | ObjectType.Extrusion | ObjectType.Surface | ObjectType.Mesh | ObjectType.SubD;
 
@@ -31,7 +29,6 @@ public sealed record FaceHit(RhinoObject Object, ComponentIndex Face, Plane Fram
         => Conversions.Present(point).Filter(held => At.DistanceTo(held) <= tolerance)
             .Map(held => this with { Frame = Frame with { Origin = held }, Plane = Plane.Map(plane => plane with { Origin = held }) });
 
-    [Description("Place of the same piece nearest a point, on whichever of its faces that is")]
     internal Option<FaceHit> Nearest(Point3d near, double tolerance) => Of(Piece, near, tolerance);
 
     internal static Option<FaceHit> Of(ObjRef reference, Point3d near, double tolerance)
@@ -115,7 +112,6 @@ public sealed record FaceHit(RhinoObject Object, ComponentIndex Face, Plane Fram
         => surface is BrepFace { OrientationIsReversed: true } ? new Plane(plane.Origin, plane.YAxis, plane.XAxis) : plane;
 }
 
-[Description("Asks what lies under a point of a viewport, or inside a rectangle of it, in its pixels. Crossing also takes what the rectangle cuts")]
 public sealed record PickRequest {
     public PickRequest(System.Drawing.Point client) => (Style, Client) = (PickStyle.PointPick, new System.Drawing.Rectangle(client, System.Drawing.Size.Empty));
 
@@ -227,7 +223,6 @@ public static class Picks {
             from captured in matching.MapM(PickCapture.Of)
             select captured);
 
-    [Description("The nearest face under a pixel, or the nearest that is accepted, inside blocks too")]
     public static IO<Option<FaceHit>> Face(RhinoViewport viewport, System.Drawing.Point client, Func<FaceHit, bool>? accept = null)
         => Face(viewport, client, hit => Conversions.Present(accept?.Invoke(hit) is not false, hit));
 
@@ -265,10 +260,6 @@ public static class Picks {
 
     // --- [CHOICES]
 
-    [Description("""
-        The candidates a person takes in Rhino's menu for objects that lie over each other. None where they cancel, an empty choice where they pick elsewhere.
-        Nobody is asked where only one of them shows
-        """)]
     public static unsafe IO<Option<(Seq<ObjRef> Chosen, bool Asked)>> Choose(
         RhinoDoc doc, ViewportTarget viewport, System.Drawing.Point at, Seq<ObjRef> candidates, bool offersAll = false, Option<int> preferred = default)
         => IO.lift(() => Fault.Unless(Native.Available, RhinoReason.Unavailable, viewport))
@@ -297,7 +288,6 @@ public static class Picks {
 
     // --- [FILTERS]
 
-    [Description("Lets every pick in Rhino take no more than these until the scope ends. What is left out limits nothing")]
     public static unsafe IO<Unit> Filter(Func<PickCandidate, bool>? accepts = null, GeometryAttributeFilter parentAttributes = default, ObjectType objectTypes = default,
         Seq<Guid> objects = default, Seq<PickStyle> styles = default) {
         return (from available in IO.lift(() => Fault.Unless(Native.Available, RhinoReason.Unavailable, nameof(Filter)))

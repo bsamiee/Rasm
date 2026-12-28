@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -18,7 +17,6 @@ public static class SessionSettings {
     private static readonly ConditionalWeakTable<Assembly, CultureInfo> s_spoken = [];
 
     extension(Session) {
-        [Description("The language a plug-in speaks with a person. It is Rhino's, or the one their machine is set to where Rhino lacks that language and the plug-in brings it")]
         public static CultureInfo Language => Session.Assembly.Map(LanguageOf).IfFail(static _ => OfRhino);
 
         public static Fin<FolderPath> PackageFolder

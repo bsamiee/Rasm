@@ -84,7 +84,6 @@ internal static class ViewportHandles {
 
         // --- [BOXES]
 
-        [Description("The middle of the floor of a volume, with the box about it once it has a size. A box is widened about its middle and raised from its floor")]
         private static Widget VolumeBox(WidgetState<Volume> volume) {
             double unit = Quantities.As(UnitsNet.Length.FromMeters(1d), volume.Units.Length);
             Volume held = volume.Value;
@@ -99,7 +98,6 @@ internal static class ViewportHandles {
             Point3d Placed(Vector3 at) => new(unit * at.X, unit * at.Y, unit * at.Z);
         }
 
-        [Description("The box of a solved cloud, from the base of its deck through its depth")]
         private static Widget CloudBox(WidgetState<CloudDeck> deck) {
             double unit = Quantities.As(UnitsNet.Length.FromMeters(1d), deck.Units.Length);
             WidgetState<CloudVolume> volume = deck.Under(static held => held.Body is CloudVolume body ? Some(body) : None, static (held, body) => held with { Body = body });
@@ -287,7 +285,6 @@ internal static class ViewportHandles {
                     Tooltip = entry.Label, Input = new PartInput.Press(new StateEdit((_, _) => ViewRows.Stand(state, entry, Some(print.Source.Moment.To())))),
                 }));
 
-    [Description("Takes a click in the picture as the place that is held")]
     internal static Widget Placed(WidgetState<Workspace> workspace, GradedFrame frame)
         => PickSurface(workspace, frame, new Key.Named(nameof(WorkspaceView.Spot)), Wording.Write(LocalText.Culture, "Rail.Hold"), static (held, at) => Overlays.At(held, at));
 

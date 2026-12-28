@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -84,25 +83,19 @@ public static class MaterialTexels {
     extension(MaterialProperty property) {
         internal TexelChannel Channel => s_channels[property];
 
-        [Description("What a person reads")]
         public string Title => property.Channel.Title;
 
-        [Description("Name files give it, as specular_roughness")]
         public string Exchange => property.Channel.Exchange;
 
-        [Description("Numbers it has at each place, a color with a weight having four")]
         public int Lanes => property.Channel.Lanes;
 
-        [Description("Whether the first three are a color, in linear Rec.709")]
         public bool IsColor => property.Channel.Color;
 
-        [Description("Unit and limits of its numbers")]
         public Scale Scale => MaterialEditor.Scaled(property.Channel.Unit, property.Channel.Code, whole: false, usual: None)
             .Within(property.Channel.Least is float.MinValue ? double.NegativeInfinity : property.Channel.Least, property.Channel.Most is float.MaxValue ? double.PositiveInfinity : property.Channel.Most);
 
         public Seq<MaterialProperty> Sources => property.Channel is { Derived: true } derived ? derived.Sources : [property];
 
-        [Description("Rows of the surface record it is read from, one bit each, as a bake takes them")]
         public ulong Rows => property.Sources.Bind(static source => toSeq(source.Floats)).Fold(0ul, static (rows, lane) => rows | (1ul << (lane / Vector128<float>.Count)));
 
         internal IEnumerable<int> Floats => Enumerable.Range((int)property, property.Lanes);
@@ -121,7 +114,6 @@ public static class MaterialTexels {
         public Vector3 WeightedBase
             => shading_surface_color(surface.@base.AsVector4(), surface.conductor.AsVector4(), surface.conductor_weight, surface.haze.AsVector4(), surface.haze_within);
 
-        [Description("Share of its base color a body shows with the haze from inside it, 1 where that haze is white or absent")]
         public Vector3 Returned => shading_surface_color(Vector4.One, Vector4.Zero, 0f, surface.haze.AsVector4(), surface.haze_within);
 
         internal material_highlight Core => Stated(surface.roughness, surface.anisotropy);
@@ -152,7 +144,6 @@ public static class MaterialTexels {
     extension(material_texel) {
         internal static Seq<TexelChannel> Stored => s_stored;
 
-        [Description("Every property a texel stores, a part of a wider one left out")]
         public static Seq<MaterialProperty> Properties => s_properties;
 
         public static material_texel Unformed => s_unformed;

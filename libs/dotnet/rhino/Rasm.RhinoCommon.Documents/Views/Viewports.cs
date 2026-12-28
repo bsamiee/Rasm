@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.Versioning;
 using AppKit;
 using CoreGraphics;
@@ -108,7 +107,6 @@ public static class Viewports {
     public static IO<T> With<T>(RhinoDoc doc, ViewportTarget target, Func<ViewportRef, IO<T>> body)
         => Resolve(doc, target).Bind(row => IO.lift(() => body(row)).Flatten().OnMainThread).Bracket();
 
-    [Description("Reads a viewport at once, for a callback of Rhino that cannot wait. Without a document, it is the one holding the viewport")]
     public static Option<T> Read<T>(Option<RhinoDoc> document, Guid id, Func<ViewportRef, Option<T>> read) {
         Option<RhinoDoc> Owner() {
             using RhinoViewport? viewport = RhinoViewport.FromId(id);
@@ -155,7 +153,6 @@ public static class Viewports {
 
     // --- [FOCUS]
 
-    [Description("The view a person works in: a view, a layout, or a detail of one")]
     public static Preference<ViewportTarget> Focus(RhinoDoc doc)
         => Preference.Shared(doc, nameof(Focus), Preference.Of(
             With(doc, ViewportTarget.Active, static row => IO.pure(row.Target)),
@@ -221,20 +218,17 @@ public static class Viewports {
         return mode is not null ? Some(mode.Id) : ReadInfo(viewport, static view => Conversions.Present(view.DisplayModeId));
     }
 
-    [Description("How objects and views state what a clipping plane shows at its cut, as this viewport follows them")]
     public static Preference<ViewSectionBehavior> SectionBehavior(RhinoDoc doc, ViewportTarget target)
         => Member(doc, target, static viewport => IO.lift(() => ReadInfo(viewport, static view => view.SectionBehavior)), SetSectionBehavior);
 
     public static IO<Unit> SetSectionBehavior(RhinoViewport viewport, ViewSectionBehavior behavior)
         => IO.lift(() => Conversions.Known(behavior).Map(known => WriteInfo(viewport, view => view.SectionBehavior = known)));
 
-    [Description("Reads what Rhino keeps with a viewport and offers on no member of it")]
     public static T ReadInfo<T>(RhinoViewport viewport, Func<ViewInfo, T> read) {
         using ViewInfo view = new(viewport);
         return read(view);
     }
 
-    [Description("Changes what Rhino keeps with a viewport and offers on no member of it")]
     public static Unit WriteInfo(RhinoViewport viewport, Action<ViewInfo> write) {
         _ = Interop.NativeNonConstPointer(viewport);
         using ViewInfo view = new(viewport);
@@ -244,14 +238,12 @@ public static class Viewports {
 
     // --- [CLIPPING]
 
-    [Description("The clipping planes that cut each view, hidden ones included")]
     public static IO<Seq<(ViewportTarget Target, HashSet<Guid> Planes)>> Clipping(RhinoDoc doc, ViewportSet set)
         => Resolve(doc, set).Map(rows => rows.Map(row => (row.Target, Clipping(doc, row))).Strict()).Bracket().OnMainThread;
 
     public static HashSet<Guid> Clipping(RhinoDoc doc, ViewportRef row)
         => toHashSet(Conversions.Rows(doc.Objects.FindClippingPlanesForViewport(row.Viewport, includeHidden: true)).Map(static clip => clip.Id));
 
-    [Description("Chooses the clipping planes that cut each view, told those that cut it now. Answers the planes it changed")]
     public static IO<Seq<Guid>> Clip(RhinoDoc doc, ViewportSet set, Func<ViewportTarget, HashSet<Guid>, HashSet<Guid>> change, Redraw redraw)
         => Commits.Drawn(doc, redraw, Resolve(doc, set).Bind(rows => Clip(doc, rows, change)).Bracket()).OnMainThread;
 

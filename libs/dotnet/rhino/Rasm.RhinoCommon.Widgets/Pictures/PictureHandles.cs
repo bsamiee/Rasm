@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
@@ -143,7 +142,6 @@ public static class PictureHandles {
                             .Map(static hand => hand.Grip with { Style = hand.Grip.Style with { PickboxRadius = 10d, Reveal = WidgetReveal.Always } }));
             }).IfNone(Widget.Empty);
 
-        [Description("Draws and moves the seam between two pictures, naming the picture left of its direction first")]
         public Widget Divider<TState>(WidgetState<TState> state, Bound<UnitLine> seam, (string First, string Second) names, WidgetPaint? ink = null, WidgetPaint? shade = null)
             where TState : notnull
             => seam.Value.Map(held => {
@@ -162,7 +160,6 @@ public static class PictureHandles {
                 Point3d Station(double at) => held.IsUpright ? sheet.PointAt(at, 0.5d) : sheet.PointAt(0.5d, 1d - at);
             }).IfNone(Widget.Empty);
 
-        [Description("Draws, moves and turns a line across a view, naming the side a look draws on first. It catches on the middle of the view and where it stands upright or level")]
         public Widget Divider<TState>(WidgetState<TState> state, Bound<ViewLine> line, (string First, string Second) names, WidgetPaint? ink = null, WidgetPaint? shade = null)
             where TState : notnull {
             Bound<UnitPoint> through = line.Focused(
@@ -269,7 +266,6 @@ public static class PictureHandles {
     }
 
     extension(CameraView camera) {
-        [Description("Moves two distances from the camera, along the floor where it is in view. Equal distances move as one")]
         public Widget Depths(Bound<(UnitsNet.Length Near, UnitsNet.Length Far)> span, (string Near, string Far) names, Func<UnitsNet.Length, bool, string> label, Option<UnitsNet.Length> farthest = default) {
             double reached = span.Value.Map(ends => Quantities.As(ends.Near > ends.Far ? ends.Near : ends.Far, camera.Unit)).Filter(double.IsFinite).IfNone(0d);
             double most = double.Max(reached + Quantities.As(UnitsNet.Length.FromMeters(1d), camera.Unit), farthest.Map(far => Quantities.As(far, camera.Unit)).IfNone(camera.Window.Far));

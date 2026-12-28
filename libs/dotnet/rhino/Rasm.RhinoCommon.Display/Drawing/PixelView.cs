@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.Versioning;
@@ -37,12 +36,10 @@ public readonly ref struct PixelView {
             ? Bytes.Slice((BottomUp ? Size.Height - 1 - index : index) * Stride, Size.Width * Format.Bytes)
             : throw new ArgumentOutOfRangeException(nameof(index));
 
-    [Description("Part of the picture, read in place. The part keeps the stride of the whole")]
     public PixelView Cropped(Rectangle area)
         => new(area.Size, Stride, Format, Bytes.Slice((BottomUp ? Size.Height - area.Bottom : area.Y) * Stride + area.X * Format.Bytes,
             (area.Height - 1) * Stride + area.Width * Format.Bytes), BottomUp, new System.Drawing.Point(Origin.X + area.X, Origin.Y + area.Y));
 
-    [Description("Opacity of each pixel in rows from the top, for a picture of 8 bits per channel. In line work it says how much of the pixel a line covers")]
     public Memory2D<byte> Alpha() {
         byte[] alpha = GC.AllocateUninitializedArray<byte>(Size.Width * Size.Height);
         for (int y = 0; y < Size.Height; y++)
@@ -65,7 +62,6 @@ public readonly ref struct PixelView {
                 }));
     }
 
-    [Description("Writes the pixels at their place in a larger picture")]
     public Fin<Unit> Write(Bitmap picture, System.Drawing.Point at) {
         fixed (byte* data = Bytes)
             return Convert((nint)data, Size, Stride, Format.Layout, BottomUp, picture, at);

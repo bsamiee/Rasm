@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -7,26 +6,21 @@ namespace Rasm.RhinoCommon.Documents.Views;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("One view: a viewport, a layout or its detail by its id, or a view by its title. The active one where nothing is named")]
 public readonly union ViewportTarget(Guid, string) {
     public static ViewportTarget Active => default;
 
     public static ViewportTarget Of(RhinoView view) => view.MainViewport.Id;
 
-    [Description("Follows a person from one view to the next")]
     public bool FollowsActive => Value is null;
 
     public override string ToString() => Value?.ToString() ?? nameof(Active);
 }
 
-[Description("Views chosen together: one, several, or every view of a kind at the time it is asked for. The active one where nothing is named")]
 public readonly union ViewportSet(ViewportTarget, Seq<ViewportTarget>, ViewportSet.Every) {
     public sealed record Every(ViewTypeFilter Filter, bool Details) {
-        [Description("Layouts of this page group, in place of the views the filter lets through")]
         public Option<ComponentRef<PageViewGroup>> Group { get; init; }
     }
 
-    [Description("Follows a person from one view to the next")]
     public bool FollowsActive
         => this switch {
             ViewportTarget target => target.FollowsActive,
@@ -40,7 +34,6 @@ public readonly union ViewportSet(ViewportTarget, Seq<ViewportTarget>, ViewportS
             None: static () => ViewportTarget.Active);
 }
 
-[Description("A view found in its document. A detail that is not active is edited on a copy of its viewport, which Commit writes back")]
 public sealed class ViewportRef : IDisposable {
     public ViewportRef(RhinoView view, RhinoViewport viewport, Option<DetailViewObject> detail = default, bool pending = false) {
         (View, Viewport, Detail) = (view, viewport, detail);

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.IO.Hashing;
 using System.Numerics;
@@ -15,10 +14,10 @@ namespace Rasm.Imaging.Warping;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record AffineTransform([property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] [property: Usual(0.5d, 2d)] float Zoom = 1f) : IEffect<AffineTransform> {
+public sealed record AffineTransform([property: Range(0f, float.MaxValue, MinimumIsExclusive = true)][property: Usual(0.5d, 2d)] float Zoom = 1f) : IEffect<AffineTransform> {
     [Usual(-0.5d, 0.5d)] public Vector2 Offset { get; init; } = Vector2.Zero;
     public Angle Rotation { get; init; } = Angle.Zero;
-    [Range(0f, float.MaxValue, MinimumIsExclusive = true)] [Usual(0.5d, 2d)] public Vector2 Stretch { get; init; } = Vector2.One;
+    [Range(0f, float.MaxValue, MinimumIsExclusive = true)][Usual(0.5d, 2d)] public Vector2 Stretch { get; init; } = Vector2.One;
     [Range(-double.Pi / 2d, double.Pi / 2d, MinimumIsExclusive = true, MaximumIsExclusive = true)] public Angle SkewX { get; init; } = Angle.Zero;
     [Range(-double.Pi / 2d, double.Pi / 2d, MinimumIsExclusive = true, MaximumIsExclusive = true)] public Angle SkewY { get; init; } = Angle.Zero;
     public UnitPoint Pivot { get; init; } = UnitPoint.Center;
@@ -56,7 +55,6 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
         }
     }
 
-    [Description("Moments between which a pixel leaves the straight way by less than a quarter of its size")]
     private int Moments(PixelExtent extent, double seconds) {
         double radius = (Vector2.Max(Pivot.Vector, Vector2.One - Pivot.Vector) * new Vector2(extent.Width, extent.Height)).Length();
         double bends = (double.Abs((double)Turn.Radians) + double.Abs(double.Log(Zoom))) * double.Sqrt(radius / 2d);
@@ -67,23 +65,22 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
 }
 
 public sealed record Shake(
-    [property: Description("Size it commonly reaches, 1 for none")][property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] float Zoom = 1f,
-    [property: Description("Fast changes of direction per second")][property: Range(0f, 1000f)] [property: Usual(0d, 20d)] float Rate = 5f, int Seed = 0) {
-    [Description("Slow changes of direction per second")][Range(0f, 1000f)] [Usual(0d, 2d)] public float Sway { get; init; } = 0.8f;
-    [Description("Share of motion at the faster rate")][Range(0f, 1f)] public float Tremor { get; init; } = 0.25f;
-    [Description("Share of roll following horizontal sway")][Range(0f, 1f)] public float Coupling { get; init; } = 0.5f;
-    [Description("Short sides the picture commonly strays, rarely past three times as far")][Usual(0d, 0.05d)] public Vector2 Amplitude { get; init; } = Vector2.Zero;
-    [Description("Angle it commonly turns, rarely past three times as far")] public Angle Rotation { get; init; } = Angle.Zero;
-    [Description("Layers of motion, each faster than the one before")][Range(1, 8)] public int Layers { get; init; } = 3;
-    [Description("Rate of a layer over the one below it. 2 trembles evenly, more in bursts")][Range(1f, 8f)] [Usual(1.5d, 4d)] public float Lacunarity { get; init; } = 2f;
-    [Description("Size of a layer over the one below it")][Range(0f, 1f)] public float Roughness { get; init; } = 0.5f;
+    [property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] float Zoom = 1f,
+    [property: Range(0f, 1000f)][property: Usual(0d, 20d)] float Rate = 5f, int Seed = 0) {
+    [Range(0f, 1000f)][Usual(0d, 2d)] public float Sway { get; init; } = 0.8f;
+    [Range(0f, 1f)] public float Tremor { get; init; } = 0.25f;
+    [Range(0f, 1f)] public float Coupling { get; init; } = 0.5f;
+    [Usual(0d, 0.05d)] public Vector2 Amplitude { get; init; } = Vector2.Zero;
+    public Angle Rotation { get; init; } = Angle.Zero;
+    [Range(1, 8)] public int Layers { get; init; } = 3;
+    [Range(1f, 8f)][Usual(1.5d, 4d)] public float Lacunarity { get; init; } = 2f;
+    [Range(0f, 1f)] public float Roughness { get; init; } = 0.5f;
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.MinValue };
 
     public static Shake Default { get; } = new();
 
     public bool Still => (Amplitude, Rotation, Zoom) == (Default.Amplitude, Default.Rotation, Default.Zoom);
 
-    [Description("Takes a pixel of the shaken picture to the still one, a number of seconds in")]
     internal Matrix4x4 At(double seconds, HashSeed seed, PixelExtent extent)
         => WarpPoses.imaging_warp_shake_at(new imaging_warp_shake {
             amplitude = Amplitude, rotation = float.Abs((float)Rotation.Radians), zoom = float.Abs(float.Log2(Zoom)), sway = Sway, tremor = Rate, tremble = Tremor,
@@ -94,10 +91,9 @@ public sealed record Shake(
 public sealed record CornerPin : IEffect<CornerPin> {
     private static readonly Seq<Vector2> s_frame = [Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY];
 
-    [Description("Corners of each plane in the picture as shares of it, four at a time around from the top left. They can lie outside it, and planes that share two meet without a seam")]
     public Seq<Vector2> Taken { get; init; } = s_frame;
-    [Description("Where the result shows those corners")] public Seq<Vector2> Shown { get; init; } = s_frame;
-    [Description("Sides of a plane that show. One whose corners go round the other way is seen from behind, as the back of a page that turns")] public WarpSides Sides { get; init; }
+    public Seq<Vector2> Shown { get; init; } = s_frame;
+    public WarpSides Sides { get; init; }
     public Sampler Sampler { get; init; } = Sampler.Default;
 
     public static CornerPin Default { get; } = new() { Taken = [new(0.055f, 0f), new(0.945f, 0f), Vector2.One, Vector2.UnitY] };

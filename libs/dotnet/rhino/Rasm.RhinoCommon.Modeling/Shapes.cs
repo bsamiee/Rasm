@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.Traversals;
@@ -69,7 +68,6 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
         },
         None: static () => Fault.Of(RhinoReason.Unavailable, nameof(Only))));
 
-    [Description("Hands the pieces on as one kind, or refuses the first of another kind and releases them all")]
     public IO<Shapes<TPiece>> Cast<TPiece>() where TPiece : GeometryBase
         => IO.lift(() => Claim().ToFin(Fault.Of(RhinoReason.Unavailable, nameof(Cast))).Bind(owned => Shapes<TPiece>.Typed([.. Values])
             .Map(pieces => Calls.Disposed(toSeq(owned.AsEnumerable().Except<IDisposable>(pieces.AsEnumerable(), ReferenceEqualityComparer.Instance)))

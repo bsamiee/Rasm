@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using BitFaster.Caching;
@@ -81,7 +80,6 @@ internal static class ThrustSolutions {
 
     private static Fin<RingStability> Missing => Fault.Of(ArchReason.Line, subject: null);
 
-    [Description("About where the thrust runs, at once, for as long as the exact line is being worked out")]
     public static Seq<Complex> Estimate(Arch arch)
         => s_estimates.GetValue(arch, static value => new(() => (from key in Key(value).Filter(static held => !held.UnsupportedWall)
                                                                  from section in value.Section
@@ -138,7 +136,6 @@ internal static class ThrustSolutions {
 
     public static Readout Name(BedThrust bed) => bed.Ordinal is 0 ? "Left foot" : bed.Ordinal == bed.Last ? "Right foot" : Readout.Of($"Joint {Numbered(bed.Ordinal)}");
 
-    [Description("What a joint is called, with the number of its arch where the row has several")]
     public static Readout Address(BedThrust bed, Option<int> bay) => bay.Map(at => Readout.Of($"Arch {Numbered(at + 1)} · {Name(bed)}")).IfNone(() => Name(bed));
 
     public static Readout Caption(BedThrust bed, RingStability standing, Arch arch, Option<int> bay) {

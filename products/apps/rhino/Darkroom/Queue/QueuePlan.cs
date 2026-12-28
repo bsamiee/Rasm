@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Output.Formats;
@@ -69,7 +68,6 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
     internal QueuePlan Without(HashSet<int> excluded)
         => excluded.IsEmpty ? this : new(Checked.Document, Entries.Filter(row => !excluded.Contains(row.Index)).Strict(), Checked.Outputs, Refusals);
 
-    [Description("Work for every view of the set. Those refused now come behind the others, render if what they lack is back by then, and else fail with the reason")]
     internal IO<Seq<(ViewWork Work, double Weight)>> Works(Guid run, ViewSet set, HashSet<int> refused)
         => toSeq(set.Entries.Map(static (entry, index) => (Entry: entry, Index: index)).OrderBy(row => refused.Contains(row.Index))).MapM(row => {
             Option<PlannedView> planned = Entries.Find(held => held.Index == row.Index);

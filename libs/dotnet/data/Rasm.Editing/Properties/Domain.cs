@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Linq.Expressions;
 using LanguageExt.ClassInstances;
@@ -30,11 +29,9 @@ public interface IDomains<TSelf> : IDomains where TSelf : notnull, IDomains<TSel
         => this is TSelf self && Rules.TryGetValue(key, out DomainRule<TSelf>? rule) && rule is DomainRule<TSelf, T> typed ? Some(typed.Domain(self)) : None;
 }
 
-[Description("A type people pick a value of by name and then change. A member that holds one, or may hold one, offers its named values with the settings of the one in use below them")]
 public interface INamedValues<TSelf> : IDomains<TSelf> where TSelf : notnull, INamedValues<TSelf> {
     public static abstract Seq<(string Name, TSelf Value)> NamedValues { get; }
 
-    [Description("Name of a value that goes before the one it is offered by, as of a part that does nothing")]
     public static virtual Option<string> Described(TSelf value) => None;
 
     Option<string> IDomains.Title
@@ -50,7 +47,6 @@ public closed record Domain<T> where T : notnull {
     public sealed record Measured(Scale Scale) : Domain<T>;
 
     public sealed record Offered(Seq<T> Items) : Domain<T> {
-        [Description("Takes any other value as well, where the items are values to start from")]
         public bool Open { get; init; }
     }
 
@@ -195,7 +191,6 @@ public closed record Domain<T> where T : notnull {
 
     internal Fin<T> Clamped(T value) => Admitted(Nearest(value).At);
 
-    [Description("The value where it is taken, or a refusal a person reads with the limits beside it. Whoever holds the translations of a refusal says its sentence")]
     public Fin<T> Admitted(T value, QuantityFormat format, Func<string, string>? said = null)
         => Admitted(value).MapFail(refusal => refusal.IsType<Fault<EditingReason>>() ? Refused(refusal, format)
             : Error.New(refusal.Code, (said ?? (static sentence => sentence))(refusal.Message) + Measure.Bind(scale => scale.Extent(format)).Map(static extent => $". {extent}").IfNone(""), refusal));
@@ -230,7 +225,6 @@ public closed record Domain<T> where T : notnull {
                 .Filter(static times => times is > 0d and < double.PositiveInfinity and not 1d && double.IsFinite(1d / times))
             : None;
 
-    [Description("The same limits, choices or rules for values made from these")]
     public Domain<TOther> Mapped<TOther>(Func<T, TOther> item) where TOther : notnull
         => this switch {
             Any => new Domain<TOther>.Any(),
@@ -321,12 +315,10 @@ public static class Domain {
 
     public static Option<Fin<T>> Numbered<T>(Option<T> current, double number) where T : notnull => Domain<T>.Numbered(current, number);
 
-    [Description("A value as numbers and back, or none for a kind without them")]
     public static Option<Numbers<T>> Numbers<T>() where T : notnull => Properties.Numbers<T>.Derived;
 
     // --- [STATES]
 
-    [Description("The state itself, or a fault for each of its numbers and texts outside the limits its members state, parts and list entries included")]
     public static Fin<TState> Admitted<TState>(TState state) where TState : notnull
         => Refusals(state) switch {
             { IsEmpty: true } => state,

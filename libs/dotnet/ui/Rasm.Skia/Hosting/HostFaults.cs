@@ -1,11 +1,9 @@
-using System.ComponentModel;
 using System.Diagnostics;
 
 namespace Rasm.Skia.Hosting;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[Description("Failures of work nobody waits for, as an event of the system starts it. Each leaves a trace under the name of its operation and goes to the log, and a cancelled one leaves neither")]
 public static class HostFaults {
     private static readonly ActivitySource s_activities = new(typeof(HostFaults).Namespace ?? nameof(HostFaults), typeof(HostFaults).Assembly.GetName().Version?.ToString());
 

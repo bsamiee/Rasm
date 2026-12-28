@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
@@ -45,7 +44,6 @@ public sealed partial record Gamut : IConvertible<string> {
     internal Matrix4x4 FromXyz { get; }
     public Vector3 Luminance { get; }
 
-    [Description("Red, green, blue and white in x and y, as a file states them")]
     internal Seq<double> Coordinates
         => Seq(Configuration.Rgb.ChromaticityR, Configuration.Rgb.ChromaticityG, Configuration.Rgb.ChromaticityB, Configuration.Rgb.WhitePoint.Chromaticity).Bind(static point => Seq(point.X, point.Y)).Strict();
 
@@ -160,7 +158,6 @@ public sealed partial record Gamut : IConvertible<string> {
 
     // --- [CONVERSION]
 
-    [Description("Light in these primaries as light in the target's, with its white carried over")]
     public Matrix4x4 MatrixTo(Gamut target) => this == target ? Matrix4x4.Identity : ToXyz * target.FromXyz;
 
     public Matrix4x4 Adapting(WhitePoint source, Option<WhitePoint> destination = default, Option<ChromaticAdaptation> transform = default)

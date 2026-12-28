@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.ComponentModel;
 using System.Runtime.Versioning;
 using AppKit;
 using Foundation;
@@ -44,7 +43,6 @@ public closed record DocumentSource {
     public sealed record Headless(Option<FilePath> Template = default) : DocumentSource;
 
     public sealed record Read(FilePath Path, ReadFormat Format = default) : DocumentSource {
-        [Description("Opens what is left of a damaged 3dm file, which is refused otherwise")]
         public bool AllowDamage { get; init; }
     }
 

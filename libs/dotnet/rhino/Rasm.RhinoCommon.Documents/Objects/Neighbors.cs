@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Units;
@@ -20,7 +19,6 @@ public enum NeighborRoles {
 }
 
 public sealed record BoundedObject(PlacedObject Object, BoundingBox Bounds) {
-    [Description("Whether it is one of those that can surround another. A subject that is not is measured itself and shelters nothing")]
     public bool Counts { get; init; } = true;
 }
 
@@ -83,7 +81,6 @@ public sealed record Neighbors([property: Range(0d, double.MaxValue)] double Rea
 
 public static class SurfaceParts {
     extension(Mesh mesh) {
-        [Description("The vertices of each face as triangles, in drawing order, with a shared corner repeated on every triangle it belongs to")]
         public Seq<Point3d> TriangleCorners {
             get {
                 Point3d[] points = mesh.Vertices.ToPoint3dArray();
@@ -101,7 +98,6 @@ public static class SurfaceParts {
     }
 
     extension(SubD subd) {
-        [Description("The face of the SubD that gave this patch of its unpacked Brep")]
         public Option<ComponentIndex> FaceOf(BrepFace patch) {
             uint id = patch.ProxyBrepSubDFaceId switch {
                 0 when subd.ClosestPoint(patch.PointAt(patch.Domain(0).Mid, patch.Domain(1).Mid), out Point3d _, out SubDComponentParameter parameter) => parameter.ActiveFaceId,
@@ -117,7 +113,6 @@ public sealed record PlacedMesh(BoundedObject Body, Mesh Mesh, Seq<Option<Compon
 
     public IO<Mesh> InWorld => Scopes.Transfer(Mesh.DuplicateMesh, placed => Moved(placed, Body.Object.Placement).Map(_ => placed));
 
-    [Description("Moves a mesh. Where the motion mirrors it, as a mirrored block does, its front stays its front")]
     public static IO<Unit> Moved(Mesh mesh, Transform motion)
         => unless(motion.IsIdentity, Calls.Accepted(() => mesh.Transform(motion)) >> when(motion.Determinant < 0d, Turned(mesh)).As()).As();
 

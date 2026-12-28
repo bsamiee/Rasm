@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Rasm.Imaging.Effects;
 
 namespace Rasm.Imaging.Color.Grading;
@@ -6,10 +5,8 @@ namespace Rasm.Imaging.Color.Grading;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed partial record GradingStyle {
-    [Description("Whether light is graded in stops, in place of the codes of a picture")]
     public bool Stops => Style is GradingStyleCode.Linear;
 
-    [Description("Levels a curve is drawn between")]
     internal (float Low, float High) Levels => Stops ? (-7f, 7f) : (0f, 1f);
 }
 
@@ -17,7 +14,6 @@ public sealed partial record GradingStyle {
 public sealed partial record ToneZone;
 
 public sealed partial record ToneZones : IEffect<ToneZones> {
-    [Description("Zones that change nothing, where those of a style lie")]
     public static ToneZones Neutral(GradingStyle style)
         => style.Style switch { GradingStyleCode.Log => Log, GradingStyleCode.Linear => Linear, GradingStyleCode.Video => Video };
 
@@ -28,7 +24,6 @@ public sealed partial record ToneZones : IEffect<ToneZones> {
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => EffectResult.Graded(input, Graded(GradingStyle.Linear));
 }
 
-[Description("Dim light as the eye sees it by night: colors fade as its rods take over, blue looks brighter than red, and what is left takes one cold cast")]
 public sealed partial record NightSight : IEffect<NightSight> {
     public bool Idle => Share is 0f;
 

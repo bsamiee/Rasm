@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -87,7 +86,6 @@ internal static class Reliefs {
     private static imaging_relief_domain Domain(ReliefGrid grid)
         => new() { texel_size = new Vector2((float)grid.Width.Meters, (float)grid.Height.Meters), across = grid.Across, down = grid.Down };
 
-    [Description("One of the smaller copies of a map, which the library makes together")]
     internal static Work Leveled(Picture input, ReliefMap relief)
         => Work.Transform(input, (Input: input, Relief: relief), static (scope, held, source, destination) =>
             (from size in IO.lift(source.Dimensions)
@@ -154,6 +152,5 @@ internal static class Reliefs {
         ]).Run(extent, Some(Version(asked)), written.Map(KernelOutput (role) => role is imaging_erosion_role.ground ? new KernelOutput.Picture(extent) : new KernelOutput.Picture(Channels: 1)).Strict());
     }
 
-    [Description("Names what the record of a run holds")]
     internal static UInt128 Version<T>(T asked) where T : unmanaged => XxHash128.HashToUInt128(MemoryMarshal.AsBytes([asked]));
 }

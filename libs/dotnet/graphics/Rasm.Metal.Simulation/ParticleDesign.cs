@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Metal;
@@ -20,7 +19,6 @@ namespace Rasm.Metal.Simulation;
 
 // --- [FORCES]
 
-[Description("What moves or changes a particle. Pushes add up until a move applies them")]
 public readonly union ParticleForce(
     ParticleGravity, ParticleAir, ParticleWater, ParticleTurbulence, ParticleAttraction, ParticleFlock, ParticleLimit, ParticleBurning, ParticleHeat, ParticleMove, ParticleCollision, ParticleEnd) {
     internal FollowingRecord Stated
@@ -42,35 +40,24 @@ public readonly union ParticleForce(
 
 // --- [SOURCES]
 
-[Description("What gives birth to particles, all of them alike at birth but for the spreads stated")]
 public closed record ParticleSource(ParticleBirth Birth) {
-    [Description("A shape that lets particles go: a ball, a drawn mask, a moving picture or a volume")]
     public sealed record Emitted(SimulationShape Shape, ParticleEmission Emission, ParticleBirth Birth) : ParticleSource(Birth) {
-        [Description("Spreads births evenly over the shape. Off, chance draws each place, which clumps")]
         public bool Even { get; init; } = true;
     }
 
-    [Description("Cells of a box, each of which gives one birth from its middle where the shape is, as the grains a picture crumbles into. A color that follows a picture gives each grain its own")]
-    public sealed record Grid(SimulationShape Shape, [property: Description("Side of a cell, near which the box is divided evenly")] UnitsNet.Length Width, ParticleBirth Birth) : ParticleSource(Birth) {
-        [Description("Time at which a cell lets its grain go. Following a picture of arrival, a distance or a noise, grains come loose as it passes")]
+    public sealed record Grid(SimulationShape Shape, UnitsNet.Length Width, ParticleBirth Birth) : ParticleSource(Birth) {
         public Followed<NodaTime.Duration> Moment { get; init; }
     }
 
-    [Description("Particles of other sources, named by their place in the design from 0. Children can have children")]
     public sealed record Children(Seq<int> Parents, ParticleBirth Birth) : ParticleSource(Birth) {
-        [Description("Star of glowing drops at the end of each spark of mild steel, which are the particles of the first source")]
         public static Children SteelBurst { get; } = Of(ParticleChildSourcePresets.SteelBurst.Value, ParticleChildSourcePresets.SteelBurstBirth);
 
-        [Description("Children by name, with their titles and where their numbers come from")]
         public static Seq<Preset<Children>> Presets { get; } = [ParticleChildSourcePresets.SteelBurst.Map(static _ => SteelBurst)];
 
-        [Description("Time from one birth to the next while the parent lives. None gives birth as the parent ends, by its age or by a force, and never as it leaves the box")]
         public Option<NodaTime.Duration> Every { get; init; }
 
-        [Description("Children at each birth")]
         [Range(0, 65535)] public uint Count { get; init; } = 20u;
 
-        [Description("Share of the velocity of the parent they start with")]
         [Range(-1d, 1d)] public float Inherited { get; init; } = 0.5f;
 
         private static Children Of(simulation_particle_child_source stated, ParticleBirth birth)
@@ -79,7 +66,6 @@ public closed record ParticleSource(ParticleBirth Birth) {
             };
     }
 
-    [Description("Another set of births")]
     public uint Seed { get; init; }
 
     internal Option<SimulationShape> Region => this switch { Emitted source => source.Shape, Grid source => source.Shape, Children => None };
@@ -107,20 +93,16 @@ public closed record ParticleSource(ParticleBirth Birth) {
 
 // --- [DESIGN]
 
-[Description("What gives birth to particles and what moves, burns and ends them")]
 public sealed record ParticleDesign {
-    [Description("Glowing iron from a grinder that burns in the air, falls and bounces")]
     public static ParticleDesign Sparks { get; } = new() {
         Sources = [new ParticleSource.Emitted(SimulationShape.Ball(Vector3.Zero, UnitsNet.Length.FromMillimeters(4)), ParticleEmission.Steady with { Rate = UnitsNet.Frequency.FromPerSecond(1500) }, ParticleBirth.Spark)],
         Forces = [ParticleGravity.Earth, ParticleAir.Still, ParticleBurning.Iron, ParticleHeat.Iron, ParticleMove.Plain, ParticleCollision.Ground],
     };
 
-    [Description("Glowing mild steel from a grinder, whose sparks end in stars")]
     public static ParticleDesign SteelSparks { get; } = Sparks with {
         Sources = [.. Sparks.Sources.Map(static source => source with { Birth = ParticleBirth.SteelSpark }), ParticleSource.Children.SteelBurst],
     };
 
-    [Description("Char that rises from a fire on its warm air and burns out")]
     public static ParticleDesign Embers { get; } = new() {
         Sources = [new ParticleSource.Emitted(SimulationShape.Ball(Vector3.Zero, UnitsNet.Length.FromCentimeters(15)), ParticleEmission.Steady with { Rate = UnitsNet.Frequency.FromPerSecond(60) }, ParticleBirth.Ember)],
         Forces = [
@@ -129,29 +111,23 @@ public sealed record ParticleDesign {
         ],
     };
 
-    [Description("Fine dust that hangs in the air of a room")]
     public static ParticleDesign Dust { get; } = new() {
         Sources = [new ParticleSource.Emitted(new SimulationShape(Vector3.Zero, new Vector3(1f)), ParticleEmission.Steady with { Rate = UnitsNet.Frequency.FromPerSecond(300) }, ParticleBirth.Dust)],
         Forces = [ParticleGravity.Earth, ParticleAir.Still, ParticleTurbulence.Breeze with { Strength = 0.05f }, ParticleMove.Plain],
     };
 
-    [Description("What the particles fly through")]
     public AmbientFluid Medium { get; init; } = AmbientFluid.Air;
 
     public ParticleOverflow Overflow { get; init; }
 
-    [Description("Keeps the system in the plane across its third axis, where births fan out and swirls turn within it")]
     public bool Flat { get; init; }
 
-    [Description("Another run of the same design")]
     public uint Seed { get; init; }
 
     [MaxLength(ParticleTypes.simulation_particle_source_limit)] public Seq<ParticleSource> Sources { get; init; }
 
-    [Description("From the first to the last")]
     [MaxLength(ParticleTypes.simulation_particle_row_limit)] public Seq<ParticleForce> Forces { get; init; }
 
-    [Description("A quantity of the particle that follows it, for its own numbers and those of its look alone. The seed gives another draw of the same particle")]
     public static Field Reading(ParticleQuantity quantity, uint seed = 0u) => Field.Of(new simulation_particle_reading { quantity = quantity, seed = seed });
 
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer) {
@@ -172,24 +148,21 @@ public sealed record ParticleDesign {
 
 // --- [VIEW]
 
-[Description("Camera, light and moment particles are drawn for. Their light is in candela a square meter, as a black body gives it, and that of the lamps is taken as it stands")]
 public sealed record ParticleView(Camera Camera) {
-    [Description("One look for each source, the last for all that follow")]
     [MaxLength(ParticleTypes.simulation_particle_source_limit)] public Seq<ParticleLook> Looks { get; init; } = [ParticleLook.Dust];
 
-    [Description("Camera as the shutter opened. Particles at rest then streak as it moves")] public Option<Camera> Opened { get; init; }
-    [Description("Sun, a lamp so far away that its light comes from one direction")] public Option<EffectLamp.Distant> Sun { get; init; }
+    public Option<Camera> Opened { get; init; }
+    public Option<EffectLamp.Distant> Sun { get; init; }
     public DomeLight Sky { get; init; } = new();
-    [Description("Time the picture is exposed, which draws a moving particle as a streak")] public NodaTime.Duration Shutter { get; init; }
-    [Description("Time by which the frame lies past the moment drawn, for a picture between two frames")] public NodaTime.Duration Ahead { get; init; }
-    [Description("Smoke, fog and fire around the particles")] public Option<SurroundingVolumes> Volumes { get; init; }
-    [Description("Primaries the picture is drawn in")] public Gamut Working { get; init; } = Gamut.StandardRgb;
+    public NodaTime.Duration Shutter { get; init; }
+    public NodaTime.Duration Ahead { get; init; }
+    public Option<SurroundingVolumes> Volumes { get; init; }
+    public Gamut Working { get; init; } = Gamut.StandardRgb;
 
     private Option<VolumeSlices> Slices => Volumes.Bind(static held => held.Slices);
 
     internal IO<SpriteScene> Seen(Solver<ParticleDesign> particles, LivingParticles living, NodaTime.Duration interval) => Bound(particles.Renderer, Looks, Working).Map(bound => Seen(bound, particles, living, interval));
 
-    [Description("Looks with the pictures they follow, for as many cameras and moments as are drawn with them")]
     internal static IO<(BoundFields Fields, Seq<FollowingRecord> Looks)> Bound(MetalRenderer renderer, Seq<ParticleLook> looks, Gamut working) {
         Seq<FollowingRecord> stated = looks.Map(look => FollowingRecord.Of(0u, look.Stated(working))).Strict();
         return BoundFields.Of(renderer, [], stated).Map(fields => (fields, stated));

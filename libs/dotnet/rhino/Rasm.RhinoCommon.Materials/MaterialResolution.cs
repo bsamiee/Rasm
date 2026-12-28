@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using CommunityToolkit.HighPerformance;
 using Rasm.Drafting;
@@ -26,9 +25,7 @@ namespace Rasm.RhinoCommon.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What a camera sees of a document, with one pixel for each pixel of a picture or dot of a print")]
 public sealed record SceneView(CameraView Camera) {
-    [Description("Viewport whose hidden layers, hidden objects and clipping planes it draws with")]
     public Option<Guid> Viewport { get; init; }
 
     public static IO<SceneView> Of(RhinoDoc doc, RenderJob job)
@@ -37,7 +34,6 @@ public sealed record SceneView(CameraView Camera) {
                | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<Guid>.None))
            select new SceneView(opening.Camera) { Viewport = viewport };
 
-    [Description("Every detail of a layout page, those in perspective included")]
     public static IO<Seq<SceneView>> Printed(RhinoDoc doc, RhinoPageView page, PagePrint print) {
         return Details.Read(new DetailSource.Page(page)).Bind(details => IO.lift(() => {
             double density = 1d / Quantities.As(print.Dot(DrawingScale.Full), doc.PageUnits);
@@ -60,37 +56,27 @@ internal readonly record struct ShownRepeat(double Across, double Up, double Met
     internal double Texel(Size held) => double.Max(Across / held.Width, Up / held.Height);
 }
 
-[Description("Texels one repeat of a material holds, against the pixels it covers where a view shows it")]
-public sealed record MaterialResolution(Guid Material, string Name, [property: Description("Texels across and up one repeat now, or a whole object with maps of its own")] Size Held) {
-    [Description("Image files with this many texels. Empty for maps the material forms itself")]
+public sealed record MaterialResolution(Guid Material, string Name, Size Held) {
     public Seq<string> Pictures { get; init; }
 
-    [Description("Design behind maps formed for one object alone. They get finer as its texels do, where ObjectForming follows the document")]
     public Option<Guid> Design { get; init; }
 
-    [Description("Widest a texel may be, in pixels of a picture or dots of a print")]
     public double Pixels { get; internal init; }
 
-    [Description("Share of a picture that may stay coarser")]
     public double Share { get; internal init; }
 
     internal Seq<Seq<ShownRepeat>> Views { get; init; }
 
-    [Description("Whether Prepare can form it finer")]
     public bool Forms => Pictures.IsEmpty && Design.IsNone;
 
-    [Description("Widest texel anywhere, in pixels")]
     public double Widest => Views.Flatten().Map(row => row.Texel(Held)).Max(0d);
 
-    [Description("What one repeat covers on the surface where its texels are widest, also on a UV channel")]
     public UnitsNet.Length Width => UnitsNet.Length.FromMeters(Quantities.Exact(Views.Flatten().Fold(default(ShownRepeat), (held, row) => row.Texel(Held) > held.Texel(Held) ? row : held).Meters));
 
-    [Description("Share of the picture with texels wider than allowed, in the view where it is largest")]
     public double Coarse => Views.Map(rows => rows.Filter(row => row.Texel(Held) > Pixels).Sum(static row => row.Share)).Max(0d);
 
     public bool IsFine => Coarse <= Share;
 
-    [Description("Texels across and up one repeat that would do. A design takes the larger side")]
     public Size Enough {
         get {
             ShownRepeat finest = Views.Map(rows => rows.OrderByDescending(row => row.Texel(Held)).Aggregate((Spare: Share, Kept: default(ShownRepeat)), static (held, row) =>
@@ -103,14 +89,12 @@ public sealed record MaterialResolution(Guid Material, string Name, [property: D
 
     // --- [OPERATIONS]
 
-    [Description("Every material the views show, the coarsest first. A texel may be as wide as the pixels say, and a share of each picture may stay coarser")]
     public static IO<Seq<MaterialResolution>> Read(RhinoDoc doc, Seq<SceneView> views, double pixels = 1d, double share = 0d)
         => views.MapM(view => ShownScene.Of(doc, view).Bind(static scene => scene.Read()).Bracket()).Map(read =>
             toSeq(read.Flatten().GroupBy(static row => (row.Material, row.Held, row.Pictures))
                 .Select(alike => alike.Aggregate(static (held, next) => held with { Views = held.Views + next.Views }) with { Pixels = pixels, Share = share })
                 .OrderByDescending(static row => row.Widest)).Strict());
 
-    [Description("Forms finer maps first and changes the document once all of them exist. Answers every row in its place, with the texels its material holds now. Memory and forming time grow with the square of the most texels a repeat may take")]
     public static IO<Seq<MaterialResolution>> Prepare(RhinoDoc doc, int most, params Seq<MaterialResolution> rows)
         => from held in IO.lift(() => toSeq(rows.Filter(static row => row.Forms).GroupBy(static row => row.Material, static row => row.Enough))
                 .Choose(alike => Contents.Live<DesignMaterial>(doc, alike.Key).Map(material =>
