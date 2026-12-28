@@ -217,7 +217,7 @@ public struct PixelContract: Hashable, Sendable {
         return try mapping.map { mode throws(RenderingError) in try mapHighlights(image, using: mode) } ?? image
     }
 
-    public func applySubLSBDithering(to image: CIImage, bitDepth: Int = 10) -> CIImage {
+    public func dithered(_ image: CIImage, bitDepth: Int = 10) -> CIImage {
         let clampedBits = min(max(bitDepth, 6), 16)
         let levelCount: Int = (1 << clampedBits) - 1
         let quantum: Float = 1.0 / Float(levelCount)

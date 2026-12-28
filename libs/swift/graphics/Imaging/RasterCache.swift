@@ -387,7 +387,7 @@ public struct RasterSnapshot: Equatable, Sendable {
 
 public final class RasterCache: MemoryPressureResponder {
     public struct Configuration: Equatable, Sendable {
-        public var frameTTL: UInt64
+        public var unreadFrames: UInt64
         public var idleDuration: Duration
         public var maxEntriesPerTier: Int
         public var maxBytesPerTier: Int?
@@ -397,10 +397,10 @@ public final class RasterCache: MemoryPressureResponder {
         public static let standard = Self()
 
         public init(
-            frameTTL: UInt64 = 90, idleDuration: Duration = .seconds(3), maxEntriesPerTier: Int = 64, maxBytesPerTier: Int? = nil, maxEditBakeDimension: Int = 2_560,
+            unreadFrames: UInt64 = 90, idleDuration: Duration = .seconds(3), maxEntriesPerTier: Int = 64, maxBytesPerTier: Int? = nil, maxEditBakeDimension: Int = 2_560,
             pressurePolicy: PressurePolicy = .manual
         ) {
-            self.frameTTL = max(frameTTL, 1)
+            self.unreadFrames = max(unreadFrames, 1)
             self.idleDuration = idleDuration
             self.maxEntriesPerTier = max(maxEntriesPerTier, 1)
             self.maxBytesPerTier = maxBytesPerTier

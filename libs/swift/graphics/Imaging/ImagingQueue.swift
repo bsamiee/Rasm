@@ -163,7 +163,7 @@ public final class ImagingQueue: MemoryPressureResponder {
     ) throws(RenderingError) { try self.init(ring: FrameRing(device: device, depth: depth, label: "\(label).FrameRing"), colorContract: colorContract, pressurePolicy: pressurePolicy, label: label) }
 
     public var device: any MTLDevice { ring.device }
-    public var classicQueue: any MTLCommandQueue { resources.queue }
+    public var commandQueue: any MTLCommandQueue { resources.queue }
     public var ciContext: CIContext { resources.context }
 
     // --- [RENDERING]
@@ -174,7 +174,7 @@ public final class ImagingQueue: MemoryPressureResponder {
     ) async throws(RenderingError) {
         try await waitForInput(producer, gpuWaits: gpuWaits)
         let output = try colorContract.outputImage(image, for: role, highlights: highlights)
-        try await ciContext.render(output, to: destinationTexture, bounds: bounds, on: classicQueue) { destination throws(RenderingError) in
+        try await ciContext.render(output, to: destinationTexture, bounds: bounds, on: commandQueue) { destination throws(RenderingError) in
             try colorContract.configureDestination(destination, for: role, dithered: dithered)
         }
     }

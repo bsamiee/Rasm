@@ -12,14 +12,14 @@ struct TieredCache<Key: Hashable & Sendable, Value: Sendable> {
         var lastRead: Duration
     }
 
-    private let frameTTL: UInt64
+    private let unreadFrames: UInt64
     private let idleDuration: Duration
     private var frame: UInt64 = 0
     private var tiers: [CacheTier: BoundedCache<Key, Entry>]
 
     init(_ configuration: RasterCache.Configuration) {
         let tier = BoundedCache<Key, Entry>(capacity: configuration.maxEntriesPerTier, costLimit: configuration.maxBytesPerTier) { _, entry in (entry.cost, entry.isPinned) }
-        frameTTL = configuration.frameTTL
+        unreadFrames = configuration.unreadFrames
         idleDuration = configuration.idleDuration
         tiers = Dictionary(uniqueKeysWithValues: CacheTier.allCases.map { name in (name, tier) })
     }
@@ -49,8 +49,8 @@ struct TieredCache<Key: Hashable & Sendable, Value: Sendable> {
     }
 
     mutating func removeExpired(at now: Duration) -> Int {
-        let (frame, frameTTL, idleDuration) = (self.frame, self.frameTTL, self.idleDuration)
-        return remove { _, _, entry in !entry.isPinned && (frame &- entry.lastFrame >= frameTTL || now - entry.lastRead >= idleDuration) }
+        let (frame, unreadFrames, idleDuration) = (self.frame, self.unreadFrames, self.idleDuration)
+        return remove { _, _, entry in !entry.isPinned && (frame &- entry.lastFrame >= unreadFrames || now - entry.lastRead >= idleDuration) }
     }
 
     mutating func release(under level: MemoryPressure) -> Int { remove { _, tier, entry in !tier.isKept(under: level, isPinned: entry.isPinned) } }
