@@ -5,6 +5,7 @@ using CsCheck;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Shading;
 using Rasm.Testing;
 using SixLabors.ImageSharp.PixelFormats;
 using UnitsNet;
@@ -129,23 +130,24 @@ public sealed class PixelsWarpingProceduralTests {
             double a = 1d / first;
             double b = 1d / (first + separation);
             double c = 1d / negative;
-            LensDistortion lens = LensDistortion.Validated((c - a - b) / 3d, (a * b - a * c - b * c) / 5d, 0d, 0d, a * b * c / 7d).ThrowIfFail();
-
-            Assert.Equal(first, lens.Fold, 1e-6d);
+            Assert.Equal(first, Fold((c - a - b) / 3d, (a * b - a * c - b * c) / 5d, a * b * c / 7d), 2e-3f);
         });
 
     [Theory]
     [InlineData(-0.2d, 0d, 0d, 1d / 0.6d)]
     [InlineData(-2d / 9d, -1d / 60d, 1d / 84d, 2d)]
     public void LensDistortionFoldDetectsLinearAndRepeatedPositiveRoots(double k1, double k2, double k3, double expected)
-        => Assert.Equal(expected, LensDistortion.Validated(k1, k2, 0d, 0d, k3).ThrowIfFail().Fold, 1e-6d);
+        => Assert.Equal((float)expected, Fold(k1, k2, k3), 2e-3f);
 
     [Theory]
     [InlineData(0d, 0d, 0d)]
     [InlineData(1d / 3d, 1d / 5d, 1d / 7d)]
     [InlineData(-2d / 3d, 2d / 5d, 0d)]
     public void LensDistortionWithNoPositiveRealRootDoesNotFold(double k1, double k2, double k3)
-        => Assert.True(double.IsPositiveInfinity(LensDistortion.Validated(k1, k2, 0d, 0d, k3).ThrowIfFail().Fold));
+        => Assert.Equal(0f, Fold(k1, k2, k3));
+
+    private static float Fold(double k1, double k2, double k3)
+        => ShadingTypes.shading_camera_folding(new shading_camera_distortion { k1 = (float)k1, k2 = (float)k2, k3 = (float)k3 }).fold;
 
     [Fact]
     public void AProjectedFrameCenterFallsAtTheIntersectionOfItsDiagonals()

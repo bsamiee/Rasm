@@ -214,7 +214,7 @@ extension Defocus_radius {
     }
 }
 
-extension World_position_parameters { public init(camera: metal_camera_parameters) { self.init(camera: camera, axes: .identity) } }
+extension World_position_parameters { public init(camera: shading_camera_pose) { self.init(camera: camera, axes: .identity) } }
 
 // --- [OVERLAYS] ------------------------------------------------------------------------
 

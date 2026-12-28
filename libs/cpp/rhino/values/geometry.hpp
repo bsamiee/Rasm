@@ -20,7 +20,6 @@
 #include "buffers.h"
 #include "enumerations.hpp"
 #include "errors.hpp"
-#include "geometry.h"
 
 namespace rhino::values {
 

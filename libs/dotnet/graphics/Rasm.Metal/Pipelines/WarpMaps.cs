@@ -143,15 +143,10 @@ internal static class WarpMaps {
             CoordinateMap.Planar planar => (Seq(Parameters.Of(new Planar_map_parameters {
                 map = header with { kind = Coordinate_map_code.planar }, homography = planar.Homography,
             })), 1L, read),
-            CoordinateMap.Reprojection reprojection =>
-                from output in Window(reprojection.Output)
-                from input in Window(reprojection.Input)
-                select (Seq(Parameters.Of(bind => new Reprojection_map_parameters {
-                    map = header with { kind = Coordinate_map_code.reprojection },
-                    output = reprojection.Output.Parameters(), input = reprojection.Input.Parameters(), turn = reprojection.Turn,
-                    output_window = output.Map(pass => bind(pass)).IfNone(default(metal_table_texture)),
-                    input_window = input.Map(pass => bind(pass)).IfNone(default(metal_table_texture)),
-                })), 1L + 4L * (output.IsSome.Flag + input.IsSome.Flag), read),
+            CoordinateMap.Reprojection reprojection => (Seq(Parameters.Of(new Reprojection_map_parameters {
+                map = header with { kind = Coordinate_map_code.reprojection },
+                output = reprojection.Output.Parameters(), input = reprojection.Input.Parameters(), turn = reprojection.Turn,
+            })), 1L, read),
             CoordinateMap.Displacement displacement =>
                 from field in Lower(displacement.Field)
                 let record = Parameters.Of(new Displacement_map_parameters {
@@ -170,12 +165,6 @@ internal static class WarpMaps {
             })), 1L, read)),
         };
     }
-
-    private static Fin<Option<PixelPass>> Window(Projection lens)
-        => lens is Projection.Fitted fitted
-            ? PixelExtent.Validated(int.Max(fitted.Extent.Width, fitted.Extent.Height) + 1, 4).Map(extent => Some<PixelPass>(new PixelPass.Filtered(
-                new PixelPass.Kernel(new PixelKernel<Fitted_edges>(new Fitted_edges { lens = fitted.Distorted.Parameters() }), [], extent), new ImageFilter.RowMinimum())))
-            : Option<PixelPass>.None;
 
     private static Fin<(Displacement_code Code, Parameters Value, long Work)> Lower(Displacement field)
         => field switch {

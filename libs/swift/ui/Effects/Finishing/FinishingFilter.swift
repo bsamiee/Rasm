@@ -15,12 +15,12 @@ extension FinishingEffect {
 
     @MemberwiseInit(.public) public struct Depth: Sendable {
         public var texture: any MTLTexture
-        public var coding: metal_depth_coding? = nil
+        public var coding: shading_camera_depth? = nil
         public var discontinuity: Float = 0.01
 
         fileprivate var gap: Float { discontinuity.isFinite ? max(Float.ulpOfOne, discontinuity) : 0.01 }
 
-        fileprivate func view(from camera: Camera) throws(RenderingError) -> metal_depth_view {
+        fileprivate func view(from camera: Camera) throws(RenderingError) -> shading_camera_view {
             var view = try camera.view(width: texture.width, height: texture.height)
             view.depth = coding ?? view.depth
             return view

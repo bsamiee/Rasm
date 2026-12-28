@@ -1,7 +1,6 @@
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
-using MathNet.Numerics;
 using Rasm.Imaging.Shading;
 using UnitsNet;
 
@@ -55,13 +54,6 @@ public sealed partial class LensDistortion {
     public double P1 { get; }
     public double P2 { get; }
     public double K3 { get; }
-
-    public double Fold
-        => FindRoots.Polynomial([1d, 3d * K1, 5d * K2, 7d * K3])
-            .Where(static root => root.Real > 0d && double.Abs(root.Imaginary) <= Precision.PositiveSinglePrecision * root.Real)
-            .Select(static root => root.Real)
-            .DefaultIfEmpty(double.PositiveInfinity)
-            .Min();
 
     [MethodShape]
     public static Fin<LensDistortion> Validated(double k1, double k2, double p1, double p2, double k3)

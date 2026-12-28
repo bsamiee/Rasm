@@ -56,13 +56,13 @@ internal import Testing
         let side = 8
         let color = SIMD4<UInt8>(0, 255, 0, 255)
         let picture = try device.texture(.rgba8, 2, 2) { _, _ in color }
-        let lens = metal_projection_parameters(
-            kind: .orthographic, upright: 0, width: UInt32(side), height: UInt32(side), across: .clamp, down: .clamp, center: .zero, size: SIMD2(4, 4), has_distortion: 0,
-            distortion: metal_lens_distortion_parameters(), sweep: 0, focal_ratio: 0, panini: .zero, alpha: 0)
+        let lens = shading_camera_lens(
+            kind: .orthographic, width: UInt32(side), height: UInt32(side), center: .zero, size: SIMD2(4, 4),
+            factor: 0, sweep: 0, panini: .zero, distortion: .init())
         let identity = metal_packed_float4x4(rows: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1)))
         var projection = Present_projected_uniforms()
         projection.world_to_clip = metal_packed_float4x4(rows: (SIMD4(0.5, 0, 0, 0), SIMD4(0, 0.5, 0, 0), SIMD4(0, 0, 0.25, 0), SIMD4(0, 0, 0.5, 1)))
-        projection.camera = metal_camera_parameters(view_to_world: identity, lens: lens)
+        projection.camera = shading_camera_pose(view_to_world: identity, lens: lens)
         projection.sheet_depth = 1
         let output = try device.output(.rgba8, side, side)
         let passes = try ImagePresentation().projected(picture, into: output, projection: projection, cutBy: [SIMD4(1, 0, 0, -1), SIMD4(0, 1, 0, 0)])
