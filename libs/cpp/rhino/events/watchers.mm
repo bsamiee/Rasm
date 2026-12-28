@@ -17,6 +17,7 @@
 #include <span>
 #include <stop_token>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
@@ -30,6 +31,7 @@
 #include "rhino/errors.hpp"
 #include "rhino/events.h"
 #include "rhino/identities.h"
+#include "rhino/identities.hpp"
 #include "rhino/registrations.hpp"
 #include "rhino/text.hpp"
 #include "rhino/threads.hpp"
@@ -44,13 +46,13 @@ namespace rhino::events {
 
 namespace {
 
-constexpr auto immediate_kinds = bit_for(rhino_event_kind_delete_layer_check)
-                                 | bit_for(rhino_event_kind_before_post_read_view_update)
-                                 | bit_for(rhino_event_kind_after_post_read_view_update)
-                                 | bit_for(rhino_event_kind_document_closing)
-                                 | bits_between(rhino_event_kind_display_update_begin, rhino_event_kind_display_update_ended)
-                                 | bits_between(rhino_event_kind_content_blossom_begin, rhino_event_kind_content_blossom_end)
-                                 | bits_between(rhino_event_kind_factory_deleting, rhino_event_kind_factory_deleted);
+constexpr auto immediate_kinds = rhino_event_flags_delete_layer_check
+                                 | rhino_event_flags_before_post_read_view_update
+                                 | rhino_event_flags_after_post_read_view_update
+                                 | rhino_event_flags_document_closing
+                                 | kinds_between(rhino_event_flags_display_update_begin, rhino_event_flags_display_update_ended)
+                                 | kinds_between(rhino_event_flags_content_blossom_begin, rhino_event_flags_content_blossom_end)
+                                 | kinds_between(rhino_event_flags_factory_deleting, rhino_event_flags_factory_deleted);
 
 }
 
@@ -92,10 +94,9 @@ struct Subscription {
 
     auto kinds() const noexcept -> std::uint64_t { return active() ? watch.kinds : 0U; }
 
-    auto accepts(rhino_event_kind kind, rhino_headless_flags origin, const Event& event) const noexcept -> bool {
-        const bool heard = watch.document == CRhinoDoc::NullRuntimeSerialNumber ? (std::to_underlying(origin) & ~std::to_underlying(watch.headless)) == 0U
-                                                                                : event.document.serial == watch.document || event.reported_document == watch.document;
-        return heard && (watch.kinds & bit_for(kind)) != 0U;
+    auto accepts(rhino_event_flags kind, rhino_headless_flags origin, const Event& event) const noexcept -> bool {
+        const bool heard = watch.document == CRhinoDoc::NullRuntimeSerialNumber ? (std::to_underlying(origin) & ~std::to_underlying(watch.headless)) == 0U : event.concerns(watch.document);
+        return heard && (watch.kinds & kind) != 0U;
     }
 
     auto immediate(bool main) const noexcept -> bool { return watch.delivery == rhino_event_delivery_any_thread || (main && watch.delivery == rhino_event_delivery_main_thread); }
@@ -122,7 +123,7 @@ struct Watcher::Listeners {
 struct Watcher::Notice {
     std::shared_ptr<const Listeners> listeners;
     Event event;
-    rhino_event_kind kind;
+    rhino_event_flags kind;
     bool headless_application;
     bool main;
 
@@ -130,7 +131,7 @@ struct Watcher::Notice {
         const auto origin = values::held_flags(std::array{
             values::Row{.encoded = rhino_headless_flags_application, .decoded = self.headless_application}, values::Row{.encoded = rhino_headless_flags_documents, .decoded = headless_document}
         });
-        const bool phase = (immediate_kinds & bit_for(self.kind)) != 0U;
+        const bool phase = (immediate_kinds & self.kind) != 0U;
         return self.listeners->subscriptions | std::views::filter([&self, origin, phase, immediate](const Subscription& subscription) {
             return subscription.accepts(self.kind, origin, self.event) && (phase && subscription.immediate(self.main)) == immediate;
         });
@@ -225,6 +226,8 @@ auto Document_origin::combined_with(Document_origin other) const noexcept -> Doc
     return {.serial = same_document ? serial : CRhinoDoc::NullRuntimeSerialNumber, .headless = known_headless ? std::optional{true} : uncertain};
 }
 
+auto revision_of(const CRhinoObject& object) -> rhino_object_revision { return {.id = values::identity_of(object).id, .serial = object.RuntimeSerialNumber()}; }
+
 auto Event_text::from(const ON_wString& first, const ON_wString& second) -> std::optional<Event_text> {
     values::Text_rows rows;
     auto encoded = rows.try_units(first).and_then([&](std::span<const std::uint16_t> leading) {
@@ -234,31 +237,57 @@ auto Event_text::from(const ON_wString& first, const ON_wString& second) -> std:
     return encoded ? std::optional{std::move(*encoded)} : std::nullopt;
 }
 
-auto Event::encode(rhino_event_kind kind) const -> rhino_event {
-    const auto build = [&](std::span<const rhino_uuid> ids, std::span<const std::uint32_t> serials, std::span<const std::uint16_t> units, std::size_t split) noexcept {
-        return rhino_event{
-            .ids = ids.data(),
-            .numbers = serials.data(),
-            .layers = nullptr,
-            .id_count = ids.size(),
-            .number_count = serials.size(),
-            .layer_count = 0UZ,
-            .split = split,
-            .text = {.units = units.data(), .count = units.size()},
-            .id = id,
-            .kind = kind,
-            .document = reported_document.value_or(document.serial),
-            .serial = serial,
-            .value = value,
-            .previous = previous,
-            .index = index,
-            .flag = flag,
-            .reserved = {}
-        };
-    };
-    return rows.visit(Overloaded{
-        [&build](const Event_objects& objects) noexcept { return build(objects.ids, objects.serials, {}, objects.split); },
-        [&build](const Event_text& text) noexcept { return build({}, {}, text.units, text.split); }
+auto Event::concerns(std::uint32_t serial) const noexcept -> bool {
+    const auto* const changed = std::get_if<rhino_document_event>(&data);
+    return document.serial == serial || (changed != nullptr && changed->previous == serial);
+}
+
+auto Event::encode(rhino_event_flags kind) const -> rhino_event {
+    const auto holding = [&](rhino_event_data_kind data_kind, rhino_event_data held) noexcept { return rhino_event{.kind = kind, .document = document.serial, .data_kind = data_kind, .data = held}; };
+    return data.visit(Overloaded{
+        [&](std::monostate) noexcept { return holding(rhino_event_data_kind_none, {.id = {}}); },
+        [&](const rhino_object_event& object) noexcept { return holding(rhino_event_data_kind_object, {.object = object}); },
+        [&](const Event_selection& changed) noexcept {
+            return holding(rhino_event_data_kind_selection,
+                {.selection = {
+                     .selected = changed.selected.data(),
+                     .deselected = changed.deselected.data(),
+                     .selected_count = changed.selected.size(),
+                     .deselected_count = changed.deselected.size(),
+                     .cleared = changed.cleared,
+                     .reserved = 0U
+                 }});
+        },
+        [&](const Event_alias& changed) noexcept {
+            auto alias = changed.alias;
+            alias.previous_alias = changed.previous.first();
+            alias.previous_macro = changed.previous.second();
+            return holding(rhino_event_data_kind_alias, {.alias = alias});
+        },
+        [&](const rhino_document_event& changed) noexcept { return holding(rhino_event_data_kind_document, {.document = changed}); },
+        [&](const Event_content& changed) noexcept {
+            auto content = changed.content;
+            content.before = changed.text.first();
+            content.after = changed.text.second();
+            return holding(rhino_event_data_kind_content, {.content = content});
+        },
+        [&](const Event_contents& changed) noexcept {
+            return holding(rhino_event_data_kind_contents,
+                {.contents = {
+                     .editor = changed.editor,
+                     .contents = changed.contents.data(),
+                     .editable = changed.editable.data(),
+                     .excluded_engines = changed.excluded_engines.data(),
+                     .content_count = changed.contents.size(),
+                     .editable_count = changed.editable.size(),
+                     .excluded_engine_count = changed.excluded_engines.size(),
+                     .name_loaded = changed.name_loaded,
+                     .reserved = {}
+                 }});
+        },
+        [&](const rhino_render_event& render) noexcept { return holding(rhino_event_data_kind_render, {.render = render}); },
+        [&](const rhino_toolbar_event& toolbar) noexcept { return holding(rhino_event_data_kind_toolbar, {.toolbar = toolbar}); },
+        [&](const rhino_uuid& id) noexcept { return holding(rhino_event_data_kind_id, {.id = id}); }
     });
 }
 
@@ -287,7 +316,7 @@ auto Watcher::Release::operator()(Watcher* _Nullable source) noexcept -> void {
     values::contain([&] { values::on_main_thread() ? detach() : values::post(detach); });
 }
 
-auto Watcher::receiving(rhino_event_kind kind) const noexcept -> std::shared_ptr<const Listeners> {
+auto Watcher::receiving(rhino_event_flags kind) const noexcept -> std::shared_ptr<const Listeners> {
     return interested(kind) ? publication.run([this] noexcept { return listeners_; }) : nullptr;
 }
 
@@ -311,7 +340,7 @@ auto Watcher::drop_retired() noexcept -> void {
     });
 }
 
-auto Watcher::deliver_to(std::shared_ptr<const Listeners> listeners, rhino_event_kind kind, Event event) -> void {
+auto Watcher::deliver_to(std::shared_ptr<const Listeners> listeners, rhino_event_flags kind, Event event) -> void {
     const auto notice = std::make_shared<const Notice>(std::move(listeners), std::move(event), kind, RhinoApp().IsHeadless(), values::on_main_thread());
     const bool deferred = std::ranges::any_of(notice->recipients(false, notice->event.document.headless.value_or(false)), &Subscription::active);
     values::contain([&] { std::ranges::for_each(borrowed(deferred ? &Queue::instance : nullptr), [&notice](Queue& queue) { queue.post(notice); }); });
@@ -320,19 +349,22 @@ auto Watcher::deliver_to(std::shared_ptr<const Listeners> listeners, rhino_event
 
 auto Watcher::vote(const CRhinoDoc& document, std::span<std::int32_t> layers, bool quiet) -> std::optional<int> {
     const Callback callback{*this};
-    const auto listeners = callback.owner().transform([](const Watcher& watcher) static { return watcher.receiving(rhino_event_kind_delete_layer_check); }).value_or(nullptr);
+    const auto listeners = callback.owner().transform([](const Watcher& watcher) static { return watcher.receiving(rhino_event_flags_delete_layer_check); }).value_or(nullptr);
     const auto poll = [&](const Listeners&) {
         const Notice notice{
             .listeners = listeners,
-            .event = {.document = Document_origin::from(document), .flag = quiet},
-            .kind = rhino_event_kind_delete_layer_check,
+            .event = {.document = Document_origin::from(document)},
+            .kind = rhino_event_flags_delete_layer_check,
             .headless_application = RhinoApp().IsHeadless(),
             .main = values::on_main_thread()
         };
         std::vector<std::int32_t> answer(layers.size());
-        auto question = notice.event.encode(notice.kind);
-        question.layers = answer.data();
-        question.layer_count = answer.size();
+        const rhino_event question{
+            .kind = notice.kind,
+            .document = notice.event.document.serial,
+            .data_kind = rhino_event_data_kind_layer_deletion,
+            .data = {.layer_deletion = {.layers = answer.data(), .count = answer.size(), .quiet = quiet, .reserved = {}}}
+        };
         return std::ranges::fold_left(
             notice.recipients(true, notice.event.document.headless.value_or(true)), std::optional<std::vector<std::int32_t>>{}, [&](auto allowed, const Subscription& subscription) {
                 std::ranges::copy(layers, answer.begin());
@@ -360,7 +392,7 @@ Watchers::Watchers(const ON_UUID& product, std::uint32_t first_pool, std::stop_t
 auto Watchers::watch(const rhino_watch& watch, rhino_watch_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
     const auto subject = std::bit_cast<ON_UUID>(watch.subject);
     const auto raised = ON_UuidIsNil(subject) ? std::ranges::fold_left(watch_sources() | std::views::transform(&Watch_source::kinds), std::uint64_t{}, std::bit_or{}) : render_window_kinds;
-    const bool answerable = watch.delivery != rhino_event_delivery_posted || (watch.kinds & bit_for(rhino_event_kind_delete_layer_check)) == 0U;
+    const bool answerable = watch.delivery != rhino_event_delivery_posted || (watch.kinds & rhino_event_flags_delete_layer_check) == 0U;
     return values::all(values::require(watch.kinds != 0U && (watch.kinds & ~raised) == 0U && answerable, values::Rhino_error::invalid),
         values::enumerator_of(watch.delivery),
         values::flag_set_of(watch.headless),

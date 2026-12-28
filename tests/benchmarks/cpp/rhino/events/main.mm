@@ -39,11 +39,14 @@ struct Selection_tally {
     auto operator==(const Selection_tally&) const -> bool = default;
 
     auto receive(const rhino_event& event) -> rhino_status {
-        const bool ours = event.kind == rhino_event_kind_change_object_select_state && event.document == document && event.split <= event.number_count;
+        const bool ours = event.kind == rhino_event_flags_change_object_select_state && event.data_kind == rhino_event_data_kind_selection && event.document == document;
         const auto count = [&] {
-            const auto numbers = std::views::counted(event.numbers, static_cast<std::ptrdiff_t>(event.number_count));
-            selected += static_cast<std::uint64_t>(std::ranges::count(numbers.first(event.split), object));
-            deselected += static_cast<std::uint64_t>(std::ranges::count(numbers.subspan(event.split), object));
+            const auto changes_of = [&](const rhino_object_revision* rows, std::size_t size) {
+                return static_cast<std::uint64_t>(std::ranges::count(std::views::counted(rows, static_cast<std::ptrdiff_t>(size)), object, &rhino_object_revision::serial));
+            };
+            const auto& changed = event.data.selection;
+            selected += changes_of(changed.selected, changed.selected_count);
+            deselected += changes_of(changed.deselected, changed.deselected_count);
             return rhino_status_done;
         };
         return ours ? count() : rhino_status_done;
@@ -53,7 +56,6 @@ struct Selection_tally {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [[gnu::aligned(128)]] auto deliver_to(benchmark::State& state) -> void {
-    constexpr auto mask = rhino::events::bit_for(rhino_event_kind_change_object_select_state);
     constexpr auto headless = static_cast<rhino_headless_flags>(rhino_headless_flags_application | rhino_headless_flags_documents);
     const auto subscribers = static_cast<std::size_t>(state.range(0));
     with_document(state, [&](CRhinoDoc& document, std::uint32_t serial) {
@@ -64,7 +66,9 @@ struct Selection_tally {
             with_session(state, [&](const auto& session) {
                 const Selection_tally empty{.object = curve.RuntimeSerialNumber(), .document = serial};
                 received.assign(subscribers, empty);
-                const rhino_watch watch{.kinds = mask, .subject = {}, .document = serial, .headless = headless, .delivery = rhino_event_delivery_posted, .reserved = 0U};
+                const rhino_watch watch{
+                    .kinds = rhino_event_flags_change_object_select_state, .subject = {}, .document = serial, .headless = headless, .delivery = rhino_event_delivery_posted, .reserved = 0U
+                };
                 const auto subscribe = [&](Selection_tally& total) {
                     const rhino_watch_callbacks callbacks{
                         .on = [](void* context, const rhino_event* event) static { return static_cast<Selection_tally*>(context)->receive(*event); }, .released = [](void*) {}, .context = &total
@@ -99,7 +103,7 @@ struct Selection_tally {
                 verify(state,
                     all_drained && complete((static_cast<std::uint64_t>(state.iterations()) / selection_changes) + 1U),
                     "a subscriber missed, repeated, or misfiled a selection or deselection of the curve");
-                processed(state, state.range(0), subscribers * (sizeof(rhino_event) + sizeof(std::uint32_t)));
+                processed(state, state.range(0), subscribers * (sizeof(rhino_event) + sizeof(rhino_object_revision)));
             });
         });
     });

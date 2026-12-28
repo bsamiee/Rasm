@@ -2,7 +2,6 @@ using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.RhinoCommon.Widgets.Interaction;
 using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Widgets.Pictures;

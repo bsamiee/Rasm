@@ -24,6 +24,7 @@
         <PackageReference Include="SuperLinq" />
         <PackageReference Include="UnitsNet" />
         <PackageReference Include="Wacton.Unicolour" />
+        <PackageReference Include="Wacton.Unicolour.Datasets" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">

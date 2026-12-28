@@ -9,14 +9,13 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "events.h"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/callbacks.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/events.h"
-#include "rhino/identities.h"
-#include "rhino/identities.hpp"
 #include "rhino/threads.hpp"
 #include "watchers.hpp"
 
@@ -29,12 +28,12 @@ namespace rhino::events {
 namespace {
 
 constexpr auto alias_events = values::Correspondence{
-    values::Row{.encoded = rhino_alias_event_added, .decoded = CRhinoEventWatcher::alias_added},
-    values::Row{.encoded = rhino_alias_event_deleted, .decoded = CRhinoEventWatcher::alias_deleted},
-    values::Row{.encoded = rhino_alias_event_undeleted, .decoded = CRhinoEventWatcher::alias_undeleted},
-    values::Row{.encoded = rhino_alias_event_modified, .decoded = CRhinoEventWatcher::alias_modified},
-    values::Row{.encoded = rhino_alias_event_sorted, .decoded = CRhinoEventWatcher::alias_sorted},
-    values::Row{.encoded = rhino_alias_event_current, .decoded = CRhinoEventWatcher::alias_current}
+    values::Row{.encoded = rhino_alias_change_added, .decoded = CRhinoEventWatcher::alias_added},
+    values::Row{.encoded = rhino_alias_change_deleted, .decoded = CRhinoEventWatcher::alias_deleted},
+    values::Row{.encoded = rhino_alias_change_undeleted, .decoded = CRhinoEventWatcher::alias_undeleted},
+    values::Row{.encoded = rhino_alias_change_modified, .decoded = CRhinoEventWatcher::alias_modified},
+    values::Row{.encoded = rhino_alias_change_sorted, .decoded = CRhinoEventWatcher::alias_sorted},
+    values::Row{.encoded = rhino_alias_change_current, .decoded = CRhinoEventWatcher::alias_current}
 };
 
 }
@@ -59,10 +58,8 @@ public:
         : Sdk_watcher{true, true} {}
 
     auto OnUpdateObjectMesh(CRhinoDoc& doc, CRhinoObject& object, ON::mesh_type mesh_type) -> void override {
-        deliver(rhino_event_kind_update_object_mesh, [&] {
-            return rhino::events::Event{
-                .id = values::identity_of(object).id, .document = Document_origin::from(doc), .serial = object.RuntimeSerialNumber(), .value = static_cast<std::uint32_t>(mesh_type)
-            };
+        deliver(rhino_event_flags_update_object_mesh, [&] {
+            return rhino::events::Event{.data = rhino_object_event{.object = revision_of(object), .mesh_type = static_cast<std::uint32_t>(mesh_type)}, .document = Document_origin::from(doc)};
         });
     }
 
@@ -75,48 +72,42 @@ public:
     }
 
     auto AliasTableEvent(alias_event event, const CRhinoAppAliasList&, int index, const CRhinoCommandAlias* previous) -> void override {
-        deliver(rhino_event_kind_alias_table, [&] {
-            return alias_events.encode(event).and_then([&](rhino_alias_event encoded) -> std::optional<rhino::events::Event> {
-                const auto value = std::to_underlying(encoded);
-                const auto changed_from = [&](const CRhinoCommandAlias& prior) {
-                    return Event_text::from(prior.m_alias, prior.m_macro).transform([&](Event_text text) {
-                        return rhino::events::Event{.rows = std::move(text), .value = value, .previous = 1U, .index = index, .flag = prior.IsInstant()};
-                    });
+        deliver(rhino_event_flags_alias_table, [&] {
+            return alias_events.encode(event).and_then([&](rhino_alias_change encoded) -> std::optional<rhino::events::Event> {
+                const auto changed_from = [&](Event_text prior, bool instant) {
+                    return rhino::events::Event{.data = Event_alias{.previous = std::move(prior), .alias = {.change = encoded, .index = index, .previous_instant = instant}}};
                 };
-                return previous != nullptr ? changed_from(*previous) : std::optional{rhino::events::Event{.value = value, .index = index}};
+                return previous != nullptr ? Event_text::from(previous->m_alias, previous->m_macro).transform([&](Event_text prior) { return changed_from(std::move(prior), previous->IsInstant()); })
+                                           : std::optional{changed_from({}, false)};
             });
         });
     }
 
     auto OnObjectReplaced(unsigned int document, unsigned int deleted, unsigned int added) -> void override {
-        deliver(rhino_event_kind_object_replaced, [&] {
+        deliver(rhino_event_flags_object_replaced, [&] {
             const auto lookup = [document](unsigned int serial) { return borrowed(CRhinoObject::FromRuntimeSerialNumber(document, serial)); };
             const auto previous = lookup(deleted);
             const auto current = lookup(added);
-            const auto active = current.or_else([&] { return previous; });
-            const auto resolved = active.transform(&CRhinoObject::Document).and_then(borrowed<CRhinoDoc>);
-            const auto identity = [](std::optional<const CRhinoObject&> object) static {
-                return object.transform([](const CRhinoObject& held) static { return values::identity_of(held).id; }).value_or(rhino_uuid{});
+            const auto resolved = current.or_else([&] { return previous; }).transform(&CRhinoObject::Document).and_then(borrowed<CRhinoDoc>);
+            const auto revision = [](std::optional<const CRhinoObject&> object, std::uint32_t serial) static {
+                return object.transform(revision_of).value_or(rhino_object_revision{.id = {}, .serial = serial});
             };
             return rhino::events::Event{
-                .rows = Event_objects{.ids = {identity(previous)}},
-                .id = identity(current),
-                .document = resolved ? Document_origin::from(*resolved) : Document_origin::from(document),
-                .serial = added,
-                .previous = deleted
+                .data = rhino_object_event{.object = revision(current, added), .previous = revision(previous, deleted)},
+                .document = resolved ? Document_origin::from(*resolved) : Document_origin::from(document)
             };
         });
     }
 
     auto OnDeselectAllObjects(CRhinoDoc& doc, int count) -> void override {
-        deliver(rhino_event_kind_clear_object_selection, [&] { return rhino::events::Event{.document = Document_origin::from(doc), .index = count}; });
+        deliver(rhino_event_flags_clear_object_selection, [&] { return rhino::events::Event{.data = Event_selection{.cleared = count}, .document = Document_origin::from(doc)}; });
     }
 
     auto OnCloseDocument(CRhinoDoc& doc) -> void override {
         protect([&] {
             closing(doc);
             notify_closing(doc);
-            deliver(rhino_event_kind_document_closing, [&] { return rhino::events::Event{.document = Document_origin::from(doc)}; });
+            deliver(rhino_event_flags_document_closing, [&] { return rhino::events::Event{.document = Document_origin::from(doc)}; });
         });
     }
 

@@ -12,12 +12,6 @@ public enum RenderMeshChange {
     DocumentRenderMeshes = (int)rhino_render_mesh_change.document_render_meshes,
 }
 
-public sealed record ObjectRevision(Guid Id, uint RuntimeSerialNumber) {
-    public IO<Option<RhinoObject>> Resolve => IO.lift(() => RaisedEvent.Found(RuntimeSerialNumber)).OnMainThread;
-
-    internal static ObjectRevision Of(RhinoObject owner) => new(owner.Id, owner.RuntimeSerialNumber);
-}
-
 public closed record ObjectEvent {
     public sealed record MeshUpdated(RhinoObject Owner, MeshType Mesh) : ObjectEvent;
 
@@ -52,16 +46,14 @@ public closed record ObjectEvent {
             TextureMappingChanged { Document: var document } => Conversions.Serial(document),
             DecalChanged { Owner: var owner } => Conversions.Serial(owner.Document),
         },
-        EventRow.Of<ObjectEvent, MeshUpdated>(rhino_event_kind.update_object_mesh,
-            static raised => from owner in raised.Object select new MeshUpdated(owner, (MeshType)raised.Value)),
-        EventRow.Of<ObjectEvent, Replaced>(rhino_event_kind.object_replaced,
-            static raised => Some(new Replaced(raised.DocumentSerial,
-                new ObjectRevision(raised.Ids.Head.IfNone(Guid.Empty), raised.Previous), new ObjectRevision(raised.Id, raised.ObjectSerial)))) with { Fallback = Some(s_replaced) },
-        EventRow.Of<ObjectEvent, SelectionChanged>(rhino_event_kind.change_object_select_state,
+        EventRow.Of<ObjectEvent, RaisedEvent.OfObject, MeshUpdated>(rhino_event_flags.update_object_mesh,
+            static raised => from owner in raised.Revision.Find() select new MeshUpdated(owner, (MeshType)raised.MeshType)),
+        EventRow.Of<ObjectEvent, RaisedEvent.OfObject, Replaced>(rhino_event_flags.object_replaced,
+            static raised => Some(new Replaced(raised.DocumentSerial, raised.Previous, raised.Revision))) with { Fallback = Some(s_replaced) },
+        EventRow.Of<ObjectEvent, RaisedEvent.OfSelection, SelectionChanged>(rhino_event_flags.change_object_select_state,
             static raised => from serial in Conversions.Present(raised.DocumentSerial)
-                             let changes = raised.Ids.Zip(raised.Numbers, static (id, revision) => new ObjectRevision(id, revision)).Strict()
-                             where !changes.IsEmpty
-                             select new SelectionChanged(serial, changes.Take(raised.Split).Strict(), changes.Skip(raised.Split).Strict(), None)) with {
+                             where !raised.Selected.IsEmpty || !raised.Deselected.IsEmpty
+                             select new SelectionChanged(serial, raised.Selected, raised.Deselected, None)) with {
             Fallback = Some((HostEvent.Of<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.SelectObjects += h, static h => RhinoDoc.SelectObjects -= h)
                         + HostEvent.Of<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.DeselectObjects += h, static h => RhinoDoc.DeselectObjects -= h))
                     .Choose(static args => Conversions.Serial(args.Document).Map<ObjectEvent>(serial =>
@@ -70,17 +62,17 @@ public closed record ObjectEvent {
                             (false, var objects) => new SelectionChanged(serial, [], objects, None),
                         }))),
         },
-        EventRow.Of<ObjectEvent, SelectionChanged>(rhino_event_kind.clear_object_selection,
-            static raised => Conversions.Present(raised.DocumentSerial).Map(serial => new SelectionChanged(serial, [], [], Some(raised.Index)))) with {
+        EventRow.Of<ObjectEvent, RaisedEvent.OfSelection, SelectionChanged>(rhino_event_flags.clear_object_selection,
+            static raised => Conversions.Present(raised.DocumentSerial).Map(serial => new SelectionChanged(serial, [], [], Some(raised.Cleared)))) with {
             Fallback = Some(HostEvent.Of<RhinoDeselectAllObjectsEventArgs>(static h => RhinoDoc.DeselectAllObjects += h, static h => RhinoDoc.DeselectAllObjects -= h)
                 .Choose(static args => Conversions.Serial(args.Document).Map<ObjectEvent>(serial => new SelectionChanged(serial, [], [], Some(args.ObjectCount))))),
         },
-        EventRow.Of<ObjectEvent, UserDataTransformed>(rhino_event_kind.user_data_transformed,
-            static raised => from owner in raised.Object select new UserDataTransformed(owner)),
-        EventRow.Of<ObjectEvent, CustomRenderMeshesChanged>(rhino_event_kind.custom_render_meshes_changed,
-            static raised => from document in raised.Document select new CustomRenderMeshesChanged(document, raised.Object, (RenderMeshChange)raised.Value)),
-        EventRow.Of<ObjectEvent, TextureMappingChanged>(rhino_event_kind.object_texture_mapping_changed,
-            static raised => from document in raised.Document select new TextureMappingChanged(document, raised.Id, raised.Object)),
-        EventRow.Of<ObjectEvent, DecalChanged>(rhino_event_kind.decal_changed,
-            static raised => from owner in raised.Object select new DecalChanged(owner, Conversions.Present(raised.Value), Conversions.Present(raised.Previous))));
+        EventRow.Of<ObjectEvent, RaisedEvent.OfObject, UserDataTransformed>(rhino_event_flags.user_data_transformed,
+            static raised => from owner in raised.Revision.Find() select new UserDataTransformed(owner)),
+        EventRow.Of<ObjectEvent, RaisedEvent.OfObject, CustomRenderMeshesChanged>(rhino_event_flags.custom_render_meshes_changed,
+            static raised => from document in raised.Document select new CustomRenderMeshesChanged(document, raised.Revision.Find(), (RenderMeshChange)raised.RenderMeshes)),
+        EventRow.Of<ObjectEvent, RaisedEvent.OfObject, TextureMappingChanged>(rhino_event_flags.object_texture_mapping_changed,
+            static raised => from document in raised.Document select new TextureMappingChanged(document, raised.Revision.Id, raised.Revision.Find())),
+        EventRow.Of<ObjectEvent, RaisedEvent.OfObject, DecalChanged>(rhino_event_flags.decal_changed,
+            static raised => from owner in raised.Revision.Find() select new DecalChanged(owner, Conversions.Present(raised.Decal), Conversions.Present(raised.PreviousDecal))));
 }

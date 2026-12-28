@@ -82,7 +82,7 @@ public closed record Notation {
 
     public static Notation Storing(UnitKey unit)
         => Registered(unit).Map(static info => (Info: info, Based: info.UnitKey == info.QuantityInfo.BaseUnitInfo.UnitKey)).Map(held => ((held.Info.QuantityInfo.QuantityType, held.Based) switch {
-            (var quantity, _) when quantity == typeof(Ratio) => new Physical(UnitKey.ForUnit(RatioUnit.Percent)),
+            (var quantity, _) when quantity == typeof(Ratio) => Scale.Percent.Notation,
             (var quantity, true) when quantity == typeof(UnitsNet.Angle) => Scale.Angle.Notation,
             (_, true) when s_spatial.TryGetValue(held.Info.QuantityInfo.BaseDimensions.Length, out UnitInfo? spatial) && spatial == held.Info => new Spatial(held.Info.QuantityInfo.BaseDimensions.Length),
             _ => Of(unit),
@@ -108,6 +108,8 @@ public closed record Notation {
     private Option<UnitInfo> StoredUnit => Stored.Bind(Registered);
 
     internal double Grounded(double value) => Converted(value, StoredUnit, fromBase: false);
+
+    internal double Kept(double value) => Converted(value, StoredUnit, fromBase: true);
 
     internal QuantityValue Returned(QuantityValue value, Option<QuantityValue> around = default)
         => StoredUnit.Map(unit => Converted(value, unit, fromBase: true, around)).IfNone(value);

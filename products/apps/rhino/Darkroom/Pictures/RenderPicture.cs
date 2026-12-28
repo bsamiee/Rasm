@@ -71,7 +71,7 @@ internal static class RenderPicture {
             PictureKind.Isolated isolated => frame.Run(graph => Isolated(graph, isolated), isolated.Stack.Supplied(frame.Source.Roles), extent, crop: crop, needs: isolated.Mask.Needs)
                 .Map(static ran => ran.Picture),
             PictureKind.Film film => Differenced(cache, workspace.Picture, frame, film, extent,
-                static (texture, _) => IO.lift(() => texture.Retain().ToFin(Errors.Cancelled)), crop.Map(area => Normalized(frame.Extent, area))),
+                static (texture, _) => IO.lift(() => texture.Retain().ToFin(Errors.Cancelled)), crop.Map(frame.Extent.Area)),
             PictureKind.Channel channel => frame.Shown(channel.Source, extent, output: Some(ColorEncoding.Srgb), crop: crop),
             PictureKind.ModelCapture model => Model(cache, workspace, workspace.Picture.SourceId, model, extent),
         };
@@ -188,7 +188,7 @@ internal static class RenderPicture {
 
     public static IO<Rasm.Skia.Media.ImageSource> Loupe(Workspace workspace, GradedFrame frame, PictureKind kind, UnitPoint center)
         => from extent in IO.lift(PixelExtent.Validated(LoupeSide, LoupeSide))
-           let area = Pixels(frame.Extent, Window(frame.Extent, center, LoupeSide, LoupeSide))
+           let area = frame.Extent.Around(center, new Vector2(LoupeSide))
            from image in Backed(Render(PictureCache.Of(workspace.Document), workspace, frame, kind, extent, Some(area)))
            select image;
 
@@ -198,7 +198,7 @@ internal static class RenderPicture {
         Func<TextureLease, DifferenceReach, IO<T>> read, Option<UnitRect> crop = default) {
         PictureKey key = new(picture.SourceId, picture.Revision, film, crop.IfNone(s_whole), extent);
         return cache.Film(key, () => frame.Proxy(ProxySide, proxy => proxy.Run(graph => Difference(graph, film, proxy.Extent), film.Stack.Supplied(frame.Source.Roles), extent,
-            crop: (crop || (extent == proxy.Extent ? None : Some(s_whole))).Map(area => Pixels(proxy.Extent, area)))), read);
+            crop: (crop || (extent == proxy.Extent ? None : Some(s_whole))).Map(area => proxy.Extent.Pixels(area, least: 1)))), read);
     }
 
     private static Fin<(Picture Output, Reading<DifferenceReach> Reading)> Difference(EffectGraph graph, PictureKind.Film film, PixelExtent extent)
@@ -246,10 +246,10 @@ internal static class RenderPicture {
     }
 
     private static IO<TextureLease> Proxy(GradedFrame frame, EffectChain chain, Option<UnitRect> crop, PixelExtent extent)
-        => frame.Proxy(ProxySide, proxy => proxy.Run(chain.Supplied(frame.Source.Roles), extent, crop: crop.Map(area => Pixels(proxy.Extent, area)), output: Some(ColorEncoding.Srgb)));
+        => frame.Proxy(ProxySide, proxy => proxy.Run(chain.Supplied(frame.Source.Roles), extent, crop: crop.Map(area => proxy.Extent.Pixels(area, least: 1)), output: Some(ColorEncoding.Srgb)));
 
     private static IO<TextureLease> Native(GradedFrame frame, EffectChain chain, UnitRect crop, PixelExtent extent) {
-        Rectangle area = Pixels(frame.Extent, crop);
+        Rectangle area = frame.Extent.Pixels(crop, least: 1);
         int pad = int.Max(extent.Width, extent.Height) / 2;
         Rectangle padded = Rectangle.Intersect(new Rectangle(0, 0, frame.Extent.Width, frame.Extent.Height), Rectangle.Inflate(area, pad, pad));
         Rectangle inner = new(area.X - padded.X, area.Y - padded.Y, area.Width, area.Height);
@@ -277,35 +277,12 @@ internal static class RenderPicture {
     internal static UnitRect PatchArea(PixelExtent extent, EffectScale scale, UnitPoint spot, SKSizeI size) {
         float width = scale == EffectScale.Fine ? 22f : 72f;
         PixelExtent source = scale == EffectScale.Fine ? extent : extent.Fitted(s_proxy);
-        return Window(source, spot, width, width * size.Height / size.Width);
+        return source.Area(source.Around(spot, new Vector2(width, width * size.Height / size.Width)));
     }
 
     internal static UnitRect StrengthArea(PixelExtent extent, EffectScale scale, UnitPoint spot, SKSizeI size) {
         PixelExtent source = scale == EffectScale.Fine ? extent : extent.Fitted(s_proxy);
         float width = source.Width * 0.62f;
-        return Window(source, spot, width, width * size.Height / size.Width);
-    }
-
-    private static UnitRect Window(PixelExtent extent, UnitPoint center, float width, float height) {
-        float fit = float.Min(1f, float.Min(extent.Width / width, extent.Height / height));
-        int across = int.Clamp((int)float.Round(width * fit, MidpointRounding.AwayFromZero), 1, extent.Width);
-        int down = int.Clamp((int)float.Round(height * fit, MidpointRounding.AwayFromZero), 1, extent.Height);
-        int left = int.Clamp((int)((float)center.X * extent.Width) - across / 2, 0, extent.Width - across);
-        int top = int.Clamp((int)((float)center.Y * extent.Height) - down / 2, 0, extent.Height - down);
-        Vector2 whole = new(extent.Width, extent.Height);
-        return new(UnitPoint.Clamped(new Vector2(left, top) / whole), UnitPoint.Clamped(new Vector2(left + across, top + down) / whole));
-    }
-
-    private static UnitRect Normalized(PixelExtent extent, Rectangle area) {
-        Vector2 whole = new(extent.Width, extent.Height);
-        return new(UnitPoint.Clamped(new Vector2(area.Left, area.Top) / whole), UnitPoint.Clamped(new Vector2(area.Right, area.Bottom) / whole));
-    }
-
-    private static Rectangle Pixels(PixelExtent extent, UnitRect area) {
-        int left = int.Clamp((int)float.Round(extent.Width * (float)area.Low.X, MidpointRounding.AwayFromZero), 0, extent.Width - 1);
-        int top = int.Clamp((int)float.Round(extent.Height * (float)area.Low.Y, MidpointRounding.AwayFromZero), 0, extent.Height - 1);
-        return Rectangle.FromLTRB(left, top,
-            int.Clamp((int)float.Round(extent.Width * (float)area.High.X, MidpointRounding.AwayFromZero), left + 1, extent.Width),
-            int.Clamp((int)float.Round(extent.Height * (float)area.High.Y, MidpointRounding.AwayFromZero), top + 1, extent.Height));
+        return source.Area(source.Around(spot, new Vector2(width, width * size.Height / size.Width)));
     }
 }

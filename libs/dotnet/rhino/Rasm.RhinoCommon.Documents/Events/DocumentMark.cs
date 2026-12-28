@@ -36,11 +36,11 @@ public sealed class DocumentMark {
     ];
 
     private static readonly WatchedEvent<NativeTouch> s_native = new EventFamily<NativeTouch>(nameof(DocumentMark), static touch => Some(touch.Document),
-        Touching(rhino_event_kind.update_object_mesh, static raised => NativeObject(raised.ObjectSerial)),
-        Touching(rhino_event_kind.user_data_transformed, static raised => NativeObject(raised.ObjectSerial)),
-        Touching(rhino_event_kind.decal_changed, static raised => NativeObject(raised.ObjectSerial)),
-        Touching(rhino_event_kind.object_texture_mapping_changed, static raised => Some(NativeObject(raised.ObjectSerial).IfNone(SceneRefresh.Full))),
-        Touching(rhino_event_kind.custom_render_meshes_changed, static raised => Some(NativeObject(raised.ObjectSerial).IfNone(SceneRefresh.Full))),
+        Touching(rhino_event_flags.update_object_mesh, static raised => NativeObject(raised.Revision)),
+        Touching(rhino_event_flags.user_data_transformed, static raised => NativeObject(raised.Revision)),
+        Touching(rhino_event_flags.decal_changed, static raised => NativeObject(raised.Revision)),
+        Touching(rhino_event_flags.object_texture_mapping_changed, static raised => Some(NativeObject(raised.Revision).IfNone(SceneRefresh.Full))),
+        Touching(rhino_event_flags.custom_render_meshes_changed, static raised => Some(NativeObject(raised.Revision).IfNone(SceneRefresh.Full))),
         DocumentEvents.RenderSettingsChanged<NativeTouch, NativeTouch>(static (doc, _) => new(doc.RuntimeSerialNumber, SceneRefresh.SceneOnly), [.. s_sceneSettings])) {
         Inline = false,
     }.Of<NativeTouch>();
@@ -130,13 +130,13 @@ public sealed class DocumentMark {
     private static bool VisibilityChanged(ObjectAttributes? prior, ObjectAttributes? current)
         => prior is null || current is null || prior.Visible != current.Visible || prior.LayerIndex != current.LayerIndex || prior.Mode != current.Mode;
 
-    private static EventRow<NativeTouch> Touching(rhino_event_kind kind, Func<RaisedEvent, Option<SceneRefresh>> read)
-        => EventRow.Of<NativeTouch, NativeTouch>(kind, raised => read(raised).Map(refresh => new NativeTouch(raised.DocumentSerial, refresh))) with {
+    private static EventRow<NativeTouch> Touching(rhino_event_flags kind, Func<RaisedEvent.OfObject, Option<SceneRefresh>> read)
+        => EventRow.Of<NativeTouch, RaisedEvent.OfObject, NativeTouch>(kind, raised => read(raised).Map(refresh => new NativeTouch(raised.DocumentSerial, refresh))) with {
             Fallback = Some(HostEvent.Empty<NativeTouch>()),
         };
 
-    private static Option<SceneRefresh> NativeObject(uint serial)
-        => RaisedEvent.Found(serial).Bind(static owner => Touched(owner, owner.Id, boundsChanged: false));
+    private static Option<SceneRefresh> NativeObject(ObjectRevision revision)
+        => revision.Find().Bind(static owner => Touched(owner, owner.Id, boundsChanged: false));
 
     private static Option<SceneRefresh> Touched(RhinoObject? item, Guid id, bool boundsChanged) => item switch {
         LightObject => SceneRefresh.SceneOnly,

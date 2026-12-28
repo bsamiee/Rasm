@@ -74,6 +74,7 @@ internal sealed record Workbench {
     public Option<(MaterialTarget Target, MaterialPlacement Placement)> Pointed { get; init; }
     public Option<SettingOut> SettingOut { get; init; }
     public bool Guided { get; init; }
+    public Option<WallMeasure> Colored { get; init; }
     public DeliverySettings Delivery { get; init; } = new();
     internal int Revision { get; init; }
 
@@ -243,6 +244,7 @@ internal sealed record StudioState {
                            from state in held.Match(Some: IO.pure, None: () => session.Read)
                            from asked in when(visible && (!state.Bench.Guided || !state.Selected.IsEmpty),
                                Building.Ask(doc, state.Bench.Guided ? state.Selected.Map(static row => row.Target).Strict() : [])).As()
+                           from colored in Building.Show(doc, state.Bench.Colored.Filter(_ => visible && state.Bench.Guided))
                            let rows = visible ? state.Previewed : []
                            from drawn in Seq(shownFirst, shownBeside).Map((preview, at) => rows.At(at).Match(
                                Some: next => preview.Show(next.Appearance, next.Target, next.Placement),

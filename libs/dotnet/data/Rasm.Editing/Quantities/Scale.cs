@@ -62,7 +62,10 @@ public sealed record Scale(Notation Notation) {
 
     public ScaleCurve Curve { get; init; } = new ScaleCurve.Linear();
 
-    public static Scale Of(Notation notation) => s_presets.Find(preset => preset.Notation == notation).IfNone(() => new Scale(notation));
+    public static Scale Of(Notation notation)
+        => s_presets.Find(preset => preset.Notation == notation with { Stored = None }).Map(preset => notation.Stored.IsNone ? preset
+            : new Scale(notation).Within(notation.Kept(preset.Low), notation.Kept(preset.High)) with { Step = notation.Kept(preset.Step) })
+            .IfNone(() => new Scale(notation));
 
     public static Scale Storing(UnitKey unit) => Of(Notation.Storing(unit));
 

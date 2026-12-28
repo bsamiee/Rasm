@@ -9,7 +9,7 @@ add_rhino_suite(${PROJECT_NAME} LIBRARIES rasm-rhino-scene-fixture rasm-rhino-ob
 # --- [FUZZING]
 
 fuzz_suite(rasm-rhino-slot-map-fuzzer slot_map_fuzzer.cpp LIBRARIES "$<COMPILE_ONLY:rasm-rhino-objects>" OPTIONS -max_len=512 -rss_limit_mb=0 -malloc_limit_mb=2048)
-fuzz_suite(rasm-rhino-lists-fuzzer widgets/drawing/lists_fuzzer.mm LIBRARIES rasm-rhino-scene-fixture rasm-rhino-objects rhino_sdk_cpp::OpenImageIO)
+fuzz_suite(rasm-rhino-lists-fuzzer widgets/lists/lists_fuzzer.mm LIBRARIES rasm-rhino-scene-fixture rasm-rhino-objects rhino_sdk_cpp::OpenImageIO)
 
 # --- [PACKAGE]
 

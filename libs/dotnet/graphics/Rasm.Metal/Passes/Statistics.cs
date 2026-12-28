@@ -211,7 +211,8 @@ internal static class Statistics {
 
     // --- [DIFFERENCE]
 
-    private static Fin<Rectangle> Window(UnitRect area, PixelExtent extent) => Metering.Validated(0f, 1f, 0f, area.Low.Vector, area.High.Vector).Map(meter => meter.Window(extent));
+    private static Fin<Rectangle> Window(UnitRect area, PixelExtent extent)
+        => Fault.Unless(Vector2.AllWhereAllBitsSet(Vector2.LessThanOrEqual(area.Low.Vector, area.High.Vector)), ImagingReason.Range, area).Map(_ => extent.Pixels(area));
 
     private static IO<Unit> Reach(Target target, Measurement.Reach reach, bool stored) {
         PixelExtent analysis = reach.Analysis.Map(target.Extent.Fitted).IfNone(target.Extent);
@@ -387,7 +388,7 @@ internal static class Statistics {
             ])
             select placed).Bracket();
 
-        Rectangle Inset(float share) => Metering.Validated(0f, 1f, 0f, new Vector2(share), new Vector2(1f - share)).ThrowIfFail().Window(bound);
+        Rectangle Inset(float share) => bound.Pixels(new UnitRect(UnitPoint.Clamped(new Vector2(share)), UnitPoint.Clamped(new Vector2(1f - share))));
     }
 
     // --- [CHARTS]

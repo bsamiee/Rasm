@@ -87,7 +87,7 @@ TEST_CASE("Without RDK a channel watch publishes no handle", "[rhino][viewport]"
 
     constexpr auto audience = static_cast<rhino_headless_flags>(rhino_headless_flags_application | rhino_headless_flags_documents);
     const rhino_watch watch{
-        .kinds = std::uint64_t{1} << rhino_event_kind_render_window_channel, .subject = test::new_uuid(), .document = 0U, .headless = audience, .delivery = rhino_event_delivery_posted, .reserved = 0U
+        .kinds = rhino_event_flags_render_window_channel, .subject = test::new_uuid(), .document = 0U, .headless = audience, .delivery = rhino_event_delivery_posted, .reserved = 0U
     };
     check_refusal(library, rhino_status_missing, rhino_watch_register, watch, ignored<rhino_watch_callbacks>);
 }
