@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/color/blending.h"
@@ -26,9 +27,9 @@
 
 namespace {
 
+using data::outcomes::borrowed;
 using graphics::scheduling::each_row;
 using graphics::scheduling::greatest_finite;
-using graphics::scheduling::listed;
 using graphics::scheduling::within;
 using graphics::vector::Box;
 using graphics::vector::Plane;
@@ -74,19 +75,19 @@ struct Drawing_rows {
         : curves(vector_paths_outline(drawing.paths, nullptr, nullptr, nullptr).curve_count),
           contours(vector_paths_outline(drawing.paths, nullptr, nullptr, nullptr).contour_count),
           contours_before(drawing.paths.path_count + 1U),
-          nodes{listed(drawing.nodes, drawing.node_count)},
-          shapes{listed(drawing.shapes, drawing.shape_count)},
-          groups{listed(drawing.groups, drawing.group_count)},
-          instances{listed(drawing.instances, drawing.instances_count)},
-          placements{listed(drawing.placements, drawing.placement_count)},
-          strokes{listed(drawing.strokes, drawing.stroke_count)},
-          dashes{listed(drawing.dashes, drawing.dash_count)},
-          widths{listed(drawing.widths, drawing.width_count)},
-          paints{listed(drawing.paints, drawing.paint_count)},
-          stops{listed(drawing.stops, drawing.stop_count)},
-          mesh_points{listed(drawing.mesh_points, drawing.mesh_point_count)},
-          levels{listed(drawing.levels, drawing.level_count)},
-          coordinates{listed(static_cast<const float*>(__builtin_assume_aligned(drawing.paths.points, alignof(float))), 2U * drawing.paths.point_count)},
+          nodes{borrowed(drawing.nodes, drawing.node_count)},
+          shapes{borrowed(drawing.shapes, drawing.shape_count)},
+          groups{borrowed(drawing.groups, drawing.group_count)},
+          instances{borrowed(drawing.instances, drawing.instances_count)},
+          placements{borrowed(drawing.placements, drawing.placement_count)},
+          strokes{borrowed(drawing.strokes, drawing.stroke_count)},
+          dashes{borrowed(drawing.dashes, drawing.dash_count)},
+          widths{borrowed(drawing.widths, drawing.width_count)},
+          paints{borrowed(drawing.paints, drawing.paint_count)},
+          stops{borrowed(drawing.stops, drawing.stop_count)},
+          mesh_points{borrowed(drawing.mesh_points, drawing.mesh_point_count)},
+          levels{borrowed(drawing.levels, drawing.level_count)},
+          coordinates{borrowed(static_cast<const float*>(__builtin_assume_aligned(drawing.paths.points, alignof(float))), 2U * drawing.paths.point_count)},
           verb_count{drawing.paths.verb_count} {
         vector_paths_outline(drawing.paths, curves.data(), contours.data(), contours_before.data());
     }
@@ -602,13 +603,10 @@ std::size_t vector_drawing_write(const vector_drawing* const drawing,
     void* _Nullable const storage,
     const std::size_t size,
     scheduling_refusal* _Nullable const refusal) noexcept {
-#pragma clang unsafe_buffer_usage begin
-    const std::span room{static_cast<std::byte*>(storage), storage != nullptr ? size : 0U};
-    const std::span told{refusal, refusal != nullptr ? 1U : 0U};
-    const std::span moved{static_cast<float*>(__builtin_assume_aligned(changed, alignof(float))), changed != nullptr ? 4UZ : 0UZ};
-#pragma clang unsafe_buffer_usage end
-    const auto refused = [&](const scheduling_refusal& reason) {
-        std::ranges::fill(told, reason);
+    const auto room = borrowed(static_cast<std::byte*>(storage), size);
+    const auto moved = borrowed(static_cast<float*>(static_cast<void*>(changed)), 4UZ);
+    const auto refused = [refusal](const scheduling_refusal& reason) {
+        std::ranges::fill(borrowed(refusal, 1UZ), reason);
         return 0UZ;
     };
     try {

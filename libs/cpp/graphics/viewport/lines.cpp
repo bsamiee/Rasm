@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hpp"
 #include "graphics/scheduling/plan.h"
@@ -31,9 +32,10 @@ namespace graphics::viewport {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::as_role;
+using scheduling::constant;
 using scheduling::every;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
@@ -151,33 +153,28 @@ auto found(Plan& plan, const viewport_drawing& drawing) -> Found {
     const auto entries = static_cast<std::uint32_t>(entries_of(lines));
     const auto bodies = plan.required(viewport_drawing_role_bodies, rows<viewport_body>(lines.bodies));
     const auto topologies = plan.required(viewport_drawing_role_topologies, rows<viewport_topology>(lines.bodies));
-    const std::array constants{scheduling_constant{.index = viewport_section_constant_notched, .value = drawing.notched, .type = scheduling_constant_type_bool}};
+    const std::vector notched{constant(viewport_section_constant_notched, drawing.notched != 0U)};
     const auto pass = [&](const char* function, std::uint32_t across, std::uint32_t down) {
-        return scheduling_pass{
-            .function = function,
-            .constants = constants.data(),
-            .constant_count = constants.size(),
-            .grid = {across, down, 1U},
-            .cut = static_cast<scheduling_axis_flags>(scheduling_axis_flags_x | scheduling_axis_flags_y)
-        };
+        return scheduling_pass{.function = function, .grid = {across, down, 1U}, .cut = static_cast<scheduling_axis_flags>(scheduling_axis_flags_x | scheduling_axis_flags_y)};
     };
     const Record section{drawing.section};
     const Record settings{lines};
-    const Record pens{listed(drawing.pens, lines.pens)};
-    const std::vector levels(lines.triangles > 0U && lines.levels > 0U ? 1U : 0U, Record{listed(drawing.levels, lines.levels)});
+    const Record pens{borrowed(drawing.pens, lines.pens)};
+    const std::vector levels(lines.triangles > 0U && lines.levels > 0U ? 1U : 0U, Record{borrowed(drawing.levels, lines.levels)});
 
     const auto counts = plan.scratch(scheduling::counts(entries));
-    plan.update(pass("viewport_edge_counts", lines.edges, 1U), counts, {.resources = {bodies, topologies}, .records = {section, settings, pens}}, scheduling_access_written);
+    plan.update(pass("viewport_edge_counts", lines.edges, 1U), counts, {.resources = {bodies, topologies}, .records = {section, settings, pens}, .constants = notched}, scheduling_access_written);
     std::ranges::for_each(levels, [&](const Record& given) {
-        plan.update(pass("viewport_level_counts", lines.triangles, lines.levels), counts, {.resources = {bodies, topologies}, .records = {section, settings, pens, given}});
+        plan.update(pass("viewport_level_counts", lines.triangles, lines.levels), counts, {.resources = {bodies, topologies}, .records = {section, settings, pens, given}, .constants = notched});
     });
     const auto placed = roomed(plan, counts, entries, Resource::none, lines.segments);
 
     const auto loose = plan.scratch(rows<viewport_segment>(lines.segments));
     const std::vector reads{placed.starts, placed.used, bodies, topologies};
-    plan.update(pass("viewport_edge_lines", lines.edges, 1U), loose, {.resources = reads, .records = {section, settings, pens}}, scheduling_access_written);
-    std::ranges::for_each(
-        levels, [&](const Record& given) { plan.update(pass("viewport_level_lines", lines.triangles, lines.levels), loose, {.resources = reads, .records = {section, settings, pens, given}}); });
+    plan.update(pass("viewport_edge_lines", lines.edges, 1U), loose, {.resources = reads, .records = {section, settings, pens}, .constants = notched}, scheduling_access_written);
+    std::ranges::for_each(levels, [&](const Record& given) {
+        plan.update(pass("viewport_level_lines", lines.triangles, lines.levels), loose, {.resources = reads, .records = {section, settings, pens, given}, .constants = notched});
+    });
 
     const auto junctions = plan.scratch(rows<viewport_junction>(std::uint64_t{lines.pens} * lines.vertices, true));
     const auto counting = [&](std::vector<Resource> resources, std::vector<Record> records = {}) {
@@ -198,7 +195,7 @@ auto planned(const viewport_drawing& drawing, const scheduling_request& request)
         Plan plan{request, viewport_drawing_role_ribbons};
         const Record section{drawing.section};
         const Record settings{lines};
-        const Record pens{listed(drawing.pens, lines.pens)};
+        const Record pens{borrowed(drawing.pens, lines.pens)};
         const auto model = found(plan, drawing);
         const auto segments = model.entries.used;
         const auto counting = [](std::uint32_t capacity, Resource count, std::vector<Resource> resources, std::vector<Record> records = {}) static {

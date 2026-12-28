@@ -12,6 +12,7 @@
 #include <ranges>
 #include <span>
 
+#include "data/outcomes/borrowed.hpp"
 #include "distance_transform.h"
 #include "distance_transform.hpp"
 #include "graphics/imaging/analysis/structure_tensor.hpp"
@@ -23,17 +24,20 @@ namespace graphics::imaging {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::each_row;
 using scheduling::every;
 using scheduling::Field_chain;
 using scheduling::greatest_finite;
+using scheduling::includes;
 using scheduling::least_normal;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::sized;
+using scheduling::supplies;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -118,9 +122,8 @@ auto planned(const imaging_coherent_lines& lines, const scheduling_request& requ
 auto carried(const imaging_contours& contours, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr double longest = std::numeric_limits<std::int16_t>::max();
     constexpr double guides = std::numeric_limits<std::uint64_t>::digits - imaging_contour_role_guide;
-    const Plan plan{request, imaging_contour_role_drawing};
-    const auto strokes = listed(contours.strokes, contours.stroke_count);
-    const auto marks = listed(contours.marks, contours.mark_count);
+    const auto strokes = borrowed(contours.strokes, contours.stroke_count);
+    const auto marks = borrowed(contours.marks, contours.mark_count);
     const auto marked = std::ranges::fold_left(strokes | std::views::transform(&imaging_contour_stroke::marks), 0UZ, std::plus{});
     const auto followed = std::ranges::fold_left(strokes | std::views::transform([](const auto& stroke) static { return Field_chain::of(stroke.fields).pictures; }), 0UZ, std::plus{});
     const auto drawable = [&](const imaging_contour_stroke& stroke, std::uint32_t row) {
@@ -128,7 +131,7 @@ auto carried(const imaging_contours& contours, const scheduling_request& request
         const bool spaced = line.wobble > 0.0F || line.breaks > 0.0F;
         return every(within("strokes.marks", stroke.marks, 1.0, guides, row),
             within("strokes.line.width", line.width, 0.0, greatest_finite, row),
-            within("strokes.line.meters", line.meters, 0.0, plan.holds(imaging_contour_role_depth) ? greatest_finite : 0.0, row),
+            within("strokes.line.meters", line.meters, 0.0, includes(request.held, imaging_contour_role_depth) ? greatest_finite : 0.0, row),
             within("strokes.line.alignment", line.alignment, -1.0, 1.0, row),
             within("strokes.line.wobble", line.wobble, 0.0, greatest_finite, row),
             within("strokes.line.breaks", line.breaks, 0.0, 1.0, row),
@@ -137,10 +140,9 @@ auto carried(const imaging_contours& contours, const scheduling_request& request
     const auto guided = [&](const imaging_contour_mark& mark, std::uint32_t row) {
         const auto least = mark.kind == imaging_contour_kind_mask ? -greatest_finite : 0.0;
         const auto most = mark.kind == imaging_contour_kind_crease ? std::numbers::pi : greatest_finite;
-        return every(within("marks", plan.holds(imaging_contour_role_guide + row - 1U) ? 1.0 : 0.0, 1.0, 1.0, row), within("marks.limit", mark.limit, least, most, row));
+        return every(supplies(request, imaging_contour_role_guide + row - 1U, "marks", true, row), within("marks.limit", mark.limit, least, most, row));
     };
-    return every(within("width", request.width, 1.0, longest),
-        within("height", request.height, 1.0, longest),
+    return every(sized(request, longest),
         within("stroke_count", contours.stroke_count, 1.0, guides),
         within("mark_count", contours.mark_count, marked, marked),
         within("marks", marked + followed, 1.0, guides),
@@ -150,8 +152,8 @@ auto carried(const imaging_contours& contours, const scheduling_request& request
 }
 
 auto searched(Plan& plan, const imaging_contours& contours, Resource depth, const Drawn& held, std::uint32_t stroke) -> Resource {
-    const auto count = listed(contours.strokes, contours.stroke_count)[stroke].marks;
-    const auto marks = listed(contours.marks, contours.mark_count).subspan(held.mark, count);
+    const auto count = borrowed(contours.strokes, contours.stroke_count)[stroke].marks;
+    const auto marks = borrowed(contours.marks, contours.mark_count).subspan(held.mark, count);
     const auto turn_of = [&](std::uint32_t at) { return std::ranges::count(marks.first(at), marks[at].kind, &imaging_contour_mark::kind); };
     const auto turns = std::ranges::max(std::views::indices(count) | std::views::transform(turn_of)) + 1;
     return std::ranges::fold_left(std::views::indices(turns), held.marks, [&](Resource prior, std::ptrdiff_t turn) {
@@ -177,14 +179,14 @@ auto searched(Plan& plan, const imaging_contours& contours, Resource depth, cons
 
 auto drawn(const imaging_contours& contours, const scheduling_request& request) -> Plan {
     Plan plan{request, imaging_contour_role_drawing};
-    const auto strokes = listed(contours.strokes, contours.stroke_count);
+    const auto strokes = borrowed(contours.strokes, contours.stroke_count);
     const auto first_picture = std::uint32_t{imaging_contour_role_guide} + static_cast<std::uint32_t>(contours.mark_count);
     const auto depth = plan.supplied(imaging_contour_role_depth);
     const auto under = plan.supplied(imaging_contour_role_under);
     const auto over = [&](const Drawn& held, std::uint32_t index) {
         const auto& stroke = strokes[index];
         const bool last = index + 1U == strokes.size();
-        const auto own = listed(contours.marks, contours.mark_count).subspan(held.mark, stroke.marks);
+        const auto own = borrowed(contours.marks, contours.mark_count).subspan(held.mark, stroke.marks);
         const bool sided = !std::ranges::all_of(own, [](const imaging_contour_mark& mark) static { return mark.kind == imaging_contour_kind_mask; });
         const auto marks = searched(plan, contours, depth, held, index);
         const imaging_distance_transform sought{
@@ -193,10 +195,11 @@ auto drawn(const imaging_contours& contours, const scheduling_request& request) 
         const auto labels = Nearest_sites::of(plan, sought, marks, request.width, request.height).labels(plan, plan.picture(scheduling_format_rgba16_unorm));
         const auto chain = Field_chain::of(stroke.fields);
         const imaging_contour_sheet sheet{.lens = contours.sheet.lens, .canvas = contours.sheet.canvas, .paper = last ? contours.sheet.paper : packed_float4{}, .kept = contours.sheet.kept};
-        const auto layer = plan.run({.function = "imaging_contour_drawn", .constants = &chain.form, .constant_count = 1U, .cut = scheduling_axis_flags_all},
+        const auto layer = plan.run({.function = "imaging_contour_drawn", .cut = scheduling_axis_flags_all},
             last ? as_role(imaging_contour_role_drawing, plan.picture(scheduling_format_any)) : plan.picture(scheduling_format_rgba16_float),
             {.resources = {labels, marks, held.layer, last ? under : Resource::none},
                 .records = {Record{stroke.line}, Record{sheet}, Record{chain.bytes}},
+                .constants = {chain.form},
                 .handles = chain.handles(plan, held.picture, 2U)});
         return Drawn{.marks = marks, .layer = layer, .mark = held.mark + stroke.marks, .picture = held.picture + chain.pictures};
     };

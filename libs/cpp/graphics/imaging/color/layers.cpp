@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/masks/selection.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -21,10 +22,11 @@ namespace graphics::imaging {
 
 namespace {
 
+using data::outcomes::borrowed;
+using scheduling::constant;
 using scheduling::each_row;
 using scheduling::Field_chain;
 using scheduling::Handle;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -99,10 +101,10 @@ auto carried(std::span<const Layer_parameters> layers, std::uint64_t pictures, c
 // --- [PLANS]
 
 auto planned(const imaging_layers& stack, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const auto layers = listed(stack.layers, stack.layer_count);
+    const auto layers = borrowed(stack.layers, stack.layer_count);
     const auto highest = [](const Layer_parameters& layer) static { return std::ranges::max(numbers_of(layer)); };
     const auto pictures = std::ranges::fold_left(layers | std::views::transform(highest), std::uint64_t{}, std::ranges::max);
-    const Chains chains{listed(stack.fields, stack.field_count)};
+    const Chains chains{borrowed(stack.fields, stack.field_count)};
     return carried(layers, pictures, chains).transform([&] {
         constexpr auto chains_record = 3UZ;
         Plan plan{request, imaging_layers_role_picture};
@@ -126,14 +128,13 @@ auto planned(const imaging_layers& stack, const scheduling_request& request) -> 
             .access = stack.onto != 0U ? scheduling_access_updated : scheduling_access_written
         };
         const scheduling_draw draw{.vertex = "imaging_layer_corners", .targets = &target, .target_count = 1U, .primitive = scheduling_primitive_triangle_strip};
-        const scheduling_constant follow{.index = imaging_layer_constant_follow, .value = chains.bytes.empty() ? 0U : 1U, .type = scheduling_constant_type_bool};
         const std::array extent{request.width, request.height};
         std::vector<Record> read{Record{records}.read_by(scheduling_stage_vertex, scheduling_stage_main), Record{extent}.read_by(scheduling_stage_vertex, scheduling_stage_main)};
         read.append_range(std::views::repeat(Record{stack.canvas}, chains.bytes.empty() ? 0 : 1));
         read.append_range(std::views::repeat(Record{chains.bytes}, chains.bytes.empty() ? 0 : 1));
-        plan.add({.function = "imaging_layer", .constants = &follow, .constant_count = 1U, .draw = &draw, .grid = {4U, static_cast<std::uint32_t>(records.size()), 1U}},
+        plan.add({.function = "imaging_layer", .draw = &draw, .grid = {4U, static_cast<std::uint32_t>(records.size()), 1U}},
             {},
-            {.records = std::move(read), .handles = std::move(handles)});
+            {.records = std::move(read), .constants = {constant(imaging_layer_constant_follow, !chains.bytes.empty())}, .handles = std::move(handles)});
         return plan;
     });
 }

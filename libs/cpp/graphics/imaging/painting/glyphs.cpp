@@ -24,6 +24,8 @@ using scheduling::plane;
 using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::sized;
+using scheduling::supplies;
 using scheduling::within;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -44,22 +46,20 @@ auto averaged(Plan& plan, Resource picture, const scheduling_request& request, s
     return step(step(picture, width, request.height, (request.width / width) + 1U), width, height, (request.height / height) + 1U);
 }
 
-auto carried(const imaging_glyph_page& page, const scheduling_request& request, const Plan& plan) -> std::expected<void, scheduling_refusal> {
+auto carried(const imaging_glyph_page& page, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr double widest = std::numeric_limits<std::uint16_t>::max();
     constexpr double characters = 16384.0;
     constexpr double longest = 8.0;
     constexpr double proportions = 16.0;
     const bool part = page.whole.x != request.width || page.whole.y != request.height;
     const double pixel = 1.0 / std::max(std::min(page.whole.x, page.whole.y), 1U);
-    const auto needs = [&](bool wanted, imaging_glyph_role role, const char* control) { return within(control, plan.holds(role) ? 1.0 : 0.0, wanted ? 1.0 : 0.0, 1.0); };
-    return every(within("width", request.width, 1.0, widest),
-        within("height", request.height, 1.0, widest),
+    return every(sized(request, widest),
         within("origin.x", page.origin.x, 0.0, static_cast<double>(page.whole.x) - request.width),
         within("origin.y", page.origin.y, 0.0, static_cast<double>(page.whole.y) - request.height),
-        needs(true, imaging_glyph_role_picture, "picture"),
-        needs(true, imaging_glyph_role_sheet, "sheet"),
-        needs(part, imaging_glyph_role_choices, "choices"),
-        needs(part, imaging_glyph_role_inks, "inks"),
+        supplies(request, imaging_glyph_role_picture, "picture"),
+        supplies(request, imaging_glyph_role_sheet, "sheet"),
+        supplies(request, imaging_glyph_role_choices, "choices", part),
+        supplies(request, imaging_glyph_role_inks, "inks", part),
         within("size", page.size, pixel, longest),
         within("aspect", page.aspect, 1.0 / proportions, proportions),
         within("side", page.side, 1.0, imaging_glyph_side),
@@ -69,7 +69,7 @@ auto carried(const imaging_glyph_page& page, const scheduling_request& request, 
 
 auto planned(const imaging_glyph_page& page, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     Plan plan{request, imaging_glyph_role_shown};
-    return carried(page, request, plan).transform([&] {
+    return carried(page, request).transform([&] {
         const Record record{page};
         const auto image = plan.picture(scheduling_format_any);
         const auto picture = plan.supplied(imaging_glyph_role_picture, image);

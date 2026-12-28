@@ -11,6 +11,7 @@
 #include <span>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/vectors.h"
 #include "paths.h"
@@ -98,14 +99,14 @@ size_t vector_glyph_set_write(const vector_curve* _Nullable const curves,
     const float tolerance,
     void* _Nullable const storage,
     const size_t size) noexcept {
-    using graphics::scheduling::listed;
-    const auto counts = listed(contour_counts, outline_count);
-    const auto drawn = listed(contours, std::ranges::fold_left(counts, 0UZ, std::plus{}));
+    using data::outcomes::borrowed;
+    const auto counts = borrowed(contour_counts, outline_count);
+    const auto drawn = borrowed(contours, std::ranges::fold_left(counts, 0UZ, std::plus{}));
     const auto taken =
         std::ranges::fold_left(drawn, 0UZ, [](std::size_t most, const vector_contour& contour) static { return std::max(most, std::size_t{contour.first_curve} + contour.curve_count); });
     graphics::vector::Glyph_set set{};
     std::ranges::for_each(counts, [&, first = 0UZ](std::uint32_t count) mutable {
-        set.add(listed(curves, taken), drawn.subspan(first, count), double{tolerance});
+        set.add(borrowed(curves, taken), drawn.subspan(first, count), double{tolerance});
         first += count;
     });
     return set.write(std::views::counted(static_cast<std::byte*>(storage), storage != nullptr ? static_cast<std::ptrdiff_t>(size) : 0));

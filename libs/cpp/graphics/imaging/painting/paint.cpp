@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/imaging/analysis/structure_tensor.hpp"
@@ -30,7 +31,9 @@ namespace {
 constexpr auto dried_film = 1.0e-4F;
 constexpr Imaging_pyramid averages{.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture};
 
+using data::outcomes::borrowed;
 using scheduling::as_role;
+using scheduling::constant;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::halved;
@@ -150,14 +153,15 @@ auto run(Plan& plan, const Studio& studio, const Resource wet, const Resource pa
 auto washed(Plan& plan, const Studio& studio, const imaging_paint_step& step, const Resource drawing, const Painting& held) -> Painting {
     const auto depth = held.depth + step.wash.water;
     const bool runs = scales(studio, depth, step.seconds) > 0U;
-    const auto kind = [&](std::uint32_t index, bool holds) {
-        return scheduling_constant{.index = index, .value = studio.regions != Resource::none && holds ? 1U : 0U, .type = scheduling_constant_type_uint};
-    };
-    const std::array constants{kind(region_constant_numbers, studio.work.labeled == 0U), kind(region_constant_labels, studio.work.labeled != 0U)};
     const std::array outputs{studio.paint, runs ? studio.flat : scheduling_resource{}};
-    const auto laid = plan.run({.function = "imaging_paint_lay", .constants = constants.data(), .constant_count = constants.size()},
+    const auto laid = plan.run({.function = "imaging_paint_lay"},
         outputs,
-        {.resources = {held.paint, drawing, studio.picture, studio.mixtures, studio.optics, studio.regions}, .records = {Record{step.wash}, Record{studio.work.sheet}}});
+        {.resources = {held.paint, drawing, studio.picture, studio.mixtures, studio.optics, studio.regions},
+            .records = {Record{step.wash}, Record{studio.work.sheet}},
+            .constants = {
+                constant(region_constant_numbers, studio.regions != Resource::none && studio.work.labeled == 0U ? 1U : 0U),
+                constant(region_constant_labels, studio.regions != Resource::none && studio.work.labeled != 0U ? 1U : 0U)
+            }});
     const auto left = std::max(depth - (step.seconds / studio.work.water.drying * dried_film), 0.0F);
     return {.paint = runs ? run(plan, studio, laid[0], laid[1], depth, step.seconds) : laid[0], .ground = held.ground, .depth = left};
 }
@@ -217,9 +221,7 @@ auto carried(const imaging_paint_work& work, std::span<const imaging_paint_step>
 // --- [PLAN]
 
 auto planned(const imaging_paint_work& work, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-#pragma clang unsafe_buffer_usage begin
-    const std::span<const imaging_paint_step> steps{work.steps, work.step_count};
-#pragma clang unsafe_buffer_usage end
+    const auto steps = borrowed(work.steps, work.step_count);
     Plan plan{request, imaging_paint_role_shown};
     return carried(work, steps, plan.holds(imaging_paint_role_picture)).transform([&] {
         const auto films = (work.palette.count + 3U) / 4U;

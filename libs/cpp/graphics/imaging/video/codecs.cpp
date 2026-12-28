@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/lowering.h"
@@ -19,17 +20,19 @@ namespace graphics::imaging {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::buffer;
 using scheduling::each_row;
 using scheduling::every;
 using scheduling::Field_chain;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::sized;
+using scheduling::storage;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -73,7 +76,7 @@ auto accepted(const imaging_codec& clip, const scheduling_request& request) -> s
     const auto divided = [](const char* control, std::uint32_t side, double most) {
         return within(control, side, cell, most).and_then([&] { return within(control, side, std::bit_floor(side), std::bit_floor(side)); });
     };
-    return every(within("width", request.width, 1.0, widest), within("height", request.height, 1.0, widest))
+    return sized(request, widest)
         .and_then([&] { return within("fields", Field_chain::of(clip.fields).pictures, 0.0, most_pictures); })
         .and_then([&] { return divided("stream.partition.largest", stream.partition.largest, imaging_codec_limit_block); })
         .and_then([&] { return divided("stream.partition.smallest", stream.partition.smallest, stream.partition.largest); });
@@ -94,10 +97,7 @@ auto planned(const imaging_codec& clip, const scheduling_request& request) -> Pl
     const auto clean = plan.kept(imaging_codec_pair_clean, as_role(imaging_codec_role_clean, image));
     const auto blocks = plan.kept(imaging_codec_pair_blocks, buffer(std::uint64_t{columns} * rows * sizeof(imaging_codec_block)));
 
-    std::vector<scheduling_argument> arguments{
-        {.kind = scheduling_argument_kind_buffer, .slot = 0U, .resource = std::to_underlying(blocks.next), .access = scheduling_access_written},
-        {.kind = scheduling_argument_kind_buffer, .slot = 1U, .resource = std::to_underlying(blocks.previous), .access = scheduling_access_read}
-    };
+    std::vector<scheduling_argument> arguments{storage(0U, blocks.next, scheduling_access_written), storage(1U, blocks.previous)};
     std::ranges::for_each(std::array{picture, moved(imaging_codec_role_motion), moved(imaging_codec_role_drag), shown.previous, clean.previous, older},
         [&](Resource read) { arguments.push_back(plan.bound(arguments, read, scheduling_access_read)); });
     plan.add({.function = "imaging_codec_blocks", .grid = {columns, rows, 1U}, .cut = scheduling_axis_flags_all}, std::move(arguments), followed(plan, clip));
@@ -161,22 +161,20 @@ auto coded(Plan& plan, const imaging_jpeg_save& save, Resource picture, const sc
 
 auto accepted(const imaging_jpeg_history& history, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr double widest = std::numeric_limits<std::uint16_t>::max();
-    return every(within("width", request.width, 1.0, widest), within("height", request.height, 1.0, widest))
-        .and_then([&] { return within("copy_count", static_cast<double>(listed(history.copies, history.copy_count).size()), 1.0, widest); })
-        .and_then([&] {
-            return each_row(listed(history.copies, history.copy_count), [&](const auto& copy, std::uint32_t row) {
-                return every(within("copies.save.coding.quality", copy.save.coding.quality, 1.0, 100.0, row), within("copies.width", copy.width, 0.0, widest, row)).and_then([&] {
-                    return within("copies.height", copy.height, 0.0, widest, row);
-                });
+    return sized(request, widest).and_then([&] { return within("copy_count", static_cast<double>(borrowed(history.copies, history.copy_count).size()), 1.0, widest); }).and_then([&] {
+        return each_row(borrowed(history.copies, history.copy_count), [&](const auto& copy, std::uint32_t row) {
+            return every(within("copies.save.coding.quality", copy.save.coding.quality, 1.0, 100.0, row), within("copies.width", copy.width, 0.0, widest, row)).and_then([&] {
+                return within("copies.height", copy.height, 0.0, widest, row);
             });
         });
+    });
 }
 
 auto planned(const imaging_jpeg_history& history, const scheduling_request& request) -> Plan {
     Plan plan{request, imaging_jpeg_role_saved};
     const auto finished = as_role(imaging_jpeg_role_saved, plan.picture(scheduling_format_any));
     const Saved first{.picture = plan.required(imaging_jpeg_role_picture, plan.picture(scheduling_format_any)), .width = request.width, .height = request.height};
-    const auto copies = listed(history.copies, history.copy_count);
+    const auto copies = borrowed(history.copies, history.copy_count);
     const auto last = std::ranges::fold_left(std::views::enumerate(copies), first, [&](const Saved& before, const auto& row) {
         const auto& [index, copy] = row;
         const auto width = copy.width > 0U ? copy.width : before.width;

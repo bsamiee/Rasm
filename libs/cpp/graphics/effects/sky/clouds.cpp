@@ -20,6 +20,7 @@
 
 #include "air.h"
 #include "clouds.h"
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/reconstruction/accumulation.h"
 #include "graphics/scheduling/plan.h"
@@ -82,7 +83,7 @@ auto steady(const packed_float3& direction) -> packed_float3 {
 // --- [FIELDS]
 
 auto following_of(const Cloud_sky& sky, std::size_t deck) -> std::optional<effect_cloud_following> {
-    const auto rows = scheduling::listed(sky.clouds.following, sky.clouds.count);
+    const auto rows = data::outcomes::borrowed(sky.clouds.following, sky.clouds.count);
     return deck < rows.size() && rows[deck].chain != nullptr ? std::optional{rows[deck]} : std::nullopt;
 }
 
@@ -100,7 +101,7 @@ auto answers_of(const effect_cloud_following& following, std::size_t control) ->
     };
 
     constexpr auto anywhere = Span{.least = -std::numeric_limits<float>::infinity(), .most = std::numeric_limits<float>::infinity()};
-    const auto chain = scheduling::listed(static_cast<const std::byte*>(following.chain), following.bytes);
+    const auto chain = data::outcomes::borrowed(static_cast<const std::byte*>(following.chain), following.bytes);
     const Walk start{.place = sizeof(field_chain_header), .found = std::nullopt};
     return std::ranges::fold_left(std::views::indices(read_at<field_chain_header>(chain, 0UZ).steps), start, [&](const Walk& walk, std::uint32_t) {
         const auto step = read_at<field_step>(chain, walk.place);
@@ -167,7 +168,7 @@ auto drawable(const effect_cloud_deck& deck, std::uint32_t row) -> std::expected
 }
 
 auto given(const scheduling_request& request, const Cloud_roles& roles, std::uint32_t number) -> bool {
-    return number > 0U && number <= effect_cloud_most_textures && ((request.held >> (roles.textures + number - 1U)) & 1U) != 0U;
+    return number > 0U && number <= effect_cloud_most_textures && scheduling::includes(request.held, roles.textures + number - 1U);
 }
 
 auto answered(const Cloud_sky& sky, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
@@ -185,7 +186,7 @@ auto answered(const Cloud_sky& sky, std::uint32_t row) -> std::expected<void, sc
 auto supplied(const Cloud_sky& sky, const Cloud_roles& roles, const scheduling_request& request, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
     const auto& deck = sky.decks()[row - 1U];
     const auto named = [&](std::string_view control, std::uint32_t number) { return within(control, given(request, roles, number) ? 1.0 : 0.0, 1.0, 1.0, row); };
-    const auto pictures = following_of(sky, row - 1U).transform([](const effect_cloud_following& held) static { return scheduling::listed(held.pictures, held.picture_count); });
+    const auto pictures = following_of(sky, row - 1U).transform([](const effect_cloud_following& held) static { return data::outcomes::borrowed(held.pictures, held.picture_count); });
     const auto grid = deck.body == effect_cloud_body_volume ? named("clouds.decks.volume.grid", deck.volume.grid) : std::expected<void, scheduling_refusal>{};
     return grid.and_then([&] { return data::outcomes::each(pictures.value_or(std::span<const std::uint32_t>{}), [&](std::uint32_t number) { return named("clouds.following.pictures", number); }); });
 }
@@ -210,7 +211,7 @@ auto heights_of(const effect_cloud_deck& deck, Span base, Span depth) -> Span {
         return Span{.least = base.least - (uneven * deck.base_spread) - std::max(below, rain), .most = base.most + depth.most + (uneven * deck.base_spread) + reach + above};
     };
     const auto lined = [&] {
-        const auto points = scheduling::listed(deck.streaks.path.first, deck.streaks.path.count);
+        const auto points = data::outcomes::borrowed(deck.streaks.path.first, deck.streaks.path.count);
         const auto height = [](const effect_cloud_station& station) static { return station.place.y; };
         const auto radius = std::ranges::max(points | std::views::transform([](const effect_cloud_station& station) static { return std::abs(station.radius); }));
         return Span{.least = std::ranges::min(points | std::views::transform(height)) - deck.depth, .most = std::ranges::max(points | std::views::transform(height)) + radius + reach};
@@ -322,7 +323,7 @@ auto listed_rows(std::vector<Cloud_row> rows) -> Record {
     std::vector<effect_cloud_station> stations{};
     std::vector<effect_cloud_ink> inks{};
     const auto gather = [](auto& list, auto& held, std::size_t before) {
-        const auto items = scheduling::listed(held.first, held.count);
+        const auto items = data::outcomes::borrowed(held.first, held.count);
         held = {.first = nullptr, .count = static_cast<std::uint32_t>(items.size()), .offset = static_cast<std::uint32_t>(before + (list.size() * sizeof(items.front())))};
         list.append_range(items);
     };
@@ -358,13 +359,16 @@ auto places_of(Plan& plan, const Cloud_sky& sky, const Cloud_roles& roles, std::
         row.deck.wind = {};
         row.deck.paint = {};
         return plan.prepared(role, ground, [&](Plan& made) {
-            const auto numbers = scheduling::listed(held.pictures, held.picture_count);
+            const auto numbers = data::outcomes::borrowed(held.pictures, held.picture_count);
             const auto handles = std::views::indices(numbers.size()) | std::views::transform([&](std::size_t place) {
                 return Handle{.record = 2U, .offset = place * sizeof(std::uint64_t), .texture = textured(made, roles, numbers[place], scheduling_resource_kind_plane)};
             }) | std::ranges::to<std::vector>();
             return made.run({.function = "effect_cloud_placing", .grid = {held.cells, held.cells, 1U}, .cut = scheduling_axis_flags_all},
                 as_role(role, ground),
-                {.records = {Record{scheduling::listed(static_cast<const std::byte*>(held.chain), held.bytes)}, listed_rows({row}), Record{std::vector<std::uint64_t>(std::max(numbers.size(), 1UZ))}},
+                {.records =
+                        {Record{data::outcomes::borrowed(static_cast<const std::byte*>(held.chain), held.bytes)},
+                            listed_rows({row}),
+                            Record{std::vector<std::uint64_t>(std::max(numbers.size(), 1UZ))}},
                     .handles = handles});
         });
     };

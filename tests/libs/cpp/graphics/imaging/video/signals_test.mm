@@ -11,6 +11,7 @@
 #include <span>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/video/playback.h"
 #include "graphics/imaging/video/presets.h"
 #include "graphics/scheduling/plan.hpp"
@@ -37,7 +38,7 @@ auto size_shown(const Video_path& path) -> Picture_size {
     std::vector<std::max_align_t> storage((imaging_video_plan(&video, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t)) + 1U);
     REQUIRE(imaging_video_plan(&video, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
     const auto& plan = *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
-    const auto resources = graphics::scheduling::listed(plan.resources, plan.resource_count);
+    const auto resources = data::outcomes::borrowed(plan.resources, plan.resource_count);
     const auto drawn =
         std::ranges::find_if(resources, [](const scheduling_resource& resource) static { return resource.source == scheduling_source_caller && resource.role == imaging_video_role_shown; });
     REQUIRE(drawn != resources.end());

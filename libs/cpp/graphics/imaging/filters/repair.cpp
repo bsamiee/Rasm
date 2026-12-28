@@ -12,6 +12,7 @@
 #include "downsampling.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/primitives.h"
 
@@ -27,6 +28,8 @@ using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::sized;
+using scheduling::supplies;
 using scheduling::within;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -46,21 +49,16 @@ struct Spread {
 // --- [REFUSALS]
 
 auto carried(const Picture_repair& settings, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    constexpr double longest_side = 16384.0;
-    const auto asks = [&](imaging_repair_role role) { return (request.held >> std::uint32_t{role} & 1U) != 0U; };
     const auto& search = settings.search;
     const auto stated = static_cast<double>(repair_most_donors - settings.searches);
-    return every(within("width", request.width, 1.0, longest_side), within("height", request.height, 1.0, longest_side))
-        .and_then([&] { return within("picture", asks(imaging_repair_role_picture) ? 1.0 : 0.0, 1.0, 1.0); })
-        .and_then([&] { return within("holes", asks(imaging_repair_role_holes) ? 1.0 : 0.0, 1.0, 1.0); })
-        .and_then([&] {
-            return every(within("repair.black", settings.repair.black, least_normal, greatest_finite),
-                within("repair.donors", settings.repair.donors, 0.0, stated),
-                within("widest", settings.widest, 0.0, longest_side),
-                within("rounds", settings.rounds, 1.0, 8.0),
-                within("search.radius", search.radius, 1.0, repair_most_radius),
-                within("search.along", std::hypot(search.along.x, search.along.y), settings.searches != 0U ? 0.999 : 0.0, 1.001));
-        });
+    return sized(request).and_then([&] { return every(supplies(request, imaging_repair_role_picture, "picture"), supplies(request, imaging_repair_role_holes, "holes")); }).and_then([&] {
+        return every(within("repair.black", settings.repair.black, least_normal, greatest_finite),
+            within("repair.donors", settings.repair.donors, 0.0, stated),
+            within("widest", settings.widest, 0.0, grid_longest_side),
+            within("rounds", settings.rounds, 1.0, 8.0),
+            within("search.radius", search.radius, 1.0, repair_most_radius),
+            within("search.along", std::hypot(search.along.x, search.along.y), settings.searches != 0U ? 0.999 : 0.0, 1.001));
+    });
 }
 
 // --- [SPREAD]

@@ -8,7 +8,6 @@
 #include <limits>
 #include <numbers>
 #include <ranges>
-#include <utility>
 
 #include "graphics/scheduling/ordering.hpp"
 #include "graphics/scheduling/plan.h"
@@ -23,10 +22,11 @@ using scheduling::buffer;
 using scheduling::every;
 using scheduling::Field_chain;
 using scheduling::greatest_finite;
+using scheduling::includes;
 using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::Record;
-using scheduling::Resource;
+using scheduling::storage;
 using scheduling::within;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -48,7 +48,7 @@ auto accepted(const effect_population& asked, const scheduling_request& request,
     constexpr auto most = std::numeric_limits<std::uint32_t>::max() - 1.0;
     constexpr double most_pictures = std::numeric_limits<std::uint64_t>::digits - effect_population_role_followed;
     const auto& emission = asked.emission;
-    const bool emits = request.wanted == 0U || (request.wanted >> std::uint32_t{effect_population_role_elements} & 1U) != 0U;
+    const bool emits = request.wanted == 0U || includes(request.wanted, effect_population_role_elements);
     return every(within("emission.tile", double{emission.tile}, least_normal, greatest_finite),
         within("emission.tiles", emission.tiles, 1.0, std::floor(std::sqrt(most / deep))),
         within("emission.clearance", double{emission.clearance}, 0.0, greatest_finite),
@@ -62,17 +62,12 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
     const auto deep = strata(emission.population.elements) + 1U;
     return accepted(asked, request, deep).transform([&] {
         Plan plan{request, effect_population_role_elements};
-        const auto argument = [](std::uint32_t slot, Resource resource, scheduling_access access, std::uint64_t offset = 0U) static {
-            return scheduling_argument{.kind = scheduling_argument_kind_buffer, .slot = slot, .resource = std::to_underlying(resource), .access = access, .offset = offset};
-        };
         const auto threads = emission.tiles * emission.tiles * deep;
         const auto chain = Field_chain::of(fields);
-        const scheduling::Reads driven{.records = {Record{emission}, Record{chain.bytes}}, .handles = chain.handles(plan, effect_population_role_followed, 1U)};
+        const scheduling::Reads driven{.records = {Record{emission}, Record{chain.bytes}}, .constants = {chain.form}, .handles = chain.handles(plan, effect_population_role_followed, 1U)};
         const auto over = [&](const char* function) {
             return scheduling_pass{
                 .function = function,
-                .constants = &chain.form,
-                .constant_count = 1U,
                 .grid = {emission.tiles, emission.tiles, deep},
                 .cut = scheduling_axis_flags_all,
                 .weight = places(emission.population, 0.0F, 0.5F * std::numbers::sqrt2_v<float> * emission.tile)
@@ -90,24 +85,19 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
         const auto starts = plan.holds(effect_population_role_starts) ? plan.supplied(effect_population_role_starts, content) : counted();
         const auto draw = plan.result(effect_population_role_draw, buffer(sizeof(population_draw)));
         plan.add({.function = "population_drawn", .grid = {1U, 1U, 1U}},
-            {argument(0U, draw, scheduling_access_written), argument(1U, starts, scheduling_access_read, std::uint64_t{threads} * sizeof(std::uint32_t))},
+            {storage(0U, draw, scheduling_access_written), storage(1U, starts, scheduling_access_read, std::uint64_t{threads} * sizeof(std::uint32_t))},
             {.records = {Record{capacity}}});
 
         // --- [ELEMENTS]
 
         const auto elements = plan.result(effect_population_role_elements, buffer(std::uint64_t{capacity} * sizeof(population_element)));
-        plan.add(over("population_emit"), {argument(0U, elements, scheduling_access_written), argument(2U, draw, scheduling_access_read), argument(3U, starts, scheduling_access_read)}, driven);
+        plan.add(over("population_emit"), {storage(0U, elements, scheduling_access_written), storage(2U, draw, scheduling_access_read), storage(3U, starts, scheduling_access_read)}, driven);
         const auto& sizes = emission.population.elements;
         const auto parts = emission.clearance > 0.0F || emission.contact > 0.0F;
         const auto farthest = emission.contact * metal_scatter_end(sizes.size, sizes.size_spread, sizes.variation.x, 1.0F);
         std::ranges::for_each(std::views::repeat(farthest, parts ? 1 : 0), [&](float reach) {
-            plan.add({.function = "population_part",
-                         .constants = &chain.form,
-                         .constant_count = 1U,
-                         .grid = {capacity, 1U, 1U},
-                         .cut = scheduling_axis_flags_x,
-                         .weight = places(emission.population, reach, emission.clearance + reach)},
-                {argument(0U, elements, scheduling_access_updated), argument(2U, draw, scheduling_access_read)},
+            plan.add({.function = "population_part", .grid = {capacity, 1U, 1U}, .cut = scheduling_axis_flags_x, .weight = places(emission.population, reach, emission.clearance + reach)},
+                {storage(0U, elements, scheduling_access_updated), storage(2U, draw, scheduling_access_read)},
                 driven);
         });
         return plan;

@@ -21,6 +21,7 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::constant;
 using scheduling::each_row;
 using scheduling::every;
 using scheduling::greatest_finite;
@@ -32,7 +33,6 @@ using scheduling::plane;
 using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
-using scheduling::stated;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -358,9 +358,9 @@ auto averaged(Plan& plan, Resource picture, const scheduling_resource& image, co
 
 auto spread(Plan& plan, const Room& room, Resource light) -> Resource {
     return std::ranges::fold_left(std::views::indices(2U), light, [&](Resource held, std::uint32_t axis) {
-        const scheduling_constant along{.index = display_constant_halo_axis, .value = axis, .type = scheduling_constant_type_uint};
-        return plan.run(
-            {.function = "imaging_display_halo", .constants = &along, .constant_count = 1U, .weight = 1.0F}, room.reduced, {.resources = {held}, .records = {Record{room.video.display.screen}}});
+        return plan.run({.function = "imaging_display_halo", .weight = 1.0F},
+            room.reduced,
+            {.resources = {held}, .records = {Record{room.video.display.screen}}, .constants = {constant(display_constant_halo_axis, axis)}});
     });
 }
 

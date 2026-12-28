@@ -24,6 +24,7 @@
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/shading/fields/field.h"
+#include "graphics/shading/kernel.h"
 #include "plan.h"
 
 #pragma clang assume_nonnull begin
@@ -81,6 +82,7 @@ struct Reach {
 struct Reads {
     std::vector<Resource> resources{};
     std::vector<Record> records{};
+    std::vector<scheduling_constant> constants{};
     std::vector<Handle> handles{};
     std::vector<Reach> reach{};
 };
@@ -94,12 +96,7 @@ inline constexpr auto spelled = [](const char* _Nullable text) static {
     return data::outcomes::borrowed(text).transform([](const char& first) static { return std::string{&first}; }).value_or(std::string{});
 };
 
-template <typename Item>
-constexpr auto listed(const Item* _Nullable first, std::size_t count) -> std::span<const Item> {
-#pragma clang unsafe_buffer_usage begin
-    return {first, first != nullptr ? count : 0UZ};
-#pragma clang unsafe_buffer_usage end
-}
+constexpr auto includes(std::uint64_t roles, std::uint32_t role) -> bool { return (roles >> role & 1U) != 0U; }
 
 class Digest {
 public:
@@ -126,7 +123,7 @@ private:
 class Plan {
 public:
     Plan(const scheduling_request& request, std::uint32_t finished)
-        : request_{request}, finishes_{request.wanted == 0U || (request.wanted & bit(finished)) != 0U} {
+        : request_{request}, finishes_{request.wanted == 0U || includes(request.wanted, finished)} {
         request_.wanted = request.wanted != 0U ? request.wanted : bit(finished);
     }
 
@@ -136,9 +133,9 @@ public:
 
     // --- [RESOURCES]
 
-    auto holds(std::uint32_t role) const -> bool { return (request_.held & bit(role)) != 0U; }
+    auto holds(std::uint32_t role) const -> bool { return includes(request_.held, role); }
 
-    auto wants(std::uint32_t role) const -> bool { return (request_.wanted & bit(role)) != 0U; }
+    auto wants(std::uint32_t role) const -> bool { return includes(request_.wanted, role); }
 
     auto picture(scheduling_format format) const -> scheduling_resource { return {.format = format, .extent = {request_.width, request_.height, 1U}}; }
 
@@ -185,7 +182,7 @@ public:
         next.source = scheduling_source_next;
         next.identity = previous.identity;
         const auto written = added(next);
-        return {.previous = (request_.kept & bit(pair)) != 0U ? added(previous) : Resource::none, .next = written};
+        return {.previous = includes(request_.kept, pair) ? added(previous) : Resource::none, .next = written};
     }
 
     template <std::invocable<Plan&> Make>
@@ -241,6 +238,8 @@ public:
         auto stated = pass;
         stated.arguments = arguments.data();
         stated.argument_count = arguments.size();
+        stated.constants = reads.constants.data();
+        stated.constant_count = reads.constants.size();
         steps_.push_back(copied(own_, stated, std::identity{}));
     }
 
@@ -326,21 +325,21 @@ private:
     template <std::ranges::contiguous_range Items, typename Item = std::ranges::range_value_t<Items>>
     static auto kept_in(auto& space, const Items& items) -> std::span<const Item> {
         const auto place = space.store(std::as_bytes(std::span{items}), alignof(Item));
-        return place.empty() ? std::span<const Item>{} : listed(static_cast<const Item*>(__builtin_assume_aligned(place.data(), alignof(Item))), place.size() / sizeof(Item));
+        return place.empty() ? std::span<const Item>{} : data::outcomes::borrowed(static_cast<const Item*>(__builtin_assume_aligned(place.data(), alignof(Item))), place.size() / sizeof(Item));
     }
 
-    static auto named(auto& space, const std::string& words) -> std::span<const char> { return kept_in(space, listed(words.c_str(), words.empty() ? 0U : words.size() + 1U)); }
+    static auto named(auto& space, const std::string& words) -> std::span<const char> { return kept_in(space, data::outcomes::borrowed(words.c_str(), words.empty() ? 0U : words.size() + 1U)); }
 
     static auto named(auto& space, std::span<const char* const> texts) -> std::span<const char* const> {
         return kept_in(space, texts | std::views::transform([&](const char* text) { return named(space, spelled(text)).data(); }) | std::ranges::to<std::vector>());
     }
 
     static auto copied(auto& space, scheduling_pass pass, std::invocable<std::uint32_t> auto place) -> scheduling_pass {
-        std::vector arguments(std::from_range, listed(pass.arguments, pass.argument_count));
+        std::vector arguments(std::from_range, data::outcomes::borrowed(pass.arguments, pass.argument_count));
         const void* _Nullable from{};
         const void* _Nullable into{};
         std::ranges::for_each(arguments, [&](scheduling_argument& argument) {
-            const auto record = listed(static_cast<const std::byte*>(argument.bytes), argument.size);
+            const auto record = data::outcomes::borrowed(static_cast<const std::byte*>(argument.bytes), argument.size);
             const bool fresh = !record.empty() && argument.bytes != from;
             into = fresh ? space.record(record).data() : into;
             from = fresh ? argument.bytes : from;
@@ -348,7 +347,7 @@ private:
             argument.resource = std::invoke(place, argument.resource);
         });
         const auto targets = [&](const scheduling_target* _Nullable first, std::size_t count) {
-            std::vector held(std::from_range, listed(first, count));
+            std::vector held(std::from_range, data::outcomes::borrowed(first, count));
             std::ranges::for_each(held, [&](scheduling_target& target) { target.resource = std::invoke(place, target.resource); });
             return kept_in(space, held).data();
         };
@@ -361,16 +360,16 @@ private:
         };
         const auto chained = [&](scheduling_chain chain) {
             chain.name = named(space, spelled(chain.name)).data();
-            chain.steps = named(space, listed(chain.steps, chain.step_count)).data();
+            chain.steps = named(space, data::outcomes::borrowed(chain.steps, chain.step_count)).data();
             chain.advance = named(space, spelled(chain.advance)).data();
             return chain;
         };
         pass.function = named(space, spelled(pass.function)).data();
-        pass.linked = named(space, listed(pass.linked, pass.linked_count)).data();
-        pass.chain = kept_in(space, listed(pass.chain, 1UZ) | std::views::transform(chained) | std::ranges::to<std::vector>()).data();
-        pass.constants = kept_in(space, listed(pass.constants, pass.constant_count)).data();
+        pass.linked = named(space, data::outcomes::borrowed(pass.linked, pass.linked_count)).data();
+        pass.chain = kept_in(space, data::outcomes::borrowed(pass.chain, 1UZ) | std::views::transform(chained) | std::ranges::to<std::vector>()).data();
+        pass.constants = kept_in(space, data::outcomes::borrowed(pass.constants, pass.constant_count)).data();
         pass.arguments = kept_in(space, arguments).data();
-        pass.draw = kept_in(space, listed(pass.draw, 1UZ) | std::views::transform(drawing) | std::ranges::to<std::vector>()).data();
+        pass.draw = kept_in(space, data::outcomes::borrowed(pass.draw, 1UZ) | std::views::transform(drawing) | std::ranges::to<std::vector>()).data();
         pass.counted = std::invoke(place, pass.counted);
         return pass;
     }
@@ -452,13 +451,13 @@ private:
         return (resource.source == scheduling_source_caller && !holds(resource.role) && wants(resource.role)) || (resource.source == scheduling_source_next && (finishes_ || wants(resource.role)));
     }
 
-    static auto arguments_of(const scheduling_pass& pass) -> std::span<const scheduling_argument> { return listed(pass.arguments, pass.argument_count); }
+    static auto arguments_of(const scheduling_pass& pass) -> std::span<const scheduling_argument> { return data::outcomes::borrowed(pass.arguments, pass.argument_count); }
 
     static auto touches(const scheduling_pass& pass, std::invocable<std::uint32_t, scheduling_access> auto visit) -> void {
         std::ranges::for_each(arguments_of(pass), [&](const scheduling_argument& argument) { std::invoke(visit, argument.resource, argument.access); });
-        std::ranges::for_each(listed(pass.draw, 1UZ), [&](const scheduling_draw& drawn) {
-            std::ranges::for_each(
-                std::views::concat(listed(drawn.targets, drawn.target_count), listed(drawn.depth, 1UZ)), [&](const scheduling_target& target) { std::invoke(visit, target.resource, target.access); });
+        std::ranges::for_each(data::outcomes::borrowed(pass.draw, 1UZ), [&](const scheduling_draw& drawn) {
+            std::ranges::for_each(std::views::concat(data::outcomes::borrowed(drawn.targets, drawn.target_count), data::outcomes::borrowed(drawn.depth, 1UZ)),
+                [&](const scheduling_target& target) { std::invoke(visit, target.resource, target.access); });
         });
         std::invoke(visit, pass.counted, scheduling_access_read);
     }
@@ -607,6 +606,27 @@ constexpr auto halved(scheduling_resource content) -> scheduling_resource {
     return content;
 }
 
+// --- [ARGUMENTS]
+
+constexpr auto texture(std::uint32_t slot, Resource held, scheduling_access access = scheduling_access_read, std::uint32_t level = 0U) -> scheduling_argument {
+    return {.kind = scheduling_argument_kind_texture, .slot = slot, .resource = std::to_underlying(held), .access = access, .level = level};
+}
+
+constexpr auto storage(std::uint32_t slot, Resource held, scheduling_access access = scheduling_access_read, std::uint64_t offset = 0U) -> scheduling_argument {
+    return {.kind = scheduling_argument_kind_buffer, .slot = slot, .resource = std::to_underlying(held), .access = access, .offset = offset};
+}
+
+constexpr auto memory(std::uint32_t slot, std::uint64_t bytes) -> scheduling_argument {
+    constexpr auto alignment = 16U;
+    return {.kind = scheduling_argument_kind_memory, .slot = slot, .size = (bytes + alignment - 1U) / alignment * alignment};
+}
+
+template <typename Value>
+    requires std::unsigned_integral<Value> || std::is_enum_v<Value>
+constexpr auto constant(std::uint32_t index, Value value) -> scheduling_constant {
+    return {.index = index, .value = static_cast<std::uint32_t>(value), .type = std::same_as<Value, bool> ? scheduling_constant_type_bool : scheduling_constant_type_uint};
+}
+
 // --- [REFUSALS]
 
 auto within(std::string_view control, auto value, auto least, auto most, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
@@ -618,6 +638,14 @@ auto every(const std::same_as<std::expected<void, scheduling_refusal>> auto&... 
     const std::array outcomes{checks...};
     const auto refused = std::ranges::find_if_not(outcomes, [](const auto& outcome) static { return outcome.has_value(); });
     return refused != outcomes.end() ? *refused : std::expected<void, scheduling_refusal>{};
+}
+
+inline auto sized(const scheduling_request& request, double most = grid_longest_side) -> std::expected<void, scheduling_refusal> {
+    return every(within("width", request.width, 1.0, most), within("height", request.height, 1.0, most));
+}
+
+inline auto supplies(const scheduling_request& request, std::uint32_t role, std::string_view control, bool needed = true, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
+    return within(control, includes(request.held, role) ? 1.0 : 0.0, needed ? 1.0 : 0.0, 1.0, row);
 }
 
 template <std::ranges::input_range Rows, typename Check>
@@ -643,13 +671,13 @@ struct Field_chain {
     scheduling_constant form;
 
     static auto of(const void* _Nullable fields) -> Field_chain {
-        const auto stated = [fields](std::size_t length) { return listed(static_cast<const std::byte*>(fields), length); };
+        const auto stated = [fields](std::size_t length) { return data::outcomes::borrowed(static_cast<const std::byte*>(fields), length); };
         field_chain_header header{};
         std::ranges::copy(stated(sizeof(header)), std::as_writable_bytes(std::span{&header, 1UZ}).begin());
         std::vector<std::byte> bytes(std::from_range, stated(header.bytes));
         bytes.resize(std::max(bytes.size(), sizeof(header)) + header.pictures * sizeof(std::uint64_t));
         const auto form = header.steps == 0U ? field_chain_form_none : header.form;
-        return {.bytes = std::move(bytes), .pictures = header.pictures, .form = {.index = field_form_constant, .value = form, .type = scheduling_constant_type_uint}};
+        return {.bytes = std::move(bytes), .pictures = header.pictures, .form = constant(field_form_constant, form)};
     }
 
     auto handles(Plan& plan, std::uint32_t first_role, std::size_t record, std::size_t start = 0UZ) const -> std::vector<Handle> {
@@ -664,17 +692,13 @@ struct Field_chain {
 template <std::invocable Operation>
     requires Written_result<std::invoke_result_t<Operation>>
 auto stated(Operation operation, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept -> std::size_t {
-#pragma clang unsafe_buffer_usage begin
-    const std::span room{static_cast<std::byte*>(storage), storage != nullptr ? size : 0U};
-    const std::span told{refusal, refusal != nullptr ? 1U : 0U};
-#pragma clang unsafe_buffer_usage end
-    const auto refused = [&](const scheduling_refusal& reason) {
-        std::ranges::fill(told, reason);
+    const auto refused = [refusal](const scheduling_refusal& reason) {
+        std::ranges::fill(data::outcomes::borrowed(refusal, 1UZ), reason);
         return 0UZ;
     };
     try {
         const auto made = std::invoke(std::move(operation));
-        return made ? made->write(room) : refused(made.error());
+        return made ? made->write(data::outcomes::borrowed(static_cast<std::byte*>(storage), size)) : refused(made.error());
     } catch (const std::exception&) {
         return refused({});
     }

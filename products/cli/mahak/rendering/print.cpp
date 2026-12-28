@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/emulation/groups.h"
 #include "graphics/emulation/image.hpp"
@@ -32,6 +33,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 
+using data::outcomes::borrowed;
 using data::outcomes::each;
 using data::outcomes::traverse;
 using graphics::emulation::Bindings;
@@ -40,7 +42,6 @@ using graphics::emulation::Image_scalar;
 using graphics::emulation::Raster;
 using graphics::emulation::Raster_shape;
 using graphics::emulation::Supplied;
-using graphics::scheduling::listed;
 
 namespace {
 
@@ -144,8 +145,8 @@ auto printed(const Print_proof& proof, scheduling_request request, Images images
     return planned(proof, request).and_then([&](const std::vector<std::byte>& storage) {
         const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
         const auto asked = [&](const scheduling_resource& resource) { return resource.source == scheduling_source_caller && !std::ranges::contains(images.supplied, resource.role, &Supplied::role); };
-        std::ranges::for_each(
-            listed(plan.resources, plan.resource_count) | std::views::filter(asked), [&](const scheduling_resource& resource) { images.make(resource.role, graphics::emulation::shape_of(resource)); });
+        std::ranges::for_each(borrowed(plan.resources, plan.resource_count) | std::views::filter(asked),
+            [&](const scheduling_resource& resource) { images.make(resource.role, graphics::emulation::shape_of(resource)); });
         return std::invoke(form, plan, images).transform([&] { return std::move(images); });
     });
 }
@@ -257,7 +258,7 @@ extern "C" auto surface_form(const surface* held, const surface_window* window, 
         return formed(held->given, top, shown, bits(planes)).and_then([&](const Images& images) -> std::expected<void, std::string> {
             float caliper = proof.process.stock.weight / proof.process.stock.density;
             float hanging = 1.0F - paper.contact;
-            std::vector asked(std::from_range, listed(lanes, count));
+            std::vector asked(std::from_range, borrowed(lanes, count));
             const Bindings bindings{
                 .textures = {&images[planes[0]], &images[planes[1]], &images[planes[2]], &images[planes[3]]},
                 .buffers = {&caliper, &hanging, &count, asked.data(), values},

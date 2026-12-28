@@ -9,6 +9,7 @@
 #include <expected>
 #include <numbers>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/effects/scene.hpp"
 #include "graphics/effects/storm.hpp"
 #include "graphics/scheduling/ordering.h"
@@ -22,12 +23,12 @@ namespace graphics::effects {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::buffer;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
@@ -160,7 +161,7 @@ auto formed(Plan& plan, const effect_drops_scene& scene, effect_drops_frame fram
     enum : std::uint32_t { drops_pair, film_pair };
 
     const auto items = frame.held_drops + effect_drops_most_arrivals;
-    const auto strokes = Record{listed(scene.strokes, scene.stroke_count)};
+    const auto strokes = Record{borrowed(scene.strokes, scene.stroke_count)};
     const auto each_drop = [](const char* function, std::uint32_t count) static { return scheduling_pass{.function = function, .grid = {count, 1U, 1U}, .cut = scheduling_axis_flags_x}; };
     const auto across_film = [&](float side) { return static_cast<std::uint32_t>(std::ceil(side / frame.texel)); };
 

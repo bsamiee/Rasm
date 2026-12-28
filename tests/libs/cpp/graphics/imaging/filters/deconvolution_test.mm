@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.hpp"
 #include "metal/operation.hpp"
 
@@ -117,7 +118,7 @@ auto with_plan(const imaging_deconvolution& settings, Read read) {
 
 auto filter_identity(const imaging_deconvolution& settings) -> std::uint64_t {
     return with_plan(settings, [](const scheduling_plan& plan) static {
-        const auto resources = graphics::scheduling::listed(plan.resources, plan.resource_count);
+        const auto resources = data::outcomes::borrowed(plan.resources, plan.resource_count);
         const auto filter = std::ranges::find_if(
             resources, [](const scheduling_resource& resource) static { return resource.source == scheduling_source_prepared && resource.role == imaging_deconvolution_role_filter; });
         REQUIRE(filter != resources.end());
@@ -127,7 +128,7 @@ auto filter_identity(const imaging_deconvolution& settings) -> std::uint64_t {
 
 auto rounds_stated(const imaging_deconvolution& settings) -> std::ptrdiff_t {
     return with_plan(settings, [](const scheduling_plan& plan) static {
-        return std::ranges::count(graphics::scheduling::listed(plan.passes, plan.pass_count), std::string_view{"imaging_deconvolution_unclipped"}, [](const scheduling_pass& pass) static {
+        return std::ranges::count(data::outcomes::borrowed(plan.passes, plan.pass_count), std::string_view{"imaging_deconvolution_unclipped"}, [](const scheduling_pass& pass) static {
             return std::string_view{pass.function};
         });
     });

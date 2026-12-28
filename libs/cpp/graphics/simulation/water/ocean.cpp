@@ -1,7 +1,6 @@
 #include "ocean.h"
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -12,7 +11,6 @@
 #include <numbers>
 #include <ranges>
 #include <span>
-#include <utility>
 #include <vector>
 
 #include "graphics/scheduling/plan.h"
@@ -23,13 +21,16 @@ namespace graphics::simulation {
 namespace {
 
 using scheduling::as_role;
+using scheduling::constant;
 using scheduling::each_row;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
+using scheduling::memory;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::texture;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -244,26 +245,15 @@ auto raise(Plan& plan, simulation_ocean_role role, std::uint32_t side, std::uint
     const auto lanes = side / simulation_ocean_radix;
     const auto lines = std::clamp(threads / lanes, 1U, side);
     const auto maps = plan.result(role, {.kind = scheduling_resource_kind_planes, .format = scheduling_format_rgba16_float, .extent = {side, side, planes}});
-    const std::array constants{
-        scheduling_constant{.index = simulation_ocean_constant_side, .value = side, .type = scheduling_constant_type_uint},
-        scheduling_constant{.index = simulation_ocean_constant_moving, .value = role == simulation_ocean_role_motion ? 1U : 0U, .type = scheduling_constant_type_bool}
-    };
+    const std::vector constants{constant(simulation_ocean_constant_side, side), constant(simulation_ocean_constant_moving, role == simulation_ocean_role_motion)};
     const auto pass = [&](const char* function) {
         return scheduling_pass{
-            .function = function,
-            .constants = constants.data(),
-            .constant_count = constants.size(),
-            .grid = {lanes, side, planes},
-            .group = {lanes, lines, 1U},
-            .cut = static_cast<scheduling_axis_flags>(scheduling_axis_flags_y | scheduling_axis_flags_z)
+            .function = function, .grid = {lanes, side, planes}, .group = {lanes, lines, 1U}, .cut = static_cast<scheduling_axis_flags>(scheduling_axis_flags_y | scheduling_axis_flags_z)
         };
     };
-    const auto bound = [](std::uint32_t slot, Resource resource, scheduling_access access) static {
-        return scheduling_argument{.kind = scheduling_argument_kind_texture, .slot = slot, .resource = std::to_underlying(resource), .access = access};
-    };
-    const scheduling_argument scratch{.kind = scheduling_argument_kind_memory, .size = std::uint64_t{2} * side * lines * sizeof(packed_float4)};
-    plan.add(pass("simulation_ocean_rows"), {bound(0U, maps, scheduling_access_written), bound(1U, spectrum, scheduling_access_read), scratch}, {.records = {Record{moment}}});
-    plan.add(pass("simulation_ocean_columns"), {bound(0U, maps, scheduling_access_updated), scratch});
+    const auto scratch = memory(0U, std::uint64_t{2} * side * lines * sizeof(packed_float4));
+    plan.add(pass("simulation_ocean_rows"), {texture(0U, maps, scheduling_access_written), texture(1U, spectrum), scratch}, {.records = {Record{moment}}, .constants = constants});
+    plan.add(pass("simulation_ocean_columns"), {texture(0U, maps, scheduling_access_updated), scratch}, {.constants = constants});
 }
 
 auto planned(const simulation_foam_frame& frame, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

@@ -1,7 +1,6 @@
 #include "kuwahara.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -20,6 +19,7 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::constant;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::Plan;
@@ -57,14 +57,15 @@ auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request
         const auto given = plan.supplied(imaging_kuwahara_role_form);
         const auto deviation = kuwahara.uniformity * static_cast<float>(std::min(content.extent[0], content.extent[1]));
         const auto along = kuwahara.eccentricity == 0.0F || given != Resource::none ? given : form(plan, {{.picture = read}}, content, deviation);
-        const auto kind = [&](std::uint32_t index, bool holds) {
-            return scheduling_constant{.index = index, .value = regions != Resource::none && holds ? 1U : 0U, .type = scheduling_constant_type_uint};
-        };
-        const std::array constants{kind(region_constant_numbers, kuwahara.labeled == 0U), kind(region_constant_labels, kuwahara.labeled != 0U)};
         const bool whole = steps == 0U && kuwahara.hold == 0.0F;
-        const auto flat = plan.run({.function = "imaging_kuwahara_flatten", .constants = constants.data(), .constant_count = constants.size()},
+        const auto flat = plan.run({.function = "imaging_kuwahara_flatten"},
             whole ? finished : content,
-            {.resources = {read, along, plan.supplied(imaging_kuwahara_role_radii), regions}, .records = {Record{kuwahara}}});
+            {.resources = {read, along, plan.supplied(imaging_kuwahara_role_radii), regions},
+                .records = {Record{kuwahara}},
+                .constants = {
+                    constant(region_constant_numbers, regions != Resource::none && kuwahara.labeled == 0U ? 1U : 0U),
+                    constant(region_constant_labels, regions != Resource::none && kuwahara.labeled != 0U ? 1U : 0U)
+                }});
         plan.output({.function = "imaging_kuwahara_widen"}, whole ? full : finished, {.resources = {picture, flat}, .records = {Record{kuwahara}}});
         return std::move(plan);
     });

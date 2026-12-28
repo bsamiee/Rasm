@@ -15,6 +15,7 @@
 #include <span>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/color/measures.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -33,10 +34,13 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::every;
+using scheduling::includes;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::sized;
+using scheduling::supplies;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -444,19 +448,18 @@ auto part_of(const imaging_lighting& lighting, const scheduling_request& request
 }
 
 auto accepted(const imaging_lighting& lighting, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    constexpr auto widest = 16384.0;
     const auto [left, top, right, bottom] = part_of(lighting, request);
-    const auto asks = [](std::uint64_t among, imaging_light_role role) static { return static_cast<double>(among >> std::uint32_t{role} & 1U); };
-    const auto shapes = asks(request.held, imaging_light_role_subject) + asks(request.held, imaging_light_role_normals) + asks(request.held, imaging_light_role_depth);
-    return every(within("width", request.width, 1.0, widest), within("height", request.height, 1.0, widest))
+    const bool shaped =
+        std::ranges::any_of(std::array{imaging_light_role_subject, imaging_light_role_normals, imaging_light_role_depth}, [&](imaging_light_role role) { return includes(request.held, role); });
+    return sized(request)
         .and_then([&] {
             return every(within("region.left", left, 0.0, right - 1.0),
                 within("region.top", top, 0.0, bottom - 1.0),
                 within("region.right", right, 1.0, request.width),
                 within("region.bottom", bottom, 1.0, request.height));
         })
-        .and_then([&] { return within("scene", asks(request.held, imaging_light_role_scene), 1.0, 1.0); })
-        .and_then([&] { return within("facings", shapes, asks(request.wanted, imaging_light_role_facings), 3.0); })
+        .and_then([&] { return supplies(request, imaging_light_role_scene, "scene"); })
+        .and_then([&] { return within("facings", shaped ? 1.0 : 0.0, includes(request.wanted, imaging_light_role_facings) ? 1.0 : 0.0, 1.0); })
         .and_then([&] { return every(within("likeness", lighting.likeness, 0.001F, 1.0F), within("settling", lighting.settling, 0.0F, 60.0F)); });
 }
 
@@ -592,8 +595,8 @@ extern "C" auto imaging_lighting_plan(const imaging_lighting* lighting, const sc
 
 extern "C" auto imaging_light_read(const imaging_lighting* lighting, const float* readings, const float* facings, imaging_light* light) noexcept -> void {
     constexpr auto lanes = 4UZ;
-    const auto table = graphics::scheduling::listed(readings, lanes * measured_columns * imaging_light_row_count);
-    const auto faces = graphics::scheduling::listed(facings, lanes * imaging_light_facing_side * imaging_light_facing_side);
+    const auto table = data::outcomes::borrowed(readings, lanes * measured_columns * imaging_light_row_count);
+    const auto faces = data::outcomes::borrowed(facings, lanes * imaging_light_facing_side * imaging_light_facing_side);
     const auto pi = graphics::imaging::half_turn;
     *light = graphics::imaging::read(table, imaging_light_row_whole).weight > 0.0F
                  ? graphics::imaging::answered(*lighting, table, faces)

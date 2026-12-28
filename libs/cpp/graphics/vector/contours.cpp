@@ -16,6 +16,7 @@
 
 #include "chains.hpp"
 #include "contours.hpp"
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hpp"
 #include "graphics/scheduling/plan.h"
@@ -36,7 +37,6 @@ using scheduling::greatest_finite;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
-using scheduling::Resource;
 using scheduling::within;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -81,7 +81,7 @@ auto mirrored(const Mirrored_levels& held) -> std::expected<void, scheduling_ref
 
 auto traceable(const vector_contours& contours, const scheduling_request& request, bool ruled) -> std::expected<void, scheduling_refusal> {
     constexpr auto widest = double{std::numeric_limits<float>::max()};
-    const auto levels = scheduling::listed(contours.levels, contours.level_count);
+    const auto levels = data::outcomes::borrowed(contours.levels, contours.level_count);
     const std::array limits{
         Limit{"width", request.width, 2, grid_longest_side},
         Limit{"height", request.height, 2, grid_longest_side},
@@ -115,7 +115,7 @@ auto traced(Plan plan, const vector_contours& contours, const scheduling_request
     const auto field = plan.required(vector_contours_role_field, picture);
     const auto slopes = plan.supplied(vector_contours_role_slopes, picture);
     const auto ruled = plan.holds(vector_contours_role_slopes);
-    const auto levels = scheduling::listed(contours.levels, contours.level_count);
+    const auto levels = data::outcomes::borrowed(contours.levels, contours.level_count);
     const Field_view view{
         .frame = contours.frame,
         .channels = contours.channels,

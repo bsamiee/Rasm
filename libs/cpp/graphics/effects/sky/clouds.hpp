@@ -2,6 +2,7 @@
 
 #include "air.h"
 #include "clouds.h"
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "picture.h"
@@ -1124,7 +1125,7 @@ struct Cloud_sky {
     effect_sky_medium medium;
     effect_sky_sight sight;
 
-    auto decks() const -> std::span<const effect_cloud_deck> { return scheduling::listed(clouds.decks, clouds.count); }
+    auto decks() const -> std::span<const effect_cloud_deck> { return data::outcomes::borrowed(clouds.decks, clouds.count); }
 };
 
 struct Cloud_air {

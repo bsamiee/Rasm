@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/camera.h"
@@ -22,8 +23,9 @@ namespace graphics::viewport {
 
 namespace {
 
+using data::outcomes::borrowed;
+using scheduling::constant;
 using scheduling::every;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::Reads;
 using scheduling::Record;
@@ -47,7 +49,7 @@ struct Drawn {
 
 auto accepted(const viewport_model& model) -> std::expected<void, scheduling_refusal> {
     constexpr auto most = std::numeric_limits<std::uint32_t>::max();
-    const auto shown = listed(model.shown, model.shown_count);
+    const auto shown = borrowed(model.shown, model.shown_count);
     const auto rows = shown.empty() ? model.bodies : model.shown_count;
     const auto& camera = model.section.camera;
     const auto divides = camera.camera.lens.kind == shading_camera_projection_rectilinear ? 1.0 : 0.0;
@@ -58,7 +60,7 @@ auto accepted(const viewport_model& model) -> std::expected<void, scheduling_ref
         within("bodies", model.bodies, 1.0, most))
         .and_then([&] { return within("shown", shown.empty() ? 0U : std::ranges::max(shown), 0.0, model.bodies - 1.0); })
         .and_then([&] {
-            return scheduling::each_row(listed(model.batches, model.batch_count), [=](const viewport_batch& batch, std::uint32_t row) {
+            return scheduling::each_row(borrowed(model.batches, model.batch_count), [=](const viewport_batch& batch, std::uint32_t row) {
                 return within("batches.first", batch.first, 0.0, rows - 1.0, row).and_then([&] { return within("batches.count", batch.count, 1.0, rows - batch.first, row); }).and_then([&] {
                     return within("batches.triangles", batch.triangles, 1.0, most / viewport_section_curve_vertices, row);
                 });
@@ -67,7 +69,7 @@ auto accepted(const viewport_model& model) -> std::expected<void, scheduling_ref
 }
 
 auto drawn_by(const viewport_model& model) -> std::vector<Drawn> {
-    const auto batches = listed(model.batches, model.batch_count);
+    const auto batches = borrowed(model.batches, model.batch_count);
     const auto planes = model.section.count;
     const auto with = [batches](viewport_batch_flags work, bool runs = true) { return batches | std::views::filter([=](const viewport_batch& batch) { return runs && (batch.work & work) != 0U; }); };
     const auto cleared = planes > 0U || with(viewport_batch_flags_faces).empty();
@@ -116,7 +118,7 @@ auto planned(const viewport_model& model, const scheduling_request& request) -> 
         constexpr auto counted = 3;
         Plan plan{request, viewport_surface_role_positions};
         const auto picture = [&](scheduling_format format) { return scheduling::plane(format, request.width, request.height); };
-        const auto shown = listed(model.shown, model.shown_count);
+        const auto shown = borrowed(model.shown, model.shown_count);
         const auto bodies = plan.required(viewport_model_role_bodies, scheduling::buffer(model.bodies * sizeof(viewport_body)));
         const auto depth = plan.result(viewport_surface_role_depths, picture(scheduling_format_depth32_float));
         const std::vector colors(plan.wants(viewport_model_role_colors) ? 1U : 0U, plan.result(viewport_model_role_colors, picture(scheduling_format_rgba16_float)));
@@ -127,14 +129,13 @@ auto planned(const viewport_model& model, const scheduling_request& request) -> 
             plan.scratch(picture(scheduling_format_rgba32_uint))
         };
         pictures.append_range(colors);
-        const std::array constants{
-            scheduling_constant{.index = viewport_section_constant_notched, .value = model.notched, .type = scheduling_constant_type_bool},
-            scheduling_constant{.index = viewport_section_constant_colored, .value = colors.empty() ? 0U : 1U, .type = scheduling_constant_type_bool}
-        };
         const auto read_by = [&](scheduling_stage stage) {
             return scheduling_argument{.kind = scheduling_argument_kind_buffer, .slot = 1U, .resource = std::to_underlying(bodies), .access = scheduling_access_read, .stage = stage};
         };
-        const Reads reads{.records = {Record{model.section}.read_by(scheduling_stage_main, scheduling_stage_vertex), shown.empty() ? Record{} : Record{shown}.read_by(scheduling_stage_vertex)}};
+        const Reads reads{
+            .records = {Record{model.section}.read_by(scheduling_stage_main, scheduling_stage_vertex), shown.empty() ? Record{} : Record{shown}.read_by(scheduling_stage_vertex)},
+            .constants = {constant(viewport_section_constant_notched, model.notched != 0U), constant(viewport_section_constant_colored, !colors.empty())}
+        };
         std::ranges::for_each(drawn_by(model), [&](const Drawn& step) {
             const auto target = [](Resource into, scheduling_access access, float clear = 0) static {
                 return scheduling_target{.resource = std::to_underlying(into), .access = access, .blend = scheduling_blend_replaced, .clear = {clear, 0, 0, 0}};
@@ -153,12 +154,7 @@ auto planned(const viewport_model& model, const scheduling_request& request) -> 
                 .primitive = scheduling_primitive_triangle,
                 .comparison = step.comparison
             };
-            plan.add({.function = step.fragment.data(),
-                         .constants = constants.data(),
-                         .constant_count = constants.size(),
-                         .draw = &draw,
-                         .grid = {step.grid[0], step.grid[1], 1U},
-                         .origin = {0U, step.first, 0U}},
+            plan.add({.function = step.fragment.data(), .draw = &draw, .grid = {step.grid[0], step.grid[1], 1U}, .origin = {0U, step.first, 0U}},
                 {read_by(scheduling_stage_main), read_by(scheduling_stage_vertex)},
                 reads);
         });

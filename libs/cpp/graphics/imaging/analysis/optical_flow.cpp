@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <expected>
 #include <ranges>
-#include <utility>
 #include <vector>
 
 #include "graphics/imaging/camera/motion_blur.h"
@@ -31,6 +30,7 @@ using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::texture;
 using scheduling::within;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -68,10 +68,6 @@ auto accepted(const Imaging_flow& flow) -> std::expected<void, scheduling_refusa
     return every(within("steps", flow.steps, 1U, imaging_flow_most_steps), within("reach", flow.reach, 0.0F, 16.0F)).and_then([&] {
         return within("halvings", flow.halvings, 0U, imaging_flow_most_halvings);
     });
-}
-
-auto texture(std::uint32_t slot, Resource resource, scheduling_access access = scheduling_access_read, std::uint32_t level = 0U) -> scheduling_argument {
-    return {.kind = scheduling_argument_kind_texture, .slot = slot, .resource = std::to_underlying(resource), .access = access, .level = level};
 }
 
 // --- [LEVELS]

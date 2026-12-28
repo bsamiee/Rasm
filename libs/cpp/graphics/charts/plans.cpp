@@ -6,6 +6,7 @@
 #include <expected>
 
 #include "cells.h"
+#include "data/outcomes/borrowed.hpp"
 #include "flow.h"
 #include "graphics/scheduling/ordering.hpp"
 #include "graphics/scheduling/plan.h"
@@ -64,7 +65,7 @@ auto planned(const chart_scaled_drawing& drawing, const scheduling_request& requ
                         plan.supplied(chart_scaled_role_labels, any),
                         plan.supplied(chart_scaled_role_tones, any),
                         plan.supplied(chart_scaled_role_tints, cells)},
-                .records = {Record{scaled}, Record{scheduling::listed(drawing.knots, drawing.knot_count)}}
+                .records = {Record{scaled}, Record{data::outcomes::borrowed(drawing.knots, drawing.knot_count)}}
             };
             reads.handles.resize(needs_ranks ? 1U : 0U, {.record = 0U, .offset = offsetof(chart_scaled, ranks), .texture = table});
             plan.output({.function = "chart_scaled_colors", .weight = taps}, as_role(chart_scaled_role_picture, any), reads);
@@ -73,21 +74,22 @@ auto planned(const chart_scaled_drawing& drawing, const scheduling_request& requ
 }
 
 auto planned(const chart_bins_drawing& drawing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const auto& [across, up, columns, rows, first, cell] = drawing.binning.lattice;
+    const auto& lattice = drawing.binning.lattice;
     const auto side = double{UINT16_MAX};
-    return every(
-        within("binning.lattice.columns", columns, 1.0, side), within("binning.lattice.rows", rows, 1.0, side), within("binning.categories", drawing.binning.categories, 0.0, chart_most_categories))
+    return every(within("binning.lattice.columns", lattice.columns, 1.0, side),
+        within("binning.lattice.rows", lattice.rows, 1.0, side),
+        within("binning.categories", drawing.binning.categories, 0.0, chart_most_categories))
         .transform([&] {
             Plan plan{request, chart_bins_role_picture};
             const Record settings{drawing.binning};
             const auto held = as_role(chart_bins_role_bins, scheduling::buffer(chart_bins_size(drawing.binning), true));
             const auto bins = plan.run({.function = "chart_bins_add", .grid = {drawing.rows, 1U, 1U}, .cut = scheduling_axis_flags_x}, held, {.records = {settings}});
             plan.output({.function = "chart_bins_measured"},
-                as_role(chart_bins_role_picture, plane(scheduling_format_rgba32_float, columns, rows)),
+                as_role(chart_bins_role_picture, plane(scheduling_format_rgba32_float, lattice.columns, lattice.rows)),
                 {.resources = {bins}, .records = {settings, Record{drawing.crowding}}});
             plan.output({.function = "chart_bins_mixed"},
-                as_role(chart_bins_role_tints, plane(scheduling_format_rgba16_float, columns, rows)),
-                {.resources = {bins}, .records = {settings, Record{drawing.colors}, Record{scheduling::listed(drawing.knots, drawing.knot_count)}}});
+                as_role(chart_bins_role_tints, plane(scheduling_format_rgba16_float, lattice.columns, lattice.rows)),
+                {.resources = {bins}, .records = {settings, Record{drawing.colors}, Record{data::outcomes::borrowed(drawing.knots, drawing.knot_count)}}});
             return plan;
         });
 }
@@ -106,7 +108,7 @@ auto planned(const chart_marks_drawing& drawing, const scheduling_request& reque
         const auto bins = gives_way ? plan.supplied(chart_marks_role_bins, scheduling::buffer(cells * sizeof(chart_bin))) : plan.scratch(scheduling::buffer(sizeof(chart_bin), true));
         const auto seen = plan.run({.function = "chart_marks_seen", .grid = {marks.count, 1U, 1U}, .cut = scheduling_axis_flags_x},
             scheduling::counts(marks.count),
-            {.resources = {bins}, .records = {Record{shown}, Record{scheduling::listed(drawing.shapes, marks.shapes)}}});
+            {.resources = {bins}, .records = {Record{shown}, Record{data::outcomes::borrowed(drawing.shapes, marks.shapes)}}});
         const auto sums = summed(plan, seen, marks.count);
         kept(plan, sums, marks.count, Resource::none, plan.result(chart_marks_role_rows, scheduling::counts(marks.count)));
         plan.output({.function = "chart_marks_counted", .grid = {1U, 1U, 1U}},
@@ -124,7 +126,7 @@ auto planned(const chart_series_drawing& drawing, const scheduling_request& requ
         Plan plan{request, chart_series_role_runs};
         const auto rows = [&](chart_series_role role, std::size_t each, std::size_t size) { return as_role(role, scheduling::buffer(std::uint64_t{drawing.count} * each * size)); };
         const auto joints = std::size_t{count} * chart_joints_per_bucket;
-        const auto series = Record{scheduling::listed(drawing.series, drawing.count)};
+        const auto series = Record{data::outcomes::borrowed(drawing.series, drawing.count)};
         const auto buckets = plan.run({.function = "chart_series_buckets", .grid = {count, drawing.count, 1U}, .unit = scheduling_unit_simdgroups},
             rows(chart_series_role_buckets, count, sizeof(chart_bucket)),
             {.records = {series, Record{drawing.buckets}, Record{drawing.frame}}});
@@ -140,7 +142,7 @@ auto planned(const chart_series_drawing& drawing, const scheduling_request& requ
                 held.next
             },
             {.resources = {buckets, held.previous == Resource::none ? plan.scratch(anchors) : held.previous},
-                .records = {Record{drawing.frame}, Record{drawing.buckets}, Record{scheduling::listed(drawing.lines, drawing.count)}, series}},
+                .records = {Record{drawing.frame}, Record{drawing.buckets}, Record{data::outcomes::borrowed(drawing.lines, drawing.count)}, series}},
             scheduling_access_written);
         return plan;
     });
@@ -184,7 +186,7 @@ auto planned(const chart_flow_drawing& drawing, const scheduling_request& reques
                     each(chart_flow_role_trails, 1U, sizeof(vector_ribbon)),
                     each(chart_flow_role_paints, 1U, sizeof(vector_paint))
                 },
-                {.resources = {field}, .records = {settings, Record{drawing.trails}, Record{scheduling::listed(drawing.knots, drawing.knot_count)}}});
+                {.resources = {field}, .records = {settings, Record{drawing.trails}, Record{data::outcomes::borrowed(drawing.knots, drawing.knot_count)}}});
             return plan;
         });
 }

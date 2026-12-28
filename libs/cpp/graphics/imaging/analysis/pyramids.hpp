@@ -38,15 +38,10 @@ inline auto fill_levels(scheduling::Plan& plan, scheduling::Resource picture, co
     settings.extent = {width, height};
     const auto totals = plan.scratch(scheduling::buffer(pyramid_scratch_bytes(width, height), true));
     std::vector<scheduling_argument> arguments{
-        {.kind = scheduling_argument_kind_texture, .slot = pyramid_level_slots, .resource = std::to_underlying(picture), .access = scheduling_access_read},
-        {.kind = scheduling_argument_kind_buffer, .slot = 2U, .resource = std::to_underlying(totals), .access = scheduling_access_updated},
-        {.kind = scheduling_argument_kind_memory, .size = pyramid_tile_bytes()}
+        scheduling::texture(pyramid_level_slots, picture), scheduling::storage(2U, totals, scheduling_access_updated), scheduling::memory(0U, pyramid_tile_bytes())
     };
-    std::ranges::transform(levels, std::back_inserter(arguments), [](const Pyramid_level& level) static {
-        return scheduling_argument{
-            .kind = scheduling_argument_kind_texture, .slot = level.halvings, .resource = std::to_underlying(level.target), .access = scheduling_access_written, .level = level.mip + 1U
-        };
-    });
+    std::ranges::transform(
+        levels, std::back_inserter(arguments), [](const Pyramid_level& level) static { return scheduling::texture(level.halvings, level.target, scheduling_access_written, level.mip + 1U); });
     plan.add({.function = "imaging_pyramid",
                  .grid = {pyramid_level_side(width, pyramid_tile_levels), pyramid_level_side(height, pyramid_tile_levels), 1U},
                  .unit = scheduling_unit_groups,
