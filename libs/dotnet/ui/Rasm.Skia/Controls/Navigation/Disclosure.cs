@@ -1,9 +1,9 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Interactions;
@@ -98,17 +98,17 @@ public sealed record Disclosure(Heading Header, Func<View> Content) : View.Compo
     }
 }
 
-public sealed record Accordion(Seq<Destination> Destinations, Bound<HashSet<Key>> Open) : View.Component {
-    public bool Exclusive { get; init; }
+[Description("Sections below one another. A selection of one keeps one open at a time")]
+public sealed record Accordion(Seq<Destination> Destinations, Bound<Selection> Open) : View.Component {
     public bool Collapsible { get; init; } = true;
     public ElementStyle HeaderStyle { get; init; } = StyleRole.Header;
 
     public override View Build(BuildContext context) {
         Seq<Destination> sections = toSeq(Destinations.DistinctBy(static section => section.Key)).Strict();
-        Bound<HashSet<Key>> opened = Open with { Value = Open.Value.IfNone([]) };
+        Bound<Selection> opened = Open with { Value = Open.Value.IfNone(Selection.Unselected) };
         return new Flex(PhysicalAxis.Vertical, sections.Map((section, index) => {
             Item<Key> face = section.Face.In(context.Format.Culture);
-            bool isOpen = opened.Value.Exists(keys => keys.Contains(section.Key));
+            bool isOpen = opened.Value.Exists(held => held.Holds(section.Key));
             return (View)new Disclosure(new Heading(face.Name) {
                 Icon = face.Icon,
                 Summary = face.Note,
@@ -116,12 +116,11 @@ public sealed record Accordion(Seq<Destination> Destinations, Bound<HashSet<Key>
                 Role = TypeRole.Heading,
                 Actions = section.Actions,
             }, section.Content.IfNone(static () => static () => Empty)) {
-                Open = opened.Focused<bool>(keys => keys.Contains(section.Key),
-                    (keys, want) => (Exclusive, want) switch {
-                        (true, true) => HashSet(section.Key),
-                        (false, true) => keys.TryAdd(section.Key),
-                        (_, false) => Collapsible ? keys.Remove(section.Key) : keys,
-                    }) with {
+                Open = opened.Focused<bool>(held => held.Holds(section.Key), (held, want) => (want, Collapsible) switch {
+                    (true, _) => held.Changed(held is Selection.One ? SelectionChange.Replace : SelectionChange.Include, section.Key),
+                    (false, true) => held.Changed(SelectionChange.Exclude, section.Key),
+                    (false, false) => held,
+                }) with {
                     Key = section.Key.Under(Open.Key),
                     Name = face.Name,
                     Settable = Open.Settable && section.Enabled && (Collapsible || !isOpen),
@@ -129,9 +128,7 @@ public sealed record Accordion(Seq<Destination> Destinations, Bound<HashSet<Key>
                 },
                 HeaderStyle = HeaderStyle,
                 ChevronFirst = true,
-                Accessibility = new() {
-                    PositionInSet = index + 1, SetSize = sections.Count, Selected = isOpen,
-                },
+                Accessibility = new() { PositionInSet = index + 1, SetSize = sections.Count, Selected = isOpen },
             };
         })) {
             Key = Open.Key,

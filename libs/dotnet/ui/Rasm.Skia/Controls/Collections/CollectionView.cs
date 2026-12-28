@@ -361,21 +361,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     // --- [ITEMS]
 
-    private Fin<Seq<T>> Rewritten(Seq<T> items, Seq<Seq<Key>> paths, Func<T, Fin<Option<T>>> change) {
-        ILookup<Key, Seq<Key>> branches = paths.Choose(static path => path.Head.Map(head => (head, path.Tail)))
-            .ToLookup(static branch => branch.head, static branch => branch.Tail);
-        return items.Traverse(item => {
-            Seq<Seq<Key>> tails = toSeq(branches[Identity(item)]).Strict();
-            Fin<Option<T>> next = tails.Exists(static path => path.IsEmpty) ? change(item) : Some(item);
-            return next.Bind(held =>
-                (from value in held
-                 from children in Children
-                 from replace in WithChildren
-                 where tails.Exists(static path => !path.IsEmpty)
-                 let old = children(value).Strict()
-                 select Rewritten(old, tails, change).Bind(updated => updated == old ? value : replace(value, updated)).Map(Some)).IfNone(held));
-        }).As().Map(static rewritten => rewritten.Somes().Strict());
-    }
+    private Fin<Seq<T>> Rewritten(Seq<T> items, Seq<Seq<Key>> paths, Func<T, Fin<Option<T>>> change)
+        => OutlineRow<T>.Rewritten(items, paths, Identity, from read in Children from write in WithChildren select (read, write), change);
 
     internal Snapshot<T> Targets(CollectionRows<T> rows, OutlineRow<CollectionItem<T>> row)
         => SnapshotOf((Arrangement is not (Arrangement.Sheets or Arrangement.List { ExpandSelection: true }) && Selected.Contains(row.Key)

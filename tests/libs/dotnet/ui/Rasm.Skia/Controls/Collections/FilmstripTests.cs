@@ -17,7 +17,7 @@ using Xunit;
 using static Rasm.Skia.Tests.Rendering.RasterFixture;
 using static Rasm.Testing.DrawnViews;
 
-namespace Rasm.Skia.Tests.Controls.Images;
+namespace Rasm.Skia.Tests.Controls.Collections;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

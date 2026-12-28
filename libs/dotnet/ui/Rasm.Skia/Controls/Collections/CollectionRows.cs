@@ -122,6 +122,21 @@ internal sealed record OutlineRow<T>(T Item, Key Key, DisclosureState Disclosure
     internal Seq<View> Indented(Func<Key, Option<IO<Unit>>> toggle, Option<string> label = default)
         => toSeq(Enumerable.Repeat(DisclosureState.Spacer, Depth)).Add(Disclosure.Drawn(toggle(Key), Key, label));
 
+    [Description("Changes or drops the items the paths lead to, and hands their parents the children that are left")]
+    internal static Fin<Seq<T>> Rewritten(Seq<T> items, Seq<Seq<Key>> paths, Func<T, Key> key, Option<(Func<T, Seq<T>> Read, Func<T, Seq<T>, Fin<T>> Write)> children, Func<T, Fin<Option<T>>> change) {
+        ILookup<Key, Seq<Key>> branches = paths.Choose(static path => path.Head.Map(head => (head, path.Tail))).ToLookup(static branch => branch.head, static branch => branch.Tail);
+        return items.Traverse(item => {
+            Seq<Seq<Key>> tails = toSeq(branches[key(item)]).Strict();
+            Fin<Option<T>> next = tails.Exists(static path => path.IsEmpty) ? change(item) : Some(item);
+            return next.Bind(held =>
+                (from value in held
+                 from nested in children
+                 where tails.Exists(static path => !path.IsEmpty)
+                 let old = nested.Read(value).Strict()
+                 select Rewritten(old, tails, key, children, change).Bind(updated => updated == old ? value : nested.Write(value, updated)).Map(Some)).IfNone(held));
+        }).As().Map(static rewritten => rewritten.Somes().Strict());
+    }
+
     internal static Seq<OutlineRow<T>> Listed(Seq<T> items, Func<T, Key> identity) {
         Seq<(T Item, Key Key)> keyed = toSeq(items.Map(item => (Item: item, Key: identity(item))).DistinctBy(static entry => entry.Key)).Strict();
         return keyed.Map((entry, index) => new OutlineRow<T>(entry.Item, entry.Key, DisclosureState.Leaf) { Position = index + 1, SetSize = keyed.Count }).Strict();

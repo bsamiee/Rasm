@@ -10,7 +10,6 @@ using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using SuperLinq;
@@ -71,7 +70,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
                     .. states.Map((held, col) => Cell(Label(held.Name, StyleRole.Header, TypeRole.Label), held.Key, held.Name, PhysicalAxis.Horizontal, col + 1)),
                 ])) : None;
             return new Scroll(PhysicalAxis.Horizontal, new Flex(PhysicalAxis.Vertical, [
-                .. heading.ToSeq(), .. Headers ? Seq<View>(Divider(PhysicalAxis.Vertical)) : [], new PanelPage(tiers.Map(TierRow)).Grown(),
+                .. heading.ToSeq(), .. Headers ? Seq<View>(Divider(PhysicalAxis.Vertical)) : [], new Scroll(PhysicalAxis.Vertical, new Flex(PhysicalAxis.Vertical, tiers.Map(TierRow)) { Gap = Gap.Group, Width = Sizing.Fill }).Grown(),
             ]) {
                 Accessibility = new() {
                     Role = AccessibilityRole.Grid,

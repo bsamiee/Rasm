@@ -39,9 +39,9 @@ internal sealed record FieldControls<TState>(Form<TState> Form) : FieldReader<TS
 
     public override (View Control, Option<View> Link) Read<T>(Field<TState, T> field) {
         Option<ValueSamples<T>> samples = from held in field.Samples
-                                          from steps in held is FieldSamples<TState> typed ? Some(typed) : None
+                                          from picture in held.Picture is StateProjection<TState, ItemPicture> { Read: var read } ? Some(read) : None
                                           from state in State.Committed.Head
-                                          select new ValueSamples<T>(steps.Count, field.Member.Read(state), trial => field.Member.Written(state, trial).Map(steps.Picture));
+                                          select new ValueSamples<T>(held.Count, field.Member.Read(state), trial => field.Member.Written(state, trial).Map(picture));
         return new FieldControls {
             Layout = Layout,
             Actions = Actions,

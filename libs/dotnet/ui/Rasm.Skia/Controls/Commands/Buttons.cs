@@ -117,7 +117,7 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
     }
 
     private Option<View> Shown(Row<TState> row)
-        => Face || RowAppearance.Of(row).Face.Bind(held => held is RowFace<TState> { Draw: var draw } ? State.Targets.Head.Map(draw) : None);
+        => Face || RowAppearance.Of(row).Face.Bind(held => held is StateProjection<TState, View> { Read: var draw } ? State.Targets.Head.Bind(draw) : None);
 
     private Option<View> Hinted(Row<TState> row, Option<string> help) {
         Option<string> name = row.Name.Filter(_ => Shown(row).IsSome || Labels == LabelPresentation.IconOnly || (Labels != LabelPresentation.Labeled && row.Icon.IsSome));
