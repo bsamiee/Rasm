@@ -1795,10 +1795,10 @@ auto each_source(Step& step, const std::function<void(Source&)>& visit) -> void 
     std::ranges::for_each(step.handed | std::views::values, visit);
 }
 
-auto each_name(Record& record, const std::function<void(const material_parameter&, Control&)>& visit) -> void {
+auto each_control(Record& record, const std::function<void(const std::string&, const material_parameter&, Control&)>& visit) -> void {
     std::ranges::for_each(values_in(record), [&](const auto& held) {
         std::ranges::for_each(borrowed(std::get_if<std::vector<Control>>(&held.value.get().held)),
-            [&](std::vector<Control>& controls) { std::ranges::for_each(controls, [&](Control& control) { visit(held.parameter, control); }); });
+            [&](std::vector<Control>& controls) { std::ranges::for_each(controls, [&](Control& control) { visit(held.seat.place, held.parameter, control); }); });
     });
 }
 

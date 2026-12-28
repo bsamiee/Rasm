@@ -188,7 +188,8 @@ auto rename_field(Step& step, const std::string& before, const std::string& afte
 auto rename_surface(Step& step, const std::string& before, const std::string& after) -> void {
     std::ranges::for_each(std::array{&step.on, &step.with} | std::views::filter([](const std::optional<Input>* input) static { return input->has_value(); }),
         [&](std::optional<Input>* input) { retitle((*input)->surface, before, after); });
-    each_name(step.record, [&](const material_parameter& parameter, Control& control) { retitle(control.name, before, parameter.kind == material_parameter_kind_surface ? after : before); });
+    each_control(step.record,
+        [&](const std::string&, const material_parameter& parameter, Control& control) { retitle(control.name, before, parameter.kind == material_parameter_kind_surface ? after : before); });
 }
 
 auto rename_chain(Document& document, const std::string& before, const std::string& after) -> void {
@@ -230,7 +231,7 @@ auto renamed(Document& document, std::span<const std::string> steps, const std::
     };
     const auto entry = [&] {
         std::ranges::for_each(spot, [&](const Spot& held) {
-            each_name(held.step.get().record, [&](const material_parameter& parameter, Control& control) {
+            each_control(held.step.get().record, [&](const std::string&, const material_parameter& parameter, Control& control) {
                 const bool listed = parameter.kind == material_parameter_kind_entry && parameter.part == steps[steps.size() - 2U];
                 retitle(control.name, before, listed ? after : before);
             });
@@ -450,12 +451,39 @@ struct Builder {
         const auto add = [&] {
             auto record = step.record;
             record.name = place.starts_with("fields.") && !place.substr(7U).contains('.') ? place.substr(7U) : std::string{};
-            return node_of(catalog, record, place, numbering(laying)).transform([&](Node node) {
+            return colored(std::move(record), laying, place).and_then([&](const Record& held) { return node_of(catalog, held, place, numbering(laying)); }).transform([&](Node node) {
                 made.fields.push_back(std::move(node));
                 return static_cast<std::uint32_t>(made.fields.size());
             });
         };
         return step.record.definition->role == material_role_field ? add() : refused(material_refusal_unfit, place, std::format("is {}, no field", step.record.definition->name));
+    }
+
+    auto colored(Record record, const Laying& laying, const std::string& place) const -> std::expected<Record, Refusal> {
+        const auto& colors = catalog.get().colors;
+        const auto known = [](this const auto& self, const std::string& name, const Laying& scope) -> bool {
+            return scope.fields->contains(name) || (scope.handed != nullptr && scope.handed->contains(name)) || (scope.around != nullptr && self(name, *scope.around));
+        };
+        const auto names_color = [&](const material_parameter& parameter, const Control& control) {
+            const bool whole = parameter.kind == material_parameter_kind_color && control.followers.size() == 1U && control.followers.front().lanes == parameter.lanes;
+            return whole && control.followers.front().source.own.empty() && control.followers.front().response.knots.empty() && !known(control.followers.front().source.name, laying);
+        };
+        auto outcome = accepted();
+        each_control(record, [&](const std::string& at, const material_parameter& parameter, Control& control) {
+            std::ranges::for_each(borrowed(names_color(parameter, control) ? &control : nullptr), [&](Control& held) {
+                const auto follower = std::exchange(held.followers, {}).front();
+                const auto found = colors.find(follower.source.name);
+                auto offers = keys_of(*laying.fields);
+                offers.append_range(colors | std::views::keys);
+                std::ranges::copy(found != colors.end() && follower.follows ? std::span{found->second} : std::span<const double>{}, held.lanes.begin());
+                outcome = found != colors.end() || !outcome
+                              ? outcome
+                              : refused(material_refusal_unknown,
+                                    joined(place, at),
+                                    std::format("is \"{}\", no field of the design and no measured color. {}", follower.source.name, offered(follower.source.name, offers)));
+            });
+        });
+        return outcome.transform([&] { return std::move(record); });
     }
 
     // --- [STAGES]
@@ -488,15 +516,16 @@ struct Builder {
         const auto role = step.record.definition->role;
         const bool joins = step.record.definition->surfaces == 2U;
         return role == material_role_field || role == material_role_part ? refused(material_refusal_unfit, place, std::format("is {}, no stage", step.record.definition->name))
-               : joins != step.with.has_value() ? refused(material_refusal_unfit, place, joins ? "joins two surfaces and states no with" : "takes one surface and states a with")
-                                                : input(step.with, laying, 0U, joined(place, "with")).and_then([&](std::uint32_t second) {
-                                                      return node_of(catalog, step.record, place, numbering(laying)).transform([&](Node node) {
-                                                          node.before = before;
-                                                          node.second = second;
-                                                          made.nodes.push_back(std::move(node));
-                                                          return static_cast<std::uint32_t>(made.nodes.size());
-                                                      });
-                                                  });
+               : joins != step.with.has_value()
+                   ? refused(material_refusal_unfit, place, joins ? "joins two surfaces and states no with" : "takes one surface and states a with")
+                   : input(step.with, laying, 0U, joined(place, "with")).and_then([&](std::uint32_t second) {
+                         return colored(step.record, laying, place).and_then([&](const Record& held) { return node_of(catalog, held, place, numbering(laying)); }).transform([&](Node node) {
+                             node.before = before;
+                             node.second = second;
+                             made.nodes.push_back(std::move(node));
+                             return static_cast<std::uint32_t>(made.nodes.size());
+                         });
+                     });
     }
 
     auto chain(const std::string& name, const std::string& place) -> std::expected<const Chain*, Refusal> {
