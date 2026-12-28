@@ -45,7 +45,7 @@ inline auto seen_light(scheduling::Plan& plan, scheduling::Resource picture, std
             std::numeric_limits<std::uint32_t>::max(),
             {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F});
     };
-    return wide ? given_whole(plan, whole) : picture != scheduling::Resource::none ? softened() : scheduling::Resource::none;
+    return wide ? given_whole(plan, whole) : picture != scheduling::Resource::none ? softened() : picture;
 }
 
 inline auto seen_scene(scheduling::Plan& plan, const shading_camera_view& stated, const shading_camera_view& whole, const scheduling_request& request, const Scene_roles& roles, bool mirrors)
