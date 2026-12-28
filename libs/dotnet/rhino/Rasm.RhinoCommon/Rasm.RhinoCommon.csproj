@@ -65,7 +65,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeSources)render/**/*.h;$(NativeSources)viewport/**/*.h;$(NativeSources)input/**/*.h;$(NativeSources)widgets/**/*.h;$(NativeSources)session.h"
+        <BindingHeader Include="$(NativeSources)render/**/*.h;$(NativeSources)viewport/**/*.h;$(NativeSources)input/**/*.h;$(NativeSources)widgets/**/*.h;$(NativeSources)shading/surfaces.h;$(NativeSources)session.h"
             MethodClassName="HostNative" Using="Rasm.RhinoCommon.Documents" />
         <BindingRemap Include="DimensionStyle.AngleDisplayFormat" Declaration="rhino_angle_format" Namespace="Rhino.DocObjects" />
         <BindingRemap Include="DimensionStyle.ArrowType" Declaration="rhino_arrow_type" Namespace="Rhino.DocObjects" />
@@ -74,6 +74,7 @@
         <BindingRemap Include="Font.FontStyle" Declaration="rhino_font_style" Namespace="Rhino.DocObjects" />
         <BindingRemap Include="Font.FontWeight" Declaration="rhino_font_weight" Namespace="Rhino.DocObjects" />
         <BindingRemap Include="GumballMode;GumballScaleMode" Namespace="Rhino.UI.Gumball" />
+        <BindingRemap Include="material_texel" Declaration="material_texel" Namespace="Rasm.Materials" />
         <BindingRemap Include="PickStyle;PickMode" Namespace="Rhino.Input.Custom" />
         <BindingRemap Include="PointStyle;GradientType" Namespace="Rhino.Display" />
         <BindingRemap Include="TextHorizontalAlignment;TextVerticalAlignment;ActiveSpace" Namespace="Rhino.DocObjects" />
