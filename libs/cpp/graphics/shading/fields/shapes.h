@@ -919,17 +919,39 @@ struct No_pictures {
     }
 };
 
-MEANING("Distance to the figure a step reads from a picture, which lies about the middle over twice its half size") template <typename Texture>
+MEANING("Distance to the figure a step reads from a picture, laid about the middle over twice its half size. Past two texels a pixel takes it from its ink, as the mean loses thin limbs") template <
+    typename Texture>
 [[gnu::always_inline]] static inline auto picture_distance(const Texture picture, const metal_field_instruction_parameters step, const Dual<2>& across, const Dual<2>& up) -> Dual<2> {
     const float4 stated = step.first;
+    const float outline = step.second.x;
     const float2 size = float2(texture_extent(picture));
     const float2 rate = 0.5F / stated.xy;
     const auto read = [&]() __attribute__((always_inline)) -> Dual<2> {
         const Filtered_picture<Texture> distances{picture, field_sampling_smooth, {{metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp}}};
-        const metal::float2x2 pixel(rate * float2(across.slope.x, up.slope.x), rate * float2(across.slope.y, up.slope.y));
+        const metal::float2x2 sides(float2(across.slope.x, up.slope.x), float2(across.slope.y, up.slope.y));
+        const metal::float2x2 pixel(rate * sides[0], rate * sides[1]);
+        const float2 at = rate * float2(across.value, up.value) + 0.5F;
         const float2 texel = 1.0F / (rate * size);
         const float unit = stated.z != 0.0F ? stated.z : metal::min(texel.x, texel.y);
-        return unit * (distances(rate * float2(across.value, up.value) + 0.5F, pixel).lane(field_lane_x) - step.second.x);
+        const float widest = footprint_axes(metal::float2x2(pixel[0] * size, pixel[1] * size)).x;
+        const float reach = 0.5F * (metal::length(sides[0]) + metal::length(sides[1]));
+        const Dual<2> mean = unit * (distances(at, pixel).lane(field_lane_x) - outline);
+        const auto inked = [&] {
+            constexpr uint side = 4U;
+            constexpr float least = 0x1p-9F;
+            const Texture_level<Texture> finer{picture, uint(metal::clamp(metal::ceil(metal::log2(widest)) - 3.0F, 0.0F, float(picture.get_num_mip_levels() - 1U)))};
+            const float2 whole = float2(texture_extent(finer));
+            const float band = reach / float(side);
+            const float ink = fold(Steps<side * side>(), 0.0F, [&](const uint index, const float held) {
+                const float2 place = (float2(index % side, index / side) + 0.5F) / float(side) - 0.5F;
+                return held + metal::saturate(0.5F - unit * (bilinear(finer, (at + pixel * place) * whole).x - outline) / band);
+            }) / float(side * side);
+            const float variance = mean.variance + band * band;
+            const float level = -metal::sqrt(metal::length_squared(mean.slope) / 12.0F + variance) * normal_quantile(metal::clamp(ink, least, 1.0F - least));
+            const float distance = ink <= least ? metal::max(level, mean.value) : ink >= 1.0F - least ? metal::min(level, mean.value) : level;
+            return with<&Dual<2>::value, &Dual<2>::variance>(mean, distance, variance);
+        };
+        return widest > 2.0F && metal::abs(mean.value) < 2.0F * reach ? inked() : mean;
     };
     return metal::all(size > 0.0F && stated.xy > 0.0F) ? read() : Dual<2>(INFINITY);
 }
@@ -1193,12 +1215,6 @@ static inline auto defocus_fraction(const float distance, const float feather, c
 static inline auto blurred_coverage(const float distance, const float feather) -> float { return normal_survival(distance / metal::max(feather, 0.5F)); }
 
 static inline auto quad_corner(const uint corner) -> float2 { return float2(corner & 1U, corner >> 1U); }
-
-static inline auto segment_corner(const float2 start, const float2 end, const float reach, const float2 side) -> float2 {
-    const float2 heading = safe_normalize(end - start);
-    const float2 along = metal::any(heading != 0.0F) ? heading : float2(1.0F, 0.0F);
-    return metal::mix(start - reach * along, end + reach * along, side.x) + reach * (2.0F * side.y - 1.0F) * float2(-along.y, along.x);
-}
 
 // --- [DASHES]
 

@@ -12,7 +12,7 @@
         "dots_along_form": { "source": "Estimated", "base": "newsprint", "ruling": 65, "layout": "form" },
         "lines_along_form": { "source": "Estimated", "base": "dots_along_form", "mark": "line" },
         "engraved_along_form": { "source": "Goltzius and Mellan hold their spacing and let the width carry the tone", "base": "engraving", "angle": 0.0, "relief": 0.0, "layout": "form", "mark": "crossed_lines" },
-        "dots_sliding_along_form": { "source": "Dots of one size that crowd in the shadows, as in Halftones v6, 20 and 22", "base": "dots_along_form", "mark": "round", "crowding": [0.0, 1.0] }
+        "dots_sliding_along_form": { "source": "Chosen for round dots of fixed size that draw closer as the tone darkens", "base": "dots_along_form", "mark": "round", "crowding": [0.0, 1.0] }
     },
     "Screen_lattice": { "square": { "columns": 8, "aspect": 1.0 }, "hexagonal": { "columns": 8, "aspect": 0.8660254, "stagger": 0.5 }, "matrix": { "columns": 16, "aspect": 1.0 } },
     "Screen_mark": {

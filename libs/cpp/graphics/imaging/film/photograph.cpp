@@ -108,12 +108,28 @@ struct Heat_schedule {
 
 // --- [PROCESS]
 
+auto tabled(Film_process process) -> Film_process {
+    const auto stage_of = [](Film_stage stage) static {
+        stage.stock.grain = {};
+        stage.stock.halation = {};
+        stage.stock.inhibitor_reach = 0.0F;
+        stage.crystal_size = 0.0F;
+        stage.halation_size = 0.0F;
+        stage.backing = 0.0F;
+        return stage;
+    };
+    process.camera = stage_of(process.camera);
+    process.print = stage_of(process.print);
+    process.projection.lens = 0.0F;
+    return process;
+}
+
 auto process_table(Plan& plan, const Film_process& process) -> Resource {
     const auto content = plane(scheduling_format_rgba32_float, film_table_width, film_table_height);
     return plan.prepared(film_role_table, content, [&](Plan& made) {
         const auto table = made.result(film_role_table, content);
         made.update(
-            {.function = "imaging_film_table", .grid = {film_table_width, film_table_height, 1U}, .cut = scheduling_axis_flags_all}, table, {.records = {Record{process}}}, scheduling_access_written);
+            {.function = "imaging_film_table", .grid = {film_table_width, film_table_height, 1U}, .cut = scheduling_axis_flags_all}, table, {.records = {Record{tabled(process)}}}, scheduling_access_written);
         return table;
     });
 }

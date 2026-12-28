@@ -29,7 +29,7 @@
         }
     },
     "imaging_paint_water": {
-        "watercolor": { "source": "Rim measured on scans of C\u00e9zanne and Demuth. The rest chosen", "viscosity": 0.001, "drying": 600.0, "rim": 0.5, "rim_width": 0.0002, "spreading": 0.001, "straying": 0.5 },
+        "watercolor": { "source": "Rim measured on the CC0 watercolors of C\u00e9zanne and Demuth, Cleveland Museum of Art 2021.165 and 1980.9. Remaining values estimated", "viscosity": 0.001, "drying": 600.0, "rim": 0.5, "rim_width": 0.0002, "spreading": 0.001, "straying": 0.5 },
         "wet_in_wet": { "base": "watercolor", "drying": 1800.0, "rim": 0.1, "spreading": 0.006 },
         "oil": { "source": "Chosen", "viscosity": 10000.0, "drying": 10000000.0 }
     },

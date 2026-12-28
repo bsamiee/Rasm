@@ -98,9 +98,11 @@ auto curvature(const Light light) {
 [[kernel, required_threads_per_threadgroup(noise_side, noise_side, 1U)]] void imaging_noise_deviations(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     constant Noise_measurement& parameters [[buffer(0)]],
+    constant uint& grain [[buffer(1)]],
     const uint2 cell [[thread_position_in_threadgroup]],
     const uint index [[thread_index_in_threadgroup]]) {
     threadgroup float2 seen[noise_cells];
+    threadgroup float powers[2];
     const uint2 extent = texture_extent(source);
     const float2 own = fold(Steps<noise_window * noise_window>(), float2(0.0F), [&](const uint tap, const float2 held) {
         const int2 at = window_texel(cell, tap, extent);
@@ -113,14 +115,17 @@ auto curvature(const Light light) {
     const auto preceding = [&](const uint other, const uint2 held) { return held + uint2(seen[other] < own || (seen[other] == own && other < index)); };
     const uint2 below = fold(Steps<noise_cells>(), uint2(0U), preceding);
     const uint wanted = uint(metal::saturate(parameters.share) * float(noise_cells - 1U));
-    each(Steps<1U>(uint(below.x == wanted)), [&](const uint) { output.write(float4(own.x), uint2(0U, 0U)); });
-    each(Steps<1U>(uint(below.y == wanted)), [&](const uint) { output.write(float4(own.y), uint2(1U, 0U)); });
+    each(Steps<1U>(uint(below.x == wanted)), [&](const uint) { powers[0] = own.x; });
+    each(Steps<1U>(uint(below.y == wanted)), [&](const uint) { powers[1] = own.y; });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    each(Steps<1U>(uint(index == 0U)), [&](const uint) { output.write(float4(powers[0], powers[1], 0.0F, 1.0F), uint2(1U + grain, 0U)); });
 }
 
 [[kernel, max_total_threads_per_threadgroup(512)]] void imaging_noise_filtered(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    metal::texture2d<float, metal::access::read> deviations [[texture(2)]],
+    metal::texture2d<float, metal::access::read> measured [[texture(2)]],
     constant Noise_reduction& parameters [[buffer(0)]],
+    constant uint& grain [[buffer(1)]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
     constexpr uint patch = 1U;
@@ -134,7 +139,7 @@ auto curvature(const Light light) {
     const uint2 position = grid_position();
     const Noise_reduction settings = parameters;
     const float2 strength(settings.luminance, settings.chroma);
-    const float2 power = strength * strength * float2(deviations.read(uint2(0U, 0U)).r, deviations.read(uint2(1U, 0U)).r);
+    const float2 power = strength * strength * measured.read(uint2(1U + grain, 0U)).rg;
     const float3 closeness = 1.0F / (float(cells * cells) * metal::max(restoration::opponent_variance * power.xyy, FLT_MIN));
     const bool3 wanted(settings.luminance > 0.0F, bool2(settings.chroma > 0.0F));
     const auto seen = [&](const uint2 origin) {
