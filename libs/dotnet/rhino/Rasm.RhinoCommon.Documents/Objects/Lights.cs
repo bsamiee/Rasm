@@ -492,7 +492,7 @@ public static class Lights {
         => (from live in IO.lift(() => row.LightGeometry)
             let identity = ComponentIdentity.Of(row)
             let index = row.Index
-            from staged in Scopes.Retained(live, EditStage.Geometry<Light>().Apply(live, [written]))
+            from staged in Scopes.Retained(live, (EditStage.Geometry<Light>() with { Unchanged = ComponentContent.Same }).Apply(live, [written]))
             from changes in ReferenceEquals(live, staged)
                 ? IO.pure(new RowChanges())
                 : EditTransaction.Recorded(Scopes.Acquired(IO.lift(row.DuplicateLightGeometry)), Modified(doc, index, staged), (prior, _) => Modified(doc, index, prior))

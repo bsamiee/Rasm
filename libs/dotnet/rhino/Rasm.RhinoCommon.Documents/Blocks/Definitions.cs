@@ -329,7 +329,7 @@ public static class Definitions {
         RhinoDoc doc, Guid definition, Func<RhinoObject, Seq<Step<ObjectAttributes>>> editAttributes, Option<Func<RhinoObject, Seq<Step<GeometryBase>>>> editGeometry = default)
         => Edit(doc, definition, local =>
             from parts in IO.lift(() => Conversions.Rows(local.GetObjects()).Map(static part => (Object: part, part.Geometry, part.Attributes)).Strict())
-            from geometry in parts.MapM(part => Scopes.Retained(part.Geometry, EditStage.Geometry<GeometryBase>()
+            from geometry in parts.MapM(part => Scopes.Retained(part.Geometry, (EditStage.Geometry<GeometryBase>() with { Unchanged = ComponentContent.Same })
                 .Apply(part.Geometry, editGeometry.Map(steps => steps(part.Object)).IfNone([]))))
             from attributes in parts.MapM(part => Scopes.Retained(part.Attributes, new EditStage<ObjectAttributes>(
                     Copy: static held => Calls.Of(held.Duplicate), Unchanged: ComponentContent.Same, Commit: static (_, staged) => IO.pure(staged))
