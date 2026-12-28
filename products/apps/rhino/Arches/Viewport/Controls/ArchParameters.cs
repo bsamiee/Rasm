@@ -10,7 +10,6 @@ using Rasm.Editing.Quantities;
 using Rasm.Geometry.Curves;
 using Rasm.Masonry;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Interaction;
 
@@ -223,17 +222,16 @@ internal static class ArchParameters {
         static state => Scale.Count.Within(Limit.Of(1d, ArchReason.NoArch), Limit.Of(state.Arch.RowCapacity, ArchReason.TooManyBays)));
 
     public static Property<ArchState, double> Pier { get; } = Length(
-        Property.Of(static (ArchState state) => state.Pier, static (state, pier) => state.Arch.Rowed(state.Arch.Row with { Piers = Paced(state.Arch.Row, pier) }).Map(state.With)),
+        Property.Of(static (ArchState state) => state.Pier, static (state, pier) => state.Arch.Rowed(state.Arch.Row with { Piers = Paced(state.Arch, pier) }).Map(state.With)),
         static state => {
-            (Limit minimum, string meeting) = state.Arch.Ring.Map(static ring => (Limit.Of(2d * ring.Foot, ArchReason.RingsOverlap), "Rings meet"))
-                .IfNone(((Limit)0d, "Springings meet"));
-            return Scale.Length.Above(minimum) with {
-                Detents = [new(minimum.At, meeting), new(state.Span / 4d, "Quarter of the span"), new(state.Span / 2d, "Half the span")],
+            double least = state.Arch.PierLimit;
+            return Scale.Length.Above(least > 0d ? Limit.Of(least, ArchReason.RingsOverlap) : (Limit)0d) with {
+                Detents = [new(least, least > 0d ? "Rings meet" : "Springings meet"), new(state.Span / 4d, "Quarter of the span"), new(state.Span / 2d, "Half the span")],
             };
         });
 
-    private static Seq<double> Paced(Arcade row, double pier)
-        => row.Piers.IsEmpty ? [pier] : row.Piers.Map((width, index) => index == row.Lead % row.Piers.Count ? pier : width).Strict();
+    private static Seq<double> Paced(Arch arch, double pier)
+        => arch.Row.Piers.IsEmpty ? [pier] : arch.Row.Piers.Map((width, index) => index == arch.PierBay % arch.Row.Piers.Count ? pier : width).Strict();
 
     public static Property<ArchState, string> Piers { get; } = new(new Key.Named(nameof(Piers)), nameof(Piers), static state =>
         string.Join(',', (state.Arch.Row.Piers.IsEmpty ? [state.Pier] : state.Arch.Row.Piers).Map(static pier => pier.ToString("0.######", CultureInfo.InvariantCulture)))) {
@@ -252,8 +250,8 @@ internal static class ArchParameters {
 
     private static Limit Widest(ArchState state, double taper) {
         double thickest = double.Min(state.Arch.Shape.Profile.Thickest * state.Span, s_maximumDistance);
-        return Conversions.Present(state.Bays > 1 && !state.Arch.Row.Piers.IsEmpty, state.Arch.Row.Piers.Min(double.PositiveInfinity) / (2d * taper)).Filter(limit => limit < thickest)
-            .Match(Some: limit => Limit.Of(limit, ArchReason.RingsOverlap), None: () => Limit.Of(thickest, MasonryReason.HollowPassed));
+        double room = state.Arch.FootLimit / taper;
+        return room < thickest ? Limit.Of(room, ArchReason.RingsOverlap) : Limit.Of(thickest, MasonryReason.HollowPassed);
     }
 
     public static Property<ArchState, double> Ring { get; } = Length(
