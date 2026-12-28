@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Numerics;
 using Rasm.Imaging.Shading;
 
 namespace Rasm.Imaging.Transitions;
@@ -8,6 +9,14 @@ namespace Rasm.Imaging.Transitions;
 
 [Description("Pictures a transition reads beside the two it joins")]
 public enum TransitionGuide { Motion, Depths, Order }
+
+[Description("One convex part of a broken pane. Parts with the same body move together. Positions are in meters from the frame center, outline and middle relative to the pivot")]
+public sealed record ShardPart(
+    uint Body, Seq<Vector2> Outline, Vector2 Pivot, Vector2 Middle, UnitsNet.Length Radius, UnitsNet.Length Size,
+    [property: Description("Bit for each edge on a crack, starting with the edge from the first corner to the second")] uint Cracked,
+    [property: Description("Whether this part holds the pivot and takes the strikes for the body")] bool BearsPivot,
+    NodaTime.Duration Release, UnitsNet.Acceleration Fall, Vector3 Position, Quaternion Turn,
+    [property: Description("Meters per second")] Vector3 Velocity, [property: Description("Radians per second")] Vector3 Spin);
 
 public sealed partial record Transition {
     [Description("What it cannot do without as it is set, for a host to offer what it has the pictures for")]

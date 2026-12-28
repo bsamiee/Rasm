@@ -1,11 +1,12 @@
 using System.ComponentModel;
-using System.IO.Hashing;
-using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Transitions;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
 
 namespace Rasm.Metal;
@@ -22,7 +23,20 @@ public enum TransitionReading {
 public static class Transitions {
     extension(Picture first) {
         [Description("This picture as it changes into a second one. Both are linear light, premultiplied")]
-        public Fin<Picture> Into(Picture second, PixelExtent extent, Transition transition, TransitionMoment moment, TransitionReading reading = TransitionReading.Picture) {
+        public Fin<Picture> Into(Picture second, PixelExtent extent, Transition transition, TransitionMoment moment, TransitionReading reading = TransitionReading.Picture)
+            => first.Stated(second, transition, moment, [reading is TransitionReading.Arrival ? effect_transition_role.arrival : effect_transition_role.picture])
+                .Map(work => work.Plan.Run(extent, Some(work.Version), new KernelOutput.Picture(extent)).Picture());
+
+        [Description("A breaking pane and its convex parts after the last strike. Measure the parts together with any readings of the picture")]
+        public Fin<(Picture Picture, Reading<Seq<ShardPart>> Shards)> ShatteredInto(Picture second, PixelExtent extent, Transition transition, TransitionMoment moment)
+            => from pane in Fault.Unless(transition.Geometry.Exists(static geometry => geometry is TransitionShatter), ImagingReason.Unsupported, transition.Geometry)
+               from work in first.Stated(second, transition, moment, [effect_transition_role.picture, effect_transition_role.shards, effect_transition_role.poses])
+               from room in (work.Plan with { Written = [PlannedOperation.Number(effect_transition_role.shards)] }).Asked(extent)
+               let count = checked((int)(room.Bytes / (ulong)Unsafe.SizeOf<effect_transition_shard>()))
+               let run = work.Plan.Run(extent, Some(work.Version), new KernelOutput.Picture(extent), KernelOutput.Rows.Of<effect_transition_shard>(count), KernelOutput.Rows.Of<effect_transition_shard_pose>(count))
+               select (run.Picture(), (run.Rows(1).Read<effect_transition_shard>(), run.Rows(2).Read<effect_transition_shard_pose>()).Apply(Parts).As());
+
+        private Fin<(PlannedOperation Plan, UInt128 Version)> Stated(Picture second, Transition transition, TransitionMoment moment, Seq<effect_transition_role> written) {
             shading_color_pixel light = new() { alpha = shading_color_alpha.premultiplied };
             float seconds = (float)transition.Scene.Timing.Seconds.TotalSeconds;
             effect_transition stated = transition.Parameters(
@@ -31,12 +45,21 @@ public static class Transitions {
             Seq<TransitionGuide> missing = transition.Missing(moment);
             return from timed in Fault.Unless(moment.Progress is >= 0f and <= 1f, ImagingReason.Range, moment.Progress)
                    from guided in Fault.Unless(missing.IsEmpty, ImagingReason.Missing, missing)
-                   select PlannedOperation.Of(nameof(Planners.effect_transition_plan), stated, reading is TransitionReading.Arrival ? effect_transition_role.arrival : effect_transition_role.picture, [
+                   select (PlannedOperation.Of(nameof(Planners.effect_transition_plan), _ => stated, written, [
                        (effect_transition_role.first, first), (effect_transition_role.second, second),
                        (effect_transition_role.motion, moment.Motion.Map(static held => held.Vectors)), (effect_transition_role.returning, moment.Returning.Map(static held => held.Vectors)),
                        (effect_transition_role.first_depth, moment.Depths.Map(static held => held.First)), (effect_transition_role.second_depth, moment.Depths.Map(static held => held.Second)),
                        (effect_transition_role.guide, moment.Order), (effect_transition_role.density, moment.Density),
-                   ]).Run(extent, Some(XxHash128.HashToUInt128(MemoryMarshal.AsBytes<effect_transition>([stated]))), new KernelOutput.Picture(extent)).Picture();
+                   ]), Reliefs.Version(stated));
         }
     }
+
+    private static Seq<ShardPart> Parts(ReadOnlyMemory<effect_transition_shard> shards, ReadOnlyMemory<effect_transition_shard_pose> poses)
+        => toSeq(Range(0, shards.Length)).Filter(index => shards.Span[index].radius > 0f).Map(index => {
+            effect_transition_shard part = shards.Span[index];
+            effect_transition_shard_pose pose = poses.Span[index];
+            return new ShardPart(part.body, toSeq(Range(0, (int)part.corners)).Map(corner => part.outline[corner]).Strict(), part.home, part.middle,
+                UnitsNet.Length.FromMeters(part.radius), UnitsNet.Length.FromMeters(part.size), part.cracked, part.bears is not 0u,
+                NodaTime.Duration.FromSeconds(part.release), UnitsNet.Acceleration.FromMetersPerSecondSquared(part.fall), pose.position, pose.attitude, pose.velocity, pose.spin);
+        }).Strict();
 }
