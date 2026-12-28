@@ -133,18 +133,14 @@ typedef struct Print_raster {
     float wander PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Standard deviation of a mark from its place");
     uint32_t band PARAMETER(parameter_unit_one, 0.0F, 512.0F, "Rows one pass of the head prints");
     float banding PARAMETER(parameter_unit_meter, -0.001F, 0.001F, "Error of the sheet's advance between passes");
-    float texel_size SUPPLIED("Width of sheet one pixel shows, meters");
     uint32_t seed SEED("Dead elements and the way each mark strays");
-    packed_float2 corner SUPPLIED("Place on the sheet of the picture's first corner, meters, for a print rendered in windows");
-    int32_t first_column SUPPLIED("Dot of the whole sheet the raster's first texel holds");
-    int32_t first_row SUPPLIED("Row of that dot");
 } Print_raster;
 
 static_assert(sizeof(Screen_mark) == 48U && sizeof(Screen_lattice) == 12U && sizeof(Screen_sequence) == 16U && sizeof(Screen_grain) == 24U);
 static_assert(sizeof(Print_screen) == 188U && alignof(Print_screen) == 4U && __builtin_offsetof(Print_screen, wave) == 48U && __builtin_offsetof(Print_screen, grain) == 144U);
 static_assert(sizeof(Plate_diffusion) == 24U && alignof(Plate_diffusion) == 4U);
-static_assert(sizeof(Print_raster) == 60U && alignof(Print_raster) == 4U);
-static_assert(__builtin_offsetof(Print_raster, band) == 28U && __builtin_offsetof(Print_raster, seed) == 40U);
+static_assert(sizeof(Print_raster) == 40U && alignof(Print_raster) == 4U);
+static_assert(__builtin_offsetof(Print_raster, band) == 28U && __builtin_offsetof(Print_raster, seed) == 36U);
 
 // --- [LATTICES]
 
@@ -177,12 +173,10 @@ PRESET Screen_grain screen_grain_fibers = {.dot = 2.0F, .spacing = 1.8F, .elonga
 
 // --- [RASTERS]
 
-PRESET Print_raster print_raster_risograph = {.resolution = {300.0F, 300.0F}, .dot = 1.0e-4F, .roundness = 1.0F, .coalescence = 2.0e-5F, .texel_size = 5.0e-5F, .seed = 3U};
-PRESET Print_raster print_raster_thermal = {.resolution = {203.0F, 203.0F}, .dot = 1.25e-4F, .roundness = 0.35F, .coalescence = 1.0e-5F, .dropout = 0.004F, .texel_size = 5.0e-5F, .seed = 4U};
-PRESET Print_raster print_raster_facsimile = {.resolution = {204.0F, 98.0F}, .dot = 2.4e-4F, .roundness = 0.2F, .dropout = 0.002F, .texel_size = 5.0e-5F, .seed = 5U};
-PRESET Print_raster print_raster_dot_matrix = {
-    .resolution = {120.0F, 72.0F}, .dot = 3.2e-4F, .roundness = 1.0F, .coalescence = 2.0e-5F, .wander = 1.2e-5F, .band = 8U, .banding = 5.0e-5F, .texel_size = 5.0e-5F, .seed = 6U
-};
+PRESET Print_raster print_raster_risograph = {.resolution = {300.0F, 300.0F}, .dot = 1.0e-4F, .roundness = 1.0F, .coalescence = 2.0e-5F, .seed = 3U};
+PRESET Print_raster print_raster_thermal = {.resolution = {203.0F, 203.0F}, .dot = 1.25e-4F, .roundness = 0.35F, .coalescence = 1.0e-5F, .dropout = 0.004F, .seed = 4U};
+PRESET Print_raster print_raster_facsimile = {.resolution = {204.0F, 98.0F}, .dot = 2.4e-4F, .roundness = 0.2F, .dropout = 0.002F, .seed = 5U};
+PRESET Print_raster print_raster_dot_matrix = {.resolution = {120.0F, 72.0F}, .dot = 3.2e-4F, .roundness = 1.0F, .coalescence = 2.0e-5F, .wander = 1.2e-5F, .band = 8U, .banding = 5.0e-5F, .seed = 6U};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -488,14 +482,13 @@ static inline auto marks_edge(const Print_raster raster, const float2 point, con
     const int2 side = 2 * reach + 1;
     const auto nearer = [&](const uint index, const float4 held) {
         const int2 at = home + int2(int(index) % side.x, int(index) / side.x) - reach;
-        const int2 held_at = at - int2(raster.first_column, raster.first_row);
         const auto marked = [&] {
             const float2 drawn = raster.wander > 0.0F ? raster.wander * normal_draws(int4(at, 0, 0), raster.seed).xy : float2(0.0F);
             const float pass = raster.band > 0U ? raster.banding * 2.0F * metal::fract(0.5F * metal::floor(float(at.y) / float(raster.band))) : 0.0F;
             const bool works = raster.dropout == 0.0F || unit_draws(int4(at.x, 0, 1, 0), raster.seed).x >= raster.dropout;
             const float2 center = (float2(at) + 0.5F) * pitch + drawn + float2(0.0F, pass);
             const float2 offset = point - center;
-            const float4 on = printed(uint2(held_at));
+            const float4 on = printed(uint2(at));
             const float4 sizes = radius * metal::sqrt(on);
             const float4 corner = sizes * (1.0F - raster.roundness);
             const float4 beside = metal::abs(offset.x) - corner;
@@ -507,7 +500,7 @@ static inline auto marks_edge(const Print_raster raster, const float2 point, con
             const float4 joined = metal::min(held, distance) - overlap * overlap * safe_div(0.25F, raster.coalescence);
             return metal::select(held, joined, on > 0.0F && works);
         };
-        return metal::all(held_at >= 0 && uint2(held_at) < extent) ? marked() : held;
+        return metal::all(at >= 0 && uint2(at) < extent) ? marked() : held;
     };
     return fold(Steps<(2U * print_limit_reach + 1U) * (2U * print_limit_reach + 1U)>(uint(side.x * side.y)), float4(metal::max(pitch.x, pitch.y)), nearer);
 }
