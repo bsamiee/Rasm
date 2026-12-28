@@ -71,15 +71,7 @@ def lanes(color: Input, /) -> tuple[Input[float], Input[float], Input[float]]:
             raise TypeError(color)
 
 
-@overload
-def unit_factor(value: Expr, /) -> Expr: ...
-
-
-@overload
-def unit_factor(value: Input, /) -> Expr | float: ...
-
-
-def unit_factor(value: Input, /) -> Expr | float:
+def unit_factor(value: Input, /) -> Input[float]:
     """Restricts a factor to its physical interval."""
     return min(1.0, max(0.0, value)) if isinstance(value, int | float) else clamp(value)
 

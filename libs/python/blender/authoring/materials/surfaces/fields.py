@@ -1,10 +1,9 @@
 """Properties of a surface as shader terms, in the names of OpenPBR, and layers of them mixed by coverage."""
 
-from collections import ChainMap
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import ExitStack
 from functools import cache, reduce
-from itertools import batched, chain, islice
+from itertools import batched, islice
 from math import inf
 from pathlib import Path
 from types import MappingProxyType
@@ -49,13 +48,6 @@ _SOURCE: Final = "material:source"
 _SCENE_SETTINGS: Final = msgspec.structs.replace(DATA_SETTINGS, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR)
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class _Pack(msgspec.Struct, frozen=True):
-    """Lanes that share an image, and how it blends between texels."""
-
-    names: tuple[str, ...]
-    interpolation: str
 
 
 class _OpenPBR(msgspec.Struct, frozen=True, kw_only=True):
@@ -180,8 +172,8 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         def source(pack: tuple[str, ...], settings: ImageSettings, /) -> ImageSource:
             return image(ImagePlane(f"{name} {', '.join(map(label, pack))}", tuple(held[key] for key in pack)), settings)
 
-        terms = _sampled({key: extremes(plane) for key, plane in held.items()}, _whole(maps.listing), source, _scaled(uv_map or maps.uv_map or "", repeat), extension=beyond)
-        return cls._bound(maps.listing, terms, uv_map or maps.uv_map or "", mesh)
+        limits = {key: extremes(plane) for key, plane in held.items()}
+        return cls._sampled(maps.listing, limits, source, mesh, uv_map=uv_map or maps.uv_map or "", repeat=repeat, extension=beyond)
 
     @classmethod
     def from_tiles(
@@ -215,7 +207,7 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         if isinstance(surveyed, Error):
             return surveyed
         tiles = _Tiles.of(dict(surveyed.ok), white_luminance, mesh_height)
-        packs, chart = _packs(tiles.limits, _whole(tiles.listing)), uv_map or tiles.uv_map
+        packs = _packs(tiles.limits, tiles.listing)
         place = folder / f"{name}.textures"
         paths = {(tile, pack): place / f"{name}_{index}.{tile}.exr" for index, pack in enumerate(packs) for tile in tiles.files}
         states = {(tile, pack): tiles.identity(tile, pack) for tile, pack in paths}
@@ -227,21 +219,43 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
             if isinstance(stored, Error):
                 return stored
         kept = frozenset(paths.values())
-        sources = {pack.names: place / f"{name}_{index}.<UDIM>.exr" for index, pack in enumerate(packs)}
-        terms = _sampled(tiles.limits, _whole(tiles.listing), lambda pack, _: sources[pack], _scaled(chart, grid), extension="EXTEND")
+        sources = {pack: place / f"{name}_{index}.<UDIM>.exr" for index, pack in enumerate(packs)}
+        surface = cls._sampled(tiles.listing, tiles.limits, lambda pack, _: sources[pack], None, uv_map=uv_map or tiles.uv_map, repeat=grid, extension="EXTEND")
         cleared = accumulated(remove_file(path) for path in place.glob(f"{name}_*.*.exr") if path not in kept)
-        return cleared.map(lambda _: (cls._bound(tiles.listing, terms, chart, None), frozenset(path for _, wanted in stale for path, _ in wanted.values())))
+        return cleared.map(lambda _: (surface, frozenset(path for _, wanted in stale for path, _ in wanted.values())))
 
     @classmethod
-    def _bound(cls, listing: Listing, sampled: tuple[dict[str, Input], dict[str, Input[float]], frozenset[str]], uv_map: str, mesh_height: Input[float] | None, /) -> Self:
-        """Puts the sampled terms of a bake on the fields of their names. Their roughness already holds the relief a texel hides."""
-        colors, numbers, varying = sampled
-        held = colors | numbers
-        own = frozenset(cls.__struct_fields__) - {"slope_variance", "coat_slope_variance", *_FACINGS}
-        facing, outer = (tangent_normal(held[name], uv_map=uv_map, base="ORIGINAL", signed=True) if name in varying else None for name in _FACINGS)
+    def _sampled(
+        cls,
+        listing: Listing,
+        limits: dict[str, Plane],
+        source: Callable[[tuple[str, ...], ImageSettings], ImageSource],
+        mesh_height: Input[float] | None,
+        /,
+        *,
+        uv_map: str,
+        repeat: tuple[float, float],
+        extension: str,
+    ) -> Self:
+        """Takes values that are the same everywhere as literals and the rest from the image that holds them. The roughness of a bake already holds the relief a texel hides."""
+        chart, _ = uv_frame(uv_map)
+        coordinates = chart if repeat == (1.0, 1.0) else vector_math("MULTIPLY", chart, (*map(float, repeat), 1.0))
+        level = {name: least.tolist() for name, (least, most) in limits.items() if (least == most).all()}
+        colors: dict[str, Input] = {name: (*lanes, 1.0) for name, lanes in level.items() if len(lanes) == 3}
+        numbers: dict[str, Input[float]] = {name: lanes[0] for name, lanes in level.items() if len(lanes) == 1}
+        for names, interpolation in _packs(limits, listing).items():
+            tinted = limits[names[0]].shape[-1] == 3
+            settings = _SCENE_SETTINGS if tinted and names[0] not in _SIGNED else DATA_SETTINGS
+            image, *lanes = image_fields(source(names, settings), coordinates=coordinates, settings=settings, members={"interpolation": interpolation, "extension": extension})
+            colors |= {names[0]: image} if tinted else {}
+            numbers |= zip(names[1:], lanes[3:], strict=False) if tinted else zip(names, lanes, strict=False)
+
+        held, own = colors | numbers, frozenset(cls.__struct_fields__) - {"slope_variance", "coat_slope_variance", *_FACINGS}
+        facing, outer = (tangent_normal(held[name], uv_map=uv_map, base="ORIGINAL", signed=True) if name in held and name not in level else None for name in _FACINGS)
         flat = geometry_normal() if "geometry_coat_normal" in held or (facing is not None and "coat_height" in held) else None
         thin = held["geometry_thin_walled"]
-        axes = {f"{lobe}_orientation": (numbers[f"{lobe}_cosine"], numbers[f"{lobe}_sine"]) for lobe in _LOBES}
+        turned = {f"{lobe}_orientation": Orientation(*axis) for lobe in _LOBES if any(axis := (numbers[f"{lobe}_cosine"], numbers[f"{lobe}_sine"]))}
+        stated = {name: term for name, term in held.items() if name in own and (name, term) not in {("thickness", 0.0), ("haze", 0.0)}}
         surface = cls(
             uv_map=uv_map,
             mesh_height=mesh_height,
@@ -249,10 +263,8 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
             geometry_coat_normal=value_or(outer, flat),
             bumped=facing is None,
             coat_bumped="geometry_coat_normal" not in held,
-            controls={name: term for name, term in numbers.items() if name in varying and name in listing.channels and name not in own},
+            controls={name: term for name, term in numbers.items() if name not in level and name in listing.channels and name not in own},
         )
-        stated = {name: term for name, term in held.items() if name in own and (name, term) not in {("thickness", 0.0), ("haze", 0.0)}}
-        turned = {name: Orientation(*axis) for name, axis in axes.items() if any(axis)}
         return msgspec.structs.replace(surface, **{**stated, **turned, "geometry_thin_walled": thin > 0.5 if isinstance(thin, float) else thin})
 
     @property
@@ -424,52 +436,13 @@ def _scene_primaries() -> Plane:
     return numpy.array([Color(axis).from_rec709_linear_to_scene_linear()[:] for axis in numpy.eye(3).tolist()], numpy.float32)
 
 
-def _whole(listing: Listing, /) -> frozenset[str]:
-    """Names of whole numbers, which no sample may blend."""
-    return frozenset(name for name, channel in listing.channels.items() if channel.most == numpy.iinfo(numpy.uint16).max)
-
-
-def _scaled(uv_map: str, repeat: tuple[float, float], /) -> Expr:
-    chart, _ = uv_frame(uv_map)
-    return chart if repeat == (1.0, 1.0) else vector_math("MULTIPLY", chart, (*map(float, repeat), 1.0))
-
-
-def _packs(limits: dict[str, Plane], whole: frozenset[str], /) -> tuple[_Pack, ...]:
-    """Lays the lanes that vary into images, three lanes with one more in the alpha and other lanes four to an image, never blending whole numbers."""
-    varying = tuple(key for key, (least, most) in limits.items() if (least != most).any())
-    tinted = tuple(key for key in varying if limits[key].shape[-1] == 3)
-    blended = iter([key for key in varying if key not in whole and key not in tinted])
-    return (
-        *(_Pack((key, *islice(blended, 1)), "Linear") for key in tinted),
-        *(_Pack(pack, "Linear") for pack in batched(blended, 4)),
-        *(_Pack(pack, "Closest") for pack in batched(filter(whole.__contains__, varying), 4)),
-    )
-
-
-def _sampled(
-    limits: dict[str, Plane], whole: frozenset[str], source: Callable[[tuple[str, ...], ImageSettings], ImageSource], coordinates: Expr, /, *, extension: str
-) -> tuple[dict[str, Input], dict[str, Input[float]], frozenset[str]]:
-    """Reads values that are the same everywhere as literals and the rest from the image that holds them.
-
-    Returns:
-        Values of three lanes, those of one, and the names that vary.
-    """
-    packs = _packs(limits, whole)
-
-    def placed(names: tuple[str, ...], interpolation: str, /) -> tuple[Mapping[str, Expr], Mapping[str, Input[float]]]:
-        wide = limits[names[0]].shape[-1] == 3
-        settings = _SCENE_SETTINGS if wide and names[0] not in _SIGNED else DATA_SETTINGS
-        image, *lanes = image_fields(source(names, settings), coordinates=coordinates, settings=settings, members={"interpolation": interpolation, "extension": extension})
-        return ({names[0]: image}, dict(zip(names[1:], lanes[3:], strict=False))) if wide else ({}, dict(zip(names, lanes, strict=False)))
-
-    images, scalars = zip(*(placed(pack.names, pack.interpolation) for pack in packs), strict=True) if packs else ((), ())
-    varying = frozenset(chain.from_iterable(pack.names for pack in packs))
-    literals = {key: least.tolist() for key, (least, _) in limits.items() if key not in varying}
-    return (
-        {key: (*lanes, 1.0) for key, lanes in literals.items() if len(lanes) == 3} | dict(ChainMap(*images)),
-        {key: lanes[0] for key, lanes in literals.items() if len(lanes) == 1} | dict(ChainMap(*scalars)),
-        varying,
-    )
+def _packs(limits: dict[str, Plane], listing: Listing, /) -> dict[tuple[str, ...], str]:
+    """Lays the lanes that vary into images, three lanes with one more in the alpha and other lanes four to an image, with how each blends between texels. Whole numbers never do."""
+    varying = tuple(name for name, (least, most) in limits.items() if (least != most).any())
+    whole = tuple(name for name in varying if name in listing.channels and listing.channels[name].most == numpy.iinfo(numpy.uint16).max)
+    tinted = tuple(name for name in varying if limits[name].shape[-1] == 3)
+    others = iter([name for name in varying if name not in whole and name not in tinted])
+    return {**{(name, *islice(others, 1)): "Linear" for name in tinted}, **dict.fromkeys(batched(others, 4), "Linear"), **dict.fromkeys(batched(whole, 4), "Closest")}
 
 
 # --- [TILES]
@@ -509,11 +482,11 @@ class _Tiles(msgspec.Struct, frozen=True, eq=False):
         """UV layer the first file states."""
         return next(iter(self.files.values())).summary.uv_map or ""
 
-    def identity(self, tile: int, pack: _Pack, /) -> str:
+    def identity(self, tile: int, pack: tuple[str, ...], /) -> str:
         """Tells an image of a tile from any other: the bake, the lanes it holds, the terms they are among and what scales them."""
         shape = tuple((name, plane.shape[-1]) for name, plane in self.limits.items())
         scale = tuple(self.reaches[name].tolist() for name in ("transmission_color", "scattering", "subsurface_radius_scale") if name in self.reaches)
-        return content_hash(SurfaceFields, self.files[tile].identity, pack.names, self.white_luminance, shape, scale, self.mesh_height is not None, arrays=(_scene_primaries(),)).hex()
+        return content_hash(SurfaceFields, self.files[tile].identity, pack, self.white_luminance, shape, scale, self.mesh_height is not None, arrays=(_scene_primaries(),)).hex()
 
     def restated(self, maps: MaterialMaps, /) -> dict[str, Plane]:
         """Terms of some texels of one tile."""
@@ -530,16 +503,16 @@ class _Tiles(msgspec.Struct, frozen=True, eq=False):
         ends = numpy.array(((0.0,), (1.0,)), numpy.float32)
         return {name: plane[0].repeat(2, axis=0) if plane.shape[:2] == (1, 1) else ends.repeat(plane.shape[-1], axis=1) for name, plane in planes.items()}
 
-    def stored(self, tile: int, wanted: Mapping[_Pack, tuple[Path, str]], texels: int, /) -> Generator[float, None, Outcome[None]]:
+    def stored(self, tile: int, wanted: Mapping[tuple[str, ...], tuple[Path, str]], texels: int, /) -> Generator[float, None, Outcome[None]]:
         """Writes some images of a tile in bands, one that holds a single value as one texel."""
         file = self.files[tile]
         rows, columns = file.summary.extent
         limits = self.reached({name: file.summary.reach(name) for name in self.reaches if name in file.summary.values or name in file.summary.limits})
-        flat = frozenset(pack for pack in wanted if all((limits[name][0] == limits[name][1]).all() for name in pack.names))
-        lanes = {pack: sum(limits[name].shape[-1] for name in pack.names) for pack in wanted}
-        coarse = Ok(None) if self.mesh_height is None or not any("mesh_height" in pack.names for pack in wanted.keys() - flat) else self.mesh_height(file)
+        flat = frozenset(pack for pack in wanted if all((limits[name][0] == limits[name][1]).all() for name in pack))
+        lanes = {pack: sum(limits[name].shape[-1] for name in pack) for pack in wanted}
+        coarse = Ok(None) if self.mesh_height is None or not any("mesh_height" in pack for pack in wanted.keys() - flat) else self.mesh_height(file)
 
-        def written(held: tuple[dict[_Pack, BandFile], Plane | None], window: Window, /) -> Generator[float, None, Outcome[tuple[dict[_Pack, BandFile], Plane | None]]]:
+        def written(held: tuple[dict[tuple[str, ...], BandFile], Plane | None], window: Window, /) -> Generator[float, None, Outcome[tuple[dict[tuple[str, ...], BandFile], Plane | None]]]:
             outputs, height = held
 
             def laid(maps: MaterialMaps, /) -> Outcome[object]:
@@ -547,7 +520,7 @@ class _Tiles(msgspec.Struct, frozen=True, eq=False):
                 shapes = {pack: (1, 1) if pack in flat else (window.height, columns) for pack in outputs if pack not in flat or window.top == 0}
                 blank = {pack: numpy.zeros((1, 1, int(lanes[pack] == 2)), numpy.float32) for pack in shapes}
                 return completed(
-                    outputs[pack].write(window.top, beside(*(planes[name][:down, :across] for name in pack.names), blank[pack], shape=(down, across))) for pack, (down, across) in shapes.items()
+                    outputs[pack].write(window.top, beside(*(planes[name][:down, :across] for name in pack), blank[pack], shape=(down, across))) for pack, (down, across) in shapes.items()
                 )
 
             yield 1.0
@@ -560,7 +533,7 @@ class _Tiles(msgspec.Struct, frozen=True, eq=False):
                 )
                 for pack, (path, state) in wanted.items()
             )
-            done = yield from in_bands((rows, columns), combined(opened.map(dict[_Pack, BandFile]), coarse).outcome, written, texels=texels)
+            done = yield from in_bands((rows, columns), combined(opened.map(dict[tuple[str, ...], BandFile]), coarse).outcome, written, texels=texels)
             return done.bind(lambda held: completed(output.publish() for output in held[0].values())).map(lambda _: None)
 
 
