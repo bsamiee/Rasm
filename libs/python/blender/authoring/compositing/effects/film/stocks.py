@@ -186,7 +186,7 @@ def layers(dyes: Dyes) -> Expr:
 
 
 @node_group(bpy.types.CompositorNodeTree)
-def developed(color: Expr, stock: FilmStock = FilmStock()) -> Expr:
+def developed(color: Annotated[Expr, bpy.types.NodeSocketVector], stock: FilmStock = FilmStock()) -> Expr:
     """Exposes a negative, prints it, and projects the print."""
     negative, printer, print_, dyes, curve = stock.negative, stock.printer, stock.print, stock.dyes, stock.characteristic
     sensitivity = layers(dyes)
