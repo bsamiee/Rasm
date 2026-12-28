@@ -83,8 +83,8 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
 
     private Trampoline<Seq<AccessibilityNode>> Described(LayoutNode layout, Scope scope) {
         Option<InteractionOwner> here = from part in layout.View.Behavior.Interaction
-                                 from bounds in tree.Frame(layout.Path)
-                                 select new InteractionOwner(layout.Path, layout, part, bounds);
+                                        from bounds in tree.Frame(layout.Path)
+                                        select new InteractionOwner(layout.Path, layout, part, bounds);
         Option<(InteractionOwner Owner, HashSet<Seq<Key>> Offers)> declared = here.Map(static owner => (Owner: owner, Offers: owner.Interaction.Offers(owner.Layout)));
         Option<(InteractionOwner Owner, HashSet<Seq<Key>> Offers)> owning = declared || scope.Owner;
         Seq<HashSet<Seq<Key>>> selectionTargets = declared

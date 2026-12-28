@@ -109,8 +109,7 @@ internal sealed class WidgetHistory {
                                 Before = held.Before.Filter((serial, _) => standing.Contains(serial)),
                             })
                             select changed;
-        return recorded >> DocumentEvents.UndoRedone.In(document).Within(raised => raised.Change switch {
-            { IsEndRecording: true } or { IsEndUndo: true } or { IsEndRedo: true } or { IsPurgeRecord: true } => recorded,
+        return recorded >> DocumentEvents.UndoRedone.In(document).Within(raised => raised.Change switch { { IsEndRecording: true } or { IsEndUndo: true } or { IsEndRedo: true } or { IsPurgeRecord: true } => recorded,
             { IsBeginRecording: true } begun => Change(held => held with { Before = held.Before.AddOrUpdate(begun.UndoSerialNumber, held.Current) }),
             _ => unitIO,
         });

@@ -110,9 +110,7 @@ internal static class Layouts {
                             Interaction.Enter { Selection: var selection } => selection.Bind(static bound => bound.Value),
                             Interaction.Press or Interaction.Choose or Interaction.Drag or Interaction.Navigate or Interaction.Trace or Interaction.Chord or Interaction.Browse => None,
                         }), pass.Format.Culture);
-                    Paragraph paragraph = prior.Bind(static held => held.TextNode).Map(static held => held.Typeset.Paragraph)
-                        .Filter(held => held.Passage == passage).IfNone(() => new Paragraph(passage));
-                    return (LayoutNode)new LayoutNode.Text(text, paragraph.Natural, inking) {
+                    return (LayoutNode)new LayoutNode.Text(text, laid, inking) {
                         Path = path,
                         View = node, Cascade = cascade, Inner = inner, Style = inner.Enclosing, Live = live,
                     };
