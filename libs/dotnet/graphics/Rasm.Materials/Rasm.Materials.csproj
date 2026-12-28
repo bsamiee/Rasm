@@ -55,13 +55,14 @@
 
     <ItemGroup Label="Enumerations">
         <RecordHeader Remove="@(RecordHeader)" />
-        <RecordHeader Include="$(NativeSources)materials/bake.h;$(NativeSources)materials/layouts/unit_list.h;$(NativeSources)materials/search.h;$(NativeSources)materials/stage.h;$(NativeSources)materials/texel.h" Namespace="$(RootNamespace)" />
+        <RecordHeader Include="$(NativeSources)materials/bake.h;$(NativeSources)materials/layouts/unit_list.h;$(NativeSources)materials/search.h;$(NativeSources)materials/stage.h;$(NativeSources)materials/texel.h;$(NativeSources)materials/unit_lists.h" Namespace="$(RootNamespace)" />
         <RecordEnumeration Include="$(RootNamespace).MaterialAnswerKind" Declaration="material_answer_kind" />
         <RecordEnumeration Include="$(RootNamespace).MaterialLanding" Declaration="material_landing" />
         <RecordEnumeration Include="$(RootNamespace).MaterialProperty" Declaration="material_property" />
         <RecordEnumeration Include="$(RootNamespace).MaterialRole" Declaration="material_role" />
         <RecordEnumeration Include="$(RootNamespace).MaterialSupplyBasis" Declaration="material_supply_basis" />
         <RecordEnumeration Include="$(RootNamespace).MaterialUnitState" Declaration="material_unit_state" />
+        <RecordEnumeration Include="$(RootNamespace).MaterialWallEdge" Declaration="material_wall_edge" />
     </ItemGroup>
 
     <ItemGroup Label="Listing">

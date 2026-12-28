@@ -93,6 +93,11 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
                 .IfNone(() => (string.Create(CultureInfo.InvariantCulture, $"[{index}]"), LocalText.Write("Lot {number, number}", ("number", index + 1))))).Strict()))
             .Filter(static blend => !blend.Names.IsEmpty).Strict());
 
+    internal static Func<MaterialDesign, Option<Seq<LayoutShare>>> Mixed { get; } = memo<MaterialDesign, Option<Seq<LayoutShare>>>(static design =>
+        design.Controls<material_units>().Count is 1
+            ? Some(LayoutShare.Of(design)).Filter(static lots => lots.Count > 1 && lots.ForAll(static lot => lot.Lot.Number > 0u))
+            : None);
+
     private static Option<(MaterialRows Lots, MaterialRows Clays)> Fired(MaterialDesign design, string step)
         => Some(design.Control<material_fired_clay>(step)).Filter(fired => fired.Read(design).IsSome).Map(static fired =>
             (fired.Rows(static (ref material_fired_clay clay) => ref clay.kiln.lots), fired.Rows(static (ref material_fired_clay clay) => ref clay.clays)));
@@ -121,12 +126,6 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
 
     private Fin<StudioState> Changed(StudioState state, Func<Shares, Fin<Shares>> change)
         => Read(state).ToFin(Fault.Of(RhinoReason.Missing, Lots.Step)).Bind(change).Bind(shares => Weighed(state, shares));
-
-    internal static Option<Seq<(LayoutEntry Lot, double Share)>> Mixed(MaterialDesign design)
-        => design.Controls<material_units>().Count is 1 && Of(design) is [var blend] && blend.Units.Rows(static (ref material_units units) => ref units.bond.kinds).In<material_unit_kind>(design).ForAll(static kind => kind.Row.lots.count is 0u)
-            ? Some(blend.Lots.In<material_lot>(design)).Filter(static lots => lots.Count > 1 && lots.ForAll(static lot => lot.Row.name > 0u))
-                .Map(static lots => lots.Map(static lot => (Lot: new LayoutEntry(lot.Row.name, lot.Name), Share: (double)lot.Row.share)).Strict())
-            : None;
 
     // --- [COLORS]
 

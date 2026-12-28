@@ -313,6 +313,9 @@ public sealed record LayoutRequest(params Seq<LayoutFace> Faces) {
     [Description("Width a saw cut takes where several parts come out of one unit")]
     public UnitsNet.Length Saw { get; init; } = UnitsNet.Length.Zero;
 
+    [Description("Where joints on adjoining surfaces meet the first face. Measure up the wall on the left and right, along it at the foot and head")]
+    public Seq<(MaterialWallEdge Edge, UnitsNet.Length Place)> Beyond { get; init; }
+
     internal unsafe material_unit_request Parameters(PinnedMemory pins) => new() {
         regions = pins.Of<material_unit_region>(Faces.Map(static face => new material_unit_region { low = face.Low, high = face.High, facing = face.Facing }).ToArray()),
         region_count = (nuint)Faces.Count,
@@ -321,6 +324,8 @@ public sealed record LayoutRequest(params Seq<LayoutFace> Faces) {
         stretch = Stretch,
         state = State,
         saw = (float)Saw.Meters,
+        beyond = pins.Of<material_unit_crossing>(Beyond.Map(static joint => new material_unit_crossing { edge = joint.Edge, place = (float)joint.Place.Meters }).ToArray()),
+        beyond_count = (nuint)Beyond.Count,
     };
 }
 
@@ -366,6 +371,9 @@ public sealed record MaterialPiece {
 
     [Description("Sides of that unit. Its depth is 0 where the design states none")]
     public required (double Length, double Height, double Depth) Size { get; init; }
+
+    [Description("Extra length and height at the back of the wall, zero for a square unit")]
+    public (double Length, double Height) Splay { get; init; }
 
     [Description("Distance it reaches in from its face, less than the unit where it was split behind it")]
     public double Depth { get; init; }
@@ -416,7 +424,7 @@ public sealed record LaidUnits(Option<LayoutEntry> Kind, Option<LayoutEntry> Lot
     [property: Description("Parts that edges and openings cut")] int Cut,
     [property: Description("Area on every face, joints and holes left out")] UnitsNet.Area Area);
 
-[Description("Whole units to buy of one lot and size, breakage left out. Several cut parts come out of one unit where they fit with a saw cut between them")]
+[Description("Whole units to buy of one lot and size, breakage left out. A king closer takes a whole brick. Other cut parts share a unit where they fit with a saw cut between them")]
 public sealed record BoughtUnits(Option<LayoutEntry> Lot,
     [property: Description("Kind bought as itself, for its size or a molded face, as a bullnose. None for the plain unit that the other kinds are sawn from")] Option<LayoutEntry> Kind,
     [property: Description("Sides, the longest first")] (UnitsNet.Length First, UnitsNet.Length Second, UnitsNet.Length Third) Size,
@@ -427,19 +435,31 @@ public sealed record MaterialOrder(Seq<LaidUnits> Laid, Seq<BoughtUnits> Bought,
     [property: Description("Kept or exchanged units whose place lies on none of the faces")] int Unplaced) {
     public static IO<MaterialOrder> Of(MaterialDesign design, LayoutRequest request) => IO.lift(() => LayoutReading.Units(design, request, LayoutRoom.Order).Map(static read => read.Order));
 
-    [Description("How often each lot of a mix lies on some faces, and how often its share asks for among as many units")]
-    public static Fin<Seq<(int Laid, int Asked)>> Held(Seq<MaterialOrder> orders, Seq<(LayoutEntry Lot, double Share)> mix)
-        => from shares in Shares.Of(mix.Map(static lot => lot.Share).Strict())
-           let laid = mix.Map(lot => orders.Bind(static order => order.Laid).Filter(units => units.Lot.Exists(held => held.Number == lot.Lot.Number)).Sum(static units => units.Whole + units.Cut)).Strict()
-           from asked in shares.Apportioned(laid.Sum(identity))
-           select laid.Zip(asked, static (found, wanted) => (Laid: found, Asked: wanted)).Strict();
+    [Description("Counts laid and requested, in mix order. Kinds with their own lots are counted separately and all other kinds share the remaining lots")]
+    public static Fin<Seq<(int Laid, int Asked)>> Held(Seq<MaterialOrder> orders, Seq<LayoutShare> mix) {
+        Seq<uint> kinds = mix.Map(static row => row.Kind.Map(static kind => kind.Number).IfNone(0u)).Strict();
+        Seq<LaidUnits> units = orders.Bind(static order => order.Laid).Strict();
+        return from present in Fault.Unless(!mix.IsEmpty, MaterialReason.Missing, nameof(mix))
+               from counted in toSeq(kinds.Distinct()).Traverse(Counted).As()
+               select toSeq(counted.Flatten().OrderBy(static row => row.Index)).Map(static row => (row.Laid, row.Asked)).Strict();
+
+        Fin<Seq<(int Index, int Laid, int Asked)>> Counted(uint kind) {
+            Seq<int> entries = toSeq(Range(0, mix.Count)).Filter(index => kinds[index] == kind).Strict();
+            Seq<LaidUnits> served = units.Filter(row => row.Kind.Map(static held => held.Number).Filter(number => kinds.Contains(number)).IfNone(0u) == kind).Strict();
+            Seq<int> laid = entries.Map(index => served.Filter(row => row.Lot.Exists(lot => lot.Number == mix[index].Lot.Number)).Sum(static row => row.Whole + row.Cut)).Strict();
+            int total = laid.Sum(identity);
+            return from shares in Shares.Of(entries.Map(index => mix[index].Share).Strict())
+                   from asked in shares.Apportioned(total, requireEveryShare: false)
+                   select entries.Map((index, at) => (Index: index, Laid: laid[at], Asked: asked[at])).Strict();
+        }
+    }
 
     [Description("""
-        Weights to draw the lots of one wall by, so that it holds each as often as the mix says, where the mix itself comes near that on average. A lot that comes out too often is drawn less in the next round, and the best round is kept.
-        Off is the most units a lot is away from its count. A unit that keeps its lot counts toward it. A bond whose kinds name lots of their own cannot be weighed, as one list of lots then serves them all
+        Weights to draw the lots of one wall by, relative to the shares of the design. Each kind with a mix of its own draws from that mix alone.
+        Off is the most units a lot is away from its count in its mix. A unit that keeps its lot counts toward it
         """)]
-    public static IO<(Seq<LayoutLot> Lots, int Off)> Weighed(MaterialDesign design, Seq<LayoutRequest> faces, Seq<(LayoutEntry Lot, double Share)> mix, int rounds = 40) {
-        return IO.lift(() => Drawn(mix.Map(static lot => new LayoutLot(lot.Lot, 1d)).Strict(), None, rounds));
+    public static IO<(Seq<LayoutLot> Lots, int Off)> Weighed(MaterialDesign design, Seq<LayoutRequest> faces, Seq<LayoutShare> mix, int rounds = 40) {
+        return IO.lift(() => Drawn(mix.Map(static lot => new LayoutLot(lot.Lot, 1d) { Kind = lot.Kind }).Strict(), None, rounds));
 
         Fin<(Seq<LayoutLot> Lots, int Off)> Drawn(Seq<LayoutLot> lots, Option<(Seq<LayoutLot> Lots, int Off)> best, int left)
             => from read in faces.Traverse(face => LayoutReading.Units(design, face with { Instance = face.Instance with { Lots = lots } }, LayoutRoom.Order)).As()
@@ -447,7 +467,7 @@ public sealed record MaterialOrder(Seq<LaidUnits> Laid, Seq<BoughtUnits> Bought,
                let off = found.Fold(0, static (most, row) => int.Max(most, int.Abs(row.Laid - row.Asked)))
                let kept = best.Filter(held => held.Off <= off).IfNone((lots, off))
                from settled in left <= 1 || kept.Off is 0 ? Fin.Succ(kept)
-                   : Drawn(lots.Zip(found, static (lot, row) => lot with { Weight = lot.Weight * row.Asked / double.Max(row.Laid, 0.5d) }).Strict(), Some(kept), left - 1)
+                   : Drawn(lots.Zip(found, static (lot, row) => row is (0, 0) ? lot : lot with { Weight = lot.Weight * row.Asked / double.Max(row.Laid, 0.5d) }).Strict(), Some(kept), left - 1)
                select settled;
     }
 }
@@ -496,6 +516,9 @@ public sealed record LayoutStart(
     [property: Description("What lies on the level line")] MaterialLanding Up) {
     [Description("Least length left at each end of a course, and least height at the foot and the head")]
     public required (UnitsNet.Length Left, UnitsNet.Length Right, UnitsNet.Length Foot, UnitsNet.Length Head) Ends { get; init; }
+
+    [Description("Greatest distance from an adjoining joint to the nearest joint on this edge. Zero when all meet or none was given, absent when none ends here")]
+    public (Option<UnitsNet.Length> Left, Option<UnitsNet.Length> Right, Option<UnitsNet.Length> Foot, Option<UnitsNet.Length> Head) Strayed { get; init; }
 
     [Description("Least length and height among the cut parts, openings included. None where nothing is cut")]
     public Option<(UnitsNet.Length Length, UnitsNet.Length Height)> Narrowest { get; init; }
@@ -622,10 +645,13 @@ internal static unsafe class LayoutReading {
 
     private static LayoutStart Start(material_unit_start start) => new(start.along, start.up) {
         Ends = (UnitsNet.Length.FromMeters(start.ends.X), UnitsNet.Length.FromMeters(start.ends.Y), UnitsNet.Length.FromMeters(start.ends.Z), UnitsNet.Length.FromMeters(start.ends.W)),
+        Strayed = (Distance(start.strayed.X), Distance(start.strayed.Y), Distance(start.strayed.Z), Distance(start.strayed.W)),
         Narrowest = start.cut > 0u ? Some((UnitsNet.Length.FromMeters(start.narrowest.X), UnitsNet.Length.FromMeters(start.narrowest.Y))) : None,
         Cut = (int)start.cut,
         Bought = (int)start.ordered,
     };
+
+    private static Option<UnitsNet.Length> Distance(float meters) => float.IsFinite(meters) ? Some(UnitsNet.Length.FromMeters(meters)) : None;
 
     private static MaterialPiece Piece(material_set_unit unit, material_set_corner[] corners, FrozenDictionary<uint, LayoutEntry> kinds, FrozenDictionary<uint, LayoutEntry> lots,
         FrozenDictionary<uint, LaidZone> zones) {
@@ -635,7 +661,7 @@ internal static unsafe class LayoutReading {
             Element = unit.element, Part = (int)unit.piece, Face = (int)unit.region,
             Place = new(unit.address[0], unit.address[1], unit.address[2], unit.zone), Zone = Optional(zones.GetValueOrDefault(unit.zone)),
             Kind = Entry(kinds, unit.kind), Lot = Entry(lots, unit.lot), Standing = unit.standing,
-            Middle = middle, Along = along, Size = (unit.size.X, unit.size.Y, unit.depth), Depth = unit.piece_depth, Projection = unit.projection,
+            Middle = middle, Along = along, Size = (unit.size.X, unit.size.Y, unit.depth), Splay = (unit.splay.X, unit.splay.Y), Depth = unit.piece_depth, Projection = unit.projection,
             Stock = unit.stock.X > 0f ? Some(((double)unit.stock.X, (double)unit.stock.Y, (double)unit.stock.Z)) : None,
             Outline = traced ? Traced() : ArcPolygon.Rectangle(-unit.size.X / 2d, -unit.size.Y / 2d, unit.size.X / 2d, unit.size.Y / 2d).Placed(middle, along),
             IsTraced = traced,

@@ -180,7 +180,7 @@ internal sealed record Laying {
                 + LaidSurface.Told(walls.Sum(static wall => wall.Left), "bricks are counted on flat faces alone"))
             select unit).Bracket()) with {
             Shown = static state => state.Finish.Exists(static finish => Blend.Mixed(finish.Design).IsSome),
-            Help = "Draws the selected walls until each lot comes out at the count the mix promises, within a few bricks. Do it once the bricks are ordered, as bricks change places all over the wall. Those you keep stay, and count.",
+            Help = "Draws the selected walls to bring each lot close to its promised count. Kinds with their own mix count separately. Do this once the bricks are ordered, as bricks change places all over the wall. Those you keep stay and count.",
         },
         StudioTools.Note("Held", static state =>
             from finish in state.Finish

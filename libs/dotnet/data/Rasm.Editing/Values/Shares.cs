@@ -118,14 +118,16 @@ public sealed record Shares : IInterpolated<Shares> {
 
     // --- [APPORTIONMENT]
 
-    public Fin<Seq<int>> Apportioned(int total) {
-        Seq<int> start = Rows.Map(row => row.Part > 0d ? int.Max(1, (int)double.Floor(row.Part * total)) : 0).Strict();
+    public Fin<Seq<int>> Apportioned(int total, bool requireEveryShare = true) {
+        int positive = Rows.Filter(static row => row.Part > 0d).Count;
+        int least = total >= positive || requireEveryShare ? 1 : 0;
+        Seq<int> start = Rows.Map(row => row.Part > 0d ? int.Max(least, (int)double.Floor(row.Part * total)) : 0).Strict();
         int missing = total - start.Sum(identity);
-        return Fault.Unless(total >= Rows.Filter(static row => row.Part > 0d).Count, EditingReason.Unfit, total)
+        return Fault.Unless(total >= positive * least, EditingReason.Unfit, total)
             .Map(_ => toSeq(Range(0, int.Abs(missing))).Fold(start, (given, _) => Stepped(given, int.Sign(missing))));
 
         Seq<int> Stepped(Seq<int> given, int step) {
-            int chosen = given.Map(static (count, at) => (Count: count, At: at)).Filter(row => Rows[row.At].Part > 0d && row.Count + step > 0)
+            int chosen = given.Map(static (count, at) => (Count: count, At: at)).Filter(row => Rows[row.At].Part > 0d && row.Count + step >= least)
                 .MaxBy(row => step * (Rows[row.At].Part * total - row.Count)).At;
             return given.Map((count, at) => at == chosen ? count + step : count).Strict();
         }

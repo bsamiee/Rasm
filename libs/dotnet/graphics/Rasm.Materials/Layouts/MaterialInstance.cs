@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.ComponentModel;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Shading;
@@ -11,7 +12,36 @@ namespace Rasm.Materials.Layouts;
 public readonly record struct SurfaceIdentity(uint Object, uint Instance = 0u, uint Face = 0u);
 
 [Description("Lot of a layout with how often it is drawn against the share the design gives it, 1 for just that")]
-public sealed record LayoutLot(LayoutEntry Lot, double Weight);
+public sealed record LayoutLot(LayoutEntry Lot, double Weight) {
+    [Description("Kind this weight serves. Omit for all kinds without a mix of their own")]
+    public Option<LayoutEntry> Kind { get; init; }
+}
+
+[Description("Share of a lot among units of one kind, or among all kinds without a mix of their own")]
+public sealed record LayoutShare(LayoutEntry Lot, double Share, Option<LayoutEntry> Kind = default) {
+    [Description("Lots and shares the design draws from, including the mixes it gives to individual kinds")]
+    public static Seq<LayoutShare> Of(MaterialDesign design) {
+        FrozenDictionary<uint, LayoutEntry> names = design.Names.Map(LayoutEntry.Of).DistinctBy(static entry => entry.Number).ToFrozenDictionary(static entry => entry.Number);
+        return design.Bound.Map(Rows).IfFail([]).Map(lot => new LayoutShare(Entry(lot.name), lot.share, lot.kind is 0u ? None : Some(Entry(lot.kind)))).Strict();
+
+        LayoutEntry Entry(uint number) => names.GetValueOrDefault(number) ?? new LayoutEntry(number, None);
+    }
+
+    internal static unsafe Seq<material_lot> Rows(MaterialDesign.Held design)
+        => design.Retained(() => toSeq(design.Steps.Bind(static step => step.Records.Filter(static held => MaterialPath.Names<material_units>(held.Record))
+            .Choose(held => step.Record<material_units>(held.Path))).Bind(Mix).DistinctBy(static lot => (lot.kind, lot.name))).Strict());
+
+    private static unsafe Seq<material_lot> Mix(material_units units) {
+        Seq<material_unit_kind> kinds = toSeq(new ReadOnlySpan<material_unit_kind>(units.bond.kinds.first, (int)units.bond.kinds.count).ToArray()).Filter(static kind => kind.lots.count > 0u).Strict();
+        return Lots(units.lots).Filter(lot => kinds.ForAll(kind => kind.name != lot.kind)) + kinds.Bind(static kind => {
+            Seq<material_lot> own = Lots(kind.lots);
+            uint served = own.Exists(lot => lot.kind == kind.name) ? kind.name : 0u;
+            return own.Filter(lot => lot.kind == served).Map(lot => lot with { kind = kind.name });
+        });
+
+        static Seq<material_lot> Lots(material_lot_rows rows) => toSeq(new ReadOnlySpan<material_lot>(rows.first, (int)rows.count).ToArray());
+    }
+}
 
 [Description("What belongs to a surface and not to its design. A bake, a scene and a list of units that take the same one lay the same units")]
 public sealed record MaterialInstance(SurfaceIdentity Identity = default) {
@@ -21,14 +51,14 @@ public sealed record MaterialInstance(SurfaceIdentity Identity = default) {
     [Description("Strokes painted on this surface, by the name of the field of the design that reads them. One the design has no such field for shows nowhere")]
     public HashMap<string, Seq<field_waypoint>> Strokes { get; init; }
 
-    [Description("How much more or less often the units of this surface are drawn from each lot than the design says, as MaterialOrder.Weighed finds it for a wall that has to hold its counts. Shares and packs stay the design's, and one with other lots is drawn as it is")]
+    [Description("Weights from MaterialOrder.Weighed, applied to the design's shares within each kind. A design with different kinds or lots keeps its own mix")]
     public Seq<LayoutLot> Lots { get; init; }
 
     public static MaterialInstance Of(LayoutWall wall) => new(new SurfaceIdentity(wall.Object)) { Walls = [wall] };
 
     internal unsafe material_instance* Parameters(MaterialDesign.Held design, PinnedMemory pins) {
-        Seq<material_lot> lots = toSeq((Lots.IsEmpty ? [] : design.Steps).Bind(static step => step.Records.Filter(static held => MaterialPath.Names<material_lot>(held.Record))
-            .Choose(held => step.Record<material_lot>(held.Path))).DistinctBy(static lot => lot.name)).Strict();
+        Seq<material_lot> lots = Lots.IsEmpty ? [] : LayoutShare.Rows(design);
+        FrozenDictionary<(uint Kind, uint Lot), double> weights = Lots.ToFrozenDictionary(static row => (row.Kind.Map(static kind => kind.Number).IfNone(0u), row.Lot.Number), static row => row.Weight);
         material_unit_object* walls = pins.Of<material_unit_object>(Walls.Map(wall => wall.Parameters(pins)).ToArray());
         material_node[] given = [
             .. (Walls.IsEmpty ? [] : design.Steps).Bind(step => design.Library.Listing.Places(step.Stage)
@@ -36,9 +66,9 @@ public sealed record MaterialInstance(SurfaceIdentity Identity = default) {
                 .Map(place => $"{step.Place}.{place.Path}")).Map(place => new material_node {
                 place = pins.Text(place), stage = pins.Text(nameof(material_unit_object)), record = walls, size = (nuint)(Walls.Count * sizeof(material_unit_object)),
             }),
-            .. lots.IsEmpty || toHashSet(lots.Map(static lot => lot.name)) != toHashSet(Lots.Map(static lot => lot.Lot.Number)) ? [] : Seq(new material_node {
+            .. lots.IsEmpty || lots.Count != weights.Count || lots.Exists(lot => !weights.ContainsKey((lot.kind, lot.name))) ? [] : Seq(new material_node {
                 stage = pins.Text(nameof(material_lot)), size = (nuint)(lots.Count * sizeof(material_lot)),
-                record = pins.Of<material_lot>(lots.Map(lot => lot with { share = lot.share * (float)Lots.Find(row => row.Lot.Number == lot.name).Map(static row => row.Weight).IfNone(1d) }).ToArray()),
+                record = pins.Of<material_lot>(lots.Map(lot => lot with { share = lot.share * (float)weights[(lot.kind, lot.name)] }).ToArray()),
             }),
             .. design.Fields.Choose(field => from name in field.Name
                                              from points in Strokes.Find(name)
