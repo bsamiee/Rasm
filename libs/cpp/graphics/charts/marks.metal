@@ -83,12 +83,12 @@ struct Placed_mark {
             const float size = answered<&chart_rows::radius>(settings, knots, between, row).x;
             const chart_column figures = between.progress <= 0.0F ? settings.earlier.shape : settings.rows.shape;
             const uint figure = uint(metal::max(column_value(figures, row), 0.0F)) % settings.shapes;
-            const Shape_bounds bounds = shape_bounds(shapes[figure], size);
-            const float2 extent = bounds.half_size;
+            const Shape_bounds measured = shape_bounds(shapes[figure], size);
+            const float2 extent = measured.half_size;
             const bool boxed = shapes[figure].ink > 0.0F || shapes[figure].arm > 0.0F;
             const float farthest = (boxed ? metal::length(extent) : metal::max(extent.x, extent.y)) + 0.5F * settings.outline_width;
             const float ink = between.shown * metal::saturate(answered<&chart_rows::opacity>(settings, knots, between, row).x);
-            return Placed_mark{between, place, bounds, size > 0.0F && ink > 0.0F ? ink * (crowds ? thinned() : 1.0F) : 0.0F, farthest, figure};
+            return Placed_mark{between, place, measured, size > 0.0F && ink > 0.0F ? ink * (crowds ? thinned() : 1.0F) : 0.0F, farthest, figure};
         };
         return between.shown > 0.0F ? drawn() : Placed_mark{between, place, {}, 0.0F, 0.0F, 0U};
     }
