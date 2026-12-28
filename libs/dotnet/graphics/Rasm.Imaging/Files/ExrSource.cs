@@ -49,10 +49,8 @@ public sealed class ExrSource {
     internal static IO<ExrSource> Opened(ImageBytes bytes, string name, bool partial)
         => from held in IO.lift(() => ExrBytes.Opened(bytes))
            from idle in use(static () => new ConcurrentBag<ExrReader>(), static readers => IO.lift(() => toSeq(readers).Iter(static reader => reader.Dispose())))
-           from reader in IO.lift(() => held.Reader().Map(opened => {
-               idle.Add(opened);
-               return opened;
-           }))
+           from reader in held.Reader()
+           from pooled in IO.lift(() => idle.Add(reader))
            select new ExrSource(held, name, partial, reader, idle);
 
     public Seq<ExrPlane> Planes => _groups.Map(static group => group.Plane);
@@ -212,7 +210,7 @@ public sealed class ExrSource {
         Seq<(Memory2D<Vector4> Pixels, int Component)> absent = decodings.Bind(static decoding => Filled(decoding, static source => source.IsNone)).Strict();
 
         return Kernels.Banded(blocks,
-                from reader in use(() => _idle.TryTake(out ExrReader? held) ? held : _bytes.Reader().ThrowIfFail(), held => IO.lift(() => _idle.Add(held)))
+                from reader in use(IO.lift(() => _idle.TryTake(out ExrReader? held) ? IO.pure(held) : _bytes.Reader()).Flatten(), _idle.Add)
                 from bytes in use(() => MemoryOwner<byte>.Allocate(longest))
                 select (Reader: reader, Bytes: bytes),
                 (held, block) => _bytes.Decode(held.Reader, block, channel => sources.Any(lanes => ReferenceEquals(lanes.Source, channel) && !lanes.Pixels.IsEmpty), held.Bytes.Memory).Match(

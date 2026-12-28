@@ -57,10 +57,10 @@ internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
         });
     }
 
-    internal Fin<ExrReader> Reader() {
-        ExrReader reader = ExrReader.OpenSource(this, s_options);
-        return Succeeded(reader.ParseHeader()).Map(_ => reader);
-    }
+    internal IO<ExrReader> Reader()
+        => (from reader in use(() => ExrReader.OpenSource(this, s_options))
+            from parsed in IO.lift(Succeeded(reader.ParseHeader()))
+            select reader).BracketFail();
 
     // --- [READING]
 
