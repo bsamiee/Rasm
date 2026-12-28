@@ -26,7 +26,7 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
             sample.X < extent.Width / 2 ? new(0.25f, 0.625f, 0.875f, 1f) : new(0.875f, 0.25f, 0.375f, 1f));
         Vector4[] normals = PixelSamples.Create(extent.Width, extent.Height, sample =>
             sample.X < extent.Width / 2 ? new(0f, 0f, 1f, 1f) : new(0.6f, 0f, 0.8f, 1f));
-        DenoiseGuides<Picture> guides = new(TextureSamples.Pass(albedo, extent), Some(TextureSamples.Pass(normals, extent)), Clean: true);
+        DenoiseGuides<Picture> guides = new(TextureSamples.Pass(albedo, extent), Some(TextureSamples.Pass(normals, extent)), GuidePrefilter.None);
         DenoiseFilter<Picture>.Beauty beauty = new(Some(guides));
         const DenoiseQuality Quality = DenoiseQuality.High;
         using IMTLCommandQueue? queue = host.Renderer.Device.CreateCommandQueue();
@@ -122,9 +122,9 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
         Picture color = TextureSamples.Pass(samples, extent);
         Picture albedo = TextureSamples.Pass(samples, wrongAlbedo ? transposed : extent);
         Picture normal = TextureSamples.Pass(samples, wrongAlbedo ? extent : transposed);
-        DenoiseFilter<Picture>.Beauty filter = new(Some(new DenoiseGuides<Picture>(albedo, Some(normal), Clean: true)));
+        DenoiseFilter<Picture>.Beauty filter = new(Some(new DenoiseGuides<Picture>(albedo, Some(normal), GuidePrefilter.None)));
 
-        await Expect.FailReasonAsync(host.Renderer.Rendered(new Picture.Denoised(color, filter, DenoiseQuality.Fast), extent), MetalReason.Mismatch);
+        await Expect.FailReasonAsync(host.Renderer.Rendered(new Picture.Denoised(color, filter, DenoiseQuality.Fast), extent), MetalReason.Invalid);
     }
 
     [Fact]
