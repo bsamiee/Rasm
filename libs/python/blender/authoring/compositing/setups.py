@@ -10,7 +10,6 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.items import Content
-from rasm.addons.layout.presets import PresetList
 from rasm.addons.settings.presets import Preset
 from rasm.compositing.effects.catalog import EffectCatalog, merged, SceneEffects
 from rasm.compositing.effects.declaration import CompositorRecord, Entry
@@ -23,7 +22,7 @@ from rasm.records.hashes import content_hash
 from rasm.render.compositor_effects import Enabled
 from rasm.render.sets.locks import Locks
 from rasm.render.sets.members import Members
-from rasm.render.sets.setups import CategorySettings, SettingSetups
+from rasm.render.sets.setups import CategorySettings, SettingSetups, SetupScope
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -73,9 +72,9 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         wrote = combined(ENTRY_LOCKS.read(members.addon, scene), sparse.effects.converted()).bind(lambda locks, held: effects.write(held.effects, locks=locks.held))
         return combined(SettingSetups.applied(members, scene, sparse.settings), wrote).map(lambda *_: None)
 
-    def rows(self, _members: Members, setups: PresetList[EffectSetup], /) -> tuple[Content, ...]:
+    def rows(self, _members: Members, scope: SetupScope[EffectSetup], /) -> tuple[Content, ...]:
         """Draws the setups as tiles above the member lists."""
-        return () if self.tile is None else (setups.gallery(partial(self._tiled, self.tile)),)
+        return () if self.tile is None else (scope.listing.gallery(partial(self._tiled, self.tile)),)
 
     def _tiled(self, tile: Callable[[Addon, bpy.types.Scene, Identifier, tuple[Entry, ...]], Option[int]], addon: Addon, context: bpy.types.Context | None, setup: EffectSetup) -> Option[int]:
         def shown(scene: bpy.types.Scene, current: Mapping[Name, Entry], locks: Locks, wanted: SceneLook) -> Option[int]:
