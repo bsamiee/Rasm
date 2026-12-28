@@ -24,10 +24,10 @@
 #include "data/outcomes/requirements.hpp"
 #include "overlay.hpp"
 #include "rhino/boundary.hpp"
-#include "rhino/callbacks.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/text.hpp"
+#include "rhino/threads.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
@@ -554,7 +554,7 @@ auto Entry::OnEditCanceled() -> void {
 auto Entry::close(Overlay& overlay, Clock::time_point now, bool keep) -> void {
     const values::Protected_region region;
     const auto ended = overlay.entry.get() == this ? std::exchange(overlay.entry, nullptr) : nullptr;
-    values::Protected_region::end(ended);
+    values::Protected_region::retire(ended);
     std::ranges::for_each(borrowed(ended.get()), [&](Entry& entry) {
         const bool owned = entry.HasKeyboardFocus();
         const auto prior = overlay.focus;

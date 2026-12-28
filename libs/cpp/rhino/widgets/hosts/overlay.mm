@@ -36,10 +36,10 @@
 #include "entries.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
-#include "rhino/callbacks.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rhino/identities.hpp"
+#include "rhino/threads.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
@@ -1827,7 +1827,7 @@ Overlay::Overlay(std::weak_ptr<Scene> state, std::weak_ptr<const Overlays> shown
 Overlay::~Overlay() noexcept {
     const values::Protected_region region;
     const auto ended = std::exchange(canvas, nullptr);
-    values::Protected_region::end(ended);
+    values::Protected_region::retire(ended);
     values::contain([this] { std::ranges::for_each(borrowed(entry.get()), [this](Entry& current) { current.close(*this, last_at); }); });
     values::contain([this] { abandon(*this, last_at); });
     values::contain([&] { std::ranges::for_each(borrowed(ended.get()), remove_user_interface_object); });

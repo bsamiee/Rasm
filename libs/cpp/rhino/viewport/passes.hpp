@@ -12,8 +12,8 @@
 #include <vector>
 
 #include "frames.h"
-#include "rhino/callbacks.hpp"
 #include "rhino/errors.hpp"
+#include "rhino/threads.hpp"
 
 namespace graphics::scheduling {
 

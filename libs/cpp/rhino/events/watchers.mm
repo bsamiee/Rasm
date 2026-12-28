@@ -33,7 +33,6 @@
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
-#include "rhino/callbacks.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/event_kinds.h"
@@ -468,7 +467,7 @@ private:
         static auto operator()(Watcher* _Nullable source) noexcept -> void {
             const auto detach = [source] {
                 source->detach();
-                values::post([source] { values::Protected_region::end(std::shared_ptr<Watcher>{source}); });
+                values::post([source] { values::Protected_region::retire(std::shared_ptr<Watcher>{source}); });
             };
             values::contain([&] { values::on_main_thread() ? detach() : values::post(detach); });
         }
@@ -1068,7 +1067,7 @@ struct Watchers::Watch {
         registration->retire();
         std::ranges::for_each(sources, [](auto& source) static noexcept {
             source->drop_retired();
-            values::Protected_region::end(std::move(source));
+            values::Protected_region::retire(std::move(source));
         });
     }
 

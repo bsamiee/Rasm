@@ -26,7 +26,6 @@
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
-#include "rhino/callbacks.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
@@ -242,7 +241,7 @@ auto Pick_filters::release(rhino_handle handle) noexcept -> std::expected<void, 
     return filters_.take(handle).transform([](std::shared_ptr<Registered_pick_filter> filter) static noexcept {
         filter->disable();
         values::contain([&filter] { dispatcher().detach(filter); });
-        values::Protected_region::end(std::move(filter));
+        values::Protected_region::retire(std::move(filter));
     });
 }
 

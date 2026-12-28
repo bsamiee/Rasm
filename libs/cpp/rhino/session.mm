@@ -19,7 +19,6 @@
 #include "arguments.hpp"
 #include "boundary.hpp"
 #include "buffers.h"
-#include "callbacks.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/requirements.hpp"
@@ -112,7 +111,7 @@ public:
         std::ranges::for_each(closed, [](auto& entry) static {
             auto& owner = entry.second;
             static_cast<void>(owner->closing.request_stop());
-            values::Protected_region::end(std::move(owner));
+            values::Protected_region::retire(std::move(owner));
         });
     }
 

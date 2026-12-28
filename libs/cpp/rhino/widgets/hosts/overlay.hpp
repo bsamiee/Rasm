@@ -16,9 +16,9 @@
 #include <vector>
 
 #include "data/outcomes/overloaded.hpp"
-#include "rhino/callbacks.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
+#include "rhino/threads.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/interaction/events.hpp"

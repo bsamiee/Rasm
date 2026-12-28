@@ -40,7 +40,6 @@
 #include "graphics/shading/light/sources.h"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
-#include "rhino/callbacks.hpp"
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
 #include "rhino/events/changes.hpp"

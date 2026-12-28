@@ -33,7 +33,6 @@
 #include "overlay.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
-#include "rhino/callbacks.hpp"
 #include "rhino/document/documents.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.h"
@@ -928,7 +927,7 @@ auto read_presentation(const Scene& state, rhino_handle handle, std::uint32_t do
 
 auto release(Scene& state, rhino_handle handle) -> std::expected<void, values::Rhino_error> {
     const auto retire_and_redraw = [](const auto& retired) {
-        values::Protected_region::end(retired);
+        values::Protected_region::retire(retired);
         values::contain([&] {
             const values::Protected_region region;
             redraw(*retired);
