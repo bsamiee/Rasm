@@ -126,6 +126,26 @@ struct Moment {
 template <typename Solver>
 class Track;
 
+template <typename Record, auto Plan>
+struct Planner {
+    static auto answer(const void* record, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) -> std::size_t {
+        return Plan(static_cast<const Record*>(record), request, storage, size, refusal);
+    }
+
+    static auto accepted(const Record& record, const scheduling_request& request) -> std::expected<void, scheduling::Failure> {
+        scheduling_refusal refusal{};
+        return Plan(&record, &request, nullptr, 0U, &refusal) > 0U ? std::expected<void, scheduling::Failure>{} : scheduling::refused(refusal);
+    }
+
+    static auto operation(const Record& record, std::span<scheduling::Bound> resources, std::uint64_t wanted = 0U) -> scheduling::Operation {
+        const auto held = std::ranges::fold_left(std::views::enumerate(resources), std::uint64_t{}, [](std::uint64_t bits, const auto& row) static {
+            const auto& [role, bound] = row;
+            return bits | (bound.resource != nil ? std::uint64_t{1} << static_cast<unsigned>(role) : 0U);
+        });
+        return {.planner = answer, .record = &record, .request = {.held = held, .wanted = wanted}, .resources = resources};
+    }
+};
+
 struct Step {
     const scheduling::Executor& executor;
     scheduling::Schedule& schedule;
@@ -173,7 +193,7 @@ struct Start {
 
 class Member {
 public:
-    virtual ~Member() = default;
+    virtual ~Member();
 
     Member(Member&&) = delete;
 
@@ -345,7 +365,7 @@ public:
 
     template <Solves Solver>
     auto make(Solver solver, typename Solver::Scene scene) -> std::shared_ptr<Track<Solver>> {
-        const std::scoped_lock held{access_};
+        const std::unique_lock held{access_};
         auto track = std::make_shared<Track<Solver>>(orders_++, std::move(solver), std::move(scene));
         pending_.push_back([this, track](std::int64_t) {
             track->join(standing_);
@@ -356,7 +376,7 @@ public:
 
     template <Solves Solver>
     auto edit(const std::shared_ptr<Track<Solver>>& track, typename Solver::Scene scene) -> void {
-        const std::scoped_lock held{access_};
+        const std::unique_lock held{access_};
         pending_.push_back([this, track, next = Track<Solver>::stored(std::move(scene))](std::int64_t target) {
             const auto frame = track->opens(standing_, target);
             changed(track->order(), frame);

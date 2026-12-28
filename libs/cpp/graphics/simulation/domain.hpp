@@ -118,7 +118,7 @@ inline auto field_of(id<MTLTexture> texture, const simulation_domain& domain, st
 
 template <typename Record>
 auto shapes(std::span<const Record> records) -> std::expected<Shapes, scheduling::Failure> {
-    constexpr std::size_t most = std::same_as<Record, simulation_fluid_source> ? simulation_most_sources : simulation_most_bodies;
+    constexpr std::size_t most = std::same_as<Record, simulation_fluid_source> ? +simulation_most_sources : +simulation_most_bodies;
     const auto field = [](const simulation_shape& shape) static->id<MTLTexture> _Nullable {
         return shape.kind != simulation_shape_kind_solid ? (__bridge id<MTLTexture>)std::bit_cast<void*>(shape.field.handle) : nil;
     };
