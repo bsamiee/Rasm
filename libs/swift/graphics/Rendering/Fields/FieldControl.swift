@@ -122,10 +122,14 @@ extension FieldResponse {
 
 extension FieldResponse.Knot {
     fileprivate init(stated point: JSONValue) throws(RenderingError) {
-        let pair = point.list ?? []
-        let lanes = pair.last?.list?.compactMap(\.stated) ?? pair.last?.stated.map { number in Array(repeating: number, count: 4) } ?? []
+        let pair: [JSONValue] = point.list ?? []
+        let each: [Double]? = pair.last?.list?.compactMap(\.stated)
+        let even: [Double]? = pair.last?.stated.map { number in Array(repeating: number, count: 4) }
+        let lanes: [Double] = each ?? even ?? []
         switch (pair.count, pair.first?.stated, lanes.count) {
-        case (2, let at?, 1...4): self.init(Float(at), SIMD4<Float>((lanes + [0, 0, 0]).prefix(4).map { lane in Float(lane) }))
+        case (2, let at?, 1...4):
+            let filled: [Double] = lanes + Array(repeating: 0, count: 4 - lanes.count)
+            self.init(Float(at), SIMD4<Float>(filled.map { lane in Float(lane) }))
         case (_, _, _): throw .refused(.init(.malformed, at: "knots", stating: "\(point.text) is no knot, which states a value of the field, then the value of the control there"))
         }
     }
