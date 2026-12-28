@@ -43,6 +43,8 @@ using shading::Lamps;
 using shading::layered;
 using shading::Light_sample;
 using shading::Lit_surface;
+using shading::Masked_room;
+using shading::Masks;
 using shading::Medium;
 using shading::Microfacets;
 using shading::Mirror_lobe;
@@ -549,6 +551,10 @@ struct Scene {
 
     auto lamps() const -> Lamps<> { return {lights, metal::min(view->light_count, uint(metal_most_lamps))}; }
 
+    auto open(const float3 point, const Light_sample sky) const -> Light_sample {
+        return with<&Light_sample::passed>(sky, Masks{view->masks, view->mask_count}.passed(point, float3(0.0F), sky.direction));
+    }
+
     auto gained(const material_path path, const Seen_light light) const -> material_path {
         const float high = peak(light.radiance);
         const Seen_light kept = path.bounce > 0U && high > view->brightest ? light * float3(view->brightest / high) : light;
@@ -587,12 +593,13 @@ struct Scene {
         const float3 scattered_at = float3(path.origin) - path.crossed * direction;
         const float2 interval(path.crossed, path.crossed + distance);
         const float3 shone = viewed ? float3(0.0F) : lamps().balanced(scattered_at, direction, interval, path.density, path.strength, carried);
-        const auto open = [&] {
-            const Light_sample sky = Environment{view->environment}.found(scattered_at, direction);
+        const auto surrounded = [&] {
+            const Light_sample found = Environment{view->environment}.found(scattered_at, direction);
+            const Light_sample sky = viewed ? found : open(scattered_at, found);
             const float weight = viewed || has_state(path, material_path_state_scattered) ? 1.0F : safe_div(path.density, path.density + sky.density);
-            return weight * sky.radiance * carried(distance);
+            return weight * sky.radiance * sky.passed * carried(distance);
         };
-        return distance < INFINITY ? shone : shone + open();
+        return distance < INFINITY ? shone : shone + surrounded();
     }
 
     // --- [BODIES]
@@ -677,7 +684,7 @@ struct Scene {
     auto left(const thread Scattering_response<Response>& lit, const material_path path, const thread Shading_point& at, const float3 toward, const float distance, const metal::float3x4 random) const
         -> material_path {
         const Lamps<>::Choice lamp = lamps().sample(at.patch.point, float3(random[1].zw, random[2].w));
-        const Light_sample sky = Environment{view->environment}.sample(at.patch.point, random[1].xy);
+        const Light_sample sky = open(at.patch.point, Environment{view->environment}.sample(at.patch.point, random[1].xy));
         const Lit_sample above{sky, {sky.radiance, {}}};
         const Lit_sample shining{lamp.light, lamps().lamp_seen(lamp.lamp)};
         const Seen_light direct = illuminated(lit, at, path, toward, above, shining);
@@ -833,7 +840,8 @@ auto first_light(constant material_path_view& view, constant metal_light* lights
     const bool opens = view.round == 0U;
     const auto lit = [&] {
         const uint before = view.round * material_shaded_lamps;
-        const Environment room{opens ? view.environment : with<&metal_environment::gain>(view.environment, float3(0.0F))};
+        const Environment sky{opens ? view.environment : with<&metal_environment::gain>(view.environment, float3(0.0F))};
+        const Masked_room room{sky, Masks{view.masks, opens ? view.mask_count : 0U}, at.patch.point};
         const Surroundings around{room, Lamps<material_shaded_lamps>{lights + before, metal::subsat(view.light_count, before)}, at.patch.point};
         const Lit_surface seen = opens ? at.texel : with<&Lit_surface::surface>(at.texel, with<&metal_surface_properties::emission>(at.texel.surface, float4(0.0F)));
         return seen.lit(around, -ray.direction, view.exterior_ior, view.white_luminance) * float3(opacity);

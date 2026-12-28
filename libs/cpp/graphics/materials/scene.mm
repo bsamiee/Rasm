@@ -351,6 +351,7 @@ struct Drawing {
     const Shapes& shapes;
     const Lighting& lighting;
     std::vector<std::byte> lamps;
+    id<MTLBuffer> masks;
     std::vector<id<MTLAllocation>> reached;
     id<MTLBuffer> _Nullable traced_openings;
     id<MTLBuffer> _Nullable shaded_openings;
@@ -1237,17 +1238,14 @@ auto accepted(const Library& library, const material_light_rig& rig) -> std::exp
     const auto lit = [&](const auto& entry) -> std::expected<void, Failure> {
         const auto& [index, light] = entry;
         const auto at = [&](std::string_view member) { return std::format("lights[{}].{}", index, member); };
-        const auto reaches = [&] { return light.mask_count <= masks.size() && light.masks <= masks.size() - light.mask_count; };
-        return !readable(supplied(light.picture))    ? refused(at("picture"), std::string{unreadable})
-               : !readable(supplied(light.profile))  ? refused(at("profile"), std::string{unreadable})
-               : light.emitter > emitters.size()     ? refused(at("emitter"), std::format("names a spectrum past the {} of the rig", emitters.size()))
-               : light.mask_count > light_most_masks ? refused(at("mask_count"), std::format("is more than the {} masks a light takes", std::to_underlying(light_most_masks)))
-               : light.mask_count > 0U && !reaches() ? refused(at("masks"), std::format("reaches past the {} masks of the rig", masks.size()))
-                                                     : std::expected<void, Failure>{};
+        return !readable(supplied(light.picture))   ? refused(at("picture"), std::string{unreadable})
+               : !readable(supplied(light.profile)) ? refused(at("profile"), std::string{unreadable})
+               : light.emitter > emitters.size()    ? refused(at("emitter"), std::format("names a spectrum past the {} of the rig", emitters.size()))
+                                                    : std::expected<void, Failure>{};
     };
     const auto pictured = [&](const auto& entry) -> std::expected<void, Failure> {
         const auto& [index, mask] = entry;
-        return library.accepts(supplied(mask.picture), MTLTextureUsageShaderRead) ? std::expected<void, Failure>{} : refused(std::format("masks[{}].picture", index), std::string{unreadable});
+        return readable(supplied(mask.picture)) ? std::expected<void, Failure>{} : refused(std::format("masks[{}].picture", index), std::string{unreadable});
     };
     const auto sided = [&](std::string place, std::uint32_t side, std::uint32_t least) -> std::expected<void, Failure> {
         const auto most = std::bit_floor(library.longest_side());
@@ -1256,6 +1254,7 @@ auto accepted(const Library& library, const material_light_rig& rig) -> std::exp
     const auto listed = [&]() -> std::expected<void, Failure> {
         return lights.size() != rig.lights.count || lights.size() > metal_most_lamps ? refused("lights", std::format("takes a list of up to {}", std::to_underlying(metal_most_lamps)))
                : masks.size() != rig.masks.count                                     ? refused("masks", "counts masks and gives none")
+               : masks.size() > light_most_masks                                     ? refused("masks", std::format("takes a list of up to {}", std::to_underlying(light_most_masks)))
                : emitters.size() != rig.emitters.count                               ? refused("emitters", "counts spectra and gives none")
                : !(rig.size >= 0.0F) || !std::isfinite(rig.size)                     ? refused("size", "takes a finite length, or 0 for that of the scene")
                : !readable(borrowed(rig.panorama))                                   ? refused("panorama", std::string{unreadable})
@@ -1453,7 +1452,8 @@ auto lamps_of(const Lighting& lighting, const material_bounds& bounds, id<MTLDev
         const auto lit = [&](const metal_light& light) {
             auto lamp = placed(light);
             lamp.center = light.shape == metal_light_shape_distant ? light.center : lamp.center;
-            lamp.masks = table.gpuAddress + light.masks * sizeof(light_mask);
+            lamp.masks = table.gpuAddress;
+            lamp.mask_count = static_cast<std::uint32_t>(masks.size());
             return lamp;
         };
         const auto lamps = lighting.lights.empty() ? std::vector<metal_light>(1U) : lighting.lights | std::views::transform(lit) | std::ranges::to<std::vector>();
@@ -1865,7 +1865,9 @@ auto draw_shot(const Drawing& drawing,
             .white_luminance = shot.sampling.white_luminance,
             .exterior_ior = shot.sampling.exterior_ior,
             .seen = seen,
-            .formed = formed.held
+            .mask_count = static_cast<std::uint32_t>(drawing.lighting.masks.size()),
+            .formed = formed.held,
+            .masks = drawing.masks.gpuAddress
         };
     };
     const auto kept = [&](std::uint32_t samples, std::uint32_t frames, std::optional<material_scene::Denoiser> denoiser) {
@@ -1939,7 +1941,16 @@ auto render(material_scene& scene,
         const std::unique_lock turn{stream->turn};
         const auto size = MTLSizeMake(radiance.width / shots.size(), radiance.height, 1U);
         std::vector<id> kept{};
-        Drawing drawing{.shapes = *shapes, .lighting = lighting, .lamps = std::move(lamps.records), .reached = lighting.reached, .traced_openings = traced, .shaded_openings = shaded, .kept = kept};
+        Drawing drawing{
+            .shapes = *shapes,
+            .lighting = lighting,
+            .lamps = std::move(lamps.records),
+            .masks = lamps.masks,
+            .reached = lighting.reached,
+            .traced_openings = traced,
+            .shaded_openings = shaded,
+            .kept = kept
+        };
         drawing.reached.push_back(lamps.masks);
         std::ranges::for_each(shapes->plane, [&](const Tables& plane) { drawing.reached.append_range(plane.reached); });
         std::ranges::for_each(data::outcomes::borrowed(shapes->rays.get()), [&](const Rays& rays) { drawing.reached.append_range(rays.reached); });

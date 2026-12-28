@@ -36,8 +36,10 @@ ROWS(lamp_emitter);
 
 typedef struct material_light_rig {
     metal_light_rows lights
-        MEANING("Lights with positions in units of size. The handles of their picture and profile hold MTLTextures, and masks is the place of their first one in the list below, counted from 0");
-    light_mask_rows masks MEANING("Windows, blinds and leaves the lights shine through, with places in units of size and MTLTextures in the handles of their pictures");
+        MEANING("Lights with positions in units of size. The handles of their picture and profile hold MTLTextures. Their own masks stay empty, as the masks below stand before them all");
+    light_mask_rows masks MEANING("Up to 8 windows, blinds, leaves and dark cards, with places in units of size and MTLTextures in the handles of their pictures. Each hides what lies behind it, "
+                                  "lights and surroundings alike, in shade and in "
+                                  "mirrors, and is itself not in the picture");
     lamp_emitter_rows emitters MEANING("Spectra the lights name by their place in this list, counted from 1");
     void* _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, null for the backdrop");
     metal_studio backdrop MEANING("Surroundings without a panorama");
@@ -176,7 +178,7 @@ PRESET material_sampling material_sampling_quick = {
         (material_library * library, const material_light_rig* _Nullable rig, material_lighting* _Nullable* _Nonnull lighting, const material_error* _Nullable* _Nullable error), \
         MEANING("Null takes the usual rig, the first look the listing gives a rig, at the size of the scene. The lighting retains its textures and makes the levels of any that has one alone. A " \
                 "refusal names its place, as " \
-                "lights[2].masks")) \
+                "lights[2].picture")) \
     OPERATION(lighting_edit, \
         material_status, \
         (material_lighting * lighting, const material_light_rig* _Nullable rig, const material_error* _Nullable* _Nullable error), \
