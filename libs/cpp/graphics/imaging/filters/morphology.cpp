@@ -85,10 +85,8 @@ auto extremum_within(Plan& plan, Resource picture, const scheduling_resource& co
     return swept(plan, picture, content, lines | std::views::filter(reaches) | std::ranges::to<std::vector>(), output);
 }
 
+extern "C" auto imaging_extremum_plan(const imaging_extremum* extremum, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*extremum, *request); }, storage, size, refusal);
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-extern "C" auto imaging_extremum_plan(const imaging_extremum* extremum, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*extremum, *request); }, storage, size, refusal);
 }

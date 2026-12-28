@@ -168,11 +168,10 @@ auto planned(const imaging_neural_network& network, const scheduling_request& re
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_neural_plan(const imaging_neural_network* network, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated(
-        [&] { return graphics::imaging::carried(*network, *request).transform([&] { return graphics::imaging::planned(*network, *request); }); }, storage, size, refusal);
+    return scheduling::stated([&] { return carried(*network, *request).transform([&] { return planned(*network, *request); }); }, storage, size, refusal);
+}
+
 }

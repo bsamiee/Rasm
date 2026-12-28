@@ -209,20 +209,19 @@ auto drawn(const imaging_contours& contours, const scheduling_request& request) 
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_edge_trace_plan(const imaging_edge_trace* trace, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*trace, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*trace, *request); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_coherent_lines_plan(const imaging_coherent_lines* lines, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*lines, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*lines, *request); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_contours_plan(const imaging_contours* contours, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated(
-        [&] { return graphics::imaging::carried(*contours, *request).transform([&] { return graphics::imaging::drawn(*contours, *request); }); }, storage, size, refusal);
+    return scheduling::stated([&] { return carried(*contours, *request).transform([&] { return drawn(*contours, *request); }); }, storage, size, refusal);
+}
+
 }
