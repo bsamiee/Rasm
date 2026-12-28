@@ -1,4 +1,6 @@
 internal import Effects
+internal import Imaging
+internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import SwiftUI
@@ -19,6 +21,14 @@ private let engravings = [
         answer: engraved)
 ]
 
+private let sheets = [
+    EffectCase(PrintedSheet(print: .risograph), ["press": "risograph"], answer: changes(light: 0.3...3, detail: 0.3...12, touched: 0.95...1, balance: nil)),
+    EffectCase(PrintedSheet(copier: .office, copies: 2), ["press": "copier"], answer: changes(light: 0.2...4, detail: 0.05...12, touched: 0.95...1, balance: nil)),
+    EffectCase(
+        PrintedSheet(print: .newsprint, capture: .scan(.flatbed)), ["press": "newsprint", "capture": "scan"],
+        answer: changes(light: 0.3...3, detail: 0.1...12, touched: 0.95...1, balance: nil))
+]
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-internal func registerPrint() { registerEffects(engravings) }
+internal func registerPrint() { registerEffects(engravings + sheets) }
