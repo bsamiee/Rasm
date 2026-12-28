@@ -49,7 +49,7 @@ internal closed record Change(string Place) {
 
     internal sealed record Lanes(string Place, Seq<double> Numbers) : Change(Place);
 
-    internal sealed record Node(string Place, string Stage, Option<string> Name, ImmutableArray<byte> Record) : Change(Place);
+    internal sealed record Node(string Place, Type Stage, Option<string> Name, ImmutableArray<byte> Record) : Change(Place);
 
     internal sealed record Pattern(string Place, Field Root, HashMap<Field, string> Names, HashMap<Picture, string> Files) : Change(Place) {
         internal static Pattern Joined(string name, Func<Func<string, Field>, Field> joined, HashMap<Picture, string> files) {
@@ -91,7 +91,7 @@ internal closed record Change(string Place) {
                         None: () => picture is Picture.Image { Source: PixelSource.Frame frame } ? MaterialEdit.Set(place, frame.Data) : Unsupported(place))).IfNone(() => Unsupported(place)),
                     FieldPart.Following follow when member.Parameter is MaterialParameter.Valued valued => MaterialEdit.Stated(place, MaterialValue.Lanes(valued).Followed(
                         Some((keys[follow.Field.Source], Some(follow.Field.Lane), follow.Once ? FieldReach.Surface : FieldReach.Texel)), Curve(follow))),
-                    _ => Unsupported(place),
+                    FieldPart.Following => Unsupported(place),
                 };
 
             static MaterialEdit Unsupported(string place) => MaterialEdit.Failed(Fault.Of(MaterialReason.Unsupported, new MaterialRefusal(place)));
@@ -112,7 +112,7 @@ internal closed record Change(string Place) {
         return this switch {
             Text { Json: var json } => Stated(material_edit_kind.text, pins.Text(json), Encoding.UTF8.GetByteCount(json)),
             Lanes { Numbers: var numbers } => Stated(material_edit_kind.lanes, pins.Of<double>(numbers.ToArray()), numbers.Count),
-            Node node => Record(node.Stage, node.Name, node.Record.AsMemory()),
+            Node node => Record(node.Stage.Name, node.Name, node.Record.AsMemory()),
             Pattern pattern => Record(pattern.Root.Record.Name, None, pattern.Root.Written(static _ => 0u, static _ => 0, rows => (nint)pins.Of(rows))),
             Laid { Part: var part } => Stated(material_edit_kind.design, (void*)part.Bound.Map(static held => (nint)held.Native).IfFail(0), 1),
             Named { Kind: var kind, Name: var name } => Stated(kind, pins.Text(name), 1),
@@ -133,15 +133,15 @@ internal closed record Change(string Place) {
 }
 
 [Description("What a stage starts from: a preset by its name, which the design keeps, or a record of its own")]
-internal closed record StageStart(string Stage) {
-    internal sealed record Listed(string Stage, Option<string> Preset) : StageStart(Stage);
+internal closed record StageStart {
+    internal sealed record Listed(string Stage, Option<string> Preset) : StageStart;
 
-    internal sealed record Given(string Stage, ImmutableArray<byte> Record) : StageStart(Stage);
+    internal sealed record Given(Type Stage, ImmutableArray<byte> Record) : StageStart;
 
     internal static StageStart Of(MaterialPreset preset) => new Listed(preset.Record, preset.Name);
 
     internal static StageStart Of<TRecord>(TRecord record) where TRecord : unmanaged
-        => new Given(typeof(TRecord).Name, [.. MemoryMarshal.AsBytes(new ReadOnlySpan<TRecord>(in record))]);
+        => new Given(typeof(TRecord), [.. MemoryMarshal.AsBytes(new ReadOnlySpan<TRecord>(in record))]);
 
     internal static StageStart Of(MaterialRecord record, Option<MaterialPreset> preset)
         => new Listed(record.Name, (preset || record.Presets.Head).Map(static held => held.Name));
@@ -150,14 +150,14 @@ internal closed record StageStart(string Stage) {
     internal MaterialEdit Entered(string place, Option<string> name)
         => this switch {
             Listed { Preset: var preset } => MaterialEdit.Stated(place, ("base", MaterialEdit.Text(preset)), ("name", MaterialEdit.Text(name))),
-            Given { Record: var record } => MaterialEdit.Of(new Change.Node(place, Stage, name, record)),
+            Given { Stage: var stage, Record: var record } => MaterialEdit.Of(new Change.Node(place, stage, name, record)),
         };
 
     internal MaterialEdit At(string place, Option<string> name, Option<string> on, Option<string> with)
         => this switch {
-            Listed { Preset: var preset } => MaterialEdit.Stated(place, ("stage", MaterialEdit.Text(Stage)), ("base", MaterialEdit.Text(preset)), ("name", MaterialEdit.Text(name)),
+            Listed { Stage: var stage, Preset: var preset } => MaterialEdit.Stated(place, ("stage", MaterialEdit.Text(stage)), ("base", MaterialEdit.Text(preset)), ("name", MaterialEdit.Text(name)),
                 ("on", MaterialEdit.Text(on)), ("with", MaterialEdit.Text(with))),
-            Given { Record: var record } => MaterialEdit.Of(new Change.Node(place, Stage, name, record))
+            Given { Stage: var stage, Record: var record } => MaterialEdit.Of(new Change.Node(place, stage, name, record))
                 + (on || with).Map(_ => MaterialEdit.Stated(name.IfNone(place), ("on", MaterialEdit.Text(on)), ("with", MaterialEdit.Text(with)))).IfNone(MaterialEdit.Empty),
         };
 }
@@ -215,13 +215,11 @@ public sealed class MaterialEdit {
     [Description("Prints a picture on the processor with a named press, at the stated picture and paper sizes in meters")]
     public static unsafe IO<MaterialEdit> Add(string name, PixelFrame picture, Preset<PrintProof> press, Vector2 size, Vector2 paper, SheetView view,
         Vector2 place = default, uint impression = 0, StageList? list = null, Option<string> on = default, Option<string> with = default)
-        => from library in MaterialLibrary.Default
-           from edit in MaterialLibrary.Apart(_ => picture.Read(AlphaConvention.Associated, pixels => {
-               fixed (Vector4* first = pixels)
-                   return Pressed(library, picture.Extent, (float*)first, press.Key, size, paper, place, view, impression);
-           }, ColorEncoding.LinearSrgb).Bind(static result => result)
-               .Map(planes => Printed(name, press.Value, view, planes, list, @on, with)))
-           select edit;
+        => MaterialLibrary.Default.Bind(library => MaterialLibrary.Apart(_ => picture.Read(AlphaConvention.Associated, pixels => {
+            fixed (Vector4* first = pixels)
+                return Pressed(library, picture.Extent, (float*)first, press.Key, size, paper, place, view, impression);
+        }, ColorEncoding.LinearSrgb).Bind(static result => result)
+               .Map(planes => Printed(name, press.Value, view, planes, list, on, with))));
 
     private static unsafe Fin<Seq<(string Control, PixelFrame Frame)>> Pressed(MaterialLibrary library, PixelExtent extent, float* pixels, string press, Vector2 size,
         Vector2 paper, Vector2 place, SheetView view, uint impression) {

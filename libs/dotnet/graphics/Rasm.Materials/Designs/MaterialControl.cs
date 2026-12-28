@@ -196,7 +196,7 @@ public sealed class MaterialControl<T> where T : unmanaged {
 
     [Description("Sets the number, and keeps the field it followed for later. A record takes the place of a part, whose preset goes with all its controls followed")]
     public MaterialEdit Set(T value)
-        => At(place => _value.Match(Some: held => held.Set(place, value), None: () => MaterialEdit.Of(new Change.Node(place, typeof(T).Name, _name, [.. MaterialPath.Bytes(value)]))));
+        => At(place => _value.Match(Some: held => held.Set(place, value), None: () => MaterialEdit.Of(new Change.Node(place, typeof(T), _name, [.. MaterialPath.Bytes(value)]))));
 
     [Description("Sets the number, the field and which of the two it uses")]
     public MaterialEdit Set(Driven<T> value) => Driving((place, held) => held.Set(place, value));
@@ -396,7 +396,7 @@ public static class MaterialDrawings {
             get {
                 MaterialControl<uint> step = drawing.Control(static (ref material_bond_drawing held) => ref held.step);
                 MaterialControl<uint> columns = drawing.Control(static (ref material_bond_drawing held) => ref held.columns);
-                return new(step.Property.Key, nameof(Shift), design => step.Read(design).Map(static held => -(int)held)) {
+                return new(step.Property.Key, nameof(drawing.Shift), design => step.Read(design).Map(static held => -(int)held)) {
                     Section = [drawing.Step],
                     Write = Some<Func<MaterialDesign, int, Fin<MaterialDesign>>>((design, right) => {
                         int wide = int.Max(1, columns.Read(design).Map(static held => (int)held).IfNone(1));
@@ -458,7 +458,7 @@ internal static class FieldDriver {
         => driver switch {
             Key.Path { Segments: [Key.Named { Name: var field }, Key.Ordinal { Index: var lane }, Key.Ordinal { Index: var reach }] } => Some((field, Some((FieldLane)lane), (FieldReach)reach)),
             Key.Named { Name: var field } => Some((field, Option<FieldLane>.None, FieldReach.Texel)),
-            _ => None,
+            Key.Ordinal or Key.Position or Key.Slot or Key.Path => None,
         };
 }
 
