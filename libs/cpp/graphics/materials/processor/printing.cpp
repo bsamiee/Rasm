@@ -100,11 +100,7 @@ auto formed(imaging_print_proof proof, const material_print_job& job) -> std::ex
         row.to = scaled(row.to);
         return row;
     };
-    const auto placed = [&](auto& rows, auto moved) {
-        auto held = borrowed(rows.first, rows.count) | std::views::transform(moved) | std::ranges::to<std::vector>();
-        rows.first = held.data();
-        return held;
-    };
+    const auto placed = [](const auto& rows, auto moved) static { return borrowed(rows.first, rows.count) | std::views::transform(moved) | std::ranges::to<std::vector>(); };
     const auto folds = placed(sheet.folds, line);
     const auto curls = placed(sheet.curls, line);
     const auto points = placed(sheet.points, [&](imaging_rip_point row) {
@@ -115,6 +111,10 @@ auto formed(imaging_print_proof proof, const material_print_job& job) -> std::ex
         row.center = scaled(row.center);
         return row;
     });
+    sheet.folds.first = folds.data();
+    sheet.curls.first = curls.data();
+    sheet.points.first = points.data();
+    sheet.fasteners.first = fasteners.data();
     paper.plate_mark.center = scaled(paper.plate_mark.center);
     paper.plate_mark.size = scaled(paper.plate_mark.size);
     paper.burn.center = scaled(paper.burn.center);
