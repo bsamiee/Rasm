@@ -29,7 +29,7 @@ enum { material_impact_plies = 3 };
 
 typedef struct SUBJECT(age) material_glass_blow {
     field_star_crack cracks MEANING("Place of the blow and the cracks that run out from it, as a hammer and a stone break one pane in two ways");
-    float hole PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of what it knocked right through") USUAL(0.0F, 0.02F);
+    float hole PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of what it knocked through every ply that broke") USUAL(0.0F, 0.02F);
     float crater PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of the shell it flaked off the near face") USUAL(0.0F, 0.02F);
     float spall PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of the shell it flaked off the far face") USUAL(0.0F, 0.03F);
     float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth of a flaked shell at the blow over the thickness of a ply");
@@ -52,7 +52,9 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_impact {
     uint32_t pane MEANING("Element they landed on, 0 for a share of the panes, or for a surface that is one pane");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the panes struck where the surface is laid in panes, each broken in its own way");
     float scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest the blows stray from pane to pane over half the size of a pane");
-    uint32_t plies PARAMETER(parameter_unit_one, 1, material_impact_plies, "Plies the pane is laminated from, 1 for a single sheet");
+    float ply PARAMETER(
+        parameter_unit_meter, 0.0F, 1.0F, "Thickness of one ply, as of a laminate with its share of the interlayer or of the near pane of a double glazed unit, 0 for all the glass there")
+        USUAL(0.0F, 0.012F);
     uint32_t broken PARAMETER(parameter_unit_one, 0, material_impact_plies, "Plies that cracked from the near one inward, each with cracks of its own");
     float fragments PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Pieces in a square of 50 mm as EN 12150-1 counts them, 0 for glass that was not toughened") USUAL(30.0F, 160.0F);
     float splinters PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance from a blow up to which toughened glass breaks in long splinters") USUAL(0.01F, 0.2F);
@@ -70,7 +72,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_impact {
         -> struct Broken_glass;
     auto battered(const struct Glass_pane pane, const material_glass_blow blow, const struct Crack_place star, const uint key, const struct Broken_glass before) const -> struct Broken_glass;
     auto settled(const struct Glass_pane pane, const Surface_state held, const struct Broken_glass before) const -> struct Broken_glass;
-    auto struck(const Surface_state held, const struct Glass_pane pane) const -> struct Broken_glass;
+    auto struck(const Surface_state held, const struct Glass_pane pane, const uint sheets) const -> struct Broken_glass;
     auto pane_of(const Surface_state held, const Dual<2> taken = 0.0F) const -> struct Glass_pane;
 #endif
     WEAR
@@ -90,7 +92,11 @@ struct Glass_pane {
     bool laid MEANING("The glass lies over an opaque body, which stays where it is");
     bool over_piece MEANING("That body is set with pieces, one of which lies here");
 
-    auto reach(const uint sheet) const -> float { return float(sheet + 1U) * ply - taken; }
+    auto plied() const -> bool { return ply < body; }
+
+    auto walled(const uint sheet, const Dual<2> away, const float lean, const float roughness) const -> Surface_wall {
+        return Surface_wall{away, lean, roughness, ply}.raised(float(sheet) * ply - taken);
+    }
 
     auto line(const float width, const Dual<2> away, const float gap) const -> Dual<2> {
         const float mean = metal::min(safe_div(width, gap), 1.0F);
@@ -166,7 +172,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
             const float2 across = planar_normal(at, wall.distance);
             const Dual<2> along = plane_axis(at, float2(-across.y, across.x)) * (1.0F / (1.0F + stretch));
             const Dual<2> steps = uneven(Surface_location::of(Dual_vector<3, 2>{{{along, Dual<2>(), Dual<2>()}}}), hackle, 1.0F, branch(wall.key, 13U));
-            return before.pieces.cracked({wall.distance, found.lean, metal::saturate(roughness * steps.value), pane.reach(sheet)});
+            return before.pieces.cracked(pane.walled(sheet, wall.distance, found.lean, metal::saturate(roughness * steps.value)));
         };
         const Broken_glass held = with<&Broken_glass::pieces, &Broken_glass::open>(
             before, metal::isfinite(wall.distance.value) ? walled() : before.pieces, sheet == 0U ? either(before.open, pane.line(opening, wall.distance, found.gap)) : before.open);
@@ -202,7 +208,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
     const float mouth = metal::max(blow.hole, blow.crater);
     const auto coned = [&] {
         const Dual<2> away = star.radius - mouth;
-        return before.pieces.cracked({abs(away), metal::copysign(metal::precise::atan2(blow.cone - mouth, pane.ply), -away.value), 0.0F, pane.reach(0U)});
+        return before.pieces.cracked(pane.walled(0U, abs(away), metal::copysign(metal::precise::atan2(blow.cone - mouth, pane.ply), -away.value), 0.0F));
     };
     const float powder = blow.crushed > 0.0F ? metal::exp(-metal::max(rim.value, 0.0F) / blow.crushed) : 0.0F;
     const bool dusted = powder > 0x1p-7F;
@@ -217,6 +223,9 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
     const float thinned = blow.haired > 0.0F ? metal::exp(-star.radius.value / blow.haired) : 0.0F;
     const auto splayed = [&] { return with<&material_strands::seed>(hairs, branch(hairs.seed, key)).sampled(round_guide(at, float2(blow.cracks.center))).area() * thinned; };
     const bool through = pane.over_piece && blow.cracks.radials > 0U && star.radius.value < blow.beneath;
+    const float cracked_plies = float(metal::max(broken, 1U));
+    const bool passes = metal::rint(pane.body / pane.ply) <= cracked_plies;
+    const Dual<2> knocked = blow.hole > 0.0F && !passes ? shape_coverage(rim) * (cracked_plies * pane.ply) : Dual<2>();
     return with<&Broken_glass::pieces, &Broken_glass::open, &Broken_glass::beneath, &Broken_glass::crushed, &Broken_glass::crumbs, &Broken_glass::gone, &Broken_glass::spalled, &Broken_glass::rim>(
         before,
         blow.cone > mouth && pane.ply > 0.0F ? coned() : before.pieces,
@@ -224,9 +233,9 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
         through ? either(before.beneath, pane.line(opening, star.nearest().distance, star.spacing())) : before.beneath,
         dusted ? either(before.crushed, metal::saturate(powder * uneven(at, crumb, 1.0F, branch(key, 9U)).value)) : before.crushed,
         dusted && crumb > 0.0F ? max(before.crumbs, heaped()) : before.crumbs,
-        max(before.gone, shelled(blow.crater)),
+        max(before.gone, max(shelled(blow.crater), knocked)),
         max(before.spalled, shelled(blow.spall)),
-        blow.hole > 0.0F ? min(before.rim, rim) : before.rim);
+        blow.hole > 0.0F && passes ? min(before.rim, rim) : before.rim);
 }
 
 // --- [PIECES_THAT_FELL]
@@ -240,9 +249,9 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
         const float2 middle = site.point.xy + on_site(before.middle - pane.at.point.xy);
         const bool fell = draw.x < fallen.mean(middle, metal::float2x2(on_site(before.sides[0]), on_site(before.sides[1])));
         const bool dropped = draw.y < before.dropped;
-        return fell || (dropped && plies <= 1U) ? with<&Broken_glass::rim>(before, min(before.rim, 0.5F * pane.at.footprint() - before.wall))
-               : dropped                        ? Broken_glass{.pieces = held.pieces, .gone = pane.ply, .spalled = before.spalled, .rim = before.rim, .piece = before.piece}
-                                                : before;
+        return fell || (dropped && !pane.plied()) ? with<&Broken_glass::rim>(before, min(before.rim, 0.5F * pane.at.footprint() - before.wall))
+               : dropped                          ? Broken_glass{.pieces = held.pieces, .gone = pane.ply, .spalled = before.spalled, .rim = before.rim, .piece = before.piece}
+                                                  : before;
     };
     return before.piece > 0U ? judged() : before;
 }
@@ -260,7 +269,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
         .half_extent = half_extent,
         .strayed = element > 0U ? scatter * half_extent * (2.0F * draw.yz - 1.0F) : float2(0.0F),
         .body = body,
-        .ply = body / float(metal::max(plies, 1U)),
+        .ply = ply > 0.0F ? metal::min(ply, body) : body,
         .index = glass.medium.ior,
         .taken = taken.value,
         .struck = blows.count > 0U && body > 0.0F && (element == 0U || (pane == 0U ? draw.x < share : pane == element)),
@@ -269,7 +278,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
     };
 }
 
-[[gnu::always_inline]] inline auto material_impact::struck(const Surface_state held, const Glass_pane pane) const -> Broken_glass {
+[[gnu::always_inline]] inline auto material_impact::struck(const Surface_state held, const Glass_pane pane, const uint sheets) const -> Broken_glass {
     const Steps<field_rows_limit> landed(pane.struck ? blows.count : 0U);
     const auto placed = [&](const uint index) {
         const material_glass_blow blow = blows.first[index];
@@ -296,20 +305,20 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
             return blow.cracks.active() ? hit() : before;
         });
     };
-    const Steps<material_impact_plies> sheets(metal::clamp(broken, 1U, metal::max(plies, 1U)));
-    return fold(
-        sheets, Broken_glass{.pieces = held.pieces}, [&](const uint sheet, const Broken_glass before) { return sheet == 0U ? settled(pane, held, split(sheet, before)) : split(sheet, before); });
+    return fold(Steps<material_impact_plies>(metal::max(sheets, 1U)), Broken_glass{.pieces = held.pieces}, [&](const uint sheet, const Broken_glass before) {
+        return sheet == 0U ? settled(pane, held, split(sheet, before)) : split(sheet, before);
+    });
 }
 
 [[gnu::always_inline]] inline auto material_impact::lost(const Surface_state held) const -> Dual<2> {
-    const Broken_glass all = struck(held, pane_of(held));
+    const Broken_glass all = struck(held, pane_of(held), 1U);
     return all.gone + all.open * opening;
 }
 
 [[gnu::always_inline]] inline auto material_impact::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     const Glass_pane struck_pane = pane_of(held, taken);
     const auto broke = [&] {
-        const Broken_glass all = struck(held, struck_pane);
+        const Broken_glass all = struck(held, struck_pane, broken);
         const auto& body = held.surface;
         const bool laid = struck_pane.laid;
         const bool flaked = all.gone.value > 0.0F;
@@ -321,8 +330,8 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
             laid ? held.height : held.height + moved,
             held.coat + moved,
             flaked ? 0.0F : held.age,
-            all.piece > 0U ? all.pieces.parted(all.piece, plies > 1U ? struck_pane.reach(0U) : 0.0F) : all.pieces);
-        const float hollow = all.spalled.value > 0.0F ? air_gap_reflectance(metal::length(metric_relief(struck_pane.at, all.spalled).slope), struck_pane.index) : 0.0F;
+            all.piece > 0U ? all.pieces.parted(all.piece, struck_pane.plied() ? struck_pane.ply - struck_pane.taken : 0.0F) : all.pieces);
+        const float hollow = all.spalled.value > 0.0F ? Gas_wall{struck_pane.index}.mirrored(metal::length(metric_relief(struck_pane.at, all.spalled).slope)) : 0.0F;
         const Surface_state seen = Embedded_body{}.behind(float3(1.0F), hollow, left).behind(float3(0.0F), all.beneath.value, left).seen_in(glass, held.constituent);
         const Dual<2> white = laid ? either(all.crushed, all.open * Gas_wall{struck_pane.index}.turned()) : all.crushed;
         const auto powdered = with<&metal_surface_properties::roughness, &metal_surface_properties::coat>(beneath(seen.surface, float3(1.0F)), 1.0F, float4(1.0F, 1.0F, 1.0F, 0.0F));

@@ -3,6 +3,7 @@
         "glass_blocks": { "bond": "stack", "tolerance": { "shift": [0.0008, 0.0008], "tilt": [0.002, 0.002], "reach": 0.1, "span": 1.0 }, "edge": { "width": 0.012, "depth": 0.004, "fullness": 2.0, "corner": 0.006 }, "size": [0.19, 0.19], "joint": [0.01, 0.01], "depth": 0.02, "turns": 4 },
         "glass_channels": { "bond": "stack", "tolerance": { "reach": 0.1, "span": 1.0 }, "edge": { "width": 0.007, "depth": 0.004, "fullness": 2.0 }, "size": [0.262, 3.0], "joint": [0.003, 0.0], "depth": 0.02, "turns": 1 },
         "panes": { "bond": "stack", "tolerance": { "reach": 0.1, "span": 1.0 }, "edge": "eased", "size": [0.6, 1.2], "joint": [0.006, 0.006], "depth": 0.008, "turns": 1 },
+        "double_panes": { "base": "panes", "size": [1.2, 1.5], "joint": [0.02, 0.02] },
         "quarries": { "bond": "stack", "tolerance": { "tilt": [0.012, 0.012], "reach": 0.1, "span": 1.0 }, "edge": { "fullness": 2.0 }, "size": [0.106, 0.106], "joint": [0.0015, 0.0015], "depth": 0.002, "angle": 0.7854, "cut": [0.6, 0.6, 0.1], "turns": 4 }
     },
     "material_pointing": {
@@ -24,14 +25,30 @@
             "smear": 0.0004,
             "heart": 0.0015
         },
-        "narrow_lead": { "base": "lead", "width": 0.006, "blob": 0.005, "metal": { "color": [0.41, 0.41, 0.42], "roughness": 0.52, "ior": 1.5, "metalness": 1.0, "hardness": 0.15 }, "crown": 0.0011, "heart": 0.0015 },
+        "narrow_lead": { "base": "lead", "width": 0.006, "blob": 0.005, "crown": 0.0011 },
         "copper_foil": { "metal": { "color": [0.68, 0.67, 0.65], "roughness": 0.3, "ior": 1.5, "metalness": 1.0 }, "crown": 0.0012, "width": 0.0035, "fullness": 2.0, "heart": 0.0015 },
         "crept_lead": { "base": "narrow_lead", "sag": { "base": "melt", "amplitude": 0.004, "wavelength": 0.45 }, "mended": 0.5, "seed": 3, "source": "Chosen for a panel that hung a century on wires tied to bars about 0.45 m apart" }
     },
     "material_spacer": {
-        "aluminum": { "bar": { "color": [0.86, 0.87, 0.88], "roughness": 0.4, "ior": 1.5, "metalness": 1.0 }, "seal": { "color": [0.018, 0.018, 0.019], "roughness": 0.6, "ior": 1.5 }, "inset": 0.0045, "width": 0.0068, "perforation": 0.0035, "hole": 0.0007, "depth": 1.0 },
-        "warm_edge": { "bar": { "color": [0.02, 0.02, 0.021], "roughness": 0.7, "ior": 1.5 }, "seal": { "color": [0.018, 0.018, 0.019], "roughness": 0.6, "ior": 1.5 }, "inset": 0.004, "width": 0.0072, "depth": 1.0 },
-        "inner_face": { "base": "aluminum", "depth": 0.0, "rise": 0.008 }
+        "aluminum": { "bar": { "color": [0.86, 0.87, 0.88], "roughness": 0.4, "ior": 1.5, "metalness": 1.0 }, "seal": { "color": [0.018, 0.018, 0.019], "roughness": 0.6, "ior": 1.5 }, "inset": 0.0045, "width": 0.0068, "perforation": 0.0035, "hole": 0.0007, "rise": 0.016 },
+        "warm_edge": { "bar": { "color": [0.02, 0.02, 0.021], "roughness": 0.7, "ior": 1.5 }, "seal": { "color": [0.018, 0.018, 0.019], "roughness": 0.6, "ior": 1.5 }, "inset": 0.004, "width": 0.0072, "rise": 0.016 }
+    },
+    "material_condensation": {
+        "failed_seal": {
+            "source": "Chosen for fine drops that thin from the sill up",
+            "base": "breath",
+            "coverage": {
+                "field": { "stage": "field_ramp", "basis": "piece", "start": [0.0, -0.75, 0.0], "end": [0.0, 0.75, 0.0] },
+                "knots": [
+                    [0.0, 0.6],
+                    [0.23, 0.22],
+                    [0.47, 0.08],
+                    [1.0, 0.01]
+                ],
+                "lane": "share"
+            },
+            "seed": 11
+        }
     },
     "material_layer": {
         "frame": {

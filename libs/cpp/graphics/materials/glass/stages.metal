@@ -9,9 +9,8 @@
 
 // --- [PANES]
 
-MATERIAL_STAGE(material_glass);
+MATERIAL_STAGE(material_glass, &material_glass::forming, &material_glass::roller, &material_glass::trails, &material_glass::mold);
 MATERIAL_SPACINGS(material_glass);
-MATERIAL_STAGE(material_cover_glass);
 MATERIAL_STAGE(material_wires);
 MATERIAL_SPACINGS(material_wires);
 MATERIAL_STAGE(material_fluorescence);
