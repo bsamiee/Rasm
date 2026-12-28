@@ -68,7 +68,9 @@ public import SimulationLayout
 
     public var drivers: EffectDriver { EffectDriver(records.map(\.drivers)).union(.clock) }
 
-    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { records.flatMap(\.refusals) }
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
+        unsafe records.flatMap(\.refusals) + RecordRows(levels).refusals + simulation_fluid_scene.refusals(of: elevation, at: \.elevation)
+    }
 
     public static func == (left: Self, right: Self) -> Bool {
         (left.sources, left.bodies, left.numbers, left.around, left.tracked) == (right.sources, right.bodies, right.numbers, right.around, right.tracked)
