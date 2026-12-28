@@ -132,9 +132,8 @@ ROWS(material_yarns);
 typedef struct SUBJECT(form) material_selvage {
     float width PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width of the cloth from its left edge at the origin to its right one, 0 for cloth without edges") USUAL(0.1F, 3.0F);
     float fringe PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of weft left standing past the outermost end, 0 where the shuttle turned back into the cloth") USUAL(0.0F, 0.02F);
-    uint32_t rib PARAMETER(parameter_unit_one, 0, 32, "Ends and picks that rise together at the edge, 1 for plain weave and 2 for a basket edge, 0 for the weave of the cloth");
-    uint32_t reserved;
-    material_yarn_order ends MEANING("Order of the ends at each edge from the outermost in, which the rib binds. None runs the cloth to its edge unchanged");
+    material_yarn_order ends MEANING("Order of the ends at each edge from the outermost in. None runs the cloth to its edge unchanged");
+    material_draft draft MEANING("Interlacing of those ends, the first of them the outermost. None keeps the weave of the cloth");
 } material_selvage;
 
 // --- [WEAVE]
@@ -314,7 +313,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     const metal::array<Order_extent, 2> orders{{order_extent(ends, spaced(0U)), order_extent(picks, spaced(1U))}};
     const float2 pitch = float2(orders[0].length, orders[1].length) / float2(orders[0].yarns, orders[1].yarns);
     const auto unit = [&](const uint side) {
-        const uint plain = yarn_repeat(ground.repeat()[side], uint(orders[side].yarns));
+        const uint plain = yarn_repeat(yarn_repeat(ground.repeat()[side], uint(orders[side].yarns)), side == 1U ? selvage.draft.repeat().y : 1U);
         return float(drawn ? yarn_repeat(yarn_repeat(plain, pattern.repeat()[side]), uint(order_count(side == 0U ? figure_ends : figure_picks))) : plain);
     };
     const float2 units(unit(0U), unit(1U));
@@ -377,12 +376,9 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     // --- [INTERLACING]
 
     const auto lifted = [&](const float2 numbers, const float2 at, const float edge) {
-        const auto ribbed = [&] {
-            const float2 group = metal::floor(float2(edge, numbers.y) / float(selvage.rib));
-            const float sum = group.x + group.y;
-            return sum - 2.0F * metal::floor(0.5F * sum) < 0.5F;
-        };
-        const bool up = edge >= 0.0F && selvage.rib > 0U ? ribbed() : drawn && figure(drawing_at(at, 0.0F)).value < 0.0F ? pattern(numbers) : ground(numbers);
+        const bool up = edge >= 0.0F && selvage.draft.squares.count > 0U     ? selvage.draft(float2(edge, numbers.y))
+                        : drawn && figure(drawing_at(at, 0.0F)).value < 0.0F ? pattern(numbers)
+                                                                             : ground(numbers);
         return up != back;
     };
     const auto kinds = [&](const auto step) {

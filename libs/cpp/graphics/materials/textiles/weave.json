@@ -165,7 +165,7 @@
             "source": "Width of 30 inches and an edge of 3 to 5 mm with a colored line, as trade guides to shuttle-woven denim give them (textiletuts.com/selvedge-denim, lydenim.com). Order of its ends is authored",
             "synonyms": ["selvedge denim", "red line"],
             "creel": [{ "name": "edge", "yarn": { "base": "cable_cotton", "color": [0.62, 0.58, 0.5], "diameter": 0.00036 }, "pitch": 0.000368, "crimp": 0.6, "compression": 0.4 }],
-            "selvage": { "width": 0.762, "rib": 2, "ends": { "runs": [{ "yarn": "edge", "count": 5 }, { "yarn": "edge", "dye": "red", "count": 2 }, { "yarn": "edge", "count": 5 }] } },
+            "selvage": { "width": 0.762, "draft": { "base": "plain", "threading": [1, 1, 2, 2], "treadling": [1, 1, 2, 2] }, "ends": { "runs": [{ "yarn": "edge", "count": 5 }, { "yarn": "edge", "dye": "red", "count": 2 }, { "yarn": "edge", "count": 5 }] } },
             "dyes": [{ "name": "red", "color": [0.36, 0.014, 0.018] }]
         },
         "herringbone": {
