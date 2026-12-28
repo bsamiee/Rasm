@@ -60,6 +60,28 @@ static_assert(sizeof(imaging_measures) == 16U && alignof(imaging_measures) == 4U
 
 #ifdef __METAL_VERSION__
 
+// --- [COLORFULNESS]
+
+static inline auto colorfulness(const float3 chroma) -> float {
+    const float3 magnitude = metal::abs(chroma);
+    return magnitude.r + magnitude.g + magnitude.b;
+}
+
+struct Relative_colorfulness {
+    static constexpr constant float knee = 0.15F;
+    static constexpr constant float low_gain = 5.0F;
+    static constexpr constant float chroma_floor = 0.07F;
+    static constexpr constant float least_divisor = 1e-6F;
+
+    static auto brightness(const float luma) -> float { return metal::saturate((luma - 0.001F) / 0.009F); }
+
+    static auto of(const float3 rgb, const float luma) -> float {
+        const float distance = colorfulness(rgb - luma);
+        const float bright = distance / metal::max(least_divisor + chroma_floor * distance, knee + rgb.r + rgb.g + rgb.b);
+        return metal::mix(distance * low_gain, bright, brightness(luma));
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename T>
@@ -90,28 +112,6 @@ inline auto hexcone_hue(const float3 rgb) -> float {
 }
 
 static inline auto circular(const imaging_measure measure) -> bool { return measure == imaging_measure_hue || measure == imaging_measure_perceived_hue; }
-
-// --- [COLORFULNESS]
-
-static inline auto colorfulness(const float3 chroma) -> float {
-    const float3 magnitude = metal::abs(chroma);
-    return magnitude.r + magnitude.g + magnitude.b;
-}
-
-struct Relative_colorfulness {
-    static constexpr constant float knee = 0.15F;
-    static constexpr constant float low_gain = 5.0F;
-    static constexpr constant float chroma_floor = 0.07F;
-    static constexpr constant float least_divisor = 1e-6F;
-
-    static auto brightness(const float luma) -> float { return metal::saturate((luma - 0.001F) / 0.009F); }
-
-    static auto of(const float3 rgb, const float luma) -> float {
-        const float distance = colorfulness(rgb - luma);
-        const float bright = distance / metal::max(least_divisor + chroma_floor * distance, knee + rgb.r + rgb.g + rgb.b);
-        return metal::mix(distance * low_gain, bright, brightness(luma));
-    }
-};
 
 // --- [MEASURES]
 

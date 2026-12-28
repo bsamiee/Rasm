@@ -91,7 +91,7 @@ auto resolved(imaging_video video, const scheduling_request& request) -> imaging
     };
     video.view = std::abs(video.view.distance) > 0.0F ? video.view : imaging_display_view(video.display);
     video.display = transmits(video) && video.display.beam.lines.count > 0U ? scanned(video.display) : video.display;
-    video.whole = {.x = video.whole.x > 0U ? video.whole.x : request.width, .y = video.whole.y > 0U ? video.whole.y : request.height};
+    video.whole = scheduling::whole_of(video, request);
     video.width = video.width > 0U ? video.width : video.whole.x;
     video.height = video.height > 0U ? video.height : video.whole.y;
     return video;
@@ -111,7 +111,7 @@ auto playable(const imaging_video_path& path) -> std::expected<void, scheduling_
         within("path.samples", samples_in_line(path), imaging_video_lanes, imaging_video_sample_limit),
         within("path.standard.raster.line", raster.line, least_normal, greatest_finite),
         within("path.standard.raster.lines", raster.lines, fields, imaging_video_line_limit),
-        within("path.standard.raster.active.count", raster.active.count, 1.0, static_cast<double>(raster.lines) - static_cast<double>(fields * raster.field_sync)),
+        within("path.standard.raster.active.count", raster.active.count, 1.0, static_cast<double>(raster.lines) - static_cast<double>(fields) * raster.field_sync),
         within("path.standard.raster.picture", double{raster.lead} + double{raster.picture}, 0.0, raster.line),
         each_row(path.links, [](const auto& link, std::uint32_t row) static { return within("path.links.copies", link.copies, 0.0, imaging_video_copy_limit, row); }));
 }
@@ -448,7 +448,7 @@ auto planned(const imaging_video& video, const scheduling_request& request) -> P
 extern "C" auto imaging_video_plan(const imaging_video* video, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     const auto planned = [&] {
         const auto played = resolved(*video, *request);
-        return accepted(played).transform([&] { return imaging::planned(played, *request); });
+        return every(scheduling::sized(*request), scheduling::inside_whole(played, *request), accepted(played)).transform([&] { return imaging::planned(played, *request); });
     };
     return scheduling::stated(planned, storage, size, refusal);
 }

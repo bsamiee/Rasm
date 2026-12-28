@@ -295,11 +295,65 @@ static inline imaging_display_viewing imaging_display_view(const imaging_display
 
 namespace graphics::imaging {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 // --- [WINDOWS]
 
 struct Footprint {
     float2 center;
     float2 extent;
+};
+
+struct Sight {
+    float2 point;
+    float2 step;
+    float3 toward;
+    float3 normal;
+    float down;
+    float blur;
+
+    auto footprint(const float2 size, const float photosite) const -> Footprint {
+        const float2 sharp = step * photosite;
+        return {point + 0.5F * size, metal::sqrt(sharp * sharp + blur * blur)};
+    }
+
+    auto upright() const -> float { return metal::saturate(metal::dot(toward, normal)); }
+};
+
+struct Wall_face {
+    float2 first;
+    float2 span;
+    float2 center;
+    float3 light;
+    uint2 index;
+
+    auto place(const float2 point) const -> float2 { return (first + point) / span; }
+};
+
+struct Afterglow {
+    float3 fall;
+    float3 tail;
+    float3 slowing;
+
+    auto trailed(const float3 since) const -> float3 {
+        const float3 elapsed = log1p(since / fall);
+        return elapsed * exprel(slowing * elapsed);
+    }
+
+    auto lasting() const -> float3 { return fall / (1.0F - tail + tail / trailed(float3(1.0F))); }
+
+    auto given(const float3 since, const bool begun) const -> float3 {
+        const float3 ended = metal::floor(since) + 1.0F;
+        const float3 started = begun ? -expm1(-ended / fall) : float3(1.0F);
+        const float3 stored = metal::exp(-metal::fract(since) / fall) * started / -expm1(-1.0F / fall);
+        const float3 trailing = metal::select(float3(0.0F), ended - 1.0F + trailed(metal::fract(since)) / trailed(float3(1.0F)), begun ? ended > 0.0F : bool3(true));
+        return metal::mix(ended - stored, trailing, tail);
+    }
+};
+
+struct Beam {
+    float3 energy;
+    float3 radius;
 };
 
 template <typename T>
@@ -430,6 +484,8 @@ struct Mask {
 template <typename Screen, typename Tile>
 Mask(Screen, Tile) -> Mask<Screen, Tile>;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 // --- [COLORS]
 
 static inline auto monochrome(const shading_primaries primaries) -> bool { return primaries.red[1] <= 0.0F; }
@@ -447,32 +503,6 @@ static inline auto unworn(const packed_float3 life, const float3 dose) -> float3
 }
 
 // --- [GEOMETRY]
-
-struct Sight {
-    float2 point;
-    float2 step;
-    float3 toward;
-    float3 normal;
-    float down;
-    float blur;
-
-    auto footprint(const float2 size, const float photosite) const -> Footprint {
-        const float2 sharp = step * photosite;
-        return {point + 0.5F * size, metal::sqrt(sharp * sharp + blur * blur)};
-    }
-
-    auto upright() const -> float { return metal::saturate(metal::dot(toward, normal)); }
-};
-
-struct Wall_face {
-    float2 first;
-    float2 span;
-    float2 center;
-    float3 light;
-    uint2 index;
-
-    auto place(const float2 point) const -> float2 { return (first + point) / span; }
-};
 
 static inline auto aimed(const float2 turns) -> metal::float3x3 {
     const float2 turn = bearing(turns.x);
@@ -526,27 +556,6 @@ static inline auto brightest(const imaging_display_viewing view) -> float { retu
 
 static inline auto shutter(const imaging_display_viewing view, const float rate, const float down) -> float2 { return rate * float2(view.opening + view.readout * down, view.shutter); }
 
-struct Afterglow {
-    float3 fall;
-    float3 tail;
-    float3 slowing;
-
-    auto trailed(const float3 since) const -> float3 {
-        const float3 elapsed = log1p(since / fall);
-        return elapsed * exprel(slowing * elapsed);
-    }
-
-    auto lasting() const -> float3 { return fall / (1.0F - tail + tail / trailed(float3(1.0F))); }
-
-    auto given(const float3 since, const bool begun) const -> float3 {
-        const float3 ended = metal::floor(since) + 1.0F;
-        const float3 started = begun ? -expm1(-ended / fall) : float3(1.0F);
-        const float3 stored = metal::exp(-metal::fract(since) / fall) * started / -expm1(-1.0F / fall);
-        const float3 trailing = metal::select(float3(0.0F), ended - 1.0F + trailed(metal::fract(since)) / trailed(float3(1.0F)), begun ? ended > 0.0F : bool3(true));
-        return metal::mix(ended - stored, trailing, tail);
-    }
-};
-
 static inline auto afterglow(const imaging_display_phosphor phosphor, const float rate) -> Afterglow {
     return {metal::max(rate * float3(phosphor.decay), FLT_EPSILON), float3(phosphor.tail), 1.0F - float3(phosphor.power)};
 }
@@ -585,11 +594,6 @@ static inline auto mirrored(const imaging_display_glass glass, const imaging_dis
 }
 
 // --- [BEAM]
-
-struct Beam {
-    float3 energy;
-    float3 radius;
-};
 
 template <uint Most, typename State, typename Step>
 [[gnu::always_inline]] static inline auto fold_reached(const float2 reached, const float count, const State start, const Step step) -> State {

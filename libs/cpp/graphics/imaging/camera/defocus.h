@@ -10,6 +10,8 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
+#else
+#include "graphics/scheduling/plan.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -95,6 +97,42 @@ static_assert(sizeof(imaging_defocus) == sizeof(imaging_lens) + 60U && alignof(i
 static_assert(sizeof(imaging_defocus_level) == 56U && alignof(imaging_defocus_level) == 4U && __builtin_offsetof(imaging_defocus_level, origin) == 40U);
 static_assert(sizeof(imaging_defocus_shapes) == 32U && alignof(imaging_defocus_shapes) == 4U && __builtin_offsetof(imaging_defocus_shapes, columns) == 24U);
 
+#ifdef __METAL_VERSION__
+
+// --- [OCCLUSION]
+
+struct Pupil_light {
+    float4 light;
+    float4 share;
+
+    auto operator+(const Pupil_light other) const -> Pupil_light { return {light + other.light, share + other.share}; }
+
+    auto within(const float4 taken) const -> Pupil_light {
+        constexpr float rounding = 1.0F + 0x1p-6F;
+        const float4 room = metal::saturate(safe_div(1.0F - rounding * taken, share));
+        return {room * light, room * share};
+    }
+
+    auto over(const Pupil_light behind) const -> Pupil_light { return *this + behind.within(share); }
+
+    auto filling() const -> Pupil_light { return {safe_div(light, share), float4(share > 0.0F)}; }
+};
+
+#else
+
+typedef struct imaging_defocus_shot {
+    const void* _Nullable fields
+        MEANING("Chain of the fields that its lens, zone, strength and radius follow at each pixel, as field_graph_lower writes it for the record below. Their points lie in pixels");
+    imaging_defocus defocus;
+    imaging_defocus_shapes shapes MEANING("What the sheet of shapes holds, read where that is wanted");
+    uint32_t halvings SUPPLIED("Times the whole picture was halved to the light that spreads far, 0 where a window gathers that light from around itself");
+    shading_kernel_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it. The pictures of the fields lie over the whole, all others over the part");
+    shading_kernel_origin whole SUPPLIED(
+        "Pixels of the whole picture. The projection and the sensor of the lens, the radius and the limit are then those of the whole. 0 where the picture is all of it");
+} imaging_defocus_shot;
+
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Farthest the opening reaches in any color, over the radius of the blur") static inline float imaging_defocus_spread(const imaging_lens_pupil pupil, const packed_float4 channel_scale) {
@@ -116,25 +154,6 @@ static inline auto lens_blur(const thread imaging_defocus& defocus, const float 
     const float apart = inverse < farther ? farther - inverse : inverse > nearer ? nearer - inverse : 0.0F;
     return imaging_lens_spread(defocus.lens.focus) * (apart < 0.0F ? defocus.strength.x : defocus.strength.y) * apart;
 }
-
-// --- [OCCLUSION]
-
-struct Pupil_light {
-    float4 light;
-    float4 share;
-
-    auto operator+(const Pupil_light other) const -> Pupil_light { return {light + other.light, share + other.share}; }
-
-    auto within(const float4 taken) const -> Pupil_light {
-        constexpr float rounding = 1.0F + 0x1p-6F;
-        const float4 room = metal::saturate(safe_div(1.0F - rounding * taken, share));
-        return {room * light, room * share};
-    }
-
-    auto over(const Pupil_light behind) const -> Pupil_light { return *this + behind.within(share); }
-
-    auto filling() const -> Pupil_light { return {safe_div(light, share), float4(share > 0.0F)}; }
-};
 
 // --- [VIEWS]
 
@@ -175,10 +194,7 @@ template <typename Tap, typename Radius>
     };
     return texels > 1.0F ? gathered() : center;
 }
-#endif
-
-#ifndef __METAL_VERSION__
-#include "graphics/scheduling/plan.h"
+#else
 
 #ifdef __cplusplus
 extern "C" {
@@ -187,17 +203,6 @@ extern "C" {
 #pragma clang assume_nonnull begin
 
 // --- [PLANS]
-
-typedef struct imaging_defocus_shot {
-    const void* _Nullable fields
-        MEANING("Chain of the fields that its lens, zone, strength and radius follow at each pixel, as field_graph_lower writes it for the record below. Their points lie in pixels");
-    imaging_defocus defocus;
-    imaging_defocus_shapes shapes MEANING("What the sheet of shapes holds, read where that is wanted");
-    uint32_t halvings SUPPLIED("Times the whole picture was halved to the light that spreads far, 0 where a window gathers that light from around itself");
-    shading_kernel_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it. The pictures of the fields lie over the whole, all others over the part");
-    shading_kernel_origin whole SUPPLIED(
-        "Pixels of the whole picture. The projection and the sensor of the lens, the radius and the limit are then those of the whole. 0 where the picture is all of it");
-} imaging_defocus_shot;
 
 [[gnu::nothrow]]
 MEANING("Passes that blur a scene as its lens would, from a depth, from radii, from fields, or from one radius for the whole picture, or that draw a sheet of the shapes its points take") size_t

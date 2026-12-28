@@ -122,38 +122,6 @@ MEANING("Farthest a pixel can take its color from, right and down in pixels. Pas
 
 constexpr constant uint absent = ~0U;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <typename Key>
-[[gnu::always_inline]] static inline auto selected(const Key key, const int first, const uint count, const uint rank, const uint own) -> int {
-    constexpr uint digit_bits = 4U;
-    constexpr uint key_bits = CHAR_BIT * sizeof(uint);
-    const auto each_key = [&](const auto start, const auto step, const auto... continuing) __attribute__((always_inline)) {
-        return fold(Steps<imaging_sort_view_run>(count), start, [&](const uint at, const auto held) { return step(at, key(first + int(at)), held); }, continuing...);
-    };
-    const uint2 range = each_key(uint2(own), [](const uint, const uint value, const uint2 held) { return uint2(metal::min(held.x, value), metal::max(held.y, value)); });
-    const uint difference = range.x ^ range.y;
-    const uint top = difference == 0U ? 0U : (key_bits - 1U - metal::clz(difference)) & ~(digit_bits - 1U);
-    const auto refined = [&](const uint step, const uint3 held) {
-        const uint shift = top - digit_bits * step;
-        const auto counts = each_key(metal::array<uint4, 4>{}, [&](const uint, const uint value, const metal::array<uint4, 4> tally) {
-            const uint digit = (value >> shift) & ((1U << digit_bits) - 1U);
-            const bool alike = (value >> shift) >> digit_bits == held.x;
-            return collected<4U>([&](const uint group) { return tally[group] + uint4(alike && (uint4(0U, 1U, 2U, 3U) + 4U * group == digit)); });
-        });
-        const auto alike = [&](const uint digit) { return counts[digit / 4U][digit % 4U]; };
-        const auto passed = [&](const uint digit, const uint2 left) { return uint2(digit + 1U, left.y - alike(digit)); };
-        const uint2 found = fold(Steps<(1U << digit_bits) - 1U>(), uint2(0U, held.y), passed, [&](const uint2 left) { return left.y >= alike(left.x); });
-        return uint3((held.x << digit_bits) | found.x, found.y, alike(found.x) == 1U ? shift : shift == 0U ? 0U : key_bits);
-    };
-    const uint3 match = fold(Steps<key_bits / digit_bits>(top / digit_bits + 1U), uint3((range.x >> top) >> digit_bits, rank, key_bits), refined, [](const uint3 held) { return held.z == key_bits; });
-    const auto next = [&](const uint at, const uint value, const uint2 held) {
-        const bool equal = value >> match.z == match.x;
-        return uint2(held.x + uint(equal), equal && held.x == match.y ? at : held.y);
-    };
-    return first + int(each_key(uint2(0U), next, [&](const uint2 held) { return held.x <= match.y; }).y);
-}
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Lines {
@@ -320,6 +288,38 @@ struct Spans {
             return fold(Steps<middle>(uint(metal::abs(chosen))), first, [&](const uint, const metal::float2x2 held) { return advanced(held[0], held[1]); })[0] - center;
         };
         return behind + ahead > 0U ? moved() : float2(0.0F);
+    }
+
+private:
+    template <typename Key>
+    [[gnu::always_inline]] static auto selected(const Key key, const int first, const uint count, const uint rank, const uint own) -> int {
+        constexpr uint digit_bits = 4U;
+        constexpr uint key_bits = CHAR_BIT * sizeof(uint);
+        const auto each_key = [&](const auto start, const auto step, const auto... continuing) __attribute__((always_inline)) {
+            return fold(Steps<imaging_sort_view_run>(count), start, [&](const uint at, const auto held) { return step(at, key(first + int(at)), held); }, continuing...);
+        };
+        const uint2 range = each_key(uint2(own), [](const uint, const uint value, const uint2 held) { return uint2(metal::min(held.x, value), metal::max(held.y, value)); });
+        const uint difference = range.x ^ range.y;
+        const uint top = difference == 0U ? 0U : (key_bits - 1U - metal::clz(difference)) & ~(digit_bits - 1U);
+        const auto refined = [&](const uint step, const uint3 held) {
+            const uint shift = top - digit_bits * step;
+            const auto counts = each_key(metal::array<uint4, 4>{}, [&](const uint, const uint value, const metal::array<uint4, 4> tally) {
+                const uint digit = (value >> shift) & ((1U << digit_bits) - 1U);
+                const bool alike = (value >> shift) >> digit_bits == held.x;
+                return collected<4U>([&](const uint group) { return tally[group] + uint4(alike && (uint4(0U, 1U, 2U, 3U) + 4U * group == digit)); });
+            });
+            const auto alike = [&](const uint digit) { return counts[digit / 4U][digit % 4U]; };
+            const auto passed = [&](const uint digit, const uint2 left) { return uint2(digit + 1U, left.y - alike(digit)); };
+            const uint2 found = fold(Steps<(1U << digit_bits) - 1U>(), uint2(0U, held.y), passed, [&](const uint2 left) { return left.y >= alike(left.x); });
+            return uint3((held.x << digit_bits) | found.x, found.y, alike(found.x) == 1U ? shift : shift == 0U ? 0U : key_bits);
+        };
+        const uint3 match =
+            fold(Steps<key_bits / digit_bits>(top / digit_bits + 1U), uint3((range.x >> top) >> digit_bits, rank, key_bits), refined, [](const uint3 held) { return held.z == key_bits; });
+        const auto next = [&](const uint at, const uint value, const uint2 held) {
+            const bool equal = value >> match.z == match.x;
+            return uint2(held.x + uint(equal), equal && held.x == match.y ? at : held.y);
+        };
+        return first + int(each_key(uint2(0U), next, [&](const uint2 held) { return held.x <= match.y; }).y);
     }
 };
 #endif

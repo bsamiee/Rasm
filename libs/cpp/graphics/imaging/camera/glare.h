@@ -152,6 +152,26 @@ static_assert(sizeof(imaging_glare_level) == 28U && alignof(imaging_glare_level)
 static_assert(__builtin_offsetof(imaging_glare_spread, count) == 224U && __builtin_offsetof(imaging_glare, air) == 228U && __builtin_offsetof(imaging_glare, threshold) == 252U);
 static_assert(__builtin_offsetof(imaging_glare, tint) == 260U && __builtin_offsetof(imaging_glare, highlights) == 288U && __builtin_offsetof(imaging_glare, stored) == 292U);
 
+#ifndef __METAL_VERSION__
+
+#pragma clang assume_nonnull begin
+
+ROWS(imaging_glare_cause);
+
+typedef struct SUBJECT(light) imaging_glare_scene {
+    imaging_glare_cause_rows causes MEANING("What spreads the light behind the air, each cause by a law of its own. Each takes its share of the light the ones before it send on");
+    imaging_glare glare;
+    float strength PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on the light the causes and the air take from its place, up to all of it") USUAL(0.0F, 4.0F);
+    float size PARAMETER(parameter_unit_one, 1.0e-3F, 1000.0F, "Factor on the distances the causes spread it over") USUAL(0.25F, 4.0F);
+    uint32_t halvings SUPPLIED("Times the whole picture was halved to the copy its far light is gathered over");
+    shading_kernel_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture, by which every distance counts. 0 where the picture is all of it");
+} imaging_glare_scene;
+
+#pragma clang assume_nonnull end
+
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LAW]
@@ -236,18 +256,6 @@ imaging_glare_with(imaging_glare_spread held, imaging_glare_spread added);
 
 #pragma clang assume_nonnull begin
 
-ROWS(imaging_glare_cause);
-
-typedef struct SUBJECT(light) imaging_glare_scene {
-    imaging_glare_cause_rows causes MEANING("What spreads the light behind the air, each cause by a law of its own. Each takes its share of the light the ones before it send on");
-    imaging_glare glare;
-    float strength PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on the light the causes and the air take from its place, up to all of it") USUAL(0.0F, 4.0F);
-    float size PARAMETER(parameter_unit_one, 1.0e-3F, 1000.0F, "Factor on the distances the causes spread it over") USUAL(0.25F, 4.0F);
-    uint32_t halvings SUPPLIED("Times the whole picture was halved to the copy its far light is gathered over");
-    shading_kernel_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it");
-    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture, by which every distance counts. 0 where the picture is all of it");
-} imaging_glare_scene;
-
 [[gnu::nothrow]] MEANING("Passes that spread the light of a picture as its causes and the air scatter it") size_t imaging_glare_plan(
     const imaging_glare_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
@@ -256,9 +264,7 @@ typedef struct SUBJECT(light) imaging_glare_scene {
 #ifdef __cplusplus
 }
 #endif
-#endif
-
-#ifdef __METAL_VERSION__
+#else
 
 // --- [SELECTION]
 

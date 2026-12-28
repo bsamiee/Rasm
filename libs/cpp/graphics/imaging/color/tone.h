@@ -107,9 +107,9 @@ static_assert(sizeof(imaging_eetf) == 20U && alignof(imaging_eetf) == 4U);
 static_assert(sizeof(imaging_photoreceptor) == 64U && alignof(imaging_photoreceptor) == 8U);
 static_assert(sizeof(imaging_night_sight) == 96U && alignof(imaging_night_sight) == 4U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CURVES]
 
@@ -162,6 +162,8 @@ imaging_tone_curve_segmented_of(
 }
 
 #else
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [HUE]
 
@@ -239,7 +241,7 @@ private:
 
 // --- [WHITE]
 
-inline auto observed_statistic(const shading_texture_table statistic) -> float4 {
+static inline auto observed_statistic(const shading_texture_table statistic) -> float4 {
     const float4 sample = metal::is_null_texture(statistic) ? float4(0.0F) : statistic.read(uint2(0U));
     return sample.a > 0.0F && present(sample) ? sample : float4(0.0F);
 }
@@ -477,6 +479,8 @@ private:
 
     static auto display_of(const imaging_tone_curve parameters) -> imaging_tone_curve { return parameters; }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [DISPLAY]
 

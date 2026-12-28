@@ -105,17 +105,7 @@ typedef struct SUBJECT(age) imaging_glitch_settings {
 
 static_assert(sizeof(imaging_glitch_settings) == 456U && alignof(imaging_glitch_settings) == 8U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-MEANING("Whether its blocks change anything of the picture") [[gnu::always_inline]] static inline bool imaging_glitch_breaks(const imaging_glitch_settings glitch) {
-    const bool bends = glitch.stops != 0.0F && (glitch.luma != 0.0F || glitch.chroma != 0.0F);
-    const bool moves = glitch.shift.x != 0.0F || glitch.shift.y != 0.0F || glitch.freeze.x != 0.0F || glitch.freeze.y != 0.0F;
-    return bends || moves || glitch.wraps != 0.0F || glitch.carried != 0.0F;
-}
-
 #ifndef __METAL_VERSION__
-
-// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(open))) imaging_glitch_role : uint32_t {
     imaging_glitch_role_picture MEANING("Picture before the damage"),
@@ -134,7 +124,17 @@ typedef struct imaging_glitch {
 
 static_assert(sizeof(imaging_glitch) == 472U && alignof(imaging_glitch) == 8U);
 
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("Whether its blocks change anything of the picture") [[gnu::always_inline]] static inline bool imaging_glitch_breaks(const imaging_glitch_settings glitch) {
+    const bool bends = glitch.stops != 0.0F && (glitch.luma != 0.0F || glitch.chroma != 0.0F);
+    const bool moves = glitch.shift.x != 0.0F || glitch.shift.y != 0.0F || glitch.freeze.x != 0.0F || glitch.freeze.y != 0.0F;
+    return bends || moves || glitch.wraps != 0.0F || glitch.carried != 0.0F;
+}
+
+#ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
 
@@ -152,8 +152,6 @@ imaging_glitch_fits(const imaging_glitch_settings* glitch, uint32_t width, uint3
 #endif
 
 #else
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Read, typename Drag>
 [[gnu::always_inline]] inline auto imaging_glitch_settings::place(const float2 point, const float2 extent, const Read read, const Drag drag) const -> Glitch_place {
