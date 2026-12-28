@@ -57,6 +57,7 @@ using scheduling::Plan;
 using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::standing_whole;
 using scheduling::supplies;
 using scheduling::within;
 using scheduling::within_limits;

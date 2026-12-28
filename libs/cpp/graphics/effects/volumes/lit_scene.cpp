@@ -472,7 +472,7 @@ auto planned(const effect_volume_scene& scene, const scheduling_request& request
         const auto strayed = [&] {
             const auto& lens = scene.view.camera.camera.lens;
             const auto limit = effect_volume_bend_limit(scene.view.refractivity);
-            return strayed_reach(lens, [&](packed_float2 pixel, packed_float2 way) { return effect_volume_bent(lens, scene.view.backdrop, pixel, {limit * way.x, limit * way.y}); });
+            return strayed_reach(lens, [&](packed_float2 pixel, packed_float2 way) { return effect_volume_bent(lens, scene.view.backdrop, pixel, packed_float2{limit * way.x, limit * way.y}); });
         };
         const bool stands = !lit.volumes.empty();
         const auto behind = plan.supplied(effect_volume_role_scene);
