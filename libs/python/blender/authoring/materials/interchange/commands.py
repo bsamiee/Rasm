@@ -3,14 +3,13 @@
 from typing import Annotated, Final
 
 import bpy
-from expression import option
 
 from rasm.addons.operators.files import OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.materials.interchange import materials
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Outcome, present
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -39,7 +38,7 @@ def import_materialx(call: Call[MaterialDefinition]) -> Outcome[OperatorResult]:
 def export_materialx(call: Call) -> Outcome[OperatorResult]:
     """Writes the active material as nodes other programs edit, with its images beside the document. A node MaterialX lacks is baked on the active object."""
     receiver = call.context.active_object
-    material = option.of_optional(None if receiver is None else receiver.active_material).to_result_with(lambda: Fault.of(Reason.ABSENT, receiver or call.context, member="active material"))
+    material = present(receiver or call.context, "active material", None if receiver is None else receiver.active_material)
     written = material.bind(lambda held: materials.write_materialx(call.context, held, call.paths[0], receiver))
     return written.map(lambda files: Finished(reports=Finished.wrote(files.paths).reports, skipped=files.losses))
 

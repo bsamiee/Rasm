@@ -35,7 +35,7 @@ from rasm.image_data.color import working_space
 from rasm.image_data.images import image_colorspace
 from rasm.image_data.settings import ImageSettings
 from rasm.materials.interchange.nodes import COMPOSITES, fractal, Operation, OPERATIONS
-from rasm.materials.interchange.trees import float_values, is_unchanged, Link, LiveTree, OUTPUT_VALUE, Record, recorded, remember, remembered, restored, SOCKET_KINDS, SOCKET_TYPES, Term, typed_value
+from rasm.materials.interchange.trees import changes, float_values, Link, LiveTree, OUTPUT_VALUE, Record, recorded, remember, remembered, restored, SOCKET_KINDS, SOCKET_TYPES, Term, typed_value
 from rasm.materials.surfaces.fields import REFERENCE_WHITE
 from rasm.materials.surfaces.inputs import arithmetic, product
 from rasm.materials.surfaces.normals import bump, geometry_normal, shading_vector, tangent_normal, uv_frame
@@ -535,7 +535,8 @@ class ReadNode(Struct, frozen=True, kw_only=True, eq=False, dict=True):
         output: Name of that output.
         inputs: Value of each input.
         kinds: MaterialX type of each input.
-        origin: Blender node it was written from, whether it still states that or something else.
+        origin: Shader it was written from, as it was then.
+        changed: Inputs that state something else since, every one where the scene counts in other units.
     """
 
     scene: Scene
@@ -545,7 +546,8 @@ class ReadNode(Struct, frozen=True, kw_only=True, eq=False, dict=True):
     output: str
     inputs: Mapping[str, PortValue]
     kinds: Mapping[str, str]
-    origin: Record | Link | None = None
+    origin: Expr | None = None
+    changed: frozenset[str] = frozenset()
 
     @cached_property
     def terms(self) -> Mapping[str, Input]:
@@ -605,10 +607,11 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
                 scene.lost(Fault.of(TextureReason.OMITTED, place, str(cause), member=f"what feeds {name}"))
                 return literal(ports[name])
 
-        if isinstance(record := remembered(declaration), Record) and is_unchanged(declaration, record):
+        if isinstance(record := remembered(declaration), Record) and not changes(declaration, record):
             return PortValue(restored(record, linked, {record.ports[name]: read(name).term for name in ports if node.getInput(name) is not None}))
         origin = remembered(node)
-        if origin is not None and is_unchanged(node, origin, scene.units):
+        changed = frozenset[str]() if origin is None else changes(node, origin, scene.units)
+        if origin is not None and not changed:
             return PortValue(linked(origin.name) if isinstance(origin, Link) else restored(origin, linked))
         implementation = declaration.getImplementation()
         if isinstance(implementation, NodeGraph) and declaration.getDocument().getDataLibrary() is not None:
@@ -621,7 +624,8 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
             output=output.getName(),
             inputs={name: read(name) for name in ports},
             kinds={name: port.getType() for name, port in ports.items()},
-            origin=origin,
+            origin=restored(origin, linked) if isinstance(origin, Record) and output.getType() == SURFACE_SHADER_TYPE_STRING else None,
+            changed=frozenset(ports) if "" in changed else changed,
         )
         if found.kind in CLOSURES:
             return PortValue(closure(found))

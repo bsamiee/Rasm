@@ -1,6 +1,6 @@
 """Write what a Blender material shades as OpenPBR surfaces, volumes and displacement of MaterialX, and read any MaterialX shading back as Blender shaders."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import cache, partial, reduce
 from itertools import starmap
 from math import tau
@@ -14,13 +14,13 @@ import numpy
 
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.materials.interchange.models import index_of_refraction, MODELS
-from rasm.materials.interchange.trees import Link, LiveTree, Record, recorded, remember, Term
+from rasm.materials.interchange.trees import float_values, Link, LiveTree, recorded, remember, Term
 from rasm.materials.interchange.values import converted, Frame, frame_axis, InexpressibleError, packed, PortValue, ReadNode
 from rasm.materials.surfaces.closures import bsdf, closure_openpbr, openpbr_term, principled_openpbr, usual_value
 from rasm.materials.surfaces.inputs import arithmetic, product
 from rasm.materials.surfaces.normals import displacement, geometry_normal
 from rasm.nodes.expressions.simplification import simplified
-from rasm.nodes.expressions.values import broadcast, Expr, Input, vector_math, vector_rotate
+from rasm.nodes.expressions.values import broadcast, Expr, Input, SCALAR_SOCKETS, socket_type_of, vector_math, vector_rotate
 from rasm.records.faults import Fault, Faults
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import length_units
@@ -106,7 +106,7 @@ def shader_writer(
     def openpbr(expr: Expr, terms: Mapping[str, Input], /) -> Node:
         """Writes the inputs of OpenPBR that differ from its own defaults, those of a lobe that is off left out."""
         made = node(OPENPBR, SURFACE_SHADER_TYPE_STRING, live.label(expr))
-        read = {name: term for name, term in terms.items() if all(terms.get(weight, 0.0) not in {None, 0.0} for start, weight in _LOBES.items() if name.startswith(start))}
+        read = {name: term for name, term in terms.items() if _is_on(terms, name)}
         for port in surface.getActiveInputs():
             name, kind, unit = port.getName(), port.getType(), OPENPBR_LENGTHS.get(port.getName())
             match name, read.get(name):
@@ -132,28 +132,11 @@ def shader_writer(
         return made
 
     def closure(expr: Expr, leaf: Input, cover: Input, gain: float, lights: tuple[Light, ...], /) -> Node:
-        """Writes one closure, covering a share of the surface and lit by the emission added to it. `gain` makes up for the half another closure takes."""
-        native = {str(name): term for name, term in leaf.inputs} if isinstance(leaf, Expr) else {}
-        glow, terms, unlike = _light(leaf), dict(_DARK), ()
-        if glow is None and isinstance(leaf, Expr):
-            terms, unlike = closure_openpbr(leaf.kind, native, members=leaf.members)
-            terms |= principled_openpbr(native) if leaf.kind is bpy.types.ShaderNodeBsdfPrincipled else {}
-        for cause in unlike:
-            told(leaf, "its look", cause)
-        own = (terms.get("emission_color"), terms.get("emission_luminance", 0.0)) if glow is None else glow
-        lit = tuple((color, product(strength, gain)) for color, strength in (own, *lights) if strength not in {None, 0.0})
-        if lights and terms.get("geometry_opacity") == 0.0:
-            terms |= _PASSING
-        if lit:
-            color, strength = lit[0] if len(lit) == 1 else (reduce(lambda held, more: simplified(vector_math("ADD", held, more)), starmap(_scaled, lit)), 1.0)
-            terms |= {"emission_color": color, "emission_luminance": strength}
-        if lights and any(terms.get(name, 0.0) != 0.0 for name in ("coat_weight", "fuzz_weight")):
-            told(expr, "the light added to it", "OpenPBR sends all light through the coat and the fuzz")
-        if gain != 1.0:
-            terms["base_weight"] = product(terms.get("base_weight", 1.0), gain)
-            if terms.get("specular_weight", 1.0) != 0.0 and terms.get("base_metalness", 0.0) != 1.0:
-                told(leaf, "how bright it is beside the shader added to it", "OpenPBR holds no more than a whole highlight")
-        return openpbr(expr, terms | {"geometry_opacity": product(terms.get("geometry_opacity", 1.0), cover)})
+        """Writes one closure, covering a share of the surface and lit by the emission added to it."""
+        terms, losses = _surface_terms(leaf, cover, lights, gain)
+        for member, cause in losses:
+            told(leaf if isinstance(leaf, Expr) else expr, member, cause)
+        return openpbr(expr, terms)
 
     @cache
     def shader(expr: Expr, cover: Input = 1.0, gain: float = 1.0, lights: tuple[Light, ...] = (), /) -> Node:
@@ -170,9 +153,8 @@ def shader_writer(
                 made = node("mix", SURFACE_SHADER_TYPE_STRING, live.label(expr), bg=side(first, 2.0 * gain), fg=side(second, 2.0 * gain), mix=0.5)
             case _:
                 made = closure(expr, leaf, covered, gain, lit)
-        kept(made, expr)
         if cover == gain == 1.0 and not lights:
-            shaded[expr] = Link(made.getName())
+            shaded[expr] = Link(kept(made, expr).getName())
         return made
 
     # --- [VOLUME]
@@ -300,6 +282,41 @@ def _merged(term: Input, cover: Input, lights: tuple[Light, ...], /) -> tuple[In
             return term, cover, lights
 
 
+def _is_on(terms: Mapping[str, Input], name: str, /) -> bool:
+    """Whether the lobe an input belongs to shades at all."""
+    return all(terms.get(weight, 0.0) not in {None, 0.0} for start, weight in _LOBES.items() if name.startswith(start))
+
+
+def _surface_terms(leaf: Input, cover: Input = 1.0, lights: tuple[Light, ...] = (), gain: float = 1.0, /) -> tuple[dict[str, Input], tuple[tuple[str, str], ...]]:
+    """States a closure in the terms of OpenPBR, with the share it covers and the light added to it. `gain` makes up for the half another closure takes.
+
+    Returns:
+        Terms, and what of the closure they hold only nearly with its cause.
+    """
+    glow, terms, unlike = _light(leaf), dict(_DARK), ()
+    if glow is None and isinstance(leaf, Expr):
+        native = {str(name): term for name, term in leaf.inputs}
+        terms, unlike = closure_openpbr(leaf.kind, native, members=leaf.members)
+        terms |= principled_openpbr(native) if leaf.kind is bpy.types.ShaderNodeBsdfPrincipled else {}
+    own = (terms.get("emission_color"), terms.get("emission_luminance", 0.0)) if glow is None else glow
+    lit = tuple((color, product(strength, gain)) for color, strength in (own, *lights) if strength not in {None, 0.0})
+    veiled = lights and any(terms.get(name, 0.0) != 0.0 for name in ("coat_weight", "fuzz_weight"))
+    glossy = gain != 1.0 and terms.get("specular_weight", 1.0) != 0.0 and terms.get("base_metalness", 0.0) != 1.0
+    if lights and terms.get("geometry_opacity") == 0.0:
+        terms |= _PASSING
+    if lit:
+        color, strength = lit[0] if len(lit) == 1 else (reduce(lambda held, more: simplified(vector_math("ADD", held, more)), starmap(_scaled, lit)), 1.0)
+        terms |= {"emission_color": color, "emission_luminance": strength}
+    if gain != 1.0:
+        terms |= {"base_weight": product(terms.get("base_weight", 1.0), gain)}
+    losses = (
+        *(("its look", cause) for cause in unlike),
+        *((("the light added to it", "OpenPBR sends all light through the coat and the fuzz"),) if veiled else ()),
+        *((("how bright it is beside the shader added to it", "OpenPBR holds no more than a whole highlight"),) if glossy else ()),
+    )
+    return terms | {"geometry_opacity": product(terms.get("geometry_opacity", 1.0), cover)}, losses
+
+
 def _turned(tangent: Input, turns: Input, normal: Input, /) -> Input:
     """Reads the direction a highlight stretches along, around the object's own Z where nothing states one."""
     radial = Expr.of(bpy.types.ShaderNodeTangent, socket_type=bpy.types.NodeSocketVector, members={"direction_type": "RADIAL", "axis": "Z", "uv_map": ""})
@@ -388,21 +405,69 @@ def read_closure(node: ReadNode, /) -> Input:
         case "displacement":
             return _displaced(node)
         case category if (model := MODELS.get(category)) is not None:
-            found, principled = model(node), rna_definition(bpy.types.ShaderNodeBsdfPrincipled).identifier
-            if isinstance(node.origin, Record) and node.origin.node == principled and _is_principled(found):
-                return replace(bsdf(found), members=node.origin.members)
-            return _dimmed(_surface(found), terms.get("weight", 1.0))
+            found = model(node)
+            returned = None if node.origin is None or category != OPENPBR else _amended(node.origin, found, node.changed)
+            return _dimmed(_surface(found), terms.get("weight", 1.0)) if returned is None else returned
         case category:
             raise MaterialXError(node.place, "Blender has no shader like it", category)
 
 
-def _is_principled(terms: Mapping[str, Input], /) -> bool:
-    """Whether a surface another program changed still is all a Principled BSDF holds."""
-    clear, fleshy, coated = (terms[f"{lobe}_weight"] != 0.0 for lobe in ("transmission", "subsurface", "coat"))
-    color, tint = terms["base_color"], terms["transmission_color"]
-    rooted = isinstance(color, tuple) and isinstance(tint, tuple) and numpy.allclose(numpy.square(tint), color, atol=1e-5) and terms["transmission_depth"] == 0.0
-    whole = terms["base_weight"] == 1.0 and terms["thin_film_weight"] in {0.0, 1.0}
-    return whole and (not clear or rooted) and (not fleshy or terms["subsurface_color"] == color) and (not coated or terms["coat_darkening"] == terms["coat_roughness_anisotropy"] == 0.0)
+def _amended(origin: Expr, found: Mapping[str, Input], changed: frozenset[str], /) -> Expr | None:
+    """Carries what another program changed on a surface into the shader it was written from, each value to the one input that moves it and nothing else.
+
+    Returns:
+        The shader, a Principled BSDF stated anew where no single input does and it still holds all of the surface, or nothing.
+    """
+
+    def stated(shader: Expr, /) -> dict[str, Input]:
+        return _surface_terms(*_merged(shader, 1.0, ()))[0]
+
+    def carried(shader: Expr | None, name: str, /) -> Expr | None:
+        before = {} if shader is None else stated(shader)
+        if shader is None or not _is_on(found, name) or _is_alike(_term(before, name), found[name]):
+            return shader
+
+        def fits(held: Expr, /) -> bool:
+            after = stated(held)
+            others = (other for other in after.keys() | before.keys() if other != name and _is_on(after, other))
+            return _is_alike(_term(after, name), found[name]) and all(_is_alike(after.get(other), before.get(other)) for other in others)
+
+        return next(filter(fits, _variants(shader, found[name], _term(before, name))), None)
+
+    returned = reduce(carried, sorted(changed & found.keys()), origin)
+    if returned is not None or origin.kind is not bpy.types.ShaderNodeBsdfPrincipled:
+        return returned
+    whole = replace(bsdf(found), members=origin.members)
+    after = stated(whole)
+    return whole if all(_is_alike(_term(after, name), term) for name, term in found.items() if _is_on(found, name)) else None
+
+
+def _variants(shader: Expr, wanted: Input, held: Input, /) -> Iterator[Expr]:
+    """Lists the shader with a value in place of each input like it, or with a number grown as much as the one it stands for."""
+    grown = wanted / held if isinstance(wanted, int | float) and isinstance(held, int | float) and held else 1.0
+    for index, (name, term) in enumerate(shader.inputs):
+        given: Iterable[Input] = ()
+        if _is_shader(term):
+            given = _variants(term, wanted, held)
+        elif (socket_type_of(term) in SCALAR_SOCKETS) == (socket_type_of(wanted) in SCALAR_SOCKETS):
+            given = (wanted, *((term * grown,) if isinstance(term, int | float) and grown != 1.0 else ()))
+        yield from (replace(shader, inputs=(*shader.inputs[:index], (name, value), *shader.inputs[index + 1 :])) for value in given)
+
+
+def _term(terms: Mapping[str, Input], name: str, /) -> Input:
+    """Reads a term of a surface, or what OpenPBR takes for a number or color left out."""
+    return usual_value(bpy.types.ShaderNodeBsdfOpenPBR, name) if terms.get(name) is None and not name.endswith(("normal", "tangent")) else terms.get(name)
+
+
+def _is_alike(first: Input, second: Input, /) -> bool:
+    """Whether two terms hold the same, numbers as far as a document keeps them."""
+    match first, second:
+        case Expr(), Expr():
+            return recorded(first, lambda _: None) == recorded(second, lambda _: None)
+        case (Expr() | None, _) | (_, Expr() | None):
+            return first is second
+        case _:
+            return numpy.allclose(float_values(first)[:3], float_values(second)[:3], rtol=1e-4, atol=1e-5)
 
 
 def _surface(terms: Mapping[str, Input], /) -> Expr:

@@ -181,9 +181,9 @@ def restored(record: Record, linked: Callable[[str], Input], inputs: Mapping[str
 
 
 def remember(element: Node | NodeDef, record: Record | Link, units: tuple[float, ...] = (), /) -> None:
-    """Keeps a Blender node on the node or definition that stands for it, with what that one states now and the units it was counted in. A link says a node only restates another."""
+    """Keeps a Blender node on the node or definition that stands for it, with what each input of that one states now and the units it was counted in. A link says a node only restates another."""
     element.setAttribute(_RECORD, msgspec.json.encode(record).decode())
-    element.setAttribute(_STATE, _stated(element, record, units))
+    element.setAttribute(_STATE, msgspec.json.encode(_stated(element, record, units)).decode())
 
 
 def remembered(element: Node | NodeDef, /) -> Record | Link | None:
@@ -192,13 +192,14 @@ def remembered(element: Node | NodeDef, /) -> Record | Link | None:
     return msgspec.json.decode(text, type=Record | Link) if text else None
 
 
-def is_unchanged(element: Node | NodeDef, record: Record | Link, units: tuple[float, ...] = (), /) -> bool:
-    """Whether a node still states what it did when its record was written, counted in the same units."""
-    return element.getAttribute(_STATE) == _stated(element, record, units)
+def changes(element: Node | NodeDef, record: Record | Link, units: tuple[float, ...] = (), /) -> frozenset[str]:
+    """Names each input, or output of a definition, that states something else than when the record was written, a blank name where the node itself is another or counts in other units."""
+    then, now = msgspec.json.decode(element.getAttribute(_STATE) or "{}", type=dict[str, str]), _stated(element, record, units)
+    return frozenset(name for name in then.keys() | now.keys() if then.get(name) != now.get(name))
 
 
-def _stated(element: Node | NodeDef, record: Record | Link, units: tuple[float, ...], /) -> str:
-    """Hashes what a node, or the graph of a definition, states down to the nodes its record links to."""
+def _stated(element: Node | NodeDef, record: Record | Link, units: tuple[float, ...], /) -> dict[str, str]:
+    """Hashes what each input of a node, or output of a definition, states down to the nodes its record links to."""
 
     def names(term: Term, /) -> frozenset[str]:
         match term:
@@ -214,14 +215,12 @@ def _stated(element: Node | NodeDef, record: Record | Link, units: tuple[float, 
     def read(port: PortElement, /) -> object:
         source, value = port.getConnectedNode(), port.getValue()
         if source is not None:
-            return source.getName() if source.getName() in ends else held(source)
+            return source.getName() if source.getName() in ends else (source.getCategory(), sorted((held.getName(), read(held)) for held in source.getInputs()))
         return port.getInterfaceName() or (value if isinstance(value, bool | str) else float_values(value))
 
-    def held(node: Node, /) -> object:
-        return node.getCategory(), sorted((port.getName(), read(port)) for port in node.getInputs())
-
-    shown = held(element) if isinstance(element, Node) else [read(port) for port in (element.getImplementation() or element).getOutputs()]
-    return content_hash(Record, shown, units).hex()[:16]
+    ports = element.getInputs() if isinstance(element, Node) else (element.getImplementation() or element).getOutputs()
+    rows = {"": (element.getCategory(), units), **{port.getName(): read(port) for port in ports}}
+    return {name: content_hash(Record, held).hex()[:8] for name, held in rows.items()}
 
 
 # --- [TREES]
