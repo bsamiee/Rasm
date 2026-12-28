@@ -401,6 +401,7 @@ def broadcast(term: Input, socket_type: type[bpy.types.NodeSocket]) -> Input:
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
+    "SCALAR_SOCKETS",
     "Component",
     "Expr",
     "Input",

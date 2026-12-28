@@ -318,4 +318,4 @@ class _PanelDraws:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["EditorRegion", "Panel"]
+__all__ = ["EditorRegion", "Panel", "StructReader"]

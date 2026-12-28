@@ -265,4 +265,4 @@ def graph_values[T](
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Network", "Stated", "component_count", "enclosing", "graph_value", "graph_values", "is_connected", "selected_output"]
+__all__ = ["Feed", "Network", "Operand", "Stated", "component_count", "enclosing", "graph_value", "graph_values", "is_connected", "selected_output"]

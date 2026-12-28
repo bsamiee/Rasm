@@ -461,6 +461,7 @@ __all__ = [
     "applied",
     "associated",
     "blue_noise_tpdf",
+    "by_rows",
     "checked",
     "fitted",
     "located",

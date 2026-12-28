@@ -145,4 +145,4 @@ def parse_length(scene: bpy.types.Scene, source: str) -> Outcome[float]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DTYPES", "Scalar", "Value", "is_stored", "length_scale", "parse_length", "storable"]
+__all__ = ["DTYPES", "Assignable", "Scalar", "Value", "is_stored", "length_scale", "parse_length", "portable", "storable"]

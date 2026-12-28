@@ -22,9 +22,9 @@ from rasm.datablocks.animation import copy_animation
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.rna.descriptors import Descriptor, portable
+from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import bpy_type, struct_at
-from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.values import portable, Value
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty

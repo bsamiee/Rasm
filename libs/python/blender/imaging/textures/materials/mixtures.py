@@ -313,4 +313,4 @@ TEXELS: Final = Mixture[NDArray[numpy.float64], NDArray[numpy.bool]](
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ()
+__all__ = ["LIGHT", "TERMS", "TEXELS", "Mixture", "Part"]

@@ -382,4 +382,4 @@ def digest(scope: type[object], *parts: object) -> ContentHash:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["INPUTS", "OUTPUTS", "RESULT", "End", "Graph", "Link", "Node"]
+__all__ = ["INPUTS", "OUTPUTS", "RESULT", "End", "Graph", "GroupDefinition", "Link", "Node"]

@@ -144,4 +144,4 @@ def _takes_objects(body: object, /) -> TypeGuard[Callable[[*tuple[object, ...]],
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Handler", "Startup", "Subscription"]
+__all__ = ["Handler", "Startup", "Subscription", "reported_listener"]

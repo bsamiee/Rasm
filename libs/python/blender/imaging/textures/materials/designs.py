@@ -494,4 +494,4 @@ def _encoded(value: object, /) -> tuple[bytes, Mapping[str, Plane]]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Copied", "Design", "Moved", "PresetValues", "Step", "Variant", "Varying"]
+__all__ = ["Copied", "Design", "Entry", "Moved", "PresetValues", "Step", "Variant", "Varying"]

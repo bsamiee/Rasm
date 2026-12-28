@@ -346,6 +346,7 @@ __all__ = [
     "dependent_trees",
     "endpoints",
     "feeds",
+    "interface_of",
     "interface_sockets",
     "link_rows",
     "links_of",

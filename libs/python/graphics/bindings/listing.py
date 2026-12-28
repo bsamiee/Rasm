@@ -230,4 +230,4 @@ def _nested(rows: Iterable[tuple[tuple[str, ...], object]], /) -> dict[str, obje
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Choice", "Control", "Description", "Interface", "Listing", "Preset", "Record", "installed"]
+__all__ = ["Choice", "Control", "Description", "Field", "Interface", "Listing", "Preset", "Record", "installed"]

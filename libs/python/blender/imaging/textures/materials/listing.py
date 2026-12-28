@@ -534,9 +534,11 @@ __all__ = [
     "SlotKind",
     "Stage",
     "Transform",
+    "joined",
     "listed",
     "nested_record",
     "packaged_listing",
     "packaged_words",
+    "path_steps",
     "stated",
 ]
