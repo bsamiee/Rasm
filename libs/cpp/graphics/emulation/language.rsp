@@ -1,4 +1,4 @@
--std=c++2d
+-std=c++23
 -D__METAL_VERSION__=410
 -fdeclspec
 -fwrapv
