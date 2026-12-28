@@ -72,7 +72,7 @@ struct Load {
     }
 };
 
-struct Boundary {
+struct Exchange {
     int3 lower;
     int3 upper;
     float carried;
@@ -100,7 +100,7 @@ struct Transport {
 
     auto opened(const int3 cell) const -> bool { return flow.open(position(float3(cell) + 0.5F)) > 0.0F; }
 
-    auto boundary(const int3 cell, const uint axis) const -> Boundary {
+    auto boundary(const int3 cell, const uint axis) const -> Exchange {
         const int3 upper = fine.around(cell);
         const int3 lower = fine.around(cell - axis_unit(axis));
         const bool below = fine.holds(lower);
@@ -115,13 +115,13 @@ struct Transport {
                 return provisional.read(uint3(at))[axis] + heaviness.yielding(heaviness.surplus(at)) * 2.0F * pressure.read(uint3(at)).r / flow.grid.spacing[axis];
             };
             const float carried = share * interval * (above ? flow.component(place, axis) : outlet()) / fine.spacing[axis];
-            return Boundary{lower, upper, carried, share * diffusion / (fine.spacing[axis] * fine.spacing[axis])};
+            return Exchange{lower, upper, carried, share * diffusion / (fine.spacing[axis] * fine.spacing[axis])};
         };
-        return joined ? exchange() : Boundary{lower, upper, 0.0F, 0.0F};
+        return joined ? exchange() : Exchange{lower, upper, 0.0F, 0.0F};
     }
 
     auto lost(const int3 cell) const -> float {
-        const auto outward = [&](const Boundary met, const float direction) { return metal::max(direction * met.carried, 0.0F) + met.spread; };
+        const auto outward = [&](const Exchange met, const float direction) { return metal::max(direction * met.carried, 0.0F) + met.spread; };
         const auto along = [&](const uint axis) { return outward(boundary(cell, axis), -1.0F) + outward(boundary(cell + axis_unit(axis), axis), 1.0F); };
         return metal::dot(along_axes(along), 1.0F);
     }
@@ -323,7 +323,7 @@ struct Standing {
         return advection + spread > 0.0F && fine.holds(donor) ? outgoing() : Load{float4(0.0F), float4(0.0F), advection + spread};
     };
     const auto passed = [&](const int3 at, const uint axis) {
-        const Boundary met = transport.boundary(at, axis);
+        const Exchange met = transport.boundary(at, axis);
         return sent(met.lower, axis, metal::max(met.carried, 0.0F), met.spread, 1.0F).joined(sent(met.upper, axis, metal::max(-met.carried, 0.0F), met.spread, -1.0F).scaled(-1.0F));
     };
     const Matter own = Matter::of(matter.read(index));
