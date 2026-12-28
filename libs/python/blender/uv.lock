@@ -1641,7 +1641,6 @@ compositing = [
 [package.dev-dependencies]
 test = [
     { name = "defusedxml" },
-    { name = "openexr" },
 ]
 
 [[package]]
@@ -2122,7 +2121,6 @@ dependencies = [
     { name = "expression" },
     { name = "hypothesis" },
     { name = "msgspec" },
-    { name = "packaging" },
     { name = "pytest" },
     { name = "pytest-randomly" },
     { name = "pytest-socket" },
@@ -2135,8 +2133,6 @@ arrays = [
     { name = "numpy" },
 ]
 bench = [
-    { name = "memray", marker = "sys_platform != 'win32'" },
-    { name = "psutil" },
     { name = "pytest-benchmark" },
     { name = "pytest-memray", marker = "sys_platform != 'win32'" },
 ]

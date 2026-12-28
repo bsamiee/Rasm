@@ -31,21 +31,19 @@ tests/
 
 - Projects are uv members without `[build-system]`, and projects running inside Blender take a `suites` row in `.config/nx.json`
 - Files take `bench_<library>_<module>.py`, and functions `test_<subject>_<operation>`
-- Parameter ids take `<axis>=<value>` (`owners=10000`), and both builds of a comparison match cases by pytest node id
+- Parameter ids take `<axis>=<value>` (`command=version`), and both builds of a comparison match cases by pytest node id
 
 ## [03]-[CASES]
 
 Passes of `rasm.testing.bench` run outside timed rounds, and cases merge their results into `benchmark.extra_info`, where finite numbers become counts:
 
-| [INDEX] | [PASS]      | [METRICS]                                              | [HOSTS]     |
-| :-----: | :---------- | :----------------------------------------------------- | :---------- |
-|  [01]   | `counted`   | `instructions`                                         | Darwin      |
-|  [02]   | `traced`    | `peak_bytes`                                           | All         |
-|  [03]   | `allocated` | `alloc_count`                                          | Not Windows |
-|  [04]   | `written`   | `written_bytes`                                        | Not Windows |
-|  [05]   | `waited`    | `resident_peak_bytes` of a child process               | Not Windows |
+| [INDEX] | [PASS]   | [METRICS]                                | [HOSTS]     |
+| :-----: | :------- | :--------------------------------------- | :---------- |
+|  [01]   | `traced` | `peak_bytes`                             | All         |
+|  [02]   | `waited` | `resident_peak_bytes` of a child process | Not Windows |
 
-- Give a round enough calls to take 20 µs or more. The gate ignores 500 ns of the time one call takes, more than a quarter of a filtered log entry
+- Keep a benchmark where a person or a queue waits on the operation and its time decides a change. Steps of an operation already timed belong to a profile
+- Give a round enough calls to take 20 µs or more, as the gate ignores 500 ns of the time one call takes
 - Report a metric a named change moves, as each one more raises the pairs of rounds a run needs
 - `digest` in `extra_info` takes `digest_bytes` of the checked result
 - `traced` counts Python objects and NumPy arrays. It misses other native buffers, which the subject's `test` suite bounds
