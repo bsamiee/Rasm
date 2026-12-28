@@ -365,6 +365,26 @@
         </ItemGroup>
     </Target>
 
+    <Target Name="ListPublishedFiles" BeforeTargets="_ComputeResolvedFilesToPublishTypes" Condition="'$(_IsRhinoPlugInOutput)' == 'true'">
+        <PropertyGroup>
+            <_YakPublishDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(PublishDir)'))</_YakPublishDir>
+        </PropertyGroup>
+        <ItemGroup>
+            <_BuiltFile Include="@(FileWrites);@(FileWritesShareable)" Placed="%(FullPath)" />
+            <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" Placed="$([MSBuild]::NormalizePath('$(_YakPublishDir)', '%(RelativePath)'))" />
+            <_YakPublished Include="@(ResolvedFileToPublish->'%(Placed)')" />
+            <ResolvedFileToPublish Remove="@(_BuiltFile)" MatchOnMetadata="Placed" MatchOnMetadataOptions="PathLike" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="RemoveStalePublishFiles" AfterTargets="Publish" Condition="'$(_IsRhinoPlugInOutput)' == 'true' and '$(_YakPublishDir)' != ''">
+        <ItemGroup>
+            <_YakExtra Include="$(_YakPublishDir)**/*" Exclude="@(_YakPublished)" />
+        </ItemGroup>
+        <Error Condition="'@(_YakExtra)' != '' and '$(PublishDir)' != '$(OutputPath)'" Text="$(MSBuildProjectName) publishes into $(PublishDir), which holds files from outside this publish that its Yak package would include: @(_YakExtra). Publish into an empty directory." />
+        <Delete Files="@(_YakExtra)" />
+    </Target>
+
     <Target Name="ListPlugInShells" Condition="'$(_IsRhinoShellOutput)' == 'true'">
         <ItemGroup>
             <_PlugInShellResource Remove="@(_PlugInShellResource)" />

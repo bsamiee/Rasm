@@ -13,25 +13,6 @@
         <ProjectReference Include="$(RepositoryRoot)products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" OutputItemType="RhinoToolbarWriter" ReferenceOutputAssembly="false" Private="false" />
     </ItemGroup>
 
-    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Target Name="ListPublishedFiles" BeforeTargets="_ComputeResolvedFilesToPublishTypes">
-        <ItemGroup>
-            <_BuiltFile Include="@(FileWrites);@(FileWritesShareable)" Placed="%(FullPath)" />
-            <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" Placed="$([MSBuild]::NormalizePath('$(PublishDir)', '%(RelativePath)'))" />
-            <_YakPublished Include="@(ResolvedFileToPublish->'%(Placed)')" />
-            <ResolvedFileToPublish Remove="@(_BuiltFile)" MatchOnMetadata="Placed" MatchOnMetadataOptions="PathLike" />
-        </ItemGroup>
-    </Target>
-
-    <Target Name="RemoveStalePublishFiles" AfterTargets="Publish">
-        <ItemGroup>
-            <_YakExtra Include="$(PublishDir)**/*" Exclude="@(_YakPublished)" />
-        </ItemGroup>
-        <Error Condition="'@(_YakExtra)' != '' and '$(PublishDir)' != '$(OutputPath)'" Text="$(MSBuildProjectName) publishes into $(PublishDir), which holds files from outside this publish that its Yak package would include: @(_YakExtra). Publish into an empty directory." />
-        <Delete Files="@(_YakExtra)" />
-    </Target>
-
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
 
     <Import Project="$(RepositoryRoot)products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/Rasm.Rhino.Rui.targets" Condition="'$(GenerateRhinoToolbars)' == 'true'" />
