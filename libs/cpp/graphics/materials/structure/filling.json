@@ -30,6 +30,10 @@
         "red_brown": { "base": "brown", "tint": [0.19, 0.1, 0.09] },
         "antique": { "base": "brown", "tint": [0.12, 0.05, 0.018] },
         "ebonized": { "base": "brown", "tint": [0.086, 0.076, 0.093] },
-        "gray_stain": { "base": "brown", "tint": [0.42, 0.45, 0.52], "uptake": 0.6, "roughness": 0.5 }
+        "gray_stain": { "base": "brown", "tint": [0.42, 0.45, 0.52], "uptake": 0.6, "roughness": 0.5 },
+        "fatliquor": { "synonyms": ["currying"], "tint": [1.0, 1.0, 1.0], "ior": 1.46, "uptake": 0.3, "depth": 0.006, "pull": 0.2, "burnish": 0.6 },
+        "currying_oil": { "synonyms": ["oiled leather"], "tint": [1.0, 1.0, 1.0], "ior": 1.46, "uptake": 0.875, "depth": 0.006, "pull": 0.9, "burnish": 0.75 },
+        "currying_wax": { "synonyms": ["pull-up wax", "waxed leather"], "tint": [1.0, 1.0, 1.0], "ior": 1.45, "uptake": 1.875, "depth": 0.006, "pull": 0.95, "burnish": 0.7, "haze": 0.35, "haze_spread": 0.35 },
+        "skin_grease": { "synonyms": ["hand grease", "patina of use"], "source": "What hands and heads leave in an armrest. Tint and uptake estimated, uptake driven by where they lie", "tint": [0.7, 0.56, 0.4], "ior": 1.46, "uptake": 0.9, "depth": 0.002, "burnish": 0.55 }
     }
 }

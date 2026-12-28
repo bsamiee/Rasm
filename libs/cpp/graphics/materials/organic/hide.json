@@ -161,12 +161,17 @@
             "regions": { "belly": 0.24 }
         }
     },
+    "material_corium": {
+        "cattle": { "source": "Perzolla 2017, etheses.whiterose.ac.uk/id/eprint/20042: grain layer of 323 um with a deviation of 74 on one coated cattle leather. Color, fuzz and reach estimated", "depth": 0.000323, "spread": 0.23, "reach": 0.01, "color": [0.5, 0.34, 0.2], "fuzz": 0.35, "fibers": "corium" },
+        "calf": { "source": "Grain layer of a young, thin skin, estimated", "base": "cattle", "depth": 0.00012 }
+    },
     "material_hide": {
-        "calf": { "synonyms": ["calfskin", "box calf"], "body": "crust", "anatomy": "side", "grain": "calf", "folds": "folded", "follicles": [{ "name": "cattle", "base": "calf" }], "scars": "scars", "uptake": 0.6, "matting": 0.5, "diffuse_roughness": 0.4, "seed": 1, "plating": 0.5 },
+        "calf": { "synonyms": ["calfskin", "box calf"], "body": "crust", "corium": "calf", "anatomy": "side", "grain": "calf", "folds": "folded", "follicles": [{ "name": "cattle", "base": "calf" }], "scars": "scars", "uptake": 0.6, "matting": 0.5, "diffuse_roughness": 0.4, "seed": 1, "plating": 0.5 },
         "boarded_calf": { "synonyms": ["willow calf", "box grain"], "base": "calf", "grain": "boarded", "folds": { "steepness": 0.0 }, "seed": 12 },
         "cow": {
             "synonyms": ["milled cowhide", "pebble grain leather"],
             "body": { "base": "crust", "roughness": 0.3 },
+            "corium": "cattle",
             "anatomy": "bend",
             "grain": "pebble",
             "folds": "drawn",
@@ -184,6 +189,7 @@
         "bull_shoulder": {
             "synonyms": ["shoulder", "drawn grain"],
             "body": "crust",
+            "corium": "cattle",
             "anatomy": "shoulder",
             "grain": "shoulder",
             "folds": "neck_wrinkles",
@@ -201,6 +207,7 @@
         "goat": {
             "synonyms": ["kid", "morocco"],
             "body": "crust",
+            "corium": "calf",
             "anatomy": "goat",
             "grain": "morocco",
             "follicles": [
@@ -213,12 +220,13 @@
             "seed": 3,
             "plating": 0.3
         },
-        "pig": { "synonyms": ["pigskin"], "body": "crust", "anatomy": "side", "grain": "pigskin", "follicles": [{ "name": "pig", "base": "pig" }], "uptake": 0.6, "matting": 0.5, "diffuse_roughness": 0.4, "seed": 4 },
-        "lamb": { "synonyms": ["nappa", "sheepskin"], "body": "crust", "anatomy": { "base": "side", "stretch": 0.25 }, "grain": "lambskin", "folds": "folded", "uptake": 0.5, "matting": 0.3, "diffuse_roughness": 0.4, "seed": 5, "plating": 0.6 },
+        "pig": { "synonyms": ["pigskin"], "body": "crust", "corium": "calf", "anatomy": "side", "grain": "pigskin", "follicles": [{ "name": "pig", "base": "pig" }], "uptake": 0.6, "matting": 0.5, "diffuse_roughness": 0.4, "seed": 4 },
+        "lamb": { "synonyms": ["nappa", "sheepskin"], "body": "crust", "corium": "calf", "anatomy": { "base": "side", "stretch": 0.25 }, "grain": "lambskin", "folds": "folded", "uptake": 0.5, "matting": 0.3, "diffuse_roughness": 0.4, "seed": 5, "plating": 0.6 },
         "crushed_lamb": { "base": "lamb", "folds": { "base": "crushed", "lines": { "rounding": 0.07 } }, "seed": 9 },
         "ostrich": {
             "synonyms": ["quill leather"],
             "body": "crust",
+            "corium": "calf",
             "anatomy": { "heading": 0.2, "breadth": 0.05, "transition": 0.18, "flank": 0.68, "softness": 0.7, "drift": 0.006, "region": 0.15 },
             "grain": "ostrich",
             "follicles": [{ "name": "ostrich", "base": "ostrich" }],
@@ -240,8 +248,23 @@
         },
         "nubuck": { "nap": { "direction": 0.4, "lean": 0.8, "disorder": 0.3, "strokes": 0.5, "stroke_length": 0.07, "stroke_width": 0.03, "length": 8e-5, "clump": 0.0003, "hollow": 0.35, "cover": 0.35, "seed": 2 }, "sanding": 0.35 }
     },
-    "material_currying": { "wax": { "load": 0.75, "ior": 1.45, "pull": 0.95, "burnish": 0.7, "haze": 0.35, "haze_spread": 0.35 }, "fatliquor": { "load": 0.12, "ior": 1.46, "pull": 0.2, "burnish": 0.6 }, "oil": { "load": 0.35, "ior": 1.46, "pull": 0.9, "burnish": 0.75 } },
-    "material_scuffing": { "strap": { "share": 0.06, "patch": 0.03, "fraying": 0.25, "bending": 2.0, "crests": 1.0, "thickness": 0.00012, "corium": [0.5, 0.34, 0.2], "fuzz": 0.35, "fibers": "corium", "seed": 5 } },
+    "material_abrasive": { "scuff": { "source": "Clothes, buckles and stone edges over years. Depth, softness and roughness estimated", "tool": { "share": 1.0, "removal": 0.00018, "bridging": 0.003 }, "roughness": 0.85 } },
+    "material_abrasion": {
+        "scuffed": { "source": "Places 3 cm apart on 6% of the face, estimated", "passes": ["scuff"], "load": { "field": { "stage": "material_patches", "share": 0.06, "size": 0.03, "hurst": 0.5, "border": 0.006, "seed": 5 } }, "seed": 5 },
+        "worn_folds": {
+            "source": "The same rubbing where bending opened the skin, estimated",
+            "passes": ["scuff"],
+            "load": {
+                "field": { "stage": "material_reading", "property": "wear" },
+                "knots": [
+                    [0.35, 0.0],
+                    [0.9, 1.0]
+                ],
+                "blend": "linear"
+            },
+            "seed": 6
+        }
+    },
     "material_leather_wear": { "milled": { "bending": 0.7 }, "handled": { "bending": 0.35, "rubbing": 0.35, "abrasion": 6e-6 }, "strap": { "bending": 0.7, "rubbing": 0.7, "abrasion": 1.5e-5 } },
     "material_stamping": {
         "car_seat": { "shapes": { "rows": { "spacing": [0.0062, 0.0031], "stagger": 0.5, "angle": 1.5708 }, "extent": [0.001, 0.001], "ground": "unit" }, "section": { "corners": [{ "height": -0.18 }, { "place": 0.45, "radius": 0.8 }] }, "gauge": 0.0011, "open": 1.0 },
