@@ -2,6 +2,7 @@ using System.Drawing;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Xunit;

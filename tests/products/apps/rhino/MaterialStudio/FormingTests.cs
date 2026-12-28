@@ -8,6 +8,7 @@ using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Storage.Files;
 using Rhino;

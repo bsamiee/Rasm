@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rhino.ApplicationSettings;
 using Xunit;
