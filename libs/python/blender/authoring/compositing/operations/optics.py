@@ -5,14 +5,14 @@ from typing import Annotated, Final, Self
 
 import bpy
 import msgspec
+
+from rasm.compositing.operations.coordinates import FrameSpace
+from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.conditions import compare, switch
 from rasm.nodes.expressions.matrices import invert_matrix, project_point
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math, vector_rotate
 from rasm.nodes.groups.functions import node_group
 from rasm.nodes.interfaces.panels import Interface, InterfacePanel
-
-from rasm.compositing.operations.coordinates import FrameSpace
-from rasm.nodes.expressions import array_api
 from rasm.nodes.interfaces.sockets import NodeInput, Socket
 from rasm.rasters.arithmetic import Namespace
 from rasm.rasters.camera.apertures import Aperture
