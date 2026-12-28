@@ -1,48 +1,11 @@
 [
-    {
-        "name": "ambientcg-lava-004",
-        "seed": 162,
-        "reference": "Lava 004_ambientCG#procedural",
-        "width": 2.5,
-        "source": "Width estimated at the scale of the volcanic flow",
-        "formed": [
-            {
-                "stage": "material_lava",
-                "base": "molten",
-                "swell": { "amplitude": 0.0129, "wavelength": 1.26, "hurst": 0.94, "ductility": 0.88 },
-                "crust": { "body": { "roughness": 0.61 }, "relief": 0.00021, "spots": { "marks": { "share": 0.039 } } },
-                "folds": { "wavelength": 0.011, "run": 16, "spread": 0.129, "steepness": 0.085, "sharpness": -0.32 },
-                "refolding": 8.63,
-                "drag": 0.236,
-                "lobe": 2.52,
-                "cooling": 5.18,
-                "renewal": 3.12,
-                "core": 1490,
-                "crossflow": 0.272
-            }
-        ]
-    },
+    { "name": "ambientcg-lava-004", "seed": 162, "reference": "Lava 004_ambientCG#procedural", "width": 2.5, "source": "Width estimated at the scale of the volcanic flow", "formed": [{ "stage": "material_lava", "base": "streaming", "cooling": 5.18 }] },
     {
         "name": "ambientcg-lava-005",
         "seed": 163,
         "reference": "Lava 005_ambientCG#procedural",
         "width": 2.5,
         "source": "Width estimated at the scale of the volcanic flow",
-        "formed": [
-            {
-                "stage": "material_lava",
-                "base": "crusting",
-                "swell": { "amplitude": 0.0138, "wavelength": 1.35, "hurst": 0.96, "ductility": 0.9 },
-                "crust": { "body": { "roughness": 0.55 }, "relief": 0.00019, "spots": { "marks": { "share": 0.071 } } },
-                "folds": { "wavelength": 0.011, "run": 12, "spread": 0.142, "steepness": 0.089, "sharpness": -0.33 },
-                "refolding": 8.71,
-                "drag": 0.245,
-                "lobe": 2.51,
-                "cooling": 15.63,
-                "renewal": 4.39,
-                "core": 1506,
-                "crossflow": 0.31
-            }
-        ]
+        "formed": [{ "stage": "material_lava", "base": "streaming", "cooling": 15.63, "renewal": 4.39, "core": 1506, "crossflow": 0.31, "folds": { "run": 12, "spread": 0.142 } }]
     }
 ]
