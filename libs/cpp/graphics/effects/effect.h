@@ -399,10 +399,12 @@ inline auto Layer_site<Layer>::soft(const float2 at, const metal::float2x2 sprea
 
         auto size(const uint level) const -> float2 { return levels.size(level); }
 
+        auto texel_size(const uint level) const -> float2 { return levels.texel_size(level); }
+
         auto held(const uint level) const -> float2 { return levels.held(level); }
 
         auto operator()(const float2 place, const uint level) const -> float4 {
-            const float2 cell = layer.canvas.zw / size(level);
+            const float2 cell = texel_size(level);
             return layer.held(levels.picture, with<&Site::pixel>(site, metal::max(cell.x, cell.y)), layer.canvas.xy + place, level);
         }
     };
