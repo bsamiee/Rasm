@@ -8,6 +8,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
 #endif
@@ -23,7 +24,7 @@ enum { material_surrounding_sky = 0, material_surrounding_heights = 5, material_
 typedef struct Material_region {
     metal_packed_quaternion turn MEANING("Rotation from the domain into the material");
     packed_float3 origin MEANING("Point of the material in meters under the first corner of the domain");
-    float texel;
+    float feather;
     Relief_domain domain;
     metal_grid_origin extent;
     metal_grid_origin first;
@@ -36,7 +37,6 @@ typedef struct Material_region {
     uint64_t rows;
     uint32_t axis;
     uint32_t margin;
-    float feather;
     float stretch MEANING("Most a regular spacing may change by to close the tile");
     float footprint;
     float finest MEANING("Smallest radius the shape of the relief is measured at, 0 for a flat surface");
@@ -58,6 +58,8 @@ static_assert(sizeof(Material_region) == 184U && __builtin_offsetof(Material_reg
 
 static inline auto extent_of(const constant Material_region& region) -> uint2 { return uint2(region.extent.x, region.extent.y); }
 
+static inline auto size_of(const constant Material_region& region) -> float2 { return float2(extent_of(region)) * float2(region.domain.texel_size); }
+
 struct Bake_pixel {
     uint2 pixel;
     uint index;
@@ -72,7 +74,7 @@ struct Raster_place {
     metal::float2x2 steps = metal::float2x2(1.0F);
 
     static auto of(const Surface_location within, const constant Material_region& region) -> Raster_place {
-        const float scale = safe_div(1.0F, region.texel);
+        const float2 scale = safe_div(float2(1.0F), float2(region.domain.texel_size));
         const float2 repeats(extent_of(region) * uint2(region.continued.x, region.continued.y));
         return {within.point.xy * scale - repeats, metal::float2x2(within.dx.xy * scale, within.dy.xy * scale)};
     }
@@ -115,11 +117,10 @@ static inline auto placed(const Surface_location at, const constant Material_reg
     return {turned(at.point) + float3(region.origin), turned(at.dx), turned(at.dy), metal::float3x3(0.0F), metal::float2x3(turned(at.sides[0]), turned(at.sides[1]))};
 }
 
-static inline auto planar(const float3 point, const float width) -> Surface_location { return {point, float3(width, 0.0F, 0.0F), float3(0.0F, width, 0.0F)}; }
+static inline auto planar(const float3 point, const float2 step) -> Surface_location { return {point, float3(step.x, 0.0F, 0.0F), float3(0.0F, step.y, 0.0F)}; }
 
 static inline auto period_of(const constant Material_region& region) -> Pattern_period {
-    const float2 length = region.texel * metal::select(float2(0.0F), float2(extent_of(region)), wraps(region.domain, metal_wrap_mode_code_periodic));
-    return {length, region.stretch};
+    return {metal::select(float2(0.0F), size_of(region), wraps(region.domain, metal_wrap_mode_code_periodic)), region.stretch};
 }
 
 static inline auto tiled(const Surface_location at, const constant Material_region& region) -> Surface_location {
@@ -132,6 +133,17 @@ static inline auto spread(const Surface_location at, const constant Material_reg
     const float scale = metal::max(safe_div(0.5F * region.spanned, at.footprint()), 1.0F);
     return scale > 1.0F ? at.widened(scale) : at;
 }
+
+// --- [MAPS]
+
+template <typename Texture>
+[[gnu::always_inline]] static inline auto spanning_duals(const Texture map, const Raster_place seat, const constant Material_region& region) -> metal::array<Dual<2>, 4> {
+    const float2 scale = float2(texture_extent(map)) / float2(extent_of(region));
+    const auto lanes = image_duals(map, region.domain, seat.at * scale);
+    return collected<4>([&](const uint lane) { return seat.seen(lanes[lane].pulled_back(metal::float2x2(float2(scale.x, 0.0F), float2(0.0F, scale.y)))); });
+}
+
+static inline auto values_of(const metal::array<Dual<2>, 4> lanes) -> float4 { return float4(lanes[0].value, lanes[1].value, lanes[2].value, lanes[3].value); }
 
 // --- [CURVATURE]
 

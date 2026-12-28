@@ -149,7 +149,6 @@ auto Domain::region(const Tile& tile, std::uint32_t stride, metal_grid_origin co
     return {
         .turn = simd_length_squared(simd_float4{turn.x, turn.y, turn.z, turn.w}) > 0.0F ? turn : metal_packed_quaternion{0.0F, 0.0F, 0.0F, 1.0F},
         .origin = place.origin,
-        .texel = place.texel,
         .domain = relief,
         .extent = {.x = bounds.width, .y = bounds.height},
         .first = tile.first,

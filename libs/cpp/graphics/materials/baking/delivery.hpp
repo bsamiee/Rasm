@@ -81,9 +81,11 @@ struct Delivery {
 
     auto form(const Output& output, const Window& part, std::size_t count) -> void;
 
-    auto write_rows(const Tile& tile, id<MTLBuffer> state, id<MTLTexture> texture, std::uint64_t mask, bool whole, metal_grid_origin source, std::uint32_t reduction) -> void;
+    auto write(const Output& output, id<MTLBuffer> state, const Tile& rows, const Tile& planes, metal_grid_origin source) -> void;
 
     auto measure(const Window& part, id<MTLBuffer> range) -> void;
+
+    auto note(const Tile& tile, id<MTLBuffer> state, id<MTLBuffer> range) -> void;
 
     auto padded(const Output& output) -> std::optional<Padded_output>;
 
@@ -97,6 +99,7 @@ private:
     auto pads(const Output& output) const -> bool;
     auto widened(const Output& output) const -> Window;
     auto row_tile(std::uint64_t mask, std::uint32_t step) -> id<MTLTexture>;
+    auto write_rows(const Tile& tile, id<MTLBuffer> state, id<MTLTexture> texture, std::uint64_t mask, bool whole, metal_grid_origin source, std::uint32_t reduction) -> void;
     auto export_plane(const Tile& tile, const Plane& plane, id<MTLTexture> rows, std::uint64_t mask) -> void;
 
     std::map<std::pair<std::uint64_t, std::uint32_t>, id<MTLTexture>> tiles_{};

@@ -46,13 +46,6 @@ struct Surface_cut {
     std::map<std::array<std::uint32_t, 6U>, Kept_tile> tiles{};
 };
 
-struct Stage_points {
-    std::string kernel;
-    std::vector<id<MTLTexture> _Nullable> textures{};
-    std::vector<scheduling::Argument> arguments{};
-    std::vector<scheduling::Argument> around{};
-};
-
 struct Stages {
     Stages(Recorder& into, const Environment& around, const Surveys& measured)
         : recorder{into}, environment{around}, surveys{measured} {}
@@ -64,7 +57,7 @@ struct Stages {
     std::shared_ptr<const Program> program{};
     std::vector<std::uint64_t> workloads{};
     std::optional<Placement_maps> placement{};
-    std::optional<Stage_points> points{};
+    std::optional<std::vector<scheduling::Argument>> points{};
     std::uint32_t side{};
     bool keeping{};
 
@@ -75,6 +68,8 @@ struct Stages {
     auto formings() const -> std::span<const Forming_plan> { return plans_; }
 
     auto dispatches_of(const Forming_plan& plan, const Forming_step& step) const -> std::vector<Dispatch>;
+
+    auto at_points(scheduling::Pass pass) const -> scheduling::Pass;
 
     auto tile_texels() const -> std::size_t { return std::size_t{side} * side; }
 

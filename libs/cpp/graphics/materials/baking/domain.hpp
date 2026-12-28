@@ -4,6 +4,7 @@
 #import <Metal/MTLTexture.h>
 #import <Metal/MTLTypes.h>
 #include <objc/objc.h>
+#include <simd/simd.h>
 
 #include <algorithm>
 #include <array>
@@ -109,6 +110,8 @@ struct Domain {
     auto all() const -> Window { return {.size = extent}; }
 
     auto texel() const -> float { return footprint > 0.0F ? footprint : bounds.placement.texel; }
+
+    auto size() const -> simd_float2 { return simd_float2{static_cast<float>(extent.x), static_cast<float>(extent.y)} * relief.texel_size; }
 
     auto over(const Window& window) const -> Relief_domain;
 

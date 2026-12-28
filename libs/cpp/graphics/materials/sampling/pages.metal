@@ -33,6 +33,21 @@ struct Page_texel {
 
 // --- [HEIGHTS]
 
+[[kernel]] void material_pages_listed(constant Material_batch& batch [[buffer(0)]],
+    const device Material_page* pages [[buffer(1)]],
+    constant Material_region& region [[buffer(2)]],
+    const device Material_object* objects [[buffer(3)]],
+    device Material_point* points [[buffer(material_points_buffer)]],
+    constant Material_pages& table [[buffer(material_pages_buffer)]]) {
+    const uint index = Bake_pixel{region}.index;
+    const uint entry = batch.first + index;
+    const Page_texel own = Page_texel::under(pages, uint2(entry % material_page_slot, entry / material_page_slot));
+    const float2 texel(own.page.texel);
+    const bool2 repeats(table.across == metal_wrap_mode_code_periodic, table.down == metal_wrap_mode_code_periodic);
+    const float2 inside = metal::select(metal::clamp(own.at, 0.5F * texel, float2(table.size) - 0.5F * texel), own.at, repeats);
+    points[index] = listed_point(planar(float3(inside, 0.0F), texel), packed_texel(own.stored), own.page.object, objects[own.page.object], 1.0F);
+}
+
 [[kernel]] void material_pages_raised(const metal::texture2d<float, metal::access::write> heights [[texture(0)]],
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* state [[buffer(3)]],

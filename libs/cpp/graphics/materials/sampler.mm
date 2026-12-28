@@ -55,7 +55,6 @@ using graphics::materials::Recorder;
 using graphics::materials::Relief_pages;
 using graphics::materials::Relief_survey;
 using graphics::materials::Sampled_surface;
-using graphics::materials::Stage_points;
 using graphics::materials::Stages;
 using graphics::materials::Surveys;
 using graphics::materials::Tile;
@@ -280,8 +279,7 @@ private:
     auto spanned(void* _Nullable map, const material_domain& over, MTLPixelFormat format) -> id<MTLTexture> _Nullable;
     auto surround(std::uint32_t entry) -> void;
     auto formed(id<MTLBuffer> listed, const Batch& batch, std::size_t surface, std::optional<std::size_t> raised = std::nullopt) -> id<MTLBuffer>;
-    auto pass_over(const Batch& batch, id<MTLBuffer> state, std::string kernel, std::vector<id<MTLTexture> _Nullable> textures, std::vector<Argument> arguments, std::uint64_t rows = 0U) -> void;
-    auto deliver(const Batch& batch, id<MTLBuffer> state, std::size_t group) -> void;
+    auto joining(id<MTLBuffer> into, std::map<std::size_t, id<MTLBuffer>> from, Material_batch settings) -> void;
 
     auto stop() -> void {
         stages_.revert();
@@ -290,6 +288,7 @@ private:
 
     auto forget() -> void {
         stages_.forget();
+        delivery_.forget();
         relief_.forget();
         broad_.clear();
         started_ = nil;
@@ -309,6 +308,8 @@ private:
     Recorder recorder_;
     Surveys surveys_{.recorder = recorder_, .environment = environment_};
     Stages stages_{recorder_, environment_, surveys_};
+    graphics::materials::Seams seams_{stages_};
+    graphics::materials::Delivery delivery_{seams_};
     Relief_pages relief_;
     Forming_queue queue_;
     scheduling_pace pace_;
@@ -322,11 +323,11 @@ private:
     std::vector<material_sampled_stage> shown_{};
     std::uint64_t turn_{};
     std::size_t largest_{};
+    std::uint64_t read_{};
     Seen_points seen_{};
     Request request_{};
     id<MTLBuffer> _Nullable objects_{};
     std::optional<Page_tables> tables_{};
-    std::map<std::uint64_t, id<MTLTexture>> rows_{};
     id<MTLBuffer> _Nullable range_{};
     id<MTLBuffer> _Nullable joined_{};
     std::optional<Found_values> found_{};
@@ -472,7 +473,10 @@ auto material_sampler::begin(const Request& wanted) -> std::expected<void, Failu
     std::erase_if(broad_, [this](const auto& entry) { return !std::ranges::contains(entries_, entry.first); });
     largest_ = std::max(largest_, extent.width * extent.height);
     const auto side = graphics::materials::side_for(stages_, tile_share / graphics::materials::surface_share * budget_, 1U);
+    const auto rows = wanted.output.read();
+    const bool alike = std::exchange(read_, rows) == rows && side == stages_.side;
     std::ranges::for_each(side != stages_.side ? std::optional{side} : std::nullopt, [this](std::uint32_t across) { stages_.resize(across); });
+    std::ranges::for_each(alike ? std::nullopt : std::optional{&delivery_}, &graphics::materials::Delivery::forget);
     const auto slots = fitting_slots(known_.size());
     std::ranges::for_each(slots != relief_.slots.held.size() ? std::optional{slots} : std::nullopt, [this](std::size_t most) { relief_.reserve(most); });
     const bool held = points.contents != 0U && seen_.whole && seen_.stated.alike(points) && seen_.extent.width == extent.width && seen_.extent.height == extent.height;
@@ -702,7 +706,8 @@ auto material_sampler::survey_tasks(std::size_t index) -> std::vector<Forming_ta
                 .run =
                     [=, this] {
                         const id<MTLBuffer> state = formed(records, batch, source, index);
-                        pass_over(batch, state, "material_pages_raised", {relief_.surveys[index].heights->texture}, {});
+                        recorder_.enqueue(stages_.at_points(
+                            Recorder::pass({.name = "material_pages_raised"}, batch.tile, {relief_.surveys[index].heights->texture}, {{3U, state}}, domain_.region(batch.tile, stages_.side))));
                     },
                 .work = work_of(batch.run.count, source)
             };
@@ -754,71 +759,26 @@ auto material_sampler::surround(std::uint32_t entry) -> void {
 }
 
 auto material_sampler::formed(id<MTLBuffer> listed, const Batch& batch, std::size_t surface, std::optional<std::size_t> raised) -> id<MTLBuffer> {
-    const auto& points = seen_.stated;
-    const auto kernel = [&](const char* step) { return std::string{raised ? "material_pages_" : "material_points_"} + step; };
+    const auto& [textures, objects, spacing, contents] = seen_.stated;
     const id<MTLBuffer> made = stages_.scratch_buffer("points", sizeof(Material_point) * stages_.tile_texels());
-    const Material_batch settings{.first = batch.run.first, .count = batch.run.count, .objects = static_cast<std::uint32_t>(points.objects.size()), .spacing = points.spacing};
+    const Material_batch settings{.first = batch.run.first, .count = batch.run.count, .objects = static_cast<std::uint32_t>(objects.size()), .spacing = spacing};
     auto table = relief_.levels.table;
     table.bias = raised ? 0.0F : table.bias;
-    auto around = tables_->arguments(table);
-    around.push_back({.slot = material_points_buffer, .value = Range{.buffer = made}});
-    std::vector<Argument> arguments{{.slot = 0U, .value = bytes(settings)}, {.slot = 1U, .value = Range{.buffer = listed}}, {.slot = 3U, .value = Range{.buffer = objects_}}};
-    auto listing =
-        Recorder::pass({.name = kernel("listed")}, batch.tile, {points.textures[0], nil, points.textures[2]}, {{std::size_t{material_points_buffer}, made}}, domain_.region(batch.tile, stages_.side));
-    listing.arguments.append_range(arguments);
+    auto points = tables_->arguments(table);
+    points.push_back({.slot = material_points_buffer, .value = Range{.buffer = made}});
+    auto listing = Recorder::pass({.name = raised ? "material_pages_listed" : "material_points_listed"},
+        batch.tile,
+        raised ? std::vector<id<MTLTexture> _Nullable>{} : std::vector<id<MTLTexture> _Nullable>(std::from_range, textures),
+        {{1U, listed}, {3U, objects_}},
+        domain_.region(batch.tile, stages_.side));
+    listing.arguments.push_back({.slot = 0U, .value = bytes(settings)});
+    listing.arguments.append_range(points);
     recorder_.enqueue(listing);
-    arguments.append_range(around);
     surround(batch.run.object);
     std::ranges::for_each(raised, [this](std::size_t index) { surveys_.held[index].forget(); });
-    stages_.points = Stage_points{
-        .kernel = kernel("placed"),
-        .textures = {points.textures[0], points.textures[1], nil, borrowed(environment_.given.mesh), started_},
-        .arguments = std::move(arguments),
-        .around = std::move(around),
-    };
+    stages_.placement = graphics::materials::Placement_maps{.relief = started_};
+    stages_.points = std::move(points);
     return stages_.form(batch.tile, {}, surface);
-}
-
-auto material_sampler::pass_over(const Batch& batch, id<MTLBuffer> state, std::string kernel, std::vector<id<MTLTexture> _Nullable> textures, std::vector<Argument> arguments, std::uint64_t rows)
-    -> void {
-    auto settings = domain_.region(batch.tile, stages_.side);
-    settings.rows = rows;
-    auto pass = Recorder::pass({.name = std::move(kernel)}, batch.tile, std::move(textures), {{3U, state}, {std::size_t{material_points_buffer}, stages_.scratch_buffer("points", 0U)}}, settings);
-    pass.arguments.append_range(std::move(arguments));
-    recorder_.enqueue(pass);
-}
-
-auto material_sampler::deliver(const Batch& batch, id<MTLBuffer> state, std::size_t group) -> void {
-    const auto& output = request_.output;
-    const auto mask = std::ranges::fold_left(output.planes, std::uint64_t{0U}, [](std::uint64_t held, const Plane& plane) static { return held | plane.rows(); });
-    const auto tile = [&] {
-        const auto found = rows_.find(mask);
-        const auto made = [&] {
-            rows_.clear();
-            return recorder_.storing.image({.format = MTLPixelFormatRGBA32Float, .extent = MTLSizeMake(stages_.side, stages_.side, 1U), .slices = static_cast<std::size_t>(std::popcount(mask))});
-        };
-        return found != rows_.end() && found->second.width == stages_.side ? found->second : rows_.insert_or_assign(mask, made()).first->second;
-    };
-    const id<MTLTexture> _Nullable rows = mask != 0U ? tile() : nil;
-    std::ranges::for_each(
-        filled(rows != nil ? rows : output.rows), [&](id<MTLTexture>) { pass_over(batch, state, "material_points_rows", {rows, output.rows}, {{.slot = 0U, .value = bytes(output.row_mask)}}, mask); });
-    std::ranges::for_each(output.planes, [&](const Plane& plane) {
-        pass_over(batch, state, plane_kernel("material_points_exported", plane.texture.pixelFormat), {plane.texture, rows}, {{.slot = 0U, .value = bytes(plane.lanes)}}, mask);
-    });
-    std::ranges::for_each(filled(range_), [&](id<MTLBuffer> range) { pass_over(batch, state, "material_points_measured", {}, {{.slot = 0U, .value = Range{.buffer = range}}}); });
-    std::ranges::for_each(filled(joined_), [&](id<MTLBuffer> joined) {
-        const Material_batch settings{.first = static_cast<std::uint32_t>(group), .count = batch.run.count};
-        recorder_.enqueue({
-            .kernel = {.name = "material_points_joined"},
-            .grid = MTLSizeMake(pieces(batch.run.count, material_points_together), 1U, 1U),
-            .arguments =
-                {{.slot = 0U, .value = bytes(settings)},
-                    {.slot = 1U, .value = Range{.buffer = joined}},
-                    {.slot = 3U, .value = Range{.buffer = state}},
-                    {.slot = material_points_buffer, .value = Range{.buffer = stages_.scratch_buffer("points", 0U)}}},
-            .weight = material_points_together,
-        });
-    });
 }
 
 auto material_sampler::point_tasks() -> std::vector<Forming_task> {
@@ -838,7 +798,9 @@ auto material_sampler::point_tasks() -> std::vector<Forming_task> {
                     stages_.keeping = true;
                     const id<MTLBuffer> state = formed(seen_.targets, batch, count());
                     stages_.keeping = false;
-                    deliver(batch, state, group);
+                    delivery_.write(request_.output, state, batch.tile, batch.tile, {});
+                    std::ranges::for_each(filled(range_), [&](id<MTLBuffer> range) { delivery_.note(batch.tile, state, range); });
+                    std::ranges::for_each(filled(joined_), [&](id<MTLBuffer> joined) { joining(joined, {{3U, state}}, {.first = static_cast<std::uint32_t>(group), .count = batch.run.count}); });
                 },
             .work = work_of(batch.run.count, count())
         };
@@ -848,23 +810,28 @@ auto material_sampler::point_tasks() -> std::vector<Forming_task> {
     return made;
 }
 
+auto material_sampler::joining(id<MTLBuffer> into, std::map<std::size_t, id<MTLBuffer>> from, Material_batch settings) -> void {
+    const bool lists = from.contains(3U);
+    from.emplace(1U, into);
+    graphics::scheduling::Pass pass{
+        .kernel = {.name = "material_joined"},
+        .grid = MTLSizeMake(pieces(settings.count, material_points_together), 1U, 1U),
+        .arguments = from | std::views::transform([](const auto& held) static { return Argument{.slot = held.first, .value = Range{.buffer = held.second}}; }) | std::ranges::to<std::vector>(),
+        .weight = material_points_together,
+    };
+    pass.arguments.push_back({.slot = 0U, .value = bytes(settings)});
+    recorder_.enqueue(lists ? stages_.at_points(std::move(pass)) : pass);
+}
+
 auto material_sampler::closing_task(std::size_t groups, std::size_t points) -> Forming_task {
     const auto mean = std::make_shared<id<MTLBuffer> _Nullable>();
     const auto reduced = [groups, this](id<MTLBuffer> all) {
         return data::outcomes::iterate(std::pair{all, groups}, [this](const std::pair<id<MTLBuffer>, std::size_t>& held) {
             const auto [texels, count] = held;
-            const auto reduce = [&, joined = pieces(count, material_points_together)] {
-                const id<MTLBuffer> into = recorder_.storing.room<material_texel>(joined, MTLResourceStorageModeShared);
-                recorder_.enqueue({
-                    .kernel = {.name = "material_texels_joined"},
-                    .grid = MTLSizeMake(joined, 1U, 1U),
-                    .arguments =
-                        {{.slot = 0U, .value = bytes(Material_batch{.count = static_cast<std::uint32_t>(count)})},
-                            {.slot = 1U, .value = Range{.buffer = into}},
-                            {.slot = 3U, .value = Range{.buffer = texels}}},
-                    .weight = material_points_together,
-                });
-                return std::pair{into, joined};
+            const auto reduce = [&, left = pieces(count, material_points_together)] {
+                const id<MTLBuffer> into = recorder_.storing.room<material_texel>(left, MTLResourceStorageModeShared);
+                joining(into, {{4U, texels}}, {.count = static_cast<std::uint32_t>(count)});
+                return std::pair{into, left};
             };
             return count > 1U ? std::optional{reduce()} : std::nullopt;
         }).first;

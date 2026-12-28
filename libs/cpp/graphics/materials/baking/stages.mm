@@ -15,11 +15,12 @@
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
-#include "graphics/materials/coatings/films.h"
+#include "graphics/materials/coatings/paint.h"
 #include "graphics/materials/loss.h"
 #include "graphics/materials/sampling/pages.h"
 #include "graphics/scheduling/plan.hpp"
 
+using graphics::scheduling::Argument;
 using graphics::scheduling::bytes;
 using graphics::scheduling::Digest;
 using graphics::scheduling::filled;
@@ -187,14 +188,6 @@ struct Stages::Tile_run {
         return settings;
     }
 
-    auto around_points(Pass pass) const -> Pass {
-        std::ranges::for_each(stages.points, [&](const Stage_points& points) {
-            pass.kernel.constants.push_back({.index = material_points_constant, .value = 1U, .type = scheduling_constant_type_bool});
-            pass.arguments.append_range(points.around);
-        });
-        return pass;
-    }
-
     // --- [HISTORY]
 
     auto remember(Pass& pass, const Material_history& history) const -> void {
@@ -244,7 +237,7 @@ struct Stages::Tile_run {
             settings.finest = maps.finest;
             settings.lane = maps.lane;
             settings.windowed = maps.windowed;
-            recorder.enqueue(around_points(Recorder::pass({.name = "material_surrounded"},
+            recorder.enqueue(stages.at_points(Recorder::pass({.name = "material_surrounded"},
                 tile,
                 {maps.sky, maps.curvature, maps.ground, maps.runoff, maps.regions, maps.heights, maps.washed, borrowed(stages.environment.given.mesh), maps.soil, maps.unworn},
                 {{3U, before}, {4U, after}, {5U, step.worn != 0U ? reached() : nil}},
@@ -285,7 +278,7 @@ struct Stages::Tile_run {
             auto pass = evaluations.evaluating(kernel, tile, settings, evaluation, [&](std::size_t surface) { return surface == before && step.found == 0U ? ground : state(value(surface)); });
             pass.workload = workload;
             remember(pass, below(step));
-            recorder.enqueue(around_points(std::move(pass)));
+            recorder.enqueue(stages.at_points(std::move(pass)));
         };
         std::ranges::for_each(std::exchange(evaluated[evaluation], wanted) != wanted ? std::optional{evaluation} : std::nullopt, run);
     }
@@ -302,22 +295,13 @@ struct Stages::Tile_run {
     }
 
     auto start(const Forming_step& step) const -> void {
-        const auto settings = standing(step, step.place, region());
-        const auto over_domain = [&] {
-            const auto& bounds = recorder.domain.bounds;
-            const auto maps = stages.placement.value_or(Placement_maps{});
-            return Recorder::pass({.name = "material_placed"},
-                tile,
-                {borrowed(bounds.positions), borrowed(bounds.charts), maps.relief, maps.distances, maps.units, borrowed(stages.environment.given.mesh)},
-                {{3U, maps.stock}, {4U, state(step.after)}, {5U, maps.rows}, {6U, maps.outlines}},
-                settings);
-        };
-        const auto at_points = [&](const Stage_points& points) {
-            auto pass = Recorder::pass({.name = points.kernel}, tile, points.textures, {{4U, state(step.after)}}, settings);
-            pass.arguments.append_range(points.arguments);
-            return pass;
-        };
-        auto placing = stages.points ? at_points(*stages.points) : over_domain();
+        const auto& bounds = recorder.domain.bounds;
+        const auto maps = stages.placement.value_or(Placement_maps{});
+        auto placing = stages.at_points(Recorder::pass({.name = "material_placed"},
+            tile,
+            {borrowed(bounds.positions), borrowed(bounds.charts), maps.relief, maps.distances, maps.units, borrowed(stages.environment.given.mesh)},
+            {{3U, maps.stock}, {4U, state(step.after)}, {5U, maps.rows}, {6U, maps.outlines}},
+            standing(step, step.place, region())));
         bind(placing, 7U, range(places(), step.place, stages.place_size_));
         recorder.enqueue(placing);
         surround(step, surveyed(&Stage_surveys::output, 0U), nil, state(step.after));
@@ -436,6 +420,14 @@ auto Stages::open(std::shared_ptr<const Program> stated) -> void {
     field_workloads_.assign_range(evaluations.plan.evaluations | std::views::transform(evaluated));
     sunk_.resize(nodes.size());
     evaluations.resize(side);
+}
+
+auto Stages::at_points(Pass pass) const -> Pass {
+    std::ranges::for_each(points, [&](const std::vector<Argument>& listed) {
+        pass.kernel.constants.push_back({.index = material_points_constant, .value = 1U, .type = scheduling_constant_type_bool});
+        pass.arguments.append_range(listed);
+    });
+    return pass;
 }
 
 auto Stages::resize(std::uint32_t across) -> void {
