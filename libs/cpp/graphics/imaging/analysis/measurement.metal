@@ -93,7 +93,8 @@ struct Measured_picture {
     Measured_place place;
     uint2 extent;
 
-    static auto of(const metal::array<metal::texture2d<float, metal::access::read>, 3U> pictures, const metal::texture2d<float> selection, const Placed_reading reading) -> Measured_picture {
+    [[gnu::always_inline]] static auto of(const metal::array<metal::texture2d<float, metal::access::read>, 3U> pictures, const metal::texture2d<float> selection, const Placed_reading reading)
+        -> Measured_picture {
         return {pictures, selection, reading.settings, reading.place, texture_extent(pictures[0])};
     }
 
@@ -189,7 +190,7 @@ struct Scoped_pixel {
     float2 share;
     float weight;
 
-    static auto of(const Measured_picture picture, const float4 texel, const uint2 at) -> Scoped_pixel {
+    static auto of(const Measured_picture& picture, const float4 texel, const uint2 at) -> Scoped_pixel {
         const float4 color = straight_color(texel, picture.settings.alpha);
         const bool counts = picture.bounds().holds(at) && color.a > 0.0F && metal::isfinite(color.a);
         return {color, picture.lanes(color, at), picture.share(at), counts ? metal::max(picture.weight(color, at), 0.0F) : 0.0F};

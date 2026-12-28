@@ -46,13 +46,13 @@ inline auto flattened(
             pixel,
             straight
         };
-        const auto sectors = fold(Steps<kuwahara_reach + 1U>(uint(bound.y + 1)), read.start(), [&](const uint row, const Brush_sectors& held) {
+        const auto sectors = fold(Steps<kuwahara_reach + 1U>(uint(bound.y + 1)), read.start(), [&](const uint row, const Brush_sectors& held) __attribute__((always_inline)) {
             const float down = float(row);
             const float reach = metal::sqrt(metal::max(metal::fma(-determinant * down, down, support * support * form[0].x), 0.0F));
             const float2 ends = (float2(-reach, reach) - form[0].y * down) / form[0].x;
             const int2 span = metal::clamp(int2(float2(metal::ceil(ends.x), metal::floor(ends.y))), -bound.x, bound.x);
             const int first = row == 0U ? 1 : span.x;
-            return fold(Steps<2U * kuwahara_reach + 1U>(uint(metal::max(0, span.y - first + 1))), held, [&](const uint column, const Brush_sectors sum) {
+            return fold(Steps<2U * kuwahara_reach + 1U>(uint(metal::max(0, span.y - first + 1))), held, [&](const uint column, const Brush_sectors& sum) __attribute__((always_inline)) {
                 const int2 at(first + int(column), int(row));
                 const float2 disk = float2(at) * axes;
                 const float distance = metal::length(disk);

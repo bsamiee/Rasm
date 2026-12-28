@@ -1075,7 +1075,8 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
         };
     };
 
-    const auto followed = [&](const Paint_layer start) {
+    const Paint_layer start{Painted::of(painting, at), paints.within(paint_ground(ground, at))};
+    const auto followed = [&] {
         struct Walk {
             float2 place;
             float reached;
@@ -1098,9 +1099,9 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
             const Paint_mark mark{place.x, place.x + reach, left, metal::clamp(place.y, -1.0F, 1.0F), place.z, laid.w, laid.z, bearing(place.w), 0.0F, brush.seed};
             return marked(start, mark, {{paint_mix(brush.mix, paints.planes) * solid, paint_mix(brush.second_mix, paints.planes) * solid}});
         };
-        return laid.w > 0.0F ? drawn() : start;
+        return laid.w > 0.0F ? by_reference(drawn) : start;
     };
-    const auto painted = [&](const Paint_layer& start) {
+    const auto painted = [&] {
         const float farthest = float(imaging_paint_limit_reach) * side;
         const int2 first = int2(metal::floor(point / side)) + int(imaging_paint_limit_margin) - int(imaging_paint_limit_reach);
         const auto cell = [&](const uint visit) { return first + int2(uint2(visit % stroke_side, visit / stroke_side)); };
@@ -1118,7 +1119,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
             const float4 placed = metal::all(place >= 0 && place < int2(texture_extent(strokes))) ? strokes.read(uint2(place), 0U) : float4(0.0F);
             return placed.w > 0.0F && metal::distance_squared(placed.xy, point) < farthest * farthest ? met() : held;
         });
-        return fold(Steps<most_marks>(), start, [&](const uint turn, const thread Paint_layer& held) {
+        return fold(Steps<most_marks>(), start, [&](const uint turn, const thread Paint_layer& held) __attribute__((always_inline)) {
             const uint rank = most_marks - 1U - turn;
             const auto painted_by = [&] {
                 const uint2 place = uint2(cell(crossing.visit(rank)));
@@ -1133,12 +1134,11 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
                 const auto color = [&](const uint index) { return Paint_film::of(strokes, place, stroke_planes + index * paints.planes, paints.planes); };
                 return marked(held, mark, {{color(0U), color(1U)}});
             };
-            return crossing.order(rank) < 0.0F ? painted_by() : held;
+            return crossing.order(rank) < 0.0F ? by_reference(painted_by) : held;
         });
     };
 
-    const Paint_layer start{Painted::of(painting, at), paints.within(paint_ground(ground, at))};
-    const Paint_layer finished = metal::is_null_texture(strokes) ? followed(start) : painted(start);
+    const Paint_layer finished = metal::is_null_texture(strokes) ? by_reference(followed) : by_reference(painted);
     finished.paint.write(output, at);
     write_ground(under, paints.seen(finished.ground, paints.binder()), at);
 }

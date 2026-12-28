@@ -21,8 +21,8 @@ struct Glyph_parts {
     uint side;
     float2 shown;
 
-    explicit Glyph_parts(const imaging_glyph_page page)
-        : side(metal::clamp(page.areas, 1U, uint(imaging_glyph_areas))), shown(float2(page.aspect, 1.0F) / metal::max(page.aspect, 1.0F)) {}
+    Glyph_parts(const uint areas, const float aspect)
+        : side(metal::clamp(areas, 1U, uint(imaging_glyph_areas))), shown(float2(aspect, 1.0F) / metal::max(aspect, 1.0F)) {}
 
     auto count() const -> uint { return side * side; }
 
@@ -52,7 +52,7 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
 [[kernel]] void imaging_glyph_shapes(
     metal::texture2d<float, metal::access::write> shapes [[texture(0)]], metal::texture2d<float, metal::access::read> sheet [[texture(1)]], constant imaging_glyph_page& page [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const Glyph_parts parts(page);
+    const Glyph_parts parts(page.areas, page.aspect);
     const uint tiles = metal::max(sheet.get_width() / page.side, 1U);
     const uint2 corner = page.side * uint2(position.x % tiles, position.x / tiles);
     const float2 span = float(page.side) * parts.shown / float(parts.side);
@@ -67,7 +67,7 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
 [[kernel]] void imaging_glyph_ranks(
     metal::texture2d<float, metal::access::write> tones [[texture(0)]], metal::texture2d<float, metal::access::read> shapes [[texture(1)]], constant imaging_glyph_page& page [[buffer(0)]]) {
     const uint glyph = grid_position().x;
-    const Glyph_parts parts(page);
+    const Glyph_parts parts(page.areas, page.aspect);
     const float own = parts.ink(shapes, glyph);
     const uint rank = fold(Steps<shading_grid_longest_side>(page.count), 0U, [&](const uint other, const uint held) {
         const float beside = parts.ink(shapes, other);
@@ -187,7 +187,7 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
 
     const uint2 cell = grid_position();
     const imaging_glyph_page page = settings;
-    const Glyph_parts parts(page);
+    const Glyph_parts parts(page.areas, page.aspect);
     const float3 luminance(page.luminance);
     const float3 text(page.text);
     const uint field = seeded(page.seed);

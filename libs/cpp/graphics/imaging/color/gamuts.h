@@ -57,7 +57,7 @@ inline auto gamut_compression_applied(const float3 color, const imaging_gamut_co
     return reach > 0.0F ? mapped() : float3(0.0F);
 }
 
-inline auto gamut_fit_applied(const float3 color, const imaging_gamut_fit fit) -> float3 {
+[[gnu::always_inline]] inline auto gamut_fit_applied(const float3 color, const imaging_gamut_fit fit) -> float3 {
     constexpr float most_chroma = 0.6F;
     const bool inverse = fit.inverted != 0U;
     const float3 lab = rgb_to_oklab(color, inverse ? fit.target : fit.source);

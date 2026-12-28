@@ -83,7 +83,7 @@ inline auto normals_applied(const float4 sum, const float2) -> float4 {
 
 inline auto reciprocal_applied(const float4 color, const float2) -> float4 { return float4(float3(1.0F / color.r), 1.0F); }
 
-inline auto world_position_applied(const float4 color, const float2 point, const imaging_world_position parameters) -> float4 {
+[[gnu::always_inline]] inline auto world_position_applied(const float4 color, const float2 point, const imaging_world_position parameters) -> float4 {
     const float3 place = (transform(parameters.axes) * float4(world_point(parameters.camera, point, color.r), 1.0F)).xyz;
     return is_surface(color.r) && present(place) ? float4(place, 1.0F) : float4(0.0F);
 }

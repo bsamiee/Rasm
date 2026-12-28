@@ -25,16 +25,16 @@ struct Place {
 
 // --- [REFERENCES]
 
-auto reference_count(const imaging_local_tone_pass pass) -> uint { return metal::clamp(pass.references, 2U, uint(imaging_local_tone_references)); }
+auto reference_count(const imaging_local_tone_pass& pass) -> uint { return metal::clamp(pass.references, 2U, uint(imaging_local_tone_references)); }
 
-auto base_slices(const imaging_local_tone_pass pass) -> uint { return reference_count(pass) / 4U + 1U; }
+auto base_slices(const imaging_local_tone_pass& pass) -> uint { return reference_count(pass) / 4U + 1U; }
 
 template <typename T>
-[[gnu::always_inline]] auto references_at(const T index, const imaging_local_tone_pass pass) -> T {
+auto references_at(const T index, const imaging_local_tone_pass& pass) -> T {
     return pass.tone.darkest + index * ((pass.tone.brightest - pass.tone.darkest) / float(reference_count(pass) - 1U));
 }
 
-[[gnu::always_inline]] auto reference_place(const float level, const imaging_local_tone_pass pass) -> Place {
+auto reference_place(const float level, const imaging_local_tone_pass& pass) -> Place {
     const imaging_local_tone tone = pass.tone;
     const uint last = reference_count(pass) - 1U;
     const float place = float(last) * metal::saturate((level - tone.darkest) / (tone.brightest - tone.darkest));
@@ -64,13 +64,13 @@ auto dehazed(const float4 source, const float transmission, const float3 air, co
 
 // --- [AREAS]
 
-auto whole_share(const imaging_local_tone_pass pass, const float2 at) -> float2 { return (float2(uint2(pass.origin.x, pass.origin.y)) + at) / float2(uint2(pass.whole.x, pass.whole.y)); }
+auto whole_share(const imaging_local_tone_pass& pass, const float2 at) -> float2 { return (float2(uint2(pass.origin.x, pass.origin.y)) + at) / float2(uint2(pass.whole.x, pass.whole.y)); }
 
 auto air_toward(const metal::texture2d<float, metal::access::sample> measured, const float2 uv, const imaging_haze haze) -> float3 {
     return metal::is_null_texture(measured) ? float3(haze.air) : cubic_bspline(measured, uv * float2(texture_extent(measured))).rgb;
 }
 
-[[gnu::always_inline]] auto base_offset(const metal::texture2d_array<float, metal::access::sample> level, const float2 at, const float own, const imaging_local_tone_pass pass) -> float {
+auto base_offset(const metal::texture2d_array<float, metal::access::sample> level, const float2 at, const float own, const imaging_local_tone_pass& pass) -> float {
     const auto read = [&](const uint slice) {
         return cubic_bspline_taps([&](const float2 point, const float weight) { return weight * level.sample(half_step, point, slice); }, at - 0.5F, bool2(true));
     };
@@ -94,7 +94,7 @@ auto air_toward(const metal::texture2d<float, metal::access::sample> measured, c
     return sum.x / sum.y;
 }
 
-[[gnu::always_inline]] auto passed_light(const metal::texture2d_array<float, metal::access::sample> level, const float2 at, const float own, const imaging_local_tone_pass pass) -> float {
+auto passed_light(const metal::texture2d_array<float, metal::access::sample> level, const float2 at, const float own, const imaging_local_tone_pass& pass) -> float {
     const auto read = [&](const uint pair) { return level.sample(half_step, at, pair); };
     const Place place = reference_place(own, pass);
     const float4 held = read(place.low / 2U);

@@ -161,7 +161,8 @@ CONSTANT packed_float4x4 imaging_warp_gain_exchanged = {.rows = {{1.0F, 0.0F, 0.
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Seconds from the pictured moment at which a chain is stated. The chains stand evenly over the exposure of the whole frame, or over an interval where it takes no time") static inline float
+MEANING("Seconds from the pictured moment at which a chain is stated. The chains stand evenly over the exposure of the whole frame, or over an interval where it takes no time")
+[[gnu::always_inline]] static inline float
 imaging_warp_moment(const imaging_warp_sampling sampling, const uint32_t index) {
     const packed_float2 whole = {0.0F, 1.0F};
     const packed_float2 span = imaging_shutter_span(sampling.shutter, whole);
@@ -170,7 +171,7 @@ imaging_warp_moment(const imaging_warp_sampling sampling, const uint32_t index) 
     return 0.5F * (span.x + span.y) + share * spread;
 }
 
-MEANING("Pixels around a place that its filter reads") static inline float imaging_warp_filter_reach(const imaging_warp_sampling sampling) {
+MEANING("Pixels around a place that its filter reads") [[gnu::always_inline]] static inline float imaging_warp_filter_reach(const imaging_warp_sampling sampling) {
     const int32_t most = shading_sampling_limit_reach;
     const int32_t lobes = sampling.reach < 1 ? 1 : sampling.reach < most ? sampling.reach : most;
     return sampling.sampling == shading_texture_filter_lanczos ? STATIC_CAST(float, lobes) : STATIC_CAST(float, sampling.sampling);
@@ -290,7 +291,7 @@ static inline auto warp_moment_at(const device uchar* const first, const uint in
     return fold(Steps<uint(imaging_warp_most_moments)>(index), first, [](const uint, const device uchar* const held) { return next_record(held); });
 }
 
-static inline auto warp_middle(const imaging_warp_sampling sampling, const float2 place) -> uint { return uint(metal::rint(sampling.knot(0.5F, place))); }
+static inline auto warp_middle(const imaging_warp_sampling& sampling, const float2 place) -> uint { return uint(metal::rint(sampling.knot(0.5F, place))); }
 
 template <typename Trace>
 [[gnu::always_inline]] static inline auto warp_path(

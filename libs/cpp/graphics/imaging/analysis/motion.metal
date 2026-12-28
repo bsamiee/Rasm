@@ -57,7 +57,7 @@ struct Relighting {
     float share;
     float contrast;
 
-    static auto over(const thread Patch& patch, const float noise) -> Relighting {
+    [[gnu::always_inline]] static auto over(const thread Patch& patch, const float noise) -> Relighting {
         const float3 mean = Patch::mean([&](const int2 spot) { return patch.lightness(spot); });
         const float contrast = Patch::mean([&](const int2 spot) { return metal::length_squared(patch.lightness(spot) - mean); });
         const float steepness = Patch::mean([&](const int2 spot) { return squared(patch.slope(spot)); });

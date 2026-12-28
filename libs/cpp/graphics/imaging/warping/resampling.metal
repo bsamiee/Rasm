@@ -91,7 +91,7 @@ struct Chains {
     float2 pixel;
     bool posed;
 
-    static auto over(const device uchar* const buffer, const uint2 held = uint2(0U), const bool posed = false) -> Chains {
+    [[gnu::always_inline]] static auto over(const device uchar* const buffer, const uint2 held = uint2(0U), const bool posed = false) -> Chains {
         const imaging_warp_sampling stated = *reinterpret_cast<const device imaging_warp_sampling*>(buffer);
         const float2 result = float2(uint2(stated.whole.x, stated.whole.y));
         const shading_sample_region region = stated.region;
