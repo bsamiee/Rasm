@@ -1,7 +1,6 @@
 using Arches.Placement;
 using Arches.Viewport;
 using Arches.Viewport.Controls;
-using Arches.Walls;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -11,6 +10,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling;
+using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Storage.Documents;
 using Rhino;
@@ -47,13 +47,13 @@ public sealed class DocumentTests(Fixtures fixtures) {
     [Fact]
     public async Task AnExtrusionWithoutAProfileCannotSupplyAWallSolid() {
         using Extrusion empty = new();
-        _ = await Expect.FailReasonAsync(WallFit.Solid(empty).Bracket(), RhinoReason.Unsupported);
+        _ = await Expect.FailReasonAsync(Interior.Solid.Of(empty).Bracket(), RhinoReason.Unsupported);
     }
 
     [Fact]
     public async Task ABoxExtrusionSuppliesFourPlanarSidesAndBothCapsForTheCut() {
         using Extrusion wall = Assert.IsType<Extrusion>(Extrusion.CreateBoxExtrusion(new Box(new BoundingBox(-5d, 0d, -2d, 5d, 8d, 0d)), cap: true));
-        await RhinoHost.RunAsync(WallFit.Solid(wall).Map(static solid => {
+        await RhinoHost.RunAsync(Interior.Solid.Of(wall).Map(static solid => {
             Assert.True(solid.Brep.IsSolid);
             Assert.Equal(6, solid.Brep.Faces.Count);
             Assert.Equal(160d, solid.Brep.GetVolume(), ModelGrid.Model.Absolute);

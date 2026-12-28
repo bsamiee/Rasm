@@ -7,13 +7,13 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Blocks;
+using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
 using Rasm.Storage.Files;
-using Rasm.Traversals;
 using Rhino.DocObjects;
 
 namespace MaterialStudio.Editing;
@@ -67,12 +67,12 @@ internal static class DrawingEditor {
                 Some: path => PieceDrawing.Lines(state.Document, drawn).Bind(lines => Led(state, path.Place, lines, None)),
                 None: () => from pieces in PieceDrawing.Read(state.Document, drawn)
                             from any in IO.lift(Fault.Unless(!pieces.Value.Pieces.IsEmpty, RhinoReason.Missing, nameof(PieceDrawing.Pieces)))
-                            from written in Written(state, "Lay a Drawing", held => held with { Drawings = [pieces] })
+                            from written in Laid(state, "Lay a Drawing", [pieces])
                             select written)
             select laid);
 
     private static IO<Unit> Read(StudioState state, string path, FilePath file)
-        => from drawing in +(MaterialBake.InBackground(SvgFile.Read(file.To())) | @catch(static error => error.HasReason(ImagingReason.Unsupported), static error =>
+        => from drawing in +(SvgFile.Read(file.To()).OffMainThread | @catch(static error => error.HasReason(ImagingReason.Unsupported), static error =>
                IO.fail<VectorDrawing>(Error.New(error.Code, LocalText.Write("This drawing holds something that cannot come along: {what}. Turn text into outlines and flatten filters, then choose the file again.", ("what", error.Message)), error))))
            from slack in IO.lift(Slack(state))
            from places in IO.lift(drawing.Waypoints(slack, state.Bench.Clears))
@@ -87,14 +87,12 @@ internal static class DrawingEditor {
 
     private static IO<Unit> Led(StudioState state, string path, VectorDrawing drawing, Option<FilePath> file)
         => from slack in IO.lift(Slack(state))
-           from edit in MaterialBake.InBackground(IO.lift(() => MaterialEdit.Follow(path, drawing, slack, state.Bench.Clears, file.Map(static held => held.To()))))
+           from edit in IO.lift(() => MaterialEdit.Follow(path, drawing, slack, state.Bench.Clears, file.Map(static held => held.To()))).OffMainThread
            from written in StudioState.Source(state.Document).Write(new Commit<StudioState>("Follow a Drawing", now => StudioState.Designed.Changed(now, design => design.Edit(edit))))
            select written;
 
-    private static IO<Unit> Written(StudioState state, string label, Func<MaterialOverrides, MaterialOverrides> change) {
-        Seq<PlacedObject> objects = state.Laid.Map(static row => row.Placed).Strict();
-        return Building.Write(state, label, objects, MaterialOverrides.Edit(state.Document, objects, (_, held) => change(held)).Map(static _ => unit));
-    }
+    private static IO<Unit> Laid(StudioState state, string label, Seq<Placed<PieceDrawing>> pieces)
+        => StudioState.Source(state.Document).Write(new Commit<StudioState>(label, now => now.With((_, own) => own with { Drawings = pieces })));
 
     // --- [CONTROLS]
 
@@ -127,7 +125,7 @@ internal static class DrawingEditor {
         },
         Row.Run<StudioState>("Take the Drawing Off", static state => Follower(state).Match(
             Some: path => StudioState.Source(state.Document).Write(new Commit<StudioState>("Take the Drawing Off", now => StudioState.Designed.Changed(now, design => design.Edit(path.Path.Reset())))),
-            None: () => Written(state, "Take the Drawing Off", static held => held with { Drawings = [] }))) with {
+            None: () => Laid(state, "Take the Drawing Off", []))) with {
             Shown = static state => Follower(state).IsSome ? Drawn(state).IsSome : Laid(state) > 0,
             Help = "The design goes back to its own.",
         }) {

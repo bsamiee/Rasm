@@ -293,7 +293,7 @@ internal static class ArchMenu {
         Option<string> Requires(string message) => Conversions.Present(state.Targets.Exists(static held => held.Arch.Ring.IsNone), message);
         WidgetStyle style = Lettered(GuideDrawing.Ink, size, selected: false);
         bool placed = current.Owner != Guid.Empty;
-        bool cut = placed && WallOpening.CutExists(state.Document, current.Owner, current.Arch);
+        bool cut = placed && !WallOpening.Cuts.CutBy(state.Document, current.Owner, current.Arch).IsEmpty;
 
         StripTile Action(Key key, string name, string help, Option<string> reason, StateEdit edit, Func<Scalar, Widget> preview)
             => Choice(key, 2d * pad + WidthOf(theme, name, style), name, reason.IfNone(help), Conversions.Present(reason.IsNone, edit), style) with {
@@ -303,7 +303,7 @@ internal static class ArchMenu {
         Offer Change(Property<ArchState> property, string name, string help, Option<string> reason, Func<ArchState, Fin<ArchState>> change)
             => Edit(state, theme, style, pad, property.Key, name, help, change, stay: false, reason);
 
-        bool keep = placed && (cut || state.Targets.Tail.Exists(held => WallOpening.CutExists(state.Document, held.Owner, held.Arch)));
+        bool keep = placed && (cut || state.Targets.Tail.Exists(held => !WallOpening.Cuts.CutBy(state.Document, held.Owner, held.Arch).IsEmpty));
         Option<string> split = Requires("Every selected arch needs a stone ring");
         StripTile Move(string name, string help, bool copy) => Action(new Key.Named(name), name, help, None,
             new StateEdit((on, at, viewport) => close.Ran(on, at) >> MainLoop.Post((viewport || current.Menu.Bind(static held => held.Viewport)).Traverse(port =>

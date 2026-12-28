@@ -132,6 +132,7 @@ internal static class PictureOperations {
             ImageFilter.Stippled stippled => Painting.Stated(stippled, input),
             ImageFilter.Painted painted => Painting.Stated(painted, input, size, textures),
             ImageFilter.ReliefMap relief => Reliefs.Stated(relief, input),
+            ImageFilter.Padded padded => Reliefs.Stated(padded, input),
             ImageFilter.Outlines outlines => Contours.Stated(outlines, input, size, textures),
             ImageFilter.AdaptiveSharpen or ImageFilter.EdgeMatte or ImageFilter.FringeRemoval or ImageFilter.FlickerRemoval or ImageFilter.Residual or ImageFilter.Crop
                 or ImageFilter.Worn => Fault.Of(ImagingReason.Unsupported, filter.GetType()),

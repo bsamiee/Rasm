@@ -9,6 +9,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Relief;
 using Rasm.Imaging.Shading;
 using UnitsNet;
 
@@ -160,6 +161,26 @@ public closed record CoverageSource {
 
     public sealed record Subject : CoverageSource;
 
+    [Description("Regions found in the picture, as the stones of a wall, each covered in one share all over. The share rises with a trait of the region, or with a draw each has for itself")]
+    public sealed record Regions(
+        [property: Description("Omit for the draw, which runs from 0 to 1")] Option<RegionTrait> Trait = default,
+        [property: Description("Trait where coverage is 0")] float Low = 0f,
+        [property: Description("Trait where coverage is whole. Equal to the other end it parts the regions in two")] float High = 1f, int Seed = 0) : CoverageSource {
+        public static Regions Default { get; } = new();
+
+        [Description("Keys of the regions it may cover. All of them when empty")]
+        public Seq<uint> Keys { get; init; }
+
+        internal Field Share(RegionMap found, HashSeed seed) {
+            LanguageExt.HashSet<uint> chosen = toHashSet(Keys);
+            return found.Number(region => (chosen.IsEmpty || chosen.Contains(region.key), Trait.Map(trait => trait.Of(region)).IfNone(() => seed.Use(region.key).Share)) switch {
+                (false, _) => 0f,
+                (true, var level) when Low == High => level >= Low ? 1f : 0f,
+                (true, var level) => float.Clamp((level - Low) / (High - Low), 0f, 1f),
+            });
+        }
+    }
+
     [Description("Whether another finds its place the same way, whatever line, range or owners each states. Light counts by the channel it reads")]
     public bool Alike(CoverageSource other)
         => GetType() == other.GetType() && (this is not Light own || other is not Light others || own.Channel == others.Channel);
@@ -179,12 +200,13 @@ public closed record CoverageSource {
             Objects { Ids: var ids } => new() { Guides = [PlaneRole.ObjectId], Owners = ids },
             Materials { Ids: var ids } => new() { Guides = [PlaneRole.MaterialId], Owners = ids },
             Subject => new() { Subject = true },
+            Regions => new() { Regions = true },
         };
 
     [Description("How far finding the place reads around a pixel, none when the whole picture decides it")]
     internal Option<EffectReach> ReachOf(EffectContext context)
         => this switch {
-            Ramp or Shape or Soil or Light or Color or Distance or Elevation or Facing or Objects or Materials or Subject => new EffectReach(0),
+            Ramp or Shape or Soil or Light or Color or Distance or Elevation or Facing or Objects or Materials or Subject or Regions => new EffectReach(0),
             Clouds => new EffectReach(4, 4),
             Dust { Frames: false } dust => context.Reads.Bind(reads => reads(dust.Search(context)).ToOption()),
             Sky => context.Guide(PlaneRole.Depth).Map(static _ => new EffectReach(0)),
@@ -197,7 +219,7 @@ public closed record CoverageSource {
         return this switch {
             Shape { Region: var region } => region.Across(context.Canvas),
             Dust dust => Marked(dust.Search(context)),
-            Ramp or Soil or Light or Color or Distance or Elevation or Facing or Objects or Materials or Subject or Clouds or Sky or Scattered or Image or Peaks => None,
+            Ramp or Soil or Light or Color or Distance or Elevation or Facing or Objects or Materials or Subject or Regions or Clouds or Sky or Scattered or Image or Peaks => None,
         };
 
         static double Marked(ImageFilter.Defects search) => 2d * (search.Spots + search.Growth);
@@ -262,6 +284,7 @@ public closed record CoverageSource {
             Objects { Ids: var ids } => Owned(PlaneRole.ObjectId, ids, context),
             Materials { Ids: var ids } => Owned(PlaneRole.MaterialId, ids, context),
             Subject => context.Subject.ToFin(Fault.Of(ImagingReason.Missing, nameof(context.Subject))).Map(static plane => Some(plane)),
+            Regions regions => context.Regions.ToFin(Fault.Of(ImagingReason.Missing, nameof(context.Regions))).Map(found => Some(context.Drawn(regions.Share(found, context.Seeded(regions.Seed))))),
         };
 
     // --- [PLANES]

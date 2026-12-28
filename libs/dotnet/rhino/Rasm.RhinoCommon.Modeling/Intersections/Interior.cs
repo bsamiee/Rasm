@@ -21,6 +21,14 @@ public closed record Interior {
         [MethodShape]
         public static Fin<Solid> Validated(Brep brep) => Fault.Unless(brep.IsSolid, RhinoReason.Invalid, brep.ObjectType).Map(_ => new Solid(brep));
 
+        [Description("A closed brep or extrusion as a solid, held until the scope ends")]
+        public static IO<Solid> Of(GeometryBase shape)
+            => IO.lift(() => Fault.Unless(shape is Brep { IsSolid: true, IsValid: true } or Extrusion { IsSolid: true, IsValid: true }, RhinoReason.Unsupported, shape.ObjectType))
+                .Bind(_ => shape is Extrusion extrusion
+                    ? Scopes.Acquired(Calls.Of(() => extrusion.ToBrep(splitKinkyFaces: true)))
+                    : IO.lift(() => Conversions.Cast<Brep>(shape, shape.ObjectType)))
+                .Bind(static brep => IO.lift(() => Validated(brep)));
+
         public static IO<TResult> With<TResult>(SubD subd, SubDToBrepOptions options, Func<Solid, IO<TResult>> read)
             => Calls.OnGeometry([subd], Scopes.Acquired(Calls.Of(() => subd.ToBrep(options))).Bind(static brep => IO.lift(Validated(brep))).Bind(read).Bracket());
 

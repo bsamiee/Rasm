@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using CommunityToolkit.HighPerformance;
 using Rasm.Drafting;
@@ -25,15 +24,6 @@ using Rhino.Render;
 namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-[Description("The most texels across one repeat a caller accepts. Memory and forming time grow with their square")]
-public sealed record TexelAllowance([property: Range(1, int.MaxValue)] int Most) {
-    [Description("Widest a texel may be, in pixels of a picture or dots of a print")]
-    [Range(0d, double.MaxValue, MinimumIsExclusive = true)] public double Pixels { get; init; } = 1d;
-
-    [Description("Share of the picture that may stay coarser")]
-    [Range(0d, 1d)] public double Share { get; init; }
-}
 
 [Description("What a camera sees of a document, with one pixel for each pixel of a picture or dot of a print")]
 public sealed record SceneView(CameraView Camera) {
@@ -76,6 +66,12 @@ public sealed record MaterialResolution(Guid Material, string Name, [property: D
     [Description("Design behind maps formed for one object alone. They get finer as its texels do, where ObjectForming follows the document")]
     public Option<Guid> Design { get; init; }
 
+    [Description("Widest a texel may be, in pixels of a picture or dots of a print")]
+    public double Pixels { get; internal init; }
+
+    [Description("Share of a picture that may stay coarser")]
+    public double Share { get; internal init; }
+
     internal Seq<Seq<ShownRepeat>> Views { get; init; }
 
     [Description("Whether Prepare can form it finer")]
@@ -88,32 +84,35 @@ public sealed record MaterialResolution(Guid Material, string Name, [property: D
     public UnitsNet.Length Width => UnitsNet.Length.FromMeters(Quantities.Exact(Views.Flatten().Fold(default(ShownRepeat), (held, row) => row.Texel(Held) > held.Texel(Held) ? row : held).Meters));
 
     [Description("Share of the picture with texels wider than allowed, in the view where it is largest")]
-    public double Coarse(TexelAllowance allowance) => Views.Map(rows => rows.Filter(row => row.Texel(Held) > allowance.Pixels).Sum(static row => row.Share)).Max(0d);
+    public double Coarse => Views.Map(rows => rows.Filter(row => row.Texel(Held) > Pixels).Sum(static row => row.Share)).Max(0d);
 
-    public bool IsFine(TexelAllowance allowance) => Coarse(allowance) <= allowance.Share;
+    public bool IsFine => Coarse <= Share;
 
-    [Description("Texels across and up one repeat that would do, whatever the allowance limits them to. A design takes the larger side")]
-    public Size Enough(TexelAllowance allowance) {
-        ShownRepeat finest = Views.Map(rows => rows.OrderByDescending(row => row.Texel(Held)).Aggregate((Spare: allowance.Share, Kept: default(ShownRepeat)), static (held, row) =>
-            held.Spare >= row.Share ? held with { Spare = held.Spare - row.Share } : (double.NegativeInfinity, held.Kept + row)).Kept).Fold(default(ShownRepeat), static (held, next) => held + next);
-        return new(Side(finest.Across), Side(finest.Up));
+    [Description("Texels across and up one repeat that would do. A design takes the larger side")]
+    public Size Enough {
+        get {
+            ShownRepeat finest = Views.Map(rows => rows.OrderByDescending(row => row.Texel(Held)).Aggregate((Spare: Share, Kept: default(ShownRepeat)), static (held, row) =>
+                held.Spare >= row.Share ? held with { Spare = held.Spare - row.Share } : (double.NegativeInfinity, held.Kept + row)).Kept).Fold(default(ShownRepeat), static (held, next) => held + next);
+            return new(Side(finest.Across), Side(finest.Up));
 
-        int Side(double shown) => int.Max(1, int.CreateSaturating(double.Ceiling(shown / allowance.Pixels)));
+            int Side(double shown) => int.Max(1, int.CreateSaturating(double.Ceiling(shown / Pixels)));
+        }
     }
 
     // --- [OPERATIONS]
 
-    public static IO<Seq<MaterialResolution>> Read(RhinoDoc doc, params Seq<SceneView> views)
-        => views.MapM(view => ShownScene.Of(doc, view).Bind(static scene => scene.Read()).Bracket()).Map(static read =>
+    [Description("Every material the views show, the coarsest first. A texel may be as wide as the pixels say, and a share of each picture may stay coarser")]
+    public static IO<Seq<MaterialResolution>> Read(RhinoDoc doc, Seq<SceneView> views, double pixels = 1d, double share = 0d)
+        => views.MapM(view => ShownScene.Of(doc, view).Bind(static scene => scene.Read()).Bracket()).Map(read =>
             toSeq(read.Flatten().GroupBy(static row => (row.Material, row.Held, row.Pictures))
-                .Select(static alike => alike.Aggregate(static (held, next) => held with { Views = held.Views + next.Views }))
+                .Select(alike => alike.Aggregate(static (held, next) => held with { Views = held.Views + next.Views }) with { Pixels = pixels, Share = share })
                 .OrderByDescending(static row => row.Widest)).Strict());
 
-    [Description("Forms finer maps first and changes the document once all of them exist. Answers every row in its place, with the texels its material holds now")]
-    public static IO<Seq<MaterialResolution>> Prepare(RhinoDoc doc, TexelAllowance allowance, params Seq<MaterialResolution> rows)
-        => from held in IO.lift(() => toSeq(rows.Filter(static row => row.Forms).GroupBy(static row => row.Material, row => row.Enough(allowance)))
+    [Description("Forms finer maps first and changes the document once all of them exist. Answers every row in its place, with the texels its material holds now. Memory and forming time grow with the square of the most texels a repeat may take")]
+    public static IO<Seq<MaterialResolution>> Prepare(RhinoDoc doc, int most, params Seq<MaterialResolution> rows)
+        => from held in IO.lift(() => toSeq(rows.Filter(static row => row.Forms).GroupBy(static row => row.Material, static row => row.Enough))
                 .Choose(alike => Contents.Live<DesignMaterial>(doc, alike.Key).Map(material =>
-                    (Material: material, Needed: int.Min(allowance.Most, alike.Max(static size => int.Max(size.Width, size.Height))))))
+                    (Material: material, Needed: int.Min(most, alike.Max(static size => int.Max(size.Width, size.Height))))))
                 .Traverse(row => row.Material.Binding.Read().Map(finish =>
                     (row.Material, Finish: finish, Texels: DesignMaterial.Forming.IsSucc ? int.Max(finish.Texels, row.Needed) : finish.Texels))).As()).OnMainThread
            let finer = held.Filter(static row => row.Texels > row.Finish.Texels).Strict()
@@ -303,8 +302,8 @@ file sealed record ShownScene(ViewportInfo Projection, Size Pixels, double Meter
         return from first in Layer(Surfaces)
                from behind in clear.Count is 0 ? IO.pure(Seq<PictureLayer>()) : Layer(Surfaces.Filter(row => !clear.Contains(row.Number)).Strict()).Map(static layer => Seq(layer))
                let layers = first.Cons(behind)
-               from seen in MaterialBake.InBackground(IO.lift(environment => toSeq(Merged(ParallelEnumerable.Range(0, layers.Count * grid.Height)
-                   .WithCancellation(environment.Token).SelectMany(at => Merged(Row(at / grid.Height, at % grid.Height, layers))))).Strict()))
+               from seen in IO.lift(environment => toSeq(Merged(ParallelEnumerable.Range(0, layers.Count * grid.Height)
+                   .WithCancellation(environment.Token).SelectMany(at => Merged(Row(at / grid.Height, at % grid.Height, layers))))).Strict()).OffMainThread
                select toSeq(seen.GroupBy(static row => row.Key.Map, static row => row.Value)).Map(static rows => new MaterialResolution(rows.Key.Material, rows.Key.Name, rows.Key.Held) {
                    Pictures = rows.Key.Pictures,
                    Design = rows.Key.Design,

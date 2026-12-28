@@ -4,7 +4,6 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Interchange;
@@ -47,8 +46,8 @@ internal static class MaterialFiles {
         string stem = Path.GetFileNameWithoutExtension(file.To());
         return (Matches(file, LibraryExtension), s_surfaces.Find(format => format.Holds(file.To()))) switch {
             (true, _) => IO.pure(Seq((stem, Contents.Create(doc, new ContentSource.Library(file)), Option<MaterialAppearance>.None))),
-            (_, { IsSome: true } format) => format.Traverse(held => MaterialBake.InBackground(held.Read(file.To()))).As().Bind(read =>
-                read.IfNone([]).MapM(material => from surface in MaterialBake.Import(material.Maps, Some(doc))
+            (_, { IsSome: true } format) => format.Traverse(held => held.Read(file.To()).OffMainThread).As().Bind(read =>
+                read.IfNone([]).MapM(material => from surface in MaterialSampling.Import(material.Maps, Some(doc))
                                                  from told in unless(material.Unread.IsEmpty, Notice.Tell($"{material.Name}: {string.Join(", ", material.Unread)} could not be read")).As()
                                                  select Stated(material.Name, surface))),
             _ => MaterialFinish.Open(file).Map(finish => Seq(Stated(stem, finish))),
@@ -119,13 +118,12 @@ internal static class MaterialFiles {
 
     // --- [MAPS]
 
-    internal static IO<Option<MaterialBake>> LastFormed(StudioState state)
-        => IO.lift(() => state.Held.Entry.Bind(entry => Optional(state.Document.RenderMaterials.Find(entry.Id) as DesignMaterial)).Bind(static held => held.Shown)).OnMainThread;
+    internal static IO<Option<DesignMaterial>> LastFormed(StudioState state)
+        => IO.lift(() => state.Held.Entry.Bind(entry => Optional(state.Document.RenderMaterials.Find(entry.Id) as DesignMaterial)).Filter(static held => held.HasMaps)).OnMainThread;
 
-    internal static FinishMaps Formerly(MaterialBake bake) => new(bake.Identity, (_, properties) => bake.Maps(properties));
-
-    internal static IO<(FinishMaps Source, bool Former)> Maps(StudioState state, MaterialFinish finish)
-        => +(finish.Maps(Some(state.Document)).Map(static maps => (maps, false)) | @catch(static error => !error.IsCancellation, error => LastFormed(state).Bind(last => IO.lift(last.Map(static bake => (Formerly(bake), true)).ToFin(error)))));
+    internal static IO<(MaterialMaps Maps, bool Former)> Maps(StudioState state, MaterialFinish finish, int texels, params Seq<MaterialProperty> properties)
+        => +(finish.Maps(texels, properties, Some(state.Document)).Map(static maps => (Maps: maps, Former: false))
+            | @catch(static error => !error.IsCancellation, error => LastFormed(state).Bind(last => IO.lift(last.ToFin(error))).Bind(held => held.Maps(properties)).Map(static maps => (Maps: maps, Former: true))));
 
     // --- [DESIGNS]
 
@@ -143,20 +141,16 @@ internal static class MaterialFiles {
 
     // --- [MODEL]
 
-    private static IO<RenderMaterial> Physical(StudioState state, MaterialFinish finish)
-        => IO.lift(() => state.Held.Entry.Filter(_ => (state.Appearance, state.Name) == (state.Held.Appearance, state.Held.Name))
-                .Bind(entry => Optional(state.Document.RenderMaterials.Find(entry.Id) as DesignMaterial))).OnMainThread
-            .Bind(stored => stored.Match(
-                Some: held => held.Physical(state.Document, RenderTexture.TextureGeneration.Allow),
-                None: () => MaterialBake.Of(finish, Some(state.Document)).Bind(bake => bake.Physical(state.Document, finish, state.Name))));
-
     internal static Fin<IO<Unit>> BakedCopy(StudioState state)
-        => OnTarget(state, static (held, finish, target) => Contents.Pending(Physical(held, finish))
+        => OnTarget(state, static (held, finish, target) => Contents.Pending(finish.Physical(held.Document, held.Name))
             .Bind(material => target.Assign(held.Document, new StoredMaterial(material)))
             .Bind(material => held.Bring(bench => bench.With(new Subject.Stored(material.Id)))).Bracket().OnMainThread);
 
+    private static Seq<RenderMaterial> Designs(RhinoDoc doc)
+        => toSeq(doc.RenderMaterials).Filter(static material => (material is DesignMaterial || ObjectForming.IsFormed(material)) && MaterialFinish.Of(material).IsSucc);
+
     private static IO<Unit> Portable(RhinoDoc doc)
-        => from designs in IO.lift(() => toSeq(doc.RenderMaterials).Filter(static material => material is DesignMaterial { Finish.IsSucc: true } or FormedMaterial { Finish.IsSucc: true }).Strict()).OnMainThread
+        => from designs in IO.lift(() => Designs(doc).Strict()).OnMainThread
            from replaced in (from baked in designs.MapM(material => Contents.Pending(Contents.Create(doc, new ContentSource.Physical(material))).Map(surface => (Material: material, Surface: surface)))
                              from committed in Commits.Commit(doc, "Make This Model Portable",
                                  baked.IterM(static row => Contents.Replace(row.Material, row.Surface).Map(static _ => unit)))
@@ -174,7 +168,7 @@ internal static class MaterialFiles {
 
     private static IO<Unit> Repeat(StudioState state, OfferedFile offered)
         => offered.Format.Match(
-            None: () => Library(state.Document, Physical(state, offered.Finish)),
+            None: () => Library(state.Document, offered.Finish.Physical(state.Document, state.Name)),
             Some: format => from file in Ask(state.Document, FileChoice.Save, $"Save {format.Name}", format.Written)
                             from saved in (format, offered.Finish.Width == offered.Finish.Formed && DesignMaterial.Forming.IsSucc) switch {
                                 (MaterialExr, true) => Streamed(state.Document, offered.Finish, state.Bench.Delivery.Texels, file),
@@ -183,17 +177,14 @@ internal static class MaterialFiles {
                             select saved);
 
     private static IO<Unit> Tiled(StudioState state, MaterialFinish finish, MaterialFormat format, FilePath file)
-        => from read in Maps(state, finish)
-           from extent in IO.lift(PixelExtent.Validated(state.Bench.Delivery.Texels, state.Bench.Delivery.Texels))
-           from maps in MaterialBake.InBackground(read.Source.Read(extent, format.Properties))
-           from laid in IO.lift(() => maps.At(finish.Width))
-           from saved in MaterialBake.InBackground(format.Write(laid, file.To()))
-           from told in when(read.Former, Notice.Tell(string.Create(LocalText.Culture, $"{Path.GetFileName(file.To())} holds the maps as they were last formed, {maps.Extent.Width:N0} pixels a side."))).As()
+        => from read in Maps(state, finish, state.Bench.Delivery.Texels, format.Properties)
+           from laid in IO.lift(() => read.Maps.At(finish.Width))
+           from saved in format.Write(laid, file.To()).OffMainThread
+           from told in when(read.Former, Notice.Tell(string.Create(LocalText.Culture, $"{Path.GetFileName(file.To())} holds the maps as they were last formed, {read.Maps.Extent.Width:N0} pixels a side."))).As()
            select unit;
 
     private static IO<Unit> Streamed(RhinoDoc doc, MaterialFinish finish, int texels, FilePath file)
-        => DesignMaterial.Resolve(finish.Design, doc).Bind(design => MaterialBake.InBackground(
-            FilePublication.Write(file, stream => (finish with { Design = design }).Write(stream, texels), durability: Durability.Atomic)));
+        => FilePublication.Write(file, stream => finish.Write(stream, texels, Some(doc)), durability: Durability.Atomic).OffMainThread;
 
     // --- [OBJECTS]
 
@@ -209,12 +200,12 @@ internal static class MaterialFiles {
     private static IO<Unit> Baked(StudioState state, OfferedFile offered, SurfaceTarget target)
         => from format in IO.lift(offered.Format.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFormat))))
            from file in Ask(state.Document, FileChoice.Save, $"Save {format.Name}", format.Written)
-           from read in new ObjectMaps(state.Bench.Delivery.Texels) { Face = state.Bench.Delivery.Side, Forming = Some(Building.Forming) }.Read(state.Document, target, format.Properties)
-           from saved in MaterialBake.InBackground((format switch {
+           from read in Building.Forming.Maps(state.Document, target, state.Bench.Delivery.Texels, format.Properties, state.Bench.Delivery.Side)
+           from saved in (format switch {
                GltfMaterials gltf => gltf with { Shape = read.Shape },
                UsdMaterials usd => usd with { Shape = read.Shape },
                _ => format,
-           }).Write(read.Maps, file.To()))
+           }).Write(read.Maps, file.To()).OffMainThread
            from faced in IO.lift(() => !target.Face.IsSet && state.Document.Objects.FindId(target.Object)?.HasSubobjectMaterials is true).OnMainThread
            from told in Notice.Tell($"{Path.GetFileName(file.To())} holds {(read.Shape.IsSome && format is GltfMaterials or UsdMaterials ? "this object at its place in the model, with its maps" : "the maps of this object, in its own texture space")}."
                + (faced ? " Materials set on its faces are left out. Select a face to bake it." : ""))
@@ -275,7 +266,7 @@ internal static class MaterialFiles {
         },
         new Group<StudioState>(
             Row.Run<StudioState>("Make This Model Portable", static state => Portable(state.Document)) with {
-                Shown = static state => toSeq(state.Document.RenderMaterials).Exists(static material => material is DesignMaterial or FormedMaterial),
+                Shown = static state => !Designs(state.Document).IsEmpty,
                 Help = "Bake every design to a Physically Based material with the maps it shows, as one undo. Walls with maps of their own keep those. Each keeps its source design.",
             },
             Row.Run<StudioState>("Light with an Image", static state => Environment(state.Document)) with {

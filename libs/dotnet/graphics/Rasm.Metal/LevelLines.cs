@@ -24,11 +24,11 @@ public sealed record LevelLines(Picture Field, PixelExtent Extent, Seq<float> Le
     public IO<Seq<(float Level, VectorPath Path)>> Traced(MetalRenderer renderer) => Traced(renderer, [.. Levels.Order()], curves: 1 << 16, paths: 1 << 12);
 
     private IO<Seq<(float Level, VectorPath Path)>> Traced(MetalRenderer renderer, float[] levels, int curves, int paths) {
-        KernelRun run = new(new KernelPlan(typeof(LevelLines).Assembly, BundledNativeLibrary.Export(nameof(NativeMethods.vector_contours_plan)), Extent, PlannedRun.Pinned(pins => Stated(pins, levels, curves, paths))) {
-            Reads = [((uint)vector_contours_role.field, Field), .. Slopes.Map(static slopes => ((uint)vector_contours_role.slopes, (KernelResource)slopes)).ToSeq()],
-            Writes = [(uint)vector_contours_role.paths, (uint)vector_contours_role.verbs, (uint)vector_contours_role.points, (uint)vector_contours_role.levels, (uint)vector_contours_role.counts],
-        }, KernelOutput.Rows.Of<vector_path>(paths), KernelOutput.Rows.Of<VectorVerb>(curves + 2 * paths), KernelOutput.Rows.Of<Vector2>((Smoothness > 0f ? 3 : 1) * curves + paths),
-            KernelOutput.Rows.Of<uint>(paths), KernelOutput.Rows.Of<vector_contour_counts>(1));
+        KernelRun run = PlannedOperation.Of(nameof(NativeMethods.vector_contours_plan), pins => Stated(pins, levels, curves, paths),
+            [vector_contours_role.paths, vector_contours_role.verbs, vector_contours_role.points, vector_contours_role.levels, vector_contours_role.counts],
+            [(vector_contours_role.field, Field), (vector_contours_role.slopes, Slopes)])
+            .Run(Extent, version: None, KernelOutput.Rows.Of<vector_path>(paths), KernelOutput.Rows.Of<VectorVerb>(curves + 2 * paths),
+                KernelOutput.Rows.Of<Vector2>((Smoothness > 0f ? 3 : 1) * curves + paths), KernelOutput.Rows.Of<uint>(paths), KernelOutput.Rows.Of<vector_contour_counts>(1));
         return from read in renderer.Measured((run.Rows(0).Read<vector_path>(), run.Rows(1).Read<VectorVerb>(), run.Rows(2).Read<Vector2>(), run.Rows(3).Read<uint>(), run.Rows(4).Read<vector_contour_counts>())
                    .Apply(static (paths, verbs, points, places, counts) => (Paths: paths, Verbs: verbs, Points: points, Places: places, Counts: counts)).As())
                let counts = read.Counts.Span[0]

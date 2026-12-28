@@ -160,6 +160,14 @@ public unsafe class MaterialLibrary : IDisposable {
         => MemoryTexture.Of(extent, lanes is 3 ? 4 : lanes, scalar).Map<SurfaceTexture>(static made => made);
 
     internal virtual Fin<SurfaceTexture> Filled(PixelFrame picture, Option<ColorEncoding> straight)
+        => picture.Content is PixelContent.Values { Whole: true }
+            ? from numbers in picture.UInt32Samples.ToFin(Fault.Of(ImagingReason.Missing, nameof(PixelFrame.UInt32Samples)))
+              from texture in Allocated(picture.Extent, 1, TextureScalar.Uint32, mapped: true)
+              let copied = fun(() => numbers.Span.CopyTo(texture.Texels<uint>()))()
+              select texture
+            : Colored(picture, straight);
+
+    private Fin<SurfaceTexture> Colored(PixelFrame picture, Option<ColorEncoding> straight)
         => from texture in Allocated(picture.Extent, 4, TextureScalar.Float32, mapped: true)
            from filled in picture.Read(straight.IsSome ? AlphaConvention.Straight : AlphaConvention.Associated, (top, rows) => {
                int height = rows.Length / picture.Extent.Width;

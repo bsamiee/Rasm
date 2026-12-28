@@ -21,7 +21,7 @@ namespace MaterialStudio.Editing;
 internal static class JointEditor {
     private const float Enlarged = 5f * 72f / 0.0254f;
     private const float Behind = 0.014f;
-    private const float Proud = 0.004f;
+    private const float Proud = 0.006f;
     private const double Usual = 0.01;
     private const int Steps = 32;
     private static readonly ElementStyle s_unit = Filled(0.3f);
@@ -34,9 +34,12 @@ internal static class JointEditor {
     // --- [SECTION]
 
     extension(material_joint joint) {
-        internal float Depth(float at)
+        private float Lined(float at, float width)
+            => joint.line.width > 0f ? joint.line.rise * float.Max(0f, 1f - float.Pow(float.Abs(at) * width / joint.line.width, float.Max(joint.line.fullness, 0.1f))) : 0f;
+
+        private float Depth(float at, float width)
             => joint.recess + 0.5f * float.Abs(joint.splay) + joint.hollow * (1f - float.Pow(float.Abs(at), joint.fullness))
-                + 0.5f * joint.splay * at * float.Sin(joint.shed);
+                + 0.5f * joint.splay * at * float.Sin(joint.shed) - joint.Lined(at, width);
 
         private material_joint Edged(float foot, float head) {
             float shed = float.Abs(float.Sin(joint.shed)) > 0.5f ? joint.shed : float.Pi / 2f;
@@ -45,14 +48,14 @@ internal static class JointEditor {
         }
     }
 
-    internal static Grips<material_joint> Points(float width) {
+    private static Grips<material_joint> Points(float width) {
         return Grips.Fixed(
-            Point(-1f, static (joint, depth) => joint.Edged(depth, joint.Depth(1f))),
-            Point(0f, static (joint, depth) => joint with { hollow = depth - joint.recess - 0.5f * float.Abs(joint.splay) }),
-            Point(1f, static (joint, depth) => joint.Edged(joint.Depth(-1f), depth)));
+            Point(-1f, (joint, depth) => joint.Edged(depth, joint.Depth(1f, width))),
+            Point(0f, (joint, depth) => joint with { hollow = depth + joint.Lined(0f, width) - joint.recess - 0.5f * float.Abs(joint.splay) }),
+            Point(1f, (joint, depth) => joint.Edged(joint.Depth(-1f, width), depth)));
 
         Lens<material_joint, Vector2> Point(float at, Func<material_joint, float, material_joint> moved)
-            => Lens<material_joint, Vector2>.New(joint => new Vector2(-joint.Depth(at), at * width / 2f), to => joint => moved(joint, -to.X));
+            => Lens<material_joint, Vector2>.New(joint => new Vector2(-joint.Depth(at, width), at * width / 2f), to => joint => moved(joint, -to.X));
     }
 
     // --- [DESIGNS]
@@ -66,27 +69,17 @@ internal static class JointEditor {
 
     private static Seq<Row<MaterialDesign>> Edited(MaterialDesign design, MaterialControl<material_pointing> pointing) {
         MaterialControl<material_joint> joint = pointing.Control(static (ref material_pointing held) => ref held.joint);
+        float width = Width(design);
         return [
-            Row.Of<MaterialDesign, MaterialPreset<material_joint>>("Shape", joint.Base,
-                (held, shape) => held.Edit(joint.Set(shape)), static _ => new Domain<MaterialPreset<material_joint>>.Offered(Shapes),
-                Some(new Key.Named(nameof(Shapes)).Under(joint.Property.Key))) with {
-                Face = static (_, shape) => new Item<MaterialPreset<material_joint>>(shape.Title) { Terms = shape.Synonyms, Note = shape.Source },
-            },
-            Section(Width(design)).Under(StateScope.Of(joint.Property)),
+            joint.Preset with { Name = "Shape" },
+            (Row.Of(joint.Property) with { Name = "Section", Help = "Drag an edge to rake or slope the joint, and its middle to hollow or round it." }).Drawn(held => Drawn(held, width)),
         ];
     }
-
-    private static Seq<MaterialPreset<material_joint>> Shapes => MaterialListing.Current.Presets<material_joint>();
 
     private static float Width(MaterialDesign design)
         => (float)UnitLayout.Of(design).Last.Map(static layout => layout.Numbers.Beside).Filter(static width => width > 0d).IfNone(Usual);
 
     // --- [DRAWING]
-
-    internal static Field<material_joint, material_joint> Section(float width)
-        => (Row.Of<material_joint, material_joint>("Section", static joint => Some(joint), static (_, next) => next) with {
-            Help = "Drag an edge to rake or slope the joint, and its middle to hollow or round it.",
-        }).Drawn(value => Drawn(value, width));
 
     private static View Drawn(Bound<material_joint> value, float width) {
         float joint = width / 2f;
@@ -95,7 +88,7 @@ internal static class JointEditor {
         return new Interaction.Drag<material_joint>(value, Points(width)).Drawn(plane, [
             Unit(-shown, -joint), Unit(joint, shown),
             .. value.Value.Map<View>(held => Closed(s_mortar, [
-                .. toSeq(Range(0, Steps + 1)).Map(step => 2f * step / Steps - 1f).Map(at => new Vector2(-held.Depth(at), at * joint)),
+                .. toSeq(Range(0, Steps + 1)).Map(step => 2f * step / Steps - 1f).Map(at => new Vector2(-held.Depth(at, width), at * joint)),
                 new Vector2(-Behind, joint), new Vector2(-Behind, -joint),
             ])).ToSeq(),
         ]) with {

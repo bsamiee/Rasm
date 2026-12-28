@@ -31,7 +31,7 @@ internal sealed record FieldChain(ReadOnlyMemory<byte> Record, ReadOnlyMemory<by
 
 [Description("Numbers side by side in a record that follow a field, by the bytes before them")]
 internal sealed record FieldControl(Field Field, int Offset, int Lanes) {
-    internal field_reach Reach { get; init; }
+    internal FieldReach Reach { get; init; }
 
     internal static FieldControl Of<TRecord, TNumber>(FieldMember<TRecord, TNumber> member, Field field) where TRecord : unmanaged where TNumber : unmanaged
         => new(field, Field.Offset(member), Unsafe.SizeOf<TNumber>() / sizeof(float));
@@ -169,7 +169,7 @@ internal static class DrawnEffect {
 internal static class FollowedNumbers {
     extension(FieldGraph graph) {
         [Description("The graph with a number of a record that varies with a picture")]
-        internal FieldGraph Following<TRecord>(VaryingNumber number, FieldMember<TRecord, float> member, int start = 0, field_reach reach = field_reach.texel) where TRecord : unmanaged
+        internal FieldGraph Following<TRecord>(VaryingNumber number, FieldMember<TRecord, float> member, int start = 0, FieldReach reach = FieldReach.Texel) where TRecord : unmanaged
             => number.Followed.Fold(graph, (held, follows) => held with { Controls = held.Controls.Add(FieldControl.Of(member, follows) with { Offset = start + Field.Offset(member), Reach = reach }) });
     }
 

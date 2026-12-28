@@ -8,7 +8,6 @@ using System.Text.Json;
 using BitFaster.Caching;
 using Foundation;
 using Metal;
-using Rasm.ClangSharp;
 using Rasm.Imaging.Color;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
@@ -387,10 +386,8 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         => from readable in IO.lift(() => Fault.Unless(texture.Supports(Device, MTLTextureUsage.ShaderRead), ImagingReason.Unsupported,
                (texture.Label, texture.TextureType, texture.StorageMode, texture.Usage)))
            from held in IO.lift(() => TextureLease.Lent(texture))
-           from digest in Measured(new KernelRun(new KernelPlan(KernelRecord.Shaders, BundledNativeLibrary.Export(nameof(Planners.imaging_measurement_plan)), held.Shape.Extent,
-               PlannedRun.Pinned(static pins => new imaging_measurement { rows = pins.Of<Imaging_measured>(new Imaging_measured[1]), row_count = 1 })) {
-               Reads = [((uint)imaging_measurement_role.picture, new KernelVolume.Held(held))], Writes = [(uint)imaging_measurement_role.digest],
-           }, KernelOutput.Rows.Of<UInt128>(1)).Rows().Read<UInt128>(), WorkPace.Frame)
+           from digest in Measured(PlannedOperation.Of(nameof(Planners.imaging_measurement_plan), static pins => new imaging_measurement { rows = pins.Of<Imaging_measured>(new Imaging_measured[1]), row_count = 1 },
+               imaging_measurement_role.digest, [(imaging_measurement_role.picture, new KernelVolume.Held(held))]).Run(held.Shape.Extent, version: None, KernelOutput.Rows.Of<UInt128>(1)).Rows().Read<UInt128>(), WorkPace.Frame)
            select digest.Span[0];
 
     // --- [READ_BACKS]

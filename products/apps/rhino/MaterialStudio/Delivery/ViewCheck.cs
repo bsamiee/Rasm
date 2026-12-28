@@ -26,24 +26,24 @@ namespace MaterialStudio.Delivery;
 internal sealed record ViewedMaterial(MaterialResolution Found, MaterialResolution Ready) {
     internal Key Key => new Key.Named(string.Join('|', Found.Pictures)).Under(Item.KeyOf(Found.Material));
 
-    private int Needed(TexelAllowance allowance) => Ready.Enough(allowance) switch { var size => int.Max(size.Width, size.Height) };
+    private int Needed => int.Max(Ready.Enough.Width, Ready.Enough.Height);
 
-    internal double Narrower(TexelAllowance allowance) => (double)Ready.Held.Width / Needed(allowance);
+    internal double Narrower => (double)Ready.Held.Width / Needed;
 
-    internal bool CanNarrow(StudioState state, TexelAllowance allowance)
-        => Ready.Forms && !Ready.IsFine(allowance) && state.Materials.Find(entry => entry.Id == Ready.Material).Bind(static entry => entry.Finish).Exists(static finish => !finish.IsMapped);
+    internal bool CanNarrow(StudioState state)
+        => Ready.Forms && !Ready.IsFine && state.Materials.Find(entry => entry.Id == Ready.Material).Bind(static entry => entry.Finish).Exists(static finish => !finish.IsMapped);
 
-    internal string Told(StudioState state, TexelAllowance allowance) {
-        string found = string.Create(LocalText.Culture, $"{Found.Coarse(allowance):P0} of the picture was coarser than a pixel");
-        return (Ready.Forms, Ready.IsFine(allowance), CanNarrow(state, allowance)) switch {
+    internal string Told(StudioState state) {
+        string found = string.Create(LocalText.Culture, $"{Found.Coarse:P0} of the picture was coarser than a pixel");
+        return (Ready.Forms, Ready.IsFine, CanNarrow(state)) switch {
             (true, true, _) => string.Create(LocalText.Culture, $"{found}. Formed again at {Ready.Held.Width:N0} texels, from {Found.Held.Width:N0}, and fine enough now."),
             (true, false, true) => string.Create(LocalText.Culture,
-                $"{found}. It has {Ready.Held.Width:N0} texels and needs {Needed(allowance):N0}. A repeat of {state.Units.Format(Ready.Width * Quantities.Exact(Narrower(allowance)))} is fine enough with what it has."),
-            (true, false, false) => string.Create(LocalText.Culture, $"{found}. It has {Ready.Held.Width:N0} texels and needs {Needed(allowance):N0}."),
+                $"{found}. It has {Ready.Held.Width:N0} texels and needs {Needed:N0}. A repeat of {state.Units.Format(Ready.Width * Quantities.Exact(Narrower))} is fine enough with what it has."),
+            (true, false, false) => string.Create(LocalText.Culture, $"{found}. It has {Ready.Held.Width:N0} texels and needs {Needed:N0}."),
             (false, _, _) when Ready.Design.IsSome => string.Create(LocalText.Culture,
-                $"{found}. The maps of this wall are {Ready.Held.Width:N0} by {Ready.Held.Height:N0} texels and this view needs {Ready.Enough(allowance).Width:N0} by {Ready.Enough(allowance).Height:N0}. More texels in its design form them finer, up to {Building.Forming.Side:N0} on the longer side."),
+                $"{found}. The maps of this wall are {Ready.Held.Width:N0} by {Ready.Held.Height:N0} texels and this view needs {Ready.Enough.Width:N0} by {Ready.Enough.Height:N0}. More texels in its design form them finer, up to {Building.Forming.Side:N0} on the longer side."),
             (false, _, _) => string.Create(LocalText.Culture,
-                $"{found}. Its images are {Ready.Held.Width:N0} by {Ready.Held.Height:N0} pixels and this view needs {Ready.Enough(allowance).Width:N0} by {Ready.Enough(allowance).Height:N0}. Only larger images help."),
+                $"{found}. Its images are {Ready.Held.Width:N0} by {Ready.Held.Height:N0} pixels and this view needs {Ready.Enough.Width:N0} by {Ready.Enough.Height:N0}. Only larger images help."),
         };
     }
 }
@@ -71,10 +71,10 @@ internal static class ViewCheck {
             Shown = static state => state.Bench.Delivery.Viewed.Exists(static rows => !rows.IsEmpty),
             Identity = Some<Func<ViewedMaterial, Key>>(static row => row.Key),
             Face = static (state, row) => new Item<ViewedMaterial>(row.Found.Name) {
-                Note = row.Told(state, Allowance(state)),
+                Note = row.Told(state),
                 Actions = [
                     Row.Run<ViewedMaterial>("Narrow the Repeat", held => Narrowed(state, held)) with {
-                        Shown = held => held.CanNarrow(state, Allowance(state)),
+                        Shown = held => held.CanNarrow(state),
                         Help = "Forms less of the material at the same size, so the pattern comes back sooner across the wall.",
                     },
                 ],
@@ -83,8 +83,6 @@ internal static class ViewCheck {
         Row.Run<StudioState>("Render", static state => Rendered(state)) with {
             Help = "Renders with the renderer this model uses. Darkroom opens on the picture when it is installed.",
         }) { Name = "Render", Shown = static state => !state.Materials.IsEmpty };
-
-    private static TexelAllowance Allowance(StudioState state) => new(state.Bench.Delivery.Most) { Share = Unseen };
 
     // --- [CHECK]
 
@@ -96,26 +94,24 @@ internal static class ViewCheck {
                           select views,
             None: () => SceneView.Of(doc, new RenderJob()).Map(static view => Seq(view))));
 
-    private static IO<Unit> Checked(StudioState state) {
-        TexelAllowance allowance = Allowance(state);
-        return from views in Seen(state.Document, state.Bench.Delivery.Density)
-               from rows in MaterialResolution.Read(state.Document, views)
-               let coarse = rows.Filter(row => !row.IsFine(allowance)).Strict()
-               from ready in MaterialResolution.Prepare(state.Document, allowance, coarse)
-               let viewed = coarse.Zip(ready, static (found, now) => new ViewedMaterial(found, now)).Strict()
-               from kept in state.Bring(bench => bench with { Delivery = bench.Delivery with { Viewed = Some(viewed) } })
-               from told in Notice.Tell(viewed.Count(row => !row.Ready.IsFine(allowance)) switch {
-                   0 => $"{rows.Count} materials are fine enough for this view, {viewed.Count} of them formed again.",
-                   var left => $"{left} of {rows.Count} materials stay coarser than a pixel in this view. Material Studio lists them under Send.",
-               })
-               select told;
-    }
+    private static IO<Unit> Checked(StudioState state)
+        => from views in Seen(state.Document, state.Bench.Delivery.Density)
+           from rows in MaterialResolution.Read(state.Document, views, share: Unseen)
+           let coarse = rows.Filter(static row => !row.IsFine).Strict()
+           from ready in MaterialResolution.Prepare(state.Document, state.Bench.Delivery.Most, coarse)
+           let viewed = coarse.Zip(ready, static (found, now) => new ViewedMaterial(found, now)).Strict()
+           from kept in state.Bring(bench => bench with { Delivery = bench.Delivery with { Viewed = Some(viewed) } })
+           from told in Notice.Tell(viewed.Count(static row => !row.Ready.IsFine) switch {
+               0 => $"{rows.Count} materials are fine enough for this view, {viewed.Count} of them formed again.",
+               var left => $"{left} of {rows.Count} materials stay coarser than a pixel in this view. Material Studio lists them under Send.",
+           })
+           select told;
 
     private static IO<Unit> Narrowed(StudioState state, ViewedMaterial row)
         => from found in Calls.Of(() => state.Document.RenderMaterials.Find(row.Ready.Material)).OnMainThread
            from material in IO.lift(() => Conversions.Cast<DesignMaterial>(found, row.Ready.Material))
            from changed in Commits.Commit(state.Document, "Narrow the Repeat", material.Binding.Change(finish => finish with {
-               Placed = Some(finish.Width * Quantities.Exact(row.Narrower(Allowance(state)))),
+               Placed = Some(finish.Width * Quantities.Exact(row.Narrower)),
            }).Map(static _ => unit)).OnMainThread
            from again in Checked(state)
            select again;

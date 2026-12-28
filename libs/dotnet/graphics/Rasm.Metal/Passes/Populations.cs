@@ -70,10 +70,10 @@ public static class Populations {
 
     [Description("The graph with what the density, radius, light and pull of a scatter follow, each read at the place of an element. The scatter starts so many bytes into the record")]
     internal static FieldGraph Followed(FieldGraph graph, PointScatter places, int start)
-        => graph.Following(places.Density, static (ref metal_scatter_parameters held) => ref held.density, start, field_reach.element)
-            .Following(places.Size, static (ref metal_scatter_parameters held) => ref held.size, start, field_reach.element)
-            .Following(places.Gain, static (ref metal_scatter_parameters held) => ref held.gain, start, field_reach.element)
-            .Following(places.Attractor, static (ref metal_scatter_parameters held) => ref held.attractor, start, field_reach.element);
+        => graph.Following(places.Density, static (ref metal_scatter_parameters held) => ref held.density, start, FieldReach.Element)
+            .Following(places.Size, static (ref metal_scatter_parameters held) => ref held.size, start, FieldReach.Element)
+            .Following(places.Gain, static (ref metal_scatter_parameters held) => ref held.gain, start, FieldReach.Element)
+            .Following(places.Attractor, static (ref metal_scatter_parameters held) => ref held.attractor, start, FieldReach.Element);
 
     // --- [PLACES]
 

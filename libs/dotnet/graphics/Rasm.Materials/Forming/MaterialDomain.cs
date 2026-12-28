@@ -247,8 +247,8 @@ public sealed record MaterialSurroundings {
     [Description("Passes over the heights found from a map of normals. Omit for the usual 8")]
     public Option<Relief_relaxation> Relaxation { get; init; }
 
-    [Description("Areas that become regions")]
-    public Option<material_grouping> Grouping { get; init; }
+    [Description("Areas that become regions: a property of the surface, and what makes one region of it. The channel is a lane of that property")]
+    public Option<(MaterialProperty Property, RegionRule Rule)> Grouping { get; init; }
 
     [Description("Drawn units, which every stage takes as units of its own")]
     public Option<GivenOutline> Outline { get; init; }
@@ -266,7 +266,10 @@ public sealed record MaterialSurroundings {
                 exposure = Pinned(SkyView),
                 weathering = Pinned(Erosion),
                 wash = Pinned(Wash),
-                grouping = Pinned(Grouping),
+                grouping = Pinned(Grouping.Map(static held => new material_grouping {
+                    property = held.Property, lane = (uint)held.Rule.Channel, low = held.Rule.Levels.Low, high = held.Rule.Levels.High, step = float.IsFinite(held.Rule.Step) ? held.Rule.Step : 0f,
+                    diagonal = held.Rule.Diagonal ? 1u : 0u, capacity = (uint)held.Rule.Capacity.IfNone(0),
+                })),
                 outline = Pinned(Outline.Map(held => held.Parameters(library, pins))),
                 finest = (float)Finest.IfNone(UnitsNet.Length.Zero).Meters,
             },

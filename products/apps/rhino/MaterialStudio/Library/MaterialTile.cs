@@ -86,30 +86,23 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     private Option<SavedDesign> Earlier => Kept.Bind(static preset => preset.Value.ToOption());
 
     internal IO<PictureAppearance> Look(RhinoDoc doc)
-        => MaterialBake.InBackground(Entry.Filter(_ => !IsDesign).Match(
+        => Entry.Filter(_ => !IsDesign).Match(
             Some: entry => Surface(doc, entry),
-            None: () => Sample(doc).Bind(static sample => Measured(sample.Picture, Some(sample.Width)))));
+            None: () => Sample(doc).Bind(static sample => Measured(sample.Picture, Some(sample.Width)))).OffMainThread;
 
     internal IO<(Option<PictureAppearance> Look, Option<string> Picture)> Seen(RhinoDoc doc)
         => Earlier.Filter(static saved => saved.Picture.IsSome).Map(static saved => IO.pure((saved.Look, saved.Picture))).IfNone(() => DesignMaterial.Forming.IsSucc
-            ? MaterialBake.InBackground(from sample in Sample(doc)
-                                        from look in Measured(sample.Picture, Some(sample.Width))
-                                        from picture in SavedDesigns.Encoded(sample.Picture)
-                                        select (Some(look), Some(picture)))
+            ? (from sample in Sample(doc)
+               from look in Measured(sample.Picture, Some(sample.Width))
+               from picture in SavedDesigns.Encoded(sample.Picture)
+               select (Some(look), Some(picture))).OffMainThread
             : IO.pure((Earlier.Bind(static saved => saved.Look) || Given, Option<string>.None)));
 
     private IO<(PixelFrame Picture, UnitsNet.Length Width)> Sample(RhinoDoc doc)
         => from design in IO.lift(() => Design)
-           from resolved in DesignMaterial.Resolve(design, doc)
            from extent in IO.lift(PixelExtent.Validated(LookPixels, LookPixels))
-           from picture in Lit(resolved, new DesignPicture(resolved.Width, extent))
-           select (picture, resolved.Width);
-
-    private static IO<PixelFrame> Lit(MaterialDesign design, DesignPicture asked)
-        => from forming in IO.lift(static () => DesignMaterial.Forming)
-           from drawn in forming.Picture(design, asked)
-           from picture in IO.lift(drawn.ToFin(Errors.Cancelled))
-           select picture;
+           from picture in new DesignPicture(design.Width, extent).Draw(design, Some(doc))
+           select (picture, design.Width);
 
     private static IO<PictureAppearance> Measured(PixelFrame picture, Option<UnitsNet.Length> width)
         => IO.lift(() => PictureAppearance.Measured(picture, PictureRegion.Whole(picture.Size) with { Width = width }));
@@ -145,10 +138,10 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
                 select picture).Bracket().OnMainThread));
 
     private static IO<SKImage> Drawn(StudioState state, MaterialDesign design, SKSizeI size, Option<Key> edited = default)
-        => from resolved in DesignMaterial.Resolve(design, state.Document)
-           from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-           from shown in MaterialBake.InBackground(Lit(resolved, new DesignPicture(state.Bench.Gallery.Width, extent) {
+        => from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
+           from picture in new DesignPicture(state.Bench.Gallery.Width, extent) {
                Subject = edited.Map<object>(key => (state.Document.RuntimeSerialNumber, key, extent)),
-           }).Bind(static picture => IO.lift(() => MaterialSampling.Shown(picture))))
+           }.Draw(design, Some(state.Document))
+           from shown in IO.lift(() => MaterialSampling.Shown(picture)).OffMainThread
            select shown;
 }

@@ -23,7 +23,7 @@ public sealed class ObjectFormingTests(Fixtures fixtures) {
 
         (Guid shared, Guid own, int released, int left, Seq<Seq<Guid>> worn) = await RhinoHost.RunAsync(RhinoHost.Native(
             from plugIn in IO.lift(static () => Session.PlugIn)
-            from registered in Registration.Register(plugIn, DesignMaterial.Registered(TimeProvider.System, Some<DesignForming>(new MaterialForming(TimeProvider.System))))
+            from registered in Registration.Register(plugIn, DesignMaterial.Registered(TimeProvider.System, Some<DesignForming>(new MetalDesignForming(TimeProvider.System))))
             from walls in IO.lift(() => {
                 doc.ModelUnitSystem = UnitSystem.Meters;
                 return Seq(doc.Objects.AddBox(new Box(new BoundingBox(0, 0, 0, 4, 0.3, 3))), doc.Objects.AddBox(new Box(new BoundingBox(0, -7, 0, 3, -6.7, 2))));

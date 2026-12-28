@@ -27,12 +27,16 @@ public closed record ReliefSource {
     }
 }
 
-[Description("Mesh a relief lies on, baked to pictures of its size. Normals then stand in the frame of the mesh")]
+[Description("Mesh a picture lies on, baked to pictures of its size")]
 public sealed record ReliefMesh(
-    [property: Description("Point in meters under each texel, and its coverage in alpha")] Picture Positions,
-    [property: Description("Texture of 32-bit counts with the number of the chart each texel lies in. Texels of two charts are no neighbors")] Picture Charts,
-    [property: Description("Unit normal")] Picture Normals,
-    [property: Description("Unit tangent, and in alpha the sign of its bitangent, 0 where it has none")] Picture Tangents);
+    [property: Description("Point in meters under each texel, and its coverage in alpha. Past the border of a chart alpha lies below 0 and the point is where the surface goes on")] Picture Positions,
+    [property: Description("Texture of 32-bit counts with the number of the chart each texel lies in. Texels of two charts are no neighbors")] Picture Charts) {
+    [Description("Unit normal, and unit tangent with the sign of its bitangent in alpha, 0 where it has none. Normals of a relief stand in the frame they make")]
+    public Option<(Picture Normals, Picture Tangents)> Axes { get; init; }
+
+    [Description("Rows of imaging_continuation, one for each texel past a chart, which say where the surface goes on, as MaterialAtlas.Continuations holds them. Stones, distances, water and padding end at the border without them")]
+    public Option<KernelRows> Continuations { get; init; }
+}
 
 public closed record ReliefMeasure {
     [Description("Heights in meters, for a relief that holds normals")]
@@ -44,6 +48,9 @@ public closed record ReliefMeasure {
         [Range(0, 15)]
         public int Halvings { get; init; }
     }
+
+    [Description("Meters to the nearest edge of what a mask covers in red, below 0 inside it, and the direction out of it to the right and down in green and blue. The channel of the heights holds the mask")]
+    public sealed record Distance([property: Description("Coverage at the edge")][property: Range(0f, 1f, MinimumIsExclusive = true)] float Level = 0.5f) : ReliefMeasure;
 
     [Description("Variance of the slopes that a picture halved so many times hides: across in red, between the axes in green and down in blue. The roughness of a far view takes it in")]
     public sealed record Variance([property: Range(0, 15)] int Halvings) : ReliefMeasure;
@@ -78,6 +85,6 @@ public closed record ReliefMeasure {
     internal int Halved => this switch {
         Normals normals => normals.Halvings,
         Variance variance => variance.Halvings,
-        Heights or Sky or Curvature or Downhill or Carried => 0,
+        Heights or Distance or Sky or Curvature or Downhill or Carried => 0,
     };
 }

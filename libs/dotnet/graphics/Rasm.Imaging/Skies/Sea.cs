@@ -25,14 +25,20 @@ public sealed record Sea : IEffect<Sea> {
     private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
 
     public static Sea Default { get; } = new();
-    public static Sea Harbor { get; } = new() { Look = WaterLook.Harbor };
-    public static Sea Peat { get; } = new() { Look = WaterLook.Peat };
+    public static Sea Harbor { get; } = new() { Look = WaterLook.Harbor, Wind = Blown(4d, 1.5d), Fetch = UnitsNet.Length.FromKilometers(1.5) };
+    public static Sea Peat { get; } = Harbor with { Look = WaterLook.Peat };
 
     [Description("Color, clearness and foam of the water")]
     public WaterLook Look { get; init; } = WaterLook.Sea;
 
     [Description("Number of the sea that raises it, among those given with the picture, counted from 1. The water is level without one")]
     public Option<int> Waves { get; init; } = 1;
+
+    [Description("Wind a solver raises those waves with, as that of the storm over the same shore")]
+    public WeatherWind Wind { get; init; } = Blown(7d, 2.5d);
+
+    [Description("Distance over which that wind has blown"), Range(1d, double.PositiveInfinity), Usual(1e3d, 1e6d)]
+    public UnitsNet.Length Fetch { get; init; } = UnitsNet.Length.FromKilometers(200);
 
     [Description("Height of the still water in the world")]
     public UnitsNet.Length Level { get; init; }
@@ -46,7 +52,9 @@ public sealed record Sea : IEffect<Sea> {
     [Description("Steps a ray takes through the water"), Range(1, 32), Usual(4d, 12d)]
     public int Samples { get; init; } = 8;
 
-    public EffectNeeds Needs => new() { Time = Waves.IsSome, OptionalGuides = [PlaneRole.Depth] };
+    public EffectClock Clock { get; init; } = EffectClock.Default;
+
+    public EffectNeeds Needs => (Waves.IsSome ? Clock.Needs : EffectNeeds.None) with { OptionalGuides = [PlaneRole.Depth] };
 
     [Description("Water mirrors the scene of the whole picture, so a window reads its own pixels alone")]
     public Option<EffectReach> Reach(EffectContext context)
@@ -60,4 +68,11 @@ public sealed record Sea : IEffect<Sea> {
             Depth = context.Guide(PlaneRole.Depth), Relief = Waves.Bind(number => context.Seas.At(number - 1)), Surroundings = context.Surroundings, Window = context.Window,
             Whole = whole.Light, WholeDepth = whole.Depth,
         });
+
+    private static WeatherWind Blown(double across, double along)
+        => WeatherWind.Breeze with {
+            VelocityX = UnitsNet.Speed.FromMetersPerSecond(across),
+            VelocityZ = UnitsNet.Speed.FromMetersPerSecond(along),
+            Roughness = UnitsNet.Length.FromMillimeters(0.2),
+        };
 }

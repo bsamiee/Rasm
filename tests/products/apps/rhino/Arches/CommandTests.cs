@@ -326,7 +326,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from copied in Commits.Commit(doc, "Copy", ObjectEdits.Transform(doc,
                 new ObjectTarget.Ids([cut.Wall, cut.Arch]), Transform.Translation(0d, 40d, 0d), deleteOriginal: false))
             let wall = Present(doc).Filter(id => !standing.Exists(id.Equals) && ArchDocument.Live(doc, id).ObjectType is ObjectType.Brep).Strict()
-            from again in WallOpening.Update(doc, wall, again: true)
+            from again in WallOpening.Cuts.Update(doc, wall, again: true)
             from kept in IO.lift(() => Assert.Equal((false, false), (Filled(doc, Assert.Single(wall), first), Filled(doc, wall[0], second))))
             select kept));
     }
@@ -424,14 +424,14 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from metres in IO.lift(() => LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters))
             from cut in Opened(doc, Springings.Semicircle with { Ring = new ArchRing(1d, 0.5) { Count = 5, Orders = ArchOrder.Recessed(2, 0.1, new ArchOrder()) } })
             from stated in IO.lift(() => {
-                Placed<MasonryOpening> opening = Assert.Single(CutWall.Openings.Read(ArchDocument.Live(doc, cut.Wall)).ThrowIfFail().IfNone([]));
+                Placed<MasonryOpening> opening = Assert.Single(WallOpening.Openings.Read(ArchDocument.Live(doc, cut.Wall)).ThrowIfFail().IfNone([]));
                 Assert.Equal(18d * double.Pi, opening.Value.Outline.Area / (metres * metres), 1e-6);
                 Assert.Equal((0.5, -0.1), (double.Round(opening.Value.Depth / metres, 9), double.Round(opening.Value.Units[0].Kind.Projection / metres, 9)));
                 Assert.Equal(Parts(doc, cut.Arch).Count, opening.Value.Units.Map(static unit => unit.Element).Distinct().Count);
                 RhinoHost.PointsClose(new(1d, 6d, -0.5), opening.ToModel * new Point3d(metres, 6d * metres, 0.5 * metres), doc.ModelAbsoluteTolerance);
             })
             from restored in WallOpening.For(doc, cut.Arch, restore: true)
-            from forgotten in IO.lift(() => Assert.Empty(CutWall.Openings.Read(ArchDocument.Live(doc, cut.Wall)).ThrowIfFail().IfNone([])))
+            from forgotten in IO.lift(() => Assert.Empty(WallOpening.Openings.Read(ArchDocument.Live(doc, cut.Wall)).ThrowIfFail().IfNone([])))
             select forgotten));
     }
 

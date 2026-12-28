@@ -1,8 +1,8 @@
 using System.ComponentModel;
-using System.Text.Json;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Video;
 using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 
@@ -67,21 +67,26 @@ public sealed partial class ImageFormat {
         };
 }
 
-[SmartEnum<string>]
-public sealed partial class JpegColor {
-    public static readonly JpegColor Luminance = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Luminance)), JpegColorType.Luminance,
-        static (encoding, created) => encoding.Gray(created).ToFin(RasterFiles.Untagged(encoding)).Map(Some));
-    public static readonly JpegColor Ratio444 = new("ycbcr-444", JpegColorType.YCbCrRatio444, RasterFiles.Profiled);
-    public static readonly JpegColor Ratio422 = new("ycbcr-422", JpegColorType.YCbCrRatio422, RasterFiles.Profiled);
-    public static readonly JpegColor Ratio420 = new("ycbcr-420", JpegColorType.YCbCrRatio420, RasterFiles.Profiled);
-    public static readonly JpegColor Ratio411 = new("ycbcr-411", JpegColorType.YCbCrRatio411, RasterFiles.Profiled);
-    public static readonly JpegColor Ratio410 = new("ycbcr-410", JpegColorType.YCbCrRatio410, RasterFiles.Profiled);
-    public static readonly JpegColor Rgb = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Rgb)), JpegColorType.Rgb, RasterFiles.Profiled);
-    public static readonly JpegColor Cmyk = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Cmyk)), JpegColorType.Cmyk, RasterFiles.Implied);
-    public static readonly JpegColor Ycck = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Ycck)), JpegColorType.Ycck, RasterFiles.Implied);
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    internal JpegColorType Type { get; }
+internal static class JpegColors {
+    extension(JpegColor color) {
+        internal JpegColorType Type => color switch {
+            JpegColor.Luminance => JpegColorType.Luminance,
+            JpegColor.Ratio444 => JpegColorType.YCbCrRatio444,
+            JpegColor.Ratio422 => JpegColorType.YCbCrRatio422,
+            JpegColor.Ratio420 => JpegColorType.YCbCrRatio420,
+            JpegColor.Ratio411 => JpegColorType.YCbCrRatio411,
+            JpegColor.Ratio410 => JpegColorType.YCbCrRatio410,
+            JpegColor.Rgb => JpegColorType.Rgb,
+            JpegColor.Cmyk => JpegColorType.Cmyk,
+            JpegColor.Ycck => JpegColorType.Ycck,
+        };
 
-    [UseDelegateFromConstructor]
-    internal partial Fin<Option<IccProfile>> Tag(ColorEncoding encoding, Option<DateTimeOffset> created);
+        internal Fin<Option<IccProfile>> Tag(ColorEncoding encoding, Option<DateTimeOffset> created) => color switch {
+            JpegColor.Luminance => encoding.Gray(created).ToFin(RasterFiles.Untagged(encoding)).Map(Some),
+            JpegColor.Cmyk or JpegColor.Ycck => RasterFiles.Implied(encoding, created),
+            JpegColor.Ratio444 or JpegColor.Ratio422 or JpegColor.Ratio420 or JpegColor.Ratio411 or JpegColor.Ratio410 or JpegColor.Rgb => RasterFiles.Profiled(encoding, created),
+        };
+    }
 }

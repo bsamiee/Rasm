@@ -385,7 +385,7 @@ internal static class RasterFiles {
 
     [Description("A JPEG by the one coder that takes every sampling and color")]
     private static IO<Unit> Sampled(PictureFile.Raster file, FileMetadata metadata, Stream stream)
-        => (from described in IO.lift(Described(new RasterMetadata(), metadata, file.Pixels.Content, file.Color.Tag))
+        => (from described in IO.lift(Described(new RasterMetadata(), metadata, file.Pixels.Content, (encoding, created) => file.Color.Tag(encoding, created)))
             from image in use(() => new SixLabors.ImageSharp.Image<Rgb24>(s_unlimited.Value, file.Pixels.Extent.Width, file.Pixels.Extent.Height))
             from stated in IO.lift(() => {
                 image.Metadata.ExifProfile = new ExifProfile(described.Exif?.ToBytes().ToArray());
