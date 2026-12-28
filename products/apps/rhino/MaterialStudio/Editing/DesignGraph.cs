@@ -1,4 +1,5 @@
 using System.Numerics;
+using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -7,6 +8,8 @@ using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Materials;
+using Rasm.RhinoCommon.PlugIns.Input;
+using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Figures;
@@ -50,7 +53,30 @@ internal static class DesignGraph {
                                                    : rows.Bind(static row => row.Preorder()).Filter(row => row is Group<StudioState> && row.Key.Exists(chosen.Contains))).IfNone([]),
     };
 
+    private static IO<Unit> Picked(StudioState state, FaceHit hit)
+        => (from material in new ReachedSurface(hit.Piece, [hit.Face]).Material(state.Document)
+            from finish in IO.lift(() => MaterialFinish.Of(material).Bind(found => found.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))))).OnMainThread
+            from laid in TexturePlacement.Of(hit.Piece, finish.MappingChannel)
+            from mapping in IO.lift(laid.ToFin(Fault.Of(RhinoReason.Missing, finish.MappingChannel)))
+            from inversePlacement in IO.lift(() => hit.Piece.Placement.TryGetInverse(out Transform inverse) ? Fin.Succ(inverse) : Fin.Fail<Transform>(Fault.Of(RhinoReason.Invalid, hit.Piece.Placement)))
+            from found in mapping.Evaluate([(inversePlacement * hit.At, hit.Piece.Placement.Transpose() * hit.Frame.ZAxis)]).OnMainThread
+            from at in IO.lift(() => finish.Projected(finish.Formed).Local(state.Document) * found[0].Texture).OnMainThread
+            let width = (float)finish.Formed.Meters
+            let point = new Vector3((float)at.X, (float)(1d - at.Y), 0f) * width
+            from design in DesignMaterial.Resolve(finish.Design, Some(state.Document))
+            from library in MaterialLibrary.For(design)
+            from program in use(library.Compile(design)).OffMainThread
+            from sample in program.Sample(MaterialProperty.Stage, new[] { point }, finish.Formed / finish.Texels).OffMainThread
+            from stage in IO.lift(design.Steps.At((int)sample[0].X - 1).ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialStep))))
+            from opened in StudioState.Picked(state.Document, material).OnMainThread
+            from chosen in state.Bring(bench => bench with { Graph = bench.Graph with { Chosen = new Selection.Many([new Key.Named(stage.Key)]) } })
+            select chosen).Bracket();
+
     internal static Seq<Command<StudioState>> Actions { get; } = [
+        Row.Run<StudioState>("Pick a Stage", static state => Placement.Asked(state, "Pick a surface to open the stage visible there",
+            static hit => SurfaceTarget.Accepts(hit.Object), hit => Picked(state, hit))) with {
+            Help = "Click a joint to edit the pointing, or click a brick to see the stage that shows on its face.",
+        },
         Row.Change<StudioState>("Take Along", static state => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialDesign))).Bind(finish => finish.Design.Lifted(Nodes(state))).Map(part => state.With(bench => bench with { Graph = bench.Graph with { Taken = Some(part) } }))) with {
             Shown = static state => !Nodes(state).IsEmpty,
             Help = "Hold the chosen stages and fields, to lay them on another material.",
