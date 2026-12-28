@@ -5,7 +5,6 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/filter.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
 #endif
@@ -38,7 +37,8 @@ static inline float imaging_downsample_level(const float deviation) {
 template <typename Tap, typename Weight>
 [[gnu::always_inline]] static inline auto restrained_mean(const Tap tap, const float2 position, const float2 spacing, const Weight response, const float outer = 2.0F) -> float4 {
     const auto at = [&](const float x, const float y) { return tap(position + float2(x, y) * spacing, 0.25F); };
-    const auto group = [&](const metal::float2x4 sum, const float weight) { return sum * (weight * response(blur_average(sum))); };
+    const auto mean = [](const metal::float2x4 sum) { return safe_div(float4(sum[0]), float4(sum[1])); };
+    const auto group = [&](const metal::float2x4 sum, const float weight) { return sum * (weight * response(mean(sum))); };
     const auto middle = at(0.0F, 0.0F);
     const auto center = at(-1.0F, -1.0F) + at(1.0F, -1.0F) + at(-1.0F, 1.0F) + at(1.0F, 1.0F);
     const auto surrounded = [&] {
@@ -50,7 +50,7 @@ template <typename Tap, typename Weight>
         };
         return row(-outer) + row(outer);
     };
-    return blur_average(group(center, 0.5F) + (outer > 0.0F ? surrounded() : group(middle * 4.0F, 0.5F)));
+    return mean(group(center, 0.5F) + (outer > 0.0F ? surrounded() : group(middle * 4.0F, 0.5F)));
 }
 
 struct Halving_axis {

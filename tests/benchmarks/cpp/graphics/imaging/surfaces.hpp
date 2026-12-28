@@ -35,7 +35,6 @@ extern "C" {
 #include "graphics/imaging/color/grading.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/distortion.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/primitives.h"
