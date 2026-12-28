@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Arches.Placement;
 using Rasm.Geometry.Curves;
@@ -81,12 +82,9 @@ internal static class GuideDrawing {
     public static Widget SettingOutOf(Arch arch) {
         Seq<CompassStroke> strokes = arch.Shape.Compass();
         Func<Complex, ColorBinding> paint = CompassPaints(strokes.Filter(static stroke => !stroke.Enclosing).Map(static stroke => stroke.Arc));
-        Widget marks = Monoid.combine(arch.Shape.Marks(arch.Section).Bind(mark =>
-            (mark.Whole ? Seq(1d) : Seq(1d, -1d)).Map(side => Sided(arch, mark, side))));
-        Widget struck = strokes.IsEmpty && !arch.Shape.Type.HasSkewback
-            ? TracedProfile(arch, s_struck)
-            : Monoid.combine(strokes.Map(stroke => stroke.Arc.IsLine ? Snapped(arch, stroke) : Arced(arch, stroke, stroke.Enclosing ? Ink : paint(stroke.Arc.Center))));
-        return marks + struck;
+        return Monoid.combine(arch.Shape.Marks(arch.Section).Bind(mark => (mark.Whole ? Seq(1d) : Seq(1d, -1d)).Map(side => Marked(arch, mark, side))))
+            + (strokes.IsEmpty && !arch.Shape.Type.HasSkewback ? TracedProfile(arch, s_struck)
+                : Monoid.combine(strokes.Map(stroke => Struck(arch, stroke, stroke.Enclosing || stroke.Arc.IsLine ? Ink : paint(stroke.Arc.Center)))));
     }
 
     public static Widget SettingOutBeside(Arch arch)
@@ -96,7 +94,12 @@ internal static class GuideDrawing {
 
     private static Widget TracedProfile(Arch arch, WidgetStyle style) => Trace(Path(arch.At(arch.Shape.Profile.Line.Sampled())), style);
 
-    private static Widget Sided(Arch arch, Mark mark, double side) {
+    [Description("The plane one half of an arch is drawn in, and the place a share of the span has there. The other half lies in the same plane turned over, so both are drawn alike")]
+    private static (PartFrame Frame, Func<Complex, Point3d> At) Half(Arch arch, double side)
+        => (new PartFrame.Model(new Rhino.Geometry.Plane(arch.Facing.Origin, side * arch.Facing.XAxis, arch.Facing.YAxis)), at => new Point3d(at.Real * arch.Length, at.Imaginary * arch.Length, 0d));
+
+    private static Widget Marked(Arch arch, Mark mark, double side) {
+        bool front = side > 0d;
         WidgetStyle style = Mirrored(s_ink, side, mark.Minor ? 0.34d : 0.62d) with {
             Dash = mark.Line switch {
                 MarkLine.Struck => None,
@@ -106,23 +109,45 @@ internal static class GuideDrawing {
             },
             Width = Some<Scalar>(mark.Line is MarkLine.Chain ? 2.4d : 1.1d),
         };
-        ScalarPoint At(Complex at) => arch.At(Reflect(at, side));
+        WidgetStyle shared = style.Faded(front ? 1d : 0.5d);
+        (PartFrame half, Func<Complex, Point3d> at) = Half(arch, side);
         return mark switch {
-            Mark.Trace { Through: var points, Length: var length } => Trace(new Primitive.Path(points.Map(At).Strict()), style)
-                + Caption(At(points[points.Count / 2]), length),
-            Mark.Point { At: var at } => new WidgetPart(new Primitive.Path(At(at))) {
-                Role = WidgetRole.Modified,
-                Style = style.Faded(side > 0d ? 1d : 0.5d) with { Extent = Some<Scalar>(2.6d), Width = Some<Scalar>(1.4d) },
-            } + Caption(At(at)),
-            Mark.Measure measure when (measure.To - measure.From) is var direction && direction.Magnitude is > 0.004d and var length
-                => Measured(arch, measure, style, side, direction / length, length),
+            Mark.Trace { Through: var points, Length: var length } => Drawn(style, new Primitive.Path(points.Map(point => (ScalarPoint)at(point)).Strict())) + Caption(points[points.Count / 2], length),
+            Mark.Point { At: var point } => (Drawn(shared with { Extent = Some<Scalar>(2.6d), Width = Some<Scalar>(1.4d) }, new Primitive.Path(at(point))) with { Role = WidgetRole.Modified })
+                + Caption(point, None),
+            Mark.Measure measure when (measure.To - measure.From) is var direction && direction.Magnitude is > 0.004d and var length => Measured(measure, direction / length, length),
             Mark.Measure => Widget.Empty,
-            Mark.Angle angle => Opened(arch, angle, style, side),
+            Mark.Angle angle => Opened(angle),
         };
 
-        Widget Caption(ScalarPoint at, Option<double> length = default)
-            => mark.Subject.Filter(_ => side > 0d).Map(Said).Map(text => (Widget)Label(
-                length.Map(held => Readout.Of($"{text} {Readout.Length(held * arch.Length)}")).IfNone(text), at)).IfNone(Widget.Empty);
+        WidgetPart Drawn(WidgetStyle ink, params Seq<Primitive> paths) => Traces(ink, paths) with { Frame = half };
+
+        Widget Noted(Readout words, ScalarPoint place) => front ? Label(words, place) with { Frame = half } : Widget.Empty;
+
+        Readout Sized(string text, double length) => Readout.Of($"{text} {Readout.Length(length * arch.Length)}");
+
+        Widget Caption(Complex point, Option<double> length)
+            => mark.Subject.Map(Said).Map(text => Noted(length.Map(held => Sized(text, held)).IfNone(text), at(point))).IfNone(Widget.Empty);
+
+        Widget Measured(Mark.Measure measure, Complex direction, double length) {
+            WidgetPart start = WidgetPart.Anchored(arch.At(Reflect(measure.From, side)));
+            Complex normal = Complex.ImaginaryOne * direction;
+            Complex tick = double.CopySign(1d, measure.Side < 0 ? normal.Imaginary : normal.Real) * normal;
+            double row = 18d * measure.Side;
+            Scalar unit = start.PointLength();
+            ScalarPoint Out(Complex point, double points) => ((ScalarPoint)at(point)).Offset(Rhino.Geometry.Plane.WorldXY, points * tick.Real * unit, points * tick.Imaginary * unit);
+            return start + Drawn(style, [new Primitive.Path(Out(measure.From, row), Out(measure.To, row)),
+                    .. Seq(measure.From, measure.To).Map<Primitive>(end => new Primitive.Path(Out(end, row - 4d), Out(end, row + 4d)))])
+                + Noted(measure.Subject.Map(Said).Map(text => Sized(text, length)).IfNone(() => Readout.Length(length * arch.Length)), Out((measure.From + measure.To) / 2d, row));
+        }
+
+        Widget Opened(Mark.Angle angle) {
+            Rhino.Geometry.Plane corner = Rhino.Geometry.Plane.WorldXY with { Origin = at(angle.At) };
+            WidgetPart vertex = WidgetPart.Anchored(arch.At(Reflect(angle.At, side)));
+            Scalar radius = (30d * vertex.PointLength()).Min(0.16d * arch.Length);
+            return vertex + Drawn(shared with { Width = Some<Scalar>(1.3d) }, new Primitive.Sector(corner, radius, double.Min(angle.From, angle.To), double.Max(angle.From, angle.To)))
+                + Noted(Readout.Angle(double.Abs(angle.To - angle.From)), ScalarPoint.Polar(corner, 1.75d * radius, (angle.From + angle.To) / 2d));
+        }
     }
 
     internal static string Said(MarkSubject subject)
@@ -148,66 +173,30 @@ internal static class GuideDrawing {
             MarkSubject.TwiceRise => "Twice the rise",
         };
 
-    private static Widget Measured(Arch arch, Mark.Measure mark, WidgetStyle style, double side, Complex direction, double length) {
-        WidgetPart start = WidgetPart.Anchored(arch.At(Reflect(mark.From, side)));
-        Complex normal = Complex.ImaginaryOne * direction;
-        double across = mark.Side < 0 ? normal.Imaginary : normal.Real;
-        Complex tick = Reflect(double.CopySign(1d, across) * normal, side);
-        Complex shift = 18d * mark.Side * tick;
-        Scalar unit = start.PointLength();
-        ScalarPoint At(Complex at, double end = 0d) => ((ScalarPoint)arch.At(Reflect(at, side)))
-            .Offset(arch.Facing, (shift.Real + tick.Real * end) * unit, (shift.Imaginary + tick.Imaginary * end) * unit);
-        WidgetPart spine = Traces(style, [new Primitive.Path(At(mark.From), At(mark.To)),
-            .. Seq(mark.From, mark.To).Map<Primitive>(end => new Primitive.Path(At(end, -4d), At(end, 4d)))]);
-        return start + spine
-            + (side > 0d ? Label(mark.Subject.Map(Said).Map(text => Readout.Of($"{text} {Readout.Length(length * arch.Length)}"))
-                .IfNone(() => Readout.Length(length * arch.Length)),
-                At((mark.From + mark.To) / 2d)) : Widget.Empty);
-    }
-
-    private static Widget Opened(Arch arch, Mark.Angle mark, WidgetStyle style, double side) {
-        Rhino.Geometry.Plane plane = arch.Facing with { Origin = arch.At(Reflect(mark.At, side)) };
-        WidgetPart vertex = WidgetPart.Anchored(plane.Origin);
-        Scalar radius = (30d * vertex.PointLength()).Min(0.16d * arch.Length);
-        double from = side > 0d ? mark.From : double.Pi - mark.From;
-        double to = side > 0d ? mark.To : double.Pi - mark.To;
-        return vertex
-            + Trace(new Primitive.Sector(plane, radius, double.Min(from, to), double.Max(from, to)),
-                style.Faded(side > 0d ? 1d : 0.5d) with { Width = Some<Scalar>(1.3d) })
-            + (side > 0d ? Label(Readout.Angle(double.Abs(to - from)), ScalarPoint.Polar(plane, 1.75d * radius, (from + to) / 2d)) : Widget.Empty);
-    }
-
-    private static Widget Snapped(Arch arch, CompassStroke stroke)
-        => new(Seq(1d, -1d).Map(side => Trace(new Primitive.Path(arch.At(Reflect(stroke.Arc.Start, side)), arch.At(Reflect(stroke.Arc.End, side))),
-            Mirrored(stroke.Enclosing ? s_enclosing : s_struck, side))));
-
-    private static Widget Arced(Arch arch, CompassStroke stroke, ColorBinding paint) {
+    private static Widget Struck(Arch arch, CompassStroke stroke, ColorBinding paint) {
         CircularArc arc = stroke.Arc;
-        PlanarCircle circle = arc.Circle;
-        WidgetStyle style = (stroke.Enclosing ? s_enclosing : s_struck) with { Stroke = Some<WidgetPaint>(paint) };
-        double start = double.Asin(double.Clamp((-arch.Stilt / arch.Length - circle.Center.Imaginary) / circle.Radius, -1d, 1d));
         return Monoid.combine(Seq((Side: 1d, Ends: stroke.FrontEnds), (Side: -1d, Ends: stroke.BackEnds)).Map(row => {
-            Complex pole = Reflect(circle.Center, row.Side);
-            Rhino.Geometry.Plane plane = arch.Facing with { Origin = arch.At(pole) };
-            double from = Reflect(arc.Start - circle.Center, row.Side).Phase;
-            double to = from + row.Side * arc.Sweep;
-            WidgetStyle half = Mirrored(style, row.Side);
-            Widget curve = Trace(new Primitive.Sector(plane, circle.Radius * arch.Length, double.Min(from, to), double.Max(from, to)), half);
-            Widget continuation = circle.Radius <= 8d && (row.Side > 0d || !OnAxis(pole))
-                ? Trace(new Primitive.Sector(plane, circle.Radius * arch.Length, start, double.Pi - start),
-                    Mirrored(half, 1d, 0.32d) with { Width = Some<Scalar>(1d), Dash = Broken })
-                : Widget.Empty;
-            return continuation + curve + (stroke.CenterInReach ? Radii(arch, circle, half, paint, row.Side, row.Ends) : Widget.Empty);
-        }));
-    }
+            (PartFrame half, Func<Complex, Point3d> at) = Half(arch, row.Side);
+            WidgetStyle style = Mirrored((stroke.Enclosing ? s_enclosing : s_struck) with { Stroke = Some<WidgetPaint>(paint) }, row.Side);
+            return arc.IsLine ? Drawn(style, new Primitive.Path(at(arc.Start), at(arc.End))) : Swung(arc.Circle);
 
-    private static Widget Radii(Arch arch, PlanarCircle circle, WidgetStyle style, ColorBinding paint, double side, Seq<Complex> ends) {
-        ScalarPoint At(Complex at) => arch.At(Reflect(at, side));
-        ScalarPoint center = At(circle.Center);
-        return Traces(Mirrored(style, 1d, 0.64d) with { Width = Some<Scalar>(1d), Dash = DashPattern.Of(2d, 3d) }, ends.Map<Primitive>(end => new Primitive.Path(center, At(end))))
-             + (side > 0d && ends is [var first, ..] ? Label(Readout.Of($"R {Readout.Length(circle.Radius * arch.Length)}"),
-                 center.Toward(At(first), 0.5d), Some<WidgetPaint>(Visible(paint, 4.5d))) : Widget.Empty)
-             + (side > 0d || !OnAxis(circle.Center) ? Crossed(center, style) : Widget.Empty);
+            Widget Drawn(WidgetStyle ink, params Seq<Primitive> paths) => Traces(ink, paths) with { Frame = half };
+
+            Widget Swung(PlanarCircle circle) {
+                Rhino.Geometry.Plane pole = Rhino.Geometry.Plane.WorldXY with { Origin = at(circle.Center) };
+                double radius = circle.Radius * arch.Length;
+                double from = (arc.Start - circle.Center).Phase;
+                double floor = double.Asin(double.Clamp((-arch.Stilt / arch.Length - circle.Center.Imaginary) / circle.Radius, -1d, 1d));
+                bool apart = row.Side > 0d || !OnAxis(circle.Center);
+                Widget whole = circle.Radius <= 8d && apart
+                    ? Drawn(Mirrored(style, 1d, 0.32d) with { Width = Some<Scalar>(1d), Dash = Broken }, new Primitive.Sector(pole, radius, floor, double.Pi - floor)) : Widget.Empty;
+                Widget radii = !stroke.CenterInReach ? Widget.Empty
+                    : Drawn(Mirrored(style, 1d, 0.64d) with { Width = Some<Scalar>(1d), Dash = DashPattern.Of(2d, 3d) }, row.Ends.Map<Primitive>(end => new Primitive.Path(pole.Origin, at(end))))
+                        + (row is { Side: > 0d, Ends: [var first, ..] } ? Label(Readout.Of($"R {Readout.Length(radius)}"), arch.At((circle.Center + first) / 2d), Some<WidgetPaint>(Visible(paint, 4.5d))) : Widget.Empty)
+                        + (apart ? Crossed(arch.At(Reflect(circle.Center, row.Side)), style) : Widget.Empty);
+                return whole + Drawn(style, new Primitive.Sector(pole, radius, double.Min(from, from + arc.Sweep), double.Max(from, from + arc.Sweep))) + radii;
+            }
+        }));
     }
 
     // --- [STONEWORK]
