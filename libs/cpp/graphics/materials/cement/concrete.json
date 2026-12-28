@@ -219,7 +219,27 @@
             "seed": 20
         },
         "plywood_formed": { "base": "poured", "source": "Sheets with cones 450 by 600 mm apart. Estimates", "cement": { "water": 0.45 }, "air": "air_on_film", "lifts": "cast_in_place", "form": "film_faced", "ties": { "base": "sleeved", "fixings": { "margin": [0.225, 0.3] } }, "seed": 5 },
-        "climbing_formed": { "base": "plywood_formed", "source": "A core wall climbed 3 m a pour with long waits. Estimates", "cement": "lean", "lifts": "cold_jointed", "form": { "uses": 20.0, "opened": 0.3, "leak": 0.26 }, "ties": { "fixings": { "spacing": [1.25, 1.25], "margin": [0.625, 0.4] } }, "seed": 7 },
+        "climbing_formed": {
+            "base": "plywood_formed",
+            "source": "A core wall climbed 3 m a pour with long waits. studies/evidence/references/concrete-and-ground.md [11]: pores gather in the top of the lower pour, by the Salk Institute, and level bands about 65 mm high hold 20 to 35 of them where the face between holds 4 to 8, by a retaining wall in Cedar City, public domain. The rest are estimates",
+            "cement": "lean",
+            "lifts": "cold_jointed",
+            "air": {
+                "clustering": {
+                    "rich": {
+                        "field": { "stage": "material_lift_joints", "lifts": "cold_jointed" },
+                        "knots": [
+                            [0.05, 5.0],
+                            [0.08, 1.0]
+                        ],
+                        "blend": "linear"
+                    }
+                }
+            },
+            "form": { "uses": 20.0, "opened": 0.3, "leak": 0.26 },
+            "ties": { "fixings": { "spacing": [1.25, 1.25], "margin": [0.625, 0.4] } },
+            "seed": 7
+        },
         "board_marked": { "base": "poured", "source": "A wall against new sawn softwood. studies/evidence/masonry/cement.md, Skin at the form and Voids: size and count", "air": "air_on_timber", "lifts": "cast_in_place", "form": "sawn_boards", "ties": "plugged", "seed": 8 },
         "torn_board_marked": { "base": "board_marked", "source": "Boards on their last pour, each taking its own share of the skin with it", "cement": "lean", "form": "worn_boards", "ties": { "radius": 0.0 }, "seed": 10 },
         "cloth_formed": { "base": "poured", "source": "Concrete hung in cloth, which drains the skin and lets the air out. Void share is an estimate", "air": { "volume": 0.0006 }, "form": "cloth", "ties": { "base": "plugged", "fixings": { "margin": [0.0, 0.0] }, "plugged": 0.0, "depth": 0.02 }, "seed": 12 },
@@ -304,6 +324,33 @@
                 { "stage": "material_panel", "base": "birch" },
                 { "stage": "material_paint", "base": "varnished" },
                 { "stage": "material_concrete", "base": "plywood_formed" }
+            ]
+        },
+        "cold_jointed_concrete_wall": {
+            "synonyms": ["cold joint", "pour lines", "lift lines", "climbing formwork"],
+            "source": "studies/evidence/references/concrete-and-ground.md [11]: tone and clouds that end at the joint between two pours, a seam that opens there, wrinkled skin over it and runs of paste below it, about every second scallop of the lip running on. The band the runs start in is chosen for 21 of them a meter",
+            "width": 3.6,
+            "fields": { "joint": { "stage": "material_lift_joints", "lifts": "cold_jointed" } },
+            "stages": [
+                { "stage": "material_units", "base": "plywood_form" },
+                { "stage": "material_panel", "base": "birch" },
+                { "stage": "material_paint", "base": "varnished" },
+                { "stage": "material_concrete", "base": "climbing_formed" },
+                {
+                    "stage": "material_leaks",
+                    "base": "spilled_paste",
+                    "sources": {
+                        "starts": {
+                            "field": "joint",
+                            "lane": "above",
+                            "knots": [
+                                [0.012, 1.0],
+                                [0.013, 0.0]
+                            ],
+                            "blend": "linear"
+                        }
+                    }
+                }
             ]
         },
         "board_formed_concrete_wall": { "synonyms": ["board-marked concrete", "beton brut", "shuttered concrete"], "source": "studies/evidence/masonry/cement.md, Skin at the form", "width": 1.8, "stages": [{ "chain": "sawn_board_form" }, { "stage": "material_concrete", "base": "board_marked" }] },

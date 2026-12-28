@@ -6,6 +6,7 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/chipping.h"
 #include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -38,6 +39,8 @@ typedef struct ROLE(finish, 3.0F) SUBJECT(joints) material_lifts {
     float bleed PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Gain of the same at the top of a lift, where water rose through the pour") USUAL(-0.2F, 0.4F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height over which that change fades") USUAL(0.01F, 0.1F);
     float seam PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Depth of the seam where a lift met one already stiff");
+    float folded PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height over that seam within which the skin of the lift lies in folds, 0 for none") USUAL(0.0F, 0.15F);
+    material_roughness folds MEANING("Those folds, along the seam in the direction 0");
     uint32_t seed SEED("Draw of the lifts");
 #ifdef __METAL_VERSION__
     auto spacings() const -> metal::array<Pattern_steps, 1> { return {{{float2(0.0F, height), float2(0.0F), 0.0F}}}; }
@@ -46,6 +49,16 @@ typedef struct ROLE(finish, 3.0F) SUBJECT(joints) material_lifts {
 #endif
     STAGE
 } material_lifts;
+
+typedef struct ROLE(field, 1.0F) SUBJECT(joints) LANES("below", "above") material_lift_joints {
+    material_lifts lifts MEANING("Lifts whose joints it measures from, as the step that placed them states them: the way up to the next joint, along which water and paste ran down, and the way down to the "
+                                 "one beneath, along which damp climbs");
+    uint32_t surface SURFACE("Surface placed in them, whose tile they come round with");
+#ifdef __METAL_VERSION__
+    template <typename Read>
+    auto operator()(Field_site at, Read read) const -> Field_sample;
+#endif
+} material_lift_joints;
 
 typedef struct SUBJECT(pattern) material_ties {
     material_fixings fixings MEANING("Where they stood on the wall, whatever form it was pressed against");
@@ -167,10 +180,24 @@ inline auto material_lifts::laid(const Surface_location at, const Pattern_period
         const Dual<2> seen = lift.visibility(held.site);
         const Dual<2> width = max(2.0F * seam, length(gradient(gap.without_unresolved_variance())));
         const Dual<2> groove = seam > 0.0F ? exp(-max(gap, 0.0F) / width) * -seam : Dual<2>();
+        const auto creased = [&] {
+            const Dual<2> left = saturate(1.0F - max(held.surroundings.worn, 0.0F) / (farthest_deviation * folds.amplitude));
+            return folds(held.site, branch(seed, lift.key)) * left * (1.0F - smoothstep(0.0F, folded, lift.above));
+        };
+        const Dual<2> relief = folded > 0.0F && folds.active() ? groove + creased() : groove;
         const float shade = lognormal(tone * seen.value, lift.standard) * (1.0F + lift.gathered(*this, held.site));
-        return held.with<&Surface_state::surface>(recolored(held.surface, held.surface.base.rgb * shade)).raised(groove * seen);
+        return held.with<&Surface_state::surface>(recolored(held.surface, held.surface.base.rgb * shade)).raised(relief * seen);
     };
     return height > 0.0F ? placed() : held;
+}
+
+template <typename Read>
+inline auto material_lift_joints::operator()(const Field_site at, const Read read) const -> Field_sample {
+    const auto measured = [&]() -> Field_sample {
+        const Lift lift = lifts.laid(at.location(), read.surface(surface).period);
+        return {max(lift.below, 0.0F), max(lift.above, 0.0F)};
+    };
+    return lifts.height > 0.0F ? measured() : Field_sample(Dual<2>(FLT_MAX), Dual<2>(FLT_MAX));
 }
 
 // --- [LINING]

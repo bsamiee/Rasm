@@ -1,7 +1,30 @@
 {
     "material_lifts": {
         "cast_in_place": { "source": "Layers a vibrator still reaches through. Every number is an estimate", "height": 0.45, "variation": 0.3, "slump": 0.05, "reach": 0.7, "tone": 0.025, "bleed": 0.18, "depth": 0.05, "seed": 2 },
-        "cold_jointed": { "base": "cast_in_place", "source": "A pour that waited until the lift below had stiffened. Estimates", "height": 0.75, "slump": 0.09, "reach": 0.9, "tone": 0.08, "bleed": 0.35, "seam": 0.004, "seed": 6 }
+        "cold_jointed": {
+            "base": "cast_in_place",
+            "source": "A pour that waited until the lift below had stiffened. studies/evidence/references/concrete-and-ground.md [11] and [16]: a level band of wrinkled skin where concrete met a layer that had begun to set, up to 0.15 m high with up to 3 mm of relief. Every number is an estimate",
+            "height": 0.75,
+            "slump": 0.09,
+            "reach": 0.9,
+            "tone": 0.08,
+            "bleed": 0.35,
+            "seam": 0.004,
+            "folded": 0.07,
+            "folds": { "amplitude": 0.0007, "wavelength": 0.016, "finest": 0.004, "hurst": 1.0, "ductility": 1.0, "stretch": 7.0 },
+            "seed": 6
+        }
+    },
+    "material_leaks": {
+        "spilled_paste": {
+            "source": "Paste of a fresh lift that ran down over the lift below, concrete_layers of Poly Haven, CC0, in studies/evidence/references/concrete-and-ground.md [11]: 21 runs a meter 45 to 114 mm below the lip, 8 at 265 and 5 at 341, 2.6 to 4.2 mm wide. Their lengths spread over 2.5 octaves around 0.22 m. Color by docs/metal/Surfaces.md, Diffuse albedo: construction concrete of ECOSTRESS. Thickness and scattering are estimates",
+            "synonyms": ["grout runs", "laitance runs"],
+            "matter": { "fresh": { "color": [0.34, 0.3, 0.25], "roughness": 0.8 }, "scattering": 20000.0, "porosity": 0.2, "ior": 1.52 },
+            "sources": { "sites": { "spacing": 0.024, "speed": 1e-6, "speed_spread": 2.5 }, "seed": 27 },
+            "run": { "length": 0.273, "width": 0.0016, "fall": 1.5708, "filling": 0.001 },
+            "age": 1.0,
+            "thickness": 0.0008
+        }
     },
     "material_joint": {
         "fin": { "source": "studies/evidence/masonry/cement.md, Joints, fins and steps: a fin of 3 mm at most in the two best classes. Half of it here", "recess": -0.0015, "fullness": 2.0, "feather": 1.0 },
