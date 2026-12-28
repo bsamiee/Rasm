@@ -130,26 +130,40 @@ struct Surface_surroundings {
 };
 
 struct Surface_piece {
-    uint key MEANING("0 where nothing parts it");
-    float depth MEANING("Meters the walls around it reach below the face");
+    uint key MEANING("0 where nothing parts it") = 0U;
+    float depth MEANING("Meters the walls around it reach below the face") = 0.0F;
+    metal::packed_float2 middle MEANING("Steps of the raster to its middle, right and down"){0.0F, 0.0F};
+    metal::packed_float3 spread MEANING("Variance of its breadth in square steps, right, down and between the two, 0 where its shape is not known"){0.0F, 0.0F, 0.0F};
+    Differential wall MEANING("Meters to the nearest wall around it") = Dual<2>(INFINITY);
+
+    auto shaped() const -> bool { return spread[0] * spread[1] > 0.0F; }
+
+    auto parted(const Surface_piece piece, const float reach) const -> Surface_piece {
+        const Surface_piece shape = piece.shaped() ? piece : *this;
+        return {key ^ mixed_word(piece.key), reach, shape.middle, shape.spread, piece.wall.value < wall.value ? piece.wall : wall};
+    }
 };
 
 struct Surface_pieces {
-    Surface_piece through MEANING("Between the cracks and cuts that part the whole body");
-    Surface_piece within MEANING("Between those that end inside the body");
+    Surface_piece through MEANING("Between the cracks and cuts that part the whole body"){};
+    Surface_piece within MEANING("Between those that end inside the body"){};
 
     auto finest() const -> Surface_piece { return within.key != 0U ? within : through; }
 
-    auto met(const float crack) const -> uint { return through.key ^ (crack > 0.0F && 2.0F * within.depth >= crack ? within.key : 0U); }
-
-    auto parted(const uint name, const float wall) const -> Surface_pieces {
-        const uint key = mixed_word(name);
-        return wall > 0.0F ? Surface_pieces{through, {within.key ^ key, within.key != 0U ? metal::min(within.depth, wall) : wall}} : Surface_pieces{{through.key ^ key, INFINITY}, within};
+    auto met(const float crack) const -> Surface_piece {
+        const bool stopped = within.key != 0U && crack > 0.0F && 2.0F * within.depth >= crack;
+        const Surface_piece shape = stopped && within.shaped() ? within : through;
+        return stopped ? Surface_piece{through.key ^ within.key, within.depth, shape.middle, shape.spread, within.wall.value < through.wall.value ? within.wall : through.wall} : through;
     }
 
-    auto lowered(const float loss) const -> Surface_pieces {
-        return loss < within.depth ? Surface_pieces{through, {within.key, within.depth - metal::max(loss, 0.0F)}} : Surface_pieces{through, {0U, 0.0F}};
+    auto parted(const Surface_piece piece) const -> Surface_pieces {
+        const float reach = within.key != 0U ? metal::min(within.depth, piece.depth) : piece.depth;
+        return piece.depth > 0.0F ? Surface_pieces{through, within.parted(piece, reach)} : Surface_pieces{through.parted(piece, INFINITY), within};
     }
+
+    auto parted(const uint name, const float wall) const -> Surface_pieces { return parted(Surface_piece{name, wall}); }
+
+    auto lowered(const float loss) const -> Surface_pieces { return {through, loss < within.depth ? with<&Surface_piece::depth>(within, within.depth - metal::max(loss, 0.0F)) : Surface_piece{}}; }
 };
 
 struct Surface_object {
@@ -185,9 +199,13 @@ struct Surface_unit {
     uint sawn MEANING("1 where the nearest side was cut after the unit was made, 0 where it was molded") = 0U;
     uint face MEANING("Side of the unit in view: 0 the laid face, 1 an end, 2 a bed") = 0U;
     uint joint MEANING("Division that parts it from the unit beside, so a bed, a perpend, a ring and a panel edge can be pointed apart") = 0U;
+    metal::packed_float2 adhesion MEANING(
+        "Strength of the mortar around the unit and around its neighbor, over that of the units. A crack goes round a unit the weaker it is, and cuts straight through from 1"){1.0F, 1.0F};
     Differential broken MEANING("Share of the texel broken"){};
     Differential break_depth MEANING("Meters the break lies under the finished face"){};
     Dual<2> opening MEANING("Distance to the nearest opening through the layout, below 0 inside it") = INFINITY;
+
+    auto piece(Dual<2> edge) const -> Surface_piece;
 };
 
 struct Surface_state {
@@ -267,6 +285,24 @@ struct Formed {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto reciprocal_steps(const Surface_location at) -> metal::float2x3 {
+    const float3 area = metal::cross(at.dx, at.dy);
+    const float inverse = safe_div(1.0F, metal::length_squared(area));
+    return {metal::cross(at.dy, area) * inverse, metal::cross(area, at.dx) * inverse};
+}
+
+inline auto Surface_unit::piece(const Dual<2> edge) const -> Surface_piece {
+    const auto shaped = [&] {
+        const auto reciprocal = reciprocal_steps(within);
+        const metal::float2x2 sides(reciprocal[0].xy * float3(half_extent).xy, reciprocal[1].xy * float3(half_extent).xy);
+        const auto spread = metal::transpose(sides) * sides * (1.0F / 3.0F);
+        return Surface_piece{
+            .key = own.element, .middle = metal::packed_float2(-within.point * reciprocal), .spread = metal::packed_float3(float3(spread[0].x, spread[1].y, spread[0].y)), .wall = max(-edge, 0.0F)
+        };
+    };
+    return present(float3(half_extent).xy) ? shaped() : Surface_piece{.key = own.element};
+}
 
 static inline auto metric_relief(const Surface_location at, const Dual<2> relief) -> Dual<2> {
     const metal::float3x3 axes = surface_axes(at);
