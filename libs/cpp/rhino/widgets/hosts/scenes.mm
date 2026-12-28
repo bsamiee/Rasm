@@ -452,7 +452,9 @@ private:
     }
 
     auto withhold(CRhinoDisplayPipeline& pipeline, CChannelAttributes& attrs, const Drawn_object& drawn) -> void {
-        const bool whole = drawing_looks_ || !attrs.m_bDrawObject || drawn.nested() || pipeline.DrawingHighlightedObjects() || pipeline.InQuickDrawSurface() || pipeline.GeneratingSelectionMap();
+        const auto scene = lock_scene(state_);
+        const bool whole = scene == nullptr || scene->drawing_looks || !attrs.m_bDrawObject || drawn.nested() || pipeline.DrawingHighlightedObjects() || pipeline.InQuickDrawSurface()
+                           || pipeline.GeneratingSelectionMap();
         const auto divided = !whole && splits(pipeline) && looks_on(drawn) ? kept(pipeline) : std::nullopt;
         std::ranges::for_each(divided, [&](const ON_PlaneEquation& half) {
             const auto clipping = viewport::Clipping::of(pipeline);
@@ -487,7 +489,8 @@ private:
         };
 
         const auto held_back = std::exchange(held_back_, {});
-        const auto divided = splits(pipeline) ? kept(pipeline) : std::nullopt;
+        const auto scene = lock_scene(state_);
+        const auto divided = scene != nullptr && splits(pipeline) ? kept(pipeline) : std::nullopt;
         std::ranges::for_each(divided, [&](const ON_PlaneEquation& half) {
             const auto clipping = viewport::Clipping::of(pipeline);
             const auto split = [&](int index) {
@@ -511,8 +514,12 @@ private:
             const auto draw_at = [&pipeline](const Split_object& row, const std::optional<ON_Xform>& place) { pipeline.DrawObject(&row.object.get(), place ? &*place : nullptr); };
             const auto draw_halves = [&](const auto& rows) {
                 std::ranges::for_each(rows | std::views::filter(&Split_object::held_back), [&draw_at](const Split_object& row) { draw_at(row, row.plain); });
-                drawing_looks_ = true;
-                const boost::scope::scope_exit ended{[this] noexcept { drawing_looks_ = false; }};
+                const auto mark = [this, &scene](bool drawing) noexcept {
+                    drawing_looks_ = drawing;
+                    scene->drawing_looks = drawing;
+                };
+                mark(true);
+                const boost::scope::scope_exit ended{[&mark] noexcept { mark(false); }};
                 viewport::clip_to(pipeline, half, [&] { std::ranges::for_each(rows | std::views::filter(&Split_object::visible), [&draw_at](const Split_object& row) { draw_at(row, row.looked); }); });
             };
             const auto alike = [](const Split_object& before, const Split_object& after) static { return before.clipping.same_planes(after.clipping); };
