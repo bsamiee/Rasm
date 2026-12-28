@@ -42,8 +42,23 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     private sealed record Grade(long Revision, EffectChain Stack, EffectChain Shown, bool Stops, Option<VideoScope> Plot);
 
     private sealed class Answers<TKey, T>(EnvIO lifetime, IO<Unit> arrived) where TKey : notnull {
-        private sealed record Question(TKey Key) {
-            internal CancellationTokenSource Ends { get; } = new();
+        private sealed class Question(TKey key, CancellationToken lifetime) : IDisposable {
+            private readonly Lock _gate = new();
+            private CancellationTokenSource? _ends = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+
+            internal TKey Key => key;
+            internal CancellationToken Token => _ends?.Token ?? new CancellationToken(canceled: true);
+
+            internal void Superseded() {
+                lock (_gate) _ends?.CancelAfter(s_grace);
+            }
+
+            public void Dispose() {
+                lock (_gate) {
+                    _ends?.Dispose();
+                    _ends = null;
+                }
+            }
         }
 
         private readonly Channel<Unit> _turn = Channel.CreateBounded<Unit>(1);
@@ -55,17 +70,17 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         internal IO<Option<(TKey Key, T Value)>> Read(TKey key, Func<Option<(TKey Key, T Value)>, IO<T>> answer)
             => from asked in _asked.ValueIO
                from started in when(asked.Map(static last => last.Key) != Some(key), IO.lift(() => {
-                   Question next = new(key);
+                   Question next = new(key, lifetime.Token);
                    ignore(_asked.Swap(_ => Some(next)));
-                   asked.Iter(static prior => prior.Ends.CancelAfter(s_grace));
+                   asked.Iter(static prior => prior.Superseded());
                    return ignore(Session.StartAsync(Answered(next, answer), nameof(PictureReading)));
                })).As()
                from held in Held
                select held;
 
         private IO<Unit> Answered(Question question, Func<Option<(TKey Key, T Value)>, IO<T>> answer)
-            => (from linked in use(() => CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, question.Ends.Token))
-                from scope in use(() => EnvIO.New(lifetime.Resources, linked.Token))
+            => (from active in use(() => question)
+                from scope in use(() => EnvIO.New(lifetime.Resources, active.Token))
                 from done in PictureCache.Serialized(_turn, _asked.ValueIO.Bind(last => when(last == Some(question), Held.Bind(held =>
                     Scopes.Replace(_held, answer(held).Map(value => (question.Key, value)))).Map(unit) >> arrived).As())).Scoped(Some(scope))
                 select done).Bracket()
@@ -105,15 +120,14 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
 
         private IO<PictureReading> Measure(GradedFrame frame, Grade grade, Option<(Grade Grade, PictureReading Picture)> prior)
             => frame.Proxy(RenderPicture.ProxySide, proxy =>
-                from plain in prior.Filter(last => last.Grade.Revision == grade.Revision).Map(static last => IO.pure(last.Picture))
+                prior.Filter(last => last.Grade.Revision == grade.Revision).Map(static last => IO.pure(last.Picture))
                     .IfNone(() => Plain(proxy, prior.Map(static last => last.Picture).IfNone(opened)))
-                from graded in (
+                    .Bind(plain => (
                         from lit in Measured(proxy, grade.Shown, graph => Lit(graph, grade))
                         from omitted in grade.Shown == grade.Stack ? IO.pure(lit.Omitted)
                             : prior.Exists(last => (last.Grade.Revision, last.Grade.Stack) == (grade.Revision, grade.Stack)) ? IO.pure(plain.LutOmitted) : Measured(proxy, grade.Stack, static graph => Fin.Succ(Reading.Pure(graph.Omitted.Strict()).As()))
                         select plain with { LutOmitted = omitted, Levels = Some(lit.Levels) })
-                    | @catch(RhinoResults.NotCancelled, error => IO.lift(() => Session.Failed(error)).Map(_ => plain with { Levels = None }))
-                select graded);
+                    | @catch(RhinoResults.NotCancelled, error => IO.lift(() => Session.Failed(error)).Map(_ => plain with { Levels = None }))));
     }
 
     private static readonly TimeSpan s_grace = TimeSpan.FromSeconds(1);
