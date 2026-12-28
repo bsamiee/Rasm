@@ -144,9 +144,10 @@ template <typename Change>
         const Pigment matter = change(Pigment{absorbed, turned});
         const float3 scattered = matter.scattering.color();
         const float3 whole = matter.absorption.color() + scattered;
+        const auto clearness = [&](const float3 turning) { return Medium{float3(0.0F), turning}.clearness(surface.scattering.a, surface.thickness); };
         const float reach = safe_div(1.0F, metal::dot(whole, float3(1.0F / 3.0F)));
         return with<&metal_surface_properties::transmission, &metal_surface_properties::scattering, &metal_surface_properties::transmission_depth>(held,
-            float4(metal::exp(-whole * reach), metal::powr(surface.transmission.a, safe_div(matter.scattering.total(), turned.total(), 1.0F))),
+            float4(metal::exp(-whole * reach), metal::min(surface.transmission.a * safe_div(clearness(scattered), clearness(lost * surface.scattering.rgb), 1.0F), 1.0F)),
             float4(safe_div(scattered, whole), surface.scattering.a),
             reach);
     };
