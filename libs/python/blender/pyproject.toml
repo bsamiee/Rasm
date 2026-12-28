@@ -118,6 +118,7 @@ rasm-render-jobs         = { workspace = true }
 rasm-telemetry           = { workspace = "../../.." }
 rasm-testing             = { workspace = "../../.." }
 rasm-textures            = { workspace = true }
+rasm-visual-effects      = { workspace = "../../.." }
 refurb-taraz             = { workspace = "../../.." }
 
 # --- [TY] -------------------------------------------------------------------------------

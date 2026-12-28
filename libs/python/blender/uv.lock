@@ -1595,6 +1595,13 @@ dependencies = [
     { name = "typing-inspection" },
 ]
 
+[package.optional-dependencies]
+drawn = [
+    { name = "rasm-bindings", extra = ["metal"] },
+    { name = "rasm-rasters", extra = ["video"] },
+    { name = "rasm-visual-effects" },
+]
+
 [[package]]
 name = "rasm-blender-datablocks"
 version = "0.1.0"
@@ -1816,7 +1823,7 @@ dependencies = [
     { name = "msgspec" },
     { name = "opencolorio" },
     { name = "rasm-blender-addons", extra = ["telemetry"] },
-    { name = "rasm-blender-compositing" },
+    { name = "rasm-blender-compositing", extra = ["drawn"] },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-image-data", extra = ["addon"] },
     { name = "rasm-blender-lights" },
@@ -1864,9 +1871,10 @@ dependencies = [
     { name = "opencolorio" },
     { name = "openimageio" },
     { name = "pytest" },
+    { name = "rasm-bindings" },
     { name = "rasm-blender-addons", extra = ["telemetry"] },
     { name = "rasm-blender-blend-files", extra = ["addon"] },
-    { name = "rasm-blender-compositing" },
+    { name = "rasm-blender-compositing", extra = ["drawn"] },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-host", extra = ["compositing"] },
     { name = "rasm-blender-image-data" },
@@ -1881,6 +1889,7 @@ dependencies = [
     { name = "rasm-render-jobs" },
     { name = "rasm-testing", extra = ["arrays", "ocio"] },
     { name = "rasm-textures" },
+    { name = "rasm-visual-effects" },
 ]
 
 [[package]]

@@ -212,12 +212,13 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
 class PreparedStages:
     """Prepares each view and retains images until the native frame finishes."""
 
-    __slots__ = ("images", "precision", "rasters", "staging")
+    __slots__ = ("images", "kept", "precision", "rasters", "staging")
 
     def __init__(self, staging: StagedScene, precision: Precision, rasters: Option[tuple[Raster, Raster]]) -> None:
         """Keep the input rasters and preparation state for this scene."""
         self.staging, self.precision, self.rasters = staging, precision, rasters
         self.images: dict[SceneFrame, list[bpy.types.Image]] = {}
+        self.kept: dict[object, object] = {}
 
     def image(self, path: Path, buffers: tuple[tuple[str, OpenImageIO.ImageBuf], ...]) -> Outcome[bpy.types.Image]:
         """Writes prepared pixels as one EXR part per view and loads them as one premultiplied data image, multiview across views."""
@@ -282,6 +283,7 @@ class PreparedStages:
                         rasters=rasters,
                         scene=evaluated,
                         precision=self.precision,
+                        kept=self.kept,
                     )
 
                     def run(held: CompositorRecord) -> Outcome[Option[Prepared]]:
