@@ -48,6 +48,7 @@ Placement rules:
 - Root `[dependency-groups]` field groups (`core`, `arrays`, `typography`) list every third-party package of root members, stubs beside runtimes
 - Blender members name third-party packages directly, and Blender `dev` lists their stubs
 - Locks hold every version, and a member states a lower bound only for a release whose API it uses, the reason in the row comment
+- `rasm-records` states the bounds of `expression` and `msgspec` for every package depending on it
 - Place Blender libraries in `libs/python/blender/<category>/<package>/`. This workspace selects the interpreter for uv, Ruff and ty
 - Shared distributions use syntax and dependencies supported by both interpreters
 - Root `[tool.tombi]` formats and checks every TOML file of the repository, Python or not
@@ -145,17 +146,17 @@ Distribution rules:
 
 Blender workspace members
 
-- Each [Blender category](architecture/Python.md#01-categories) contributes one member glob to `libs/python/blender/pyproject.toml`
+- `*/*` in `libs/python/blender/pyproject.toml` takes in every package of every [category](architecture/Python.md#01-categories). Its `exclude` names the folders that hold no package
 - `authoring/nodes` builds `rasm-blender-nodes`. Its editable link and wheel both expose `rasm.nodes`
-- `rasm-blender-blend-files[pack]` traces file dependencies. Blender supplies its own USD and MaterialX bindings
+- `rasm-blender-blend-files[pack]` traces file dependencies, and `[addon]` registers file handlers and an extension’s asset library. Blender supplies its own USD and MaterialX bindings
 - USD import and export take material hooks as arguments, which an extension depending on `rasm-blender-materials` passes (`import_hook`, `export_hook`)
 - `rasm-textures[materialx]` reads standalone MaterialX documents. Its `metal` extra enables macOS rendering
 - `rasm-rasters[denoise]` supplies Open Image Denoise
-- `rasm-blender-image-data[commands]` adds registration for installing and restoring color configurations
+- `rasm-blender-image-data[addon]` adds registration for installing and restoring color configurations
 
 Blender extension manifests:
 - `blender_manifest.toml` beside a virtual `pyproject.toml` declares a Python-backed extension
-- `blender_manifest.toml` holds `version` and `license`, and the extension's `pyproject.toml` holds `version = "0.0.0"`, which nothing reads
+- `blender_manifest.toml` holds `version` and `license`. The extension’s `pyproject.toml` states `version = "0.0.0"`, as uv builds a member to read a `dynamic` version
 - Manifests a uv root owns state no `platforms` and no `[build]` table, as `pack` derives both from its lock
 - Manifests under `tests/`, or beside `test_*.py` or `bench_*.py`, are probes, which get no `install` or release
 
