@@ -17,27 +17,7 @@ from rasm.compositing.operations.coordinates import Border, folded, FrameSpace, 
 from rasm.compositing.operations.emission import OptionalEmission, SpectrumKind, Tint
 from rasm.compositing.operations.motion import Oscillation, random_values, RandomPattern
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
-from rasm.compositing.operations.shapes import (
-    angular,
-    Bounded,
-    box,
-    coverage,
-    cross,
-    diamond,
-    ellipse,
-    grid,
-    heart,
-    Join,
-    lattice,
-    line,
-    linear,
-    polygon,
-    radial,
-    rectangular,
-    stroke,
-    triangle,
-    turned,
-)
+from rasm.compositing.operations.shapes import angular, Bounded, box, coverage, cross, diamond, grid, heart, Join, lattice, line, linear, polygon, radial, rectangular, stroke, superellipse, triangle
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.textures import MapRange, Noise
@@ -106,7 +86,7 @@ class Ellipse(Sides, frozen=True, kw_only=True):
 
     def field(self, point: Expr) -> Bounded:
         """Signed distance to the outline."""
-        return ellipse(point, self.width, self.height, self.exponent)
+        return superellipse(point, self.width, self.height, self.exponent)
 
 
 class Triangle(msgspec.Struct, frozen=True, kw_only=True):
@@ -207,7 +187,7 @@ class Ring(Ellipse, frozen=True, kw_only=True):
     @override
     def field(self, point: Expr) -> Bounded:
         """Signed distance to the band."""
-        return ellipse(point, self.width, self.height, self.exponent).ring(self.thickness)
+        return superellipse(point, self.width, self.height, self.exponent).ring(self.thickness)
 
 
 class Figure(msgspec.Struct, frozen=True, kw_only=True):
@@ -231,7 +211,7 @@ class Figure(msgspec.Struct, frozen=True, kw_only=True):
     def field(self, frame: FrameSpace) -> Bounded:
         """Signed distance to the chosen form over greater frame sides."""
         scale = switch(self.fit_short_side, 1.0, shorter(frame.extent))
-        point = turned(frame, self.position, self.rotation) / scale
+        point = frame.about(self.position, self.rotation) / scale
         forms = (self.box, self.ellipse, self.triangle, self.cross, self.heart, self.line, self.bar, self.grid, self.polygon, self.ring)
         return Bounded.of(menu_switch(self.primitive, {kind: form.field(point).packed for kind, form in zip(FigurePrimitive, forms, strict=True)}) * scale)
 
@@ -257,7 +237,7 @@ class Course(msgspec.Struct, frozen=True, kw_only=True):
 
     def local(self, frame: FrameSpace) -> Expr:
         """Place of each pixel from the origin, turned back."""
-        return turned(frame, self.origin, self.angle)
+        return frame.about(self.origin, self.angle)
 
     def parameter(self, frame: FrameSpace) -> Expr:
         """Share of the way around the origin."""
