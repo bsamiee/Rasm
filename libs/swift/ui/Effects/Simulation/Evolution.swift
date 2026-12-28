@@ -60,6 +60,21 @@ internal final class StepNote<Value: Sendable>: Sendable {
 extension ComputeEffectSession {
     private static let mostKept = 64
 
+    internal func solver<each Setting: Hashable & Sendable>(
+        _ owner: Any.Type, as id: Int, of settings: (repeat each Setting), in graph: borrowing PassGraph
+    ) throws(RenderingError) -> ComputeEffectSession {
+        let (own, stated, isOpen) = (shared.instance(id), Identity(repeat each settings), graph.isPrepared(storage))
+        let slot = Slot(scope: own.scope, owner: ObjectIdentifier(owner))
+        let known = storage.held.withLock { held in
+            held.solvers = isOpen ? held.solvers : [:]
+            return exchange(&held.solvers[slot], with: stated)
+        }
+        try RenderingError.require(
+            known.map { known in known == stated } ?? true, .repeated, at: "id",
+            stating: "Two solvers of the type \(owner) differ and would share the state of id \(id). Give one of them an id of its own")
+        return own
+    }
+
     public func evolve<each Key: Hashable & Sendable, State: Sendable>(
         _ owner: Any.Type, for key: (repeat each Key), over extent: [Int] = [], keeping parts: [Int] = [], clock: SimulationClock, to time: Double, retakes: Bool = false,
         decidedBy past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)? = nil, into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> State,

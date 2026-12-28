@@ -133,7 +133,7 @@ public import SimulationLayout
             return FluidDesign(lists: try FieldLists(stating: rows, under: FieldConditions(extent: extent, prepared: prepared)), fluid: self, domain: grid.domain, cells: grid.cells)
         }
         let steady = try design()
-        let run = try textures.session.shared.instance(id).evolve(
+        let run = try textures.session.solver(Self.self, as: id, of: with { fluid in (fluid.look, fluid.lamps, fluid.view) = (.smoke, [], .daylit) }, in: graph).evolve(
             Self.self, for: space.sides, over: grid.extent, keeping: try steady.plan(on: Pass.Plan.Stream()).kept.map(Int.init(truncatingIfNeeded:)), clock: clock, to: frame.context.time,
             into: &graph,
             make: { allocator throws(RenderingError) in

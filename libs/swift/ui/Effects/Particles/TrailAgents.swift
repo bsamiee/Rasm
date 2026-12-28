@@ -60,7 +60,7 @@ public import Rendering
         let limit = min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride)
         try RenderingError.require((1...limit).contains(count), .capacity(count, limit: limit))
         let content = try textures.content(for: [food] + (starts?.followed ?? []), in: frame, into: &graph)
-        let grown = try textures.session.shared.instance(id).evolve(
+        let grown = try textures.session.solver(Self.self, as: id, of: with { agents in agents.color = .theme(\.accent) }, in: graph).evolve(
             Self.self, for: (count, seed, starts), over: [width, height], clock: clock, to: frame.context.time, into: &graph,
             make: { allocator throws(RenderingError) in
                 State(

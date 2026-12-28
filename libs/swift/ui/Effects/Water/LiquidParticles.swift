@@ -55,7 +55,7 @@ public import ShadingLayout
             step.interval = seconds
             return .value(step)
         }
-        let session = textures.session.shared.instance(id)
+        let session = try textures.session.solver(Self.self, as: id, of: (count, liquid.version, spawn, length, cell, container, seed, substeps, clock), in: graph)
         let grid = try session.resources(of: Grid.self, for: (cells.x, cells.y), in: graph) { allocator throws(RenderingError) in
             Grid(
                 masses: try allocator.buffer(of: Int32.self, count: entries, label: "Liquid.Masses"),

@@ -109,6 +109,7 @@ public final class ComputeEffectSession: Sendable {
         fileprivate(set) var resources: [Slot: Entry] = [:]
         var evolved: [(scope: Identity, run: SolverRun)] = []
         var seats: [SolverSeat: (lane: Int, moment: Double)] = [:]
+        var solvers: [Slot: Identity] = [:]
         var reader: SolverReader?
         var sought: Double?
 
@@ -118,6 +119,7 @@ public final class ComputeEffectSession: Sendable {
             resources = resources.filter { slot, _ in !slot.scope.lies(in: scope) }
             evolved = evolved.filter { entry in !entry.scope.lies(in: scope) }
             seats = seats.filter { seat, _ in !seat.slot.scope.lies(in: scope) }
+            solvers = solvers.filter { slot, _ in !slot.scope.lies(in: scope) }
         }
     }
 
