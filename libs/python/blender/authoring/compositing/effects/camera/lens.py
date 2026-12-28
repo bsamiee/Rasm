@@ -90,7 +90,7 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
         """Gathers the picture through the iris at each pixel's radius, or convolves it whole at one radius.
 
         Returns:
-            The blurred picture. Depth radii spread outward from blurred surfaces and then take the smaller of both, so a sharp edge in front keeps its outline.
+            The blurred picture, or the picture itself behind a closed iris. Depth radii spread outward from blurred surfaces and then take the smaller of both, so a sharp edge in front keeps its outline.
         """
         frame, cap, band = inputs.space, self.max_blur, self.tilt_shift
         projected = confusion(inputs.layer("Depth"), self.depth_of_field.f_stop, inputs.frame.meters, cap)
@@ -110,7 +110,8 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
         )
         bokeh = self.iris.image(self.fringe)
         varying, even = bokeh_blurred(inputs.color, bokeh, frame.pixels(radius)), iris_convolved(inputs.color, bokeh, frame.pixels(cap))
-        return Ok(switch(radius.at(MenuItem.of(FocusMode.UNIFORM).name), varying, even))
+        seen = switch(radius.at(MenuItem.of(FocusMode.UNIFORM).name), varying, even)
+        return Ok(switch(math("LESS_THAN", self.iris.obstruction, 1.0), inputs.color, seen))
 
     requested = PassRequest(passes=frozenset({"use_pass_z"}), precise=True)
 
@@ -165,7 +166,7 @@ class LensDistortion(CompositorRecord, frozen=True, kw_only=True):
             return iris_convolved(lateral[channel], bokeh, frame.pixels(math("MULTIPLY", self.axial, share)))[channel]
 
         fringed = combine_color(unfocused("Red", 0.5), lateral["Green"], unfocused("Blue", 1.0), lateral["Alpha"])
-        return Ok(switch(math("GREATER_THAN", self.axial, 0.0), lateral, fringed))
+        return Ok(switch(math("GREATER_THAN", self.axial, 0.0) * math("LESS_THAN", self.iris.obstruction, 1.0), lateral, fringed))
 
     def st_map(self, camera: Raster) -> StMap:
         """Source position of every pixel of a camera frame, for a compositor that warps by ST map. It holds the distortion alone, as each color would need a map of its own."""

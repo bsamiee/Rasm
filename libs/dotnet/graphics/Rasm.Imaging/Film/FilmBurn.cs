@@ -4,18 +4,11 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
-using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Film;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public sealed partial record FilmStop {
-    [Description("Time the film has stood in the gate at a time of the shot")]
-    public NodaTime.Duration Stood(NodaTime.Duration time)
-        => NodaTime.Duration.Max(NodaTime.Duration.Zero, Length > NodaTime.Duration.Zero ? NodaTime.Duration.Min(time - Start, Length) : time - Start);
-}
 
 public sealed partial record FilmBurn : IEffect<FilmBurn> {
     private static readonly PixelExtent s_small = PixelExtent.Validated(256, 256).ThrowIfFail();
@@ -51,8 +44,8 @@ public sealed partial record FilmBurn : IEffect<FilmBurn> {
 
     private Fin<ImageFilter.Burned> Film(EffectContext context)
         => from run in FilmRun.Of(context, Seen(context), context.Seeded(Seed), [], None)
-           from heat in Heat(context, context.Numbered(run.Time - Stop.Stood(run.Time)), run, small => new ImageFilter.Burned(this, small) { Wanted = imaging_film_burn_role.heat })
-           select new ImageFilter.Burned(this, run) { Held = [.. heat.ToSeq().Map(static held => (imaging_film_burn_role.heat, held))] };
+           from heat in Heat(context, context.Numbered(run.Time - Stop.Stood(run.Time)), run, small => new ImageFilter.Burned(this, small) { Heats = true })
+           select new ImageFilter.Burned(this, run) { Heat = heat };
 
     [Description("Heat a film gives of a small picture of the frame that stands in the gate, so every size and every part of that frame burns alike. None where a still, or a shot without frames, shows no more than the part in hand")]
     internal static Fin<Option<Picture>> Heat(EffectContext context, int standing, FilmRun run, Func<FilmRun, ImageFilter> film) {

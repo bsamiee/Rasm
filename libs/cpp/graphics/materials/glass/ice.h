@@ -1,6 +1,5 @@
 #pragma once
 
-#include "graphics/materials/loss.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/layering.h"

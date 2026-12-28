@@ -109,30 +109,45 @@ auto digits_of(double value, int deepest, double (&place)(int)) -> int {
     return static_cast<int>(std::ranges::distance(std::views::indices(limit) | std::views::take_while(coarse)));
 }
 
-auto has_nonzero_digit(const ON_wString& text) -> bool {
-    return std::ranges::any_of(std::wstring_view{text}, [](wchar_t character) static { return character >= L'1' && character <= L'9'; });
+constexpr std::array arabic_zeros{L'\u0660', L'\u06F0'};
+
+auto first_digit_of(std::uint16_t zero) -> wchar_t { return zero == 0U ? L'0' : static_cast<wchar_t>(zero); }
+
+auto is_digit_of(wchar_t first, wchar_t character) -> bool { return character >= first && character - first < 10; }
+
+auto in_digits(std::wstring_view text, std::uint16_t zero, wchar_t separator) -> std::wstring {
+    const wchar_t first = first_digit_of(zero);
+    const wchar_t point = std::ranges::contains(arabic_zeros, first) ? L'\u066B' : separator;
+    const auto written = [=](wchar_t character) { return is_digit_of(L'0', character) ? static_cast<wchar_t>(first + (character - L'0')) : character == separator ? point : character; };
+    return text | std::views::transform(written) | std::ranges::to<std::wstring>();
+}
+
+auto has_nonzero_digit(const ON_wString& text, std::uint16_t zero = 0U) -> bool {
+    const wchar_t first = first_digit_of(zero);
+    return std::ranges::any_of(std::wstring_view{text}, [first](wchar_t character) { return character != first && is_digit_of(first, character); });
 }
 
 auto measure_of(const Stated& stated, int digits, ON_DimStyle::LengthDisplay display) {
     return [places = digits >= 0 ? digits : stated.units.transform(&ON_3dmUnitsAndTolerances::DistanceDisplayPrecision).value_or(ON_3dmUnitsAndTolerances::Millimeters.DistanceDisplayPrecision()),
                zeros = digits >= 0 ? ON_DimStyle::suppress_zero::None : ON_DimStyle::suppress_zero::SuppressTrailing,
                separator = stated.dimensions.get().DecimalSeparator(),
+               zero = stated.format.get().zero,
                display](double value) {
         ON_wString text;
         const bool written = ON_TextContent::FormatLength(std::fabs(value), display, 0.0, places, zeros, false, separator, text);
         text.TrimLeft();
         const bool negative = value < 0.0 && has_nonzero_digit(text);
-        return written ? std::optional{ON_wString{negative ? L"-" : L""} + text} : std::nullopt;
+        return written ? std::optional{ON_wString{negative ? L"-" : L""} + in_digits(std::wstring_view{text}, zero, separator).c_str()} : std::nullopt;
     };
 }
 
-auto angle_text(ON_DimStyle style, int resolution, double value) -> std::optional<ON_wString> {
+auto angle_text(ON_DimStyle style, int resolution, std::uint16_t zero, double value) -> std::optional<ON_wString> {
     style.SetAngleRoundOff(0.0);
     style.SetAngleResolution(style.AngleFormat() == ON_DimStyle::angle_format::DegMinSec ? digits_of(value * ON_RADIANS_TO_DEGREES, resolution, sexagesimal) : resolution);
     ON_wString text;
     const bool written = ON_TextContent::FormatAngleMeasurement(value, &style, nullptr, text);
     const bool negative_zero = written && std::wstring_view{text}.starts_with(L'-') && !has_nonzero_digit(text);
-    return written ? std::optional{negative_zero ? text.Mid(1) : text} : std::nullopt;
+    return written ? std::optional{ON_wString{in_digits(std::wstring_view{text}.substr(negative_zero ? 1U : 0U), zero, style.DecimalSeparator()).c_str()}} : std::nullopt;
 }
 
 auto length_writer(const Stated& stated) -> std::function<std::optional<ON_wString>(double)> {
@@ -150,7 +165,7 @@ auto angle_writer(const Stated& stated) -> std::function<std::optional<ON_wStrin
     style.SetAngleFormat(ON_DimStyle::AngleFormatFromUnsigned(stated.format.get().angle));
     style.SetAngleZeroSuppress(stated.digits >= 0 ? ON_DimStyle::suppress_zero::None : style.AngleZeroSuppress());
     const int resolution = stated.digits >= 0 ? stated.digits : style.AngleResolution();
-    return [style, resolution](double value) { return angle_text(style, resolution, value); };
+    return [style, resolution, zero = stated.format.get().zero](double value) { return angle_text(style, resolution, zero, value); };
 }
 
 auto number_writer(const Stated& stated) -> std::function<std::optional<ON_wString>(double)> {
@@ -165,15 +180,16 @@ auto split_writer(const Stated& stated) -> std::function<std::optional<ON_wStrin
     };
 
     const int places = std::clamp(stated.digits, 0, 15);
-    return [&rows = stated.rows.get(), pieces = slice(stated.rows.get().pieces, stated.format.get().pieces), places, scale = std::pow(10.0, places)](double value) {
-        const auto peel = [&rows, scale](const Split& held, const rhino_piece& piece) {
+    const auto number = [zero = stated.format.get().zero](double amount, int width, int decimals) { return in_digits(std::format(L"{:0{}.{}f}", amount, width, decimals), zero, L'.'); };
+    return [&rows = stated.rows.get(), pieces = slice(stated.rows.get().pieces, stated.format.get().pieces), places, scale = std::pow(10.0, places), number](double value) {
+        const auto peel = [&rows, scale, &number](const Split& held, const rhino_piece& piece) {
             const double unit = held.places > 0 ? scale : 1.0;
             const double part = std::fmod(held.rest, piece.radix);
             const double shown = std::round(part * unit) / unit;
             const bool carries = shown >= piece.radix;
             const int width = std::clamp(piece.padding, 0, 64) + (held.places > 0 ? held.places + 1 : 0);
             return Split{
-                .after = std::format(L"{}{:0{}.{}f}{}", std::wstring_view{text_of(rows, piece.separator)}, carries ? 0.0 : shown, width, held.places, held.after),
+                .after = std::format(L"{}{}{}", std::wstring_view{text_of(rows, piece.separator)}, number(carries ? 0.0 : shown, width, held.places), held.after),
                 .rest = std::round((held.rest - part) / piece.radix) + (carries ? 1.0 : 0.0),
                 .places = 0
             };
@@ -181,7 +197,7 @@ auto split_writer(const Stated& stated) -> std::function<std::optional<ON_wStrin
         const double whole = std::round(std::fabs(value) * scale) / scale;
         const auto written = [&] {
             const Split leading = std::ranges::fold_left(pieces | std::views::reverse, Split{.after = {}, .rest = whole, .places = places}, peel);
-            return ON_wString{std::format(L"{:.{}f}{}", std::copysign(leading.rest, whole > 0.0 ? value : 1.0), leading.places, leading.after).c_str()};
+            return ON_wString{(number(std::copysign(leading.rest, whole > 0.0 ? value : 1.0), 0, leading.places) + leading.after).c_str()};
         };
         return std::isfinite(whole) ? std::optional{written()} : std::nullopt;
     };
@@ -207,6 +223,14 @@ auto angle_unit_of(const rhino_format& format) -> ON::AngleUnitSystem {
         return ON::AngleUnitSystem::Gradians;
     }
     __builtin_verbose_trap("drawing", "angle format outside ON_DimStyle::angle_format");
+}
+
+auto in_ascii(const ON_wString& text, std::uint16_t zero) -> ON_wString {
+    const auto plain = [zeros = std::array{first_digit_of(zero), arabic_zeros[0], arabic_zeros[1]}](wchar_t character) {
+        const auto first = std::ranges::find_if(zeros, [character](wchar_t start) { return is_digit_of(start, character); });
+        return first != zeros.end() ? static_cast<wchar_t>(L'0' + (character - *first)) : character == L'\u066A' ? L'%' : character;
+    };
+    return ON_wString{(std::wstring_view{text} | std::views::transform(plain) | std::ranges::to<std::wstring>()).c_str()};
 }
 
 auto without(ON_wString text, ON_wString tail) -> ON_wString {
@@ -367,7 +391,8 @@ auto parse(const Rows& rows, const rhino_format& format, const ON_wString& text,
     const bool comma = settings.ParseCommaAsDecimalPoint() || stated.dimensions.get().DecimalSeparator() == L',';
     settings.SetParseCommaAsDecimalPoint(comma);
     settings.SetParseCommaAsDigitSeparator(!comma && settings.ParseCommaAsDigitSeparator());
-    const ON_wString expression = without(text, text_of(rows, format.suffix));
+    const auto plain = [&format](const ON_wString& written) { return format.kind == rhino_format_kind_item ? written : in_ascii(written, format.zero); };
+    const ON_wString expression = without(plain(text), plain(text_of(rows, format.suffix)));
     const ON_wString normalized = format.kind == rhino_format_kind_length || format.kind == rhino_format_kind_number ? normalize_fractions(expression, settings) : expression;
     return kinds[format.kind].read(stated, normalized, settings).and_then([](double value) {
         return ON_IsValid(value) ? std::expected<double, Parse_error>{value} : std::unexpected{Parse_error::invalid};
@@ -412,10 +437,12 @@ auto displacement_of(const Reader& reader, std::optional<const CRhinoDoc&> docum
     const auto difference = [&reader, &list](std::uint32_t component) { return reader.value(component) - list.values[component].initial; };
     const auto moved = [&reader, &list](std::uint32_t component) { return !equal(reader.value(component), list.values[component].initial); };
     const auto listed = [&written, &moved, still = std::ranges::none_of(written, moved)](std::uint32_t component) { return moved(component) || (still && component == *written.begin()); };
-    const auto signed_text = [](double by, const ON_wString& shown) { return ON_wString{by > 0.0 && has_nonzero_digit(shown) ? L"+" : L""} + shown; };
+    const auto format_at = [&rows](std::uint32_t component) -> const rhino_format& { return rows.formats[rows.components[component].format]; };
+    const auto signed_text = [](double by, std::uint16_t zero, const ON_wString& shown) { return ON_wString{by > 0.0 && has_nonzero_digit(shown, zero) ? L"+" : L""} + shown; };
     const auto slid = [&](std::uint32_t component) {
         const double by = moved(component) ? difference(component) : 0.0;
-        return signed_text(by, format(rows, rows.formats[rows.components[component].format], by, document, space));
+        const rhino_format& stated = format_at(component);
+        return signed_text(by, stated.zero, format(rows, stated, by, document, space));
     };
     const auto turned = [&](const rhino_motion& motion) -> std::optional<ON_wString> {
         const auto plane_of = [first = motion.components.first](
@@ -429,8 +456,10 @@ auto displacement_of(const Reader& reader, std::optional<const CRhinoDoc&> docum
         const double angle = std::atan2(ON_CrossProduct(from[across], to[across]) * from[axis], from[across] * to[across]);
         const double by = equal(angle, 0.0) ? 0.0 : angle;
         const ON_DimStyle& style = dimstyle_of(document);
-        return start.IsValid() && current.IsValid() && ON_IsValid(by) ? angle_text(style, style.AngleResolution(), by).transform([&](const ON_wString& shown) { return signed_text(by, shown); })
-                                                                      : std::nullopt;
+        const std::uint16_t zero = format_at(motion.components.first).zero;
+        return start.IsValid() && current.IsValid() && ON_IsValid(by)
+                   ? angle_text(style, style.AngleResolution(), zero, by).transform([&](const ON_wString& shown) { return signed_text(by, zero, shown); })
+                   : std::nullopt;
     };
     const auto joined = [](ON_wString text, const ON_wString& part) {
         text += text.IsEmpty() ? L"Δ " : L", ";

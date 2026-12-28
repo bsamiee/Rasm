@@ -54,7 +54,9 @@ Passes of `rasm.testing.bench` run outside timed rounds, and cases merge their r
 - `digest` in `extra_info` takes `digest_bytes` of the checked result
 - `traced` counts Python objects and NumPy arrays. It misses other native buffers, which the subject's `test` suite bounds
 - `waited` starts the program through a small one, as Linux counts the memory of the process starting a program into its peak
-- Memory budgets (`limit_memory`, `limit_leaks`, `limit_leaked_objects`) sit in the subject's cached `test` suite
+- Memory budgets (`limit_memory`, `limit_leaks`, `limit_leaked_objects`) sit in the subject's cached `test` suite. `memory_footprint_budget` bounds what memray never sees there: GPU buffers and IOSurfaces on Darwin, and everything on Windows
+- Cases editing Blender data run their rounds in `no_datablock_leaks` of `rasm.blender_host.plugin`
+- `--benchmark-disable` runs each case once with its checks and `--memray` profiles it, both without the passes
 - `rasm.testing.bench` loads `pytest-memray` off Windows. A suite's `limit_leaks` takes a `filter_fn` leaving out what the profiler allocates itself
 
 ## [04]-[RUNS]

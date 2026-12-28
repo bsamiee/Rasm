@@ -71,7 +71,8 @@ typedef struct SUBJECT(light) material_luster {
 
 typedef struct SUBJECT(pattern) material_decoration_line {
     material_pigmentation color MEANING("What it was drawn with");
-    float width PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Width of the line, 0 for none") USUAL(0.0F, 0.003F);
+    float width PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Mean width of the line, 0 for none") USUAL(0.0F, 0.003F);
+    float swelling PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the natural logarithm of that width along a stroke, over the distance its drawing wanders") USUAL(0.0F, 0.5F);
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Thickness of its color") USUAL(0.00001F, 0.0002F);
 } material_decoration_line;
 
@@ -272,7 +273,7 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
 // --- [GLAZING]
 
 [[gnu::always_inline]] inline auto material_ceramic_glazing::operator()(const Surface_state held) const -> Surface_state {
-    enum Stream : uint { breaking = 1U, covering = 16U };
+    enum Stream : uint { breaking = 1U, lining, covering = 16U };
 
     constexpr float flux = 1.5F;
     const Tile_frame frame = Tile_frame::of(held.unit, tile, seed, panel);
@@ -287,7 +288,8 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
             const auto drawn = [&] {
                 const Motif_trace mark = figure.motif.traced(traced, frame);
                 const auto painted = step(before, figure, mark);
-                return figure.outline.width > 0.0F ? step(painted, figure.lined(), Motif_trace{abs(mark.edge) - 0.5F * figure.outline.width, mark.place}) : painted;
+                const Dual<2> width = uneven(traced.stock, figure.motif.reach, figure.outline.swelling, branch(figure.motif.seed, lining)) * figure.outline.width;
+                return figure.outline.width > 0.0F ? step(painted, figure.lined(), Motif_trace{abs(mark.edge) - 0.5F * width, mark.place}) : painted;
             };
             return fired == (figure.step == material_decoration_step_over) && figure.motif.pieces.holds(held.unit, figure.motif.seed) ? drawn() : before;
         });

@@ -21,7 +21,7 @@ namespace rhino::widgets {
 
 auto View::matches(const View& other) const -> bool {
     return serial == other.serial && id == other.id && document == other.document && projection == other.projection && device == other.device && local == other.local && port == other.port
-           && dark == other.dark && viewport.has_value() == other.viewport.has_value() && identical(std::array{dpi, point_size}, std::array{other.dpi, other.point_size});
+           && drawn == other.drawn && dark == other.dark && viewport.has_value() == other.viewport.has_value() && identical(std::array{dpi, point_size}, std::array{other.dpi, other.point_size});
 }
 
 auto document_of(const View& view) -> std::optional<const CRhinoDoc&> { return borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(view.document)); }
@@ -95,7 +95,8 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
             .projection = {.camera = camera, .clip = clipped ? std::optional{clip} : std::nullopt},
             .device = device,
             .local = local,
-            .port = port,
+            .port = viewport::whole_port_of(pipeline, port),
+            .drawn = port,
             .dpi = dpi,
             .point_size = static_cast<double>(attributes.m_nPointSize),
             .serial = rhino ? rhino->RuntimeSerialNumber() : 0U,

@@ -110,7 +110,7 @@ public sealed record Graduation(double Step, ReadoutFormat Format) {
     }
 
     public static Seq<Graduation> Stations(DocumentUnits units, double interval)
-        => Linear(units, new ReadoutFormat.Split(new SplitPiece(interval, "+")));
+        => Linear(units, ReadoutFormat.Of((interval, "+", None)));
 
     public static Graduation Linear(DocumentUnits units, double minimum)
         => Linear(units).Find(tick => tick.Step >= minimum).IfNone(() => new Graduation(minimum, s_lengths));
@@ -133,5 +133,5 @@ public sealed record Graduation(double Step, ReadoutFormat Format) {
 
     public static Seq<Graduation> Time { get; } = Series(Seq(1, NodaTime.NodaConstants.SecondsPerMinute)
         .Bind(unit => s_clock.Map(scale => (double)scale * unit))
-        .Add(NodaTime.NodaConstants.SecondsPerHour), new ReadoutFormat.Split(ReadoutFormat.Clock)).Strict();
+        .Add(NodaTime.NodaConstants.SecondsPerHour), ReadoutFormat.Clock).Strict();
 }

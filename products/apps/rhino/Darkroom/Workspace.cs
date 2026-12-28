@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using Darkroom.Cameras;
 using Darkroom.Filmstrips;
 using Darkroom.Grading;
+using Darkroom.Grading.Masks;
 using Darkroom.Looks;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Proofs;
@@ -12,7 +13,6 @@ using Darkroom.Queue;
 using Darkroom.Styles;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
@@ -217,12 +217,11 @@ internal sealed record Workspace(
                 PictureTool.Compare compare when CanCompare(compare.Against)
                     && (compare.By is not FrameKey.Distance || Picture.Frame.Exists(static frame => frame.DepthRange.IsSome))
                     => new PictureKind.Keyed(stack, compare.By, compare.Against),
-                PictureTool.Part part when part.By != PartBy.Distance => new PictureKind.Isolated(stack,
-                    stack.Find(part.Effect).Map(static effect => effect.Where).IfNone(Coverage.Whole), DimOutside: true, s_outline),
+                PictureTool.Part part => stack.Find(part.Effect).Map(effect => MaskTool.Shown(this, stack, part, effect.Where)).IfNone(graded),
                 PictureTool.Changes => new PictureKind.Isolated(stack, new CoverageSource.Objects(toSeq(Picture.Changes.Objects.Keys)), DimOutside: false, s_outline),
                 PictureTool.Layers { Channel: var channel } => channel.Filter(source => Picture.Frame.Exists(frame => frame.Channels.Exists(held => held == source)))
                     .Map<PictureKind>(static source => new PictureKind.Channel(source)).IfNone(graded),
-                PictureTool.Light or PictureTool.Strip or PictureTool.Compare or PictureTool.Frame or PictureTool.Part or PictureTool.Vary or PictureTool.HuePick => graded,
+                PictureTool.Light or PictureTool.Strip or PictureTool.Compare or PictureTool.Frame or PictureTool.Vary or PictureTool.HuePick => graded,
             }),
             _ => graded,
         };
@@ -255,13 +254,6 @@ internal sealed record Workspace(
                     ? frame.Ratio is FrameRatio.Crop ? area : frame.Ratio.Area(Picture.Frame.Map(static graded => graded.Camera.Pixels).IfNone(Size.Empty))
                     : area),
             },
-        };
-
-    internal static Property<Workspace, T> Control<T>(Guid id, Key setting, string name, Scale scale,
-        Func<Effect, Option<T>> read, Func<Effect, T, Fin<Effect>> write) where T : notnull
-        => new(setting.Under(PanelInterface.KeyOf(id)), name, workspace => workspace.Stack.Find(id).Bind(read)) {
-            Write = Some<Func<Workspace, T, Fin<Workspace>>>((workspace, value) => workspace.Edited(id, effect => write(effect, value))),
-            Domain = _ => new Domain<T>.Measured(scale),
         };
 
     public Fin<Workspace> Edited(Guid effect, Func<Effect, Fin<Effect>> edit)

@@ -12,8 +12,6 @@
 
 MATERIAL_STAGE(material_bark);
 MATERIAL_STAGE(material_culm);
-MATERIAL_STAGE(material_lashing);
-MATERIAL_SPACINGS(material_lashing);
 MATERIAL_STAGE(material_sawing);
 MATERIAL_SPACINGS(material_sawing);
 MATERIAL_STAGE(material_log);

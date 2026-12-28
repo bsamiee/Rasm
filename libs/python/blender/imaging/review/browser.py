@@ -42,7 +42,7 @@ from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.addons.theme import Color, display_color, Metrics
 from rasm.datablocks.operators import call_operator
-from rasm.datablocks.rna.enums import enum_items, EnumItem, IconedItem, items_or_none
+from rasm.datablocks.rna.enums import enum_items, EnumItem, items_or_none
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
@@ -215,7 +215,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return Attachment(key="history", form=Browsing, owner=bpy.types.WindowManager, callbacks=gallery)
 
     @staticmethod
-    def listed(addon: Addon, name: Callable[[StoredRender], str]) -> tuple[IconedItem | EnumItem, *tuple[IconedItem | EnumItem, ...]]:
+    def listed(addon: Addon, name: Callable[[StoredRender], str]) -> tuple[EnumItem[int] | EnumItem, *tuple[EnumItem[int] | EnumItem, ...]]:
         """Items of the stored renders newest first under their pictures, the `NONE` item while none is stored."""
         history, previews = HISTORY[addon], PREVIEWS[addon]
         return items_or_none(

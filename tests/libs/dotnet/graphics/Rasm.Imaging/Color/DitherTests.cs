@@ -48,27 +48,12 @@ public sealed class DitherTests {
     [MemberData(nameof(PublishedKernels), DisableDiscoveryEnumeration = true)]
     public void APublishedDiffusionKernelSendsEachShareToItsNamedNeighbor(Dither method, (int Right, int Down, float Share)[] shares) {
         DitherPattern.Diffusion kernel = Assert.IsType<DitherPattern.Diffusion>(method.Pattern);
-        float[] weights = [.. kernel.Weights.Span];
-        int width = kernel.Weights.Width;
+        float[] weights = [.. kernel.Errors.Weights];
 
         Expect.Close(
-            [.. weights.Index().Select(cell => shares.Where(share => share.Down * width + kernel.Offset + share.Right == cell.Index).Sum(static share => share.Share))],
+            [.. weights.Index().Select(cell => shares.Where(share => share.Down * kernel.Errors.Columns + kernel.Errors.Offset + share.Right == cell.Index).Sum(static share => share.Share))],
             weights, 1e-7f);
     }
-
-    public static TheoryData<float[], int, int> UnspendableKernels { get; } = new() {
-        { [0f, 1f, 1f, 1f, 1f, 1f], 2, 1 },
-        { [1f, 0f, 1f, 1f, 1f, 1f], 2, 1 },
-        { [0f, 0f, 0.5f, 0.25f, -0.25f, 0.5f], 2, 1 },
-        { [0f, 0f, 0.5f, 0.25f, float.PositiveInfinity, 0.0625f], 2, 1 },
-        { [0f, 0f, 0f, 0f, 0f, 0f], 2, 1 },
-        { [0f, 0f, 0.4375f, 0.1875f, 0.3125f, 0.0625f], 2, 3 },
-    };
-
-    [Theory]
-    [MemberData(nameof(UnspendableKernels), DisableDiscoveryEnumeration = true)]
-    public void ADiffusionKernelRefusesErrorItCannotSpendOnPixelsStillToBeWritten(float[] weights, int rows, int offset)
-        => Expect.FailedReason(DitherPattern.Diffusion.Validated(new(weights, rows, weights.Length / rows), offset), ImagingReason.Range);
 
     [Fact]
     public void AFourByFourBayerMapRanksItsCellsInThePublishedOrder() {

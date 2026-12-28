@@ -27,7 +27,7 @@ internal import zlib
                 ? Data.chunk("tEXt", Data(key.utf8) + Data([0]) + Data(value.utf8)) : Data.chunk("iTXt", Data(key.utf8) + Data(count: 5) + Data(value.utf8))
         }
         let parts: [Data] = [Self.signature, .chunk("IHDR", header), isColor ? .chunk("sRGB", Data([0])) : Data(), scale] + texts + [.chunk("IDAT", Data([0x78, 0x9C]))]
-        return parts.reduce(into: Data()) { held, part in held.append(part) }
+        return Data(joining: parts)
     }
 
     fileprivate static let signature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
@@ -38,7 +38,7 @@ public actor PNGWriter {
     private let file: FileHandle
     private let packing: OutputFilter
     private var above: [UInt8]
-    private var check = unsafe adler32(0, nil, 0)
+    private var check = adler32(0, nil, 0)
     private var lines = 0
 
     public init(_ picture: PNG, to url: URL) throws(RenderingError) {
@@ -123,13 +123,13 @@ extension PNG {
 extension Data {
     fileprivate static func chunk(_ type: String, _ content: Data) -> Data {
         let body = Data(type.utf8) + content
-        let check = body.withUnsafeBytes { bytes in unsafe crc32(0, bytes.bindMemory(to: Bytef.self).baseAddress, uInt(body.count)) }
+        let check = unsafe body.withUnsafeBytes { bytes in unsafe crc32(0, bytes.bindMemory(to: Bytef.self).baseAddress, uInt(body.count)) }
         return UInt32(content.count).stored + body + UInt32(truncatingIfNeeded: check).stored
     }
 
     fileprivate var latinText: String { String(validating: self, as: UTF8.self) ?? String(map { byte in Character(Unicode.Scalar(byte)) }) }
 
-    fileprivate func number(at place: Int) -> UInt32 { withUnsafeBytes { bytes in unsafe UInt32(bigEndian: bytes.loadUnaligned(fromByteOffset: place, as: UInt32.self)) } }
+    fileprivate func number(at place: Int) -> UInt32 { unsafe withUnsafeBytes { bytes in unsafe UInt32(bigEndian: bytes.loadUnaligned(fromByteOffset: place, as: UInt32.self)) } }
 }
 
 extension UInt32 { fileprivate var stored: Data { Swift.withUnsafeBytes(of: bigEndian) { bytes in unsafe Data(bytes) } } }

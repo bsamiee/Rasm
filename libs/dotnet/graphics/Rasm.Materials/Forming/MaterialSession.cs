@@ -111,7 +111,7 @@ internal sealed unsafe class MaterialSession : IDisposable {
     [Description("Goes on with another design, with other things of the surface's own or with other surroundings, and says whether that changed anything")]
     internal IO<bool> Edited(MaterialDesign design, Option<MaterialInstance> instance, DesignCall edit, Option<MaterialSurroundings> surroundings = default)
         => IO.lift(() => (Program, Owner: instance.IfNone(Instance))).Bind(shown =>
-            surroundings.IsNone && shown.Owner == Instance && shown.Program.Shows(design) ? IO.pure(false) : Taken(shown.Program, design, shown.Owner, edit, surroundings));
+            surroundings.IsNone && shown.Owner == Instance && shown.Program.Shows(design) ? IO.pure(value: false) : Taken(shown.Program, design, shown.Owner, edit, surroundings));
 
     private IO<bool> Taken(MaterialProgram shown, MaterialDesign design, MaterialInstance owner, DesignCall edit, Option<MaterialSurroundings> surroundings)
         => (from next in use(shown.With(design))

@@ -61,9 +61,8 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
         Seq<Group<Effect>> groups = chosen.IsEmpty ? derived : [new Group<Effect>(first)];
         Seq<Group<Effect>> advanced = rest.IsEmpty ? [] : [new Group<Effect>(rest) { Name = Wording.Write(LocalText.Culture, "Picture.Advanced"), Folded = true }];
         Seq<Group<Effect>> hue = Room.Filter(workspace => workspace.Picture.Frame.IsSome && effect.AroundHue().IsSome).ToSeq().Map(workspace => new Group<Effect>(
-            Tool(workspace, Wording.Write(LocalText.Culture, "Picture.PickHue"), new PictureTool.HuePick(effect.Id)) with {
-                Emphasis = workspace.View.Held<PictureTool.HuePick>().Exists(pick => pick.Effect == effect.Id) ? Emphasis.Primary : Emphasis.Standard,
-            }));
+            Tool(workspace, Wording.Write(LocalText.Culture, "Picture.PickHue"), new PictureTool.HuePick(effect.Id))
+                .Chosen(workspace.View.Held<PictureTool.HuePick>().Exists(pick => pick.Effect == effect.Id))));
         return effect.Kind.Mixes ? [
             .. hue,
             .. groups,

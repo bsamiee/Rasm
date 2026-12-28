@@ -225,7 +225,7 @@ public static class GripTool {
     private static bool Visible(Document document, AbstractParameter owner)
         => ReferenceEquals(document, owner.Document)
             && document.Display is { DrawWires: true } display
-            && DocumentVisibility.IsDrawn(owner.FoundingObject, display)
+            && ViewportPreview.IsDrawn(owner.FoundingObject, display)
             && (ReferenceEquals(owner.FoundingObject, owner)
                 || (owner is { Activity: ObjectActivity.Enabled, Display: ObjectDisplay.Visible }
                     && (owner.Kind is not Kind.Input

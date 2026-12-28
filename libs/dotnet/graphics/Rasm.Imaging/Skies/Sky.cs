@@ -117,6 +117,9 @@ public sealed record Sky : IEffect<Sky> {
     [Description("Decks of cloud, in any order"), MaxLength(8)]
     public Seq<CloudDeck> Clouds { get; init; }
 
+    [Description("Lamps within the clouds or beside them, which light the clouds alone. Those of a bolt let a strike glow from within"), MaxLength(16)]
+    public Seq<EffectLamp> Lamps { get; init; }
+
     [Description("Care the clouds are drawn with. Without any a finished picture holds them still and fine, and a view draws them live")]
     public Option<CloudDrawing> Drawing { get; init; }
 

@@ -79,6 +79,8 @@ auto flat(scheduling::Control_name control, const shading_camera_view& camera) -
     return within(control, shading_camera_matrices_of(camera).exact, 1.0, 1.0);
 }
 
+auto entire(const shading_camera_view& whole, const shading_camera_view& camera) -> shading_camera_view { return whole.camera.lens.width != 0U ? whole : camera; }
+
 auto surface_of(Plan& plan) -> std::vector<Resource> {
     const auto depths = plan.supplied(viewport_surface_role_depths);
     return {
@@ -166,10 +168,12 @@ auto planned(const viewport_relief& relief, const scheduling_request& request) -
     constexpr auto around = 8.0F;
     const auto rings = std::is_eq(relief.near_radius <=> relief.far_radius) || relief.far_share <= 0.0F || relief.far_share >= 1.0F ? 1.0F : 2.0F;
     return every(flat("camera.camera.lens", relief.camera), within_limits(relief)).transform([&] {
+        auto shaded = relief;
+        shaded.whole = entire(relief.whole, relief.camera);
         return drawn(request,
             {.function = "viewport_relieved", .result = viewport_relief_role_picture, .weight = 1.0F + (around * rings)},
             {{.role = viewport_relief_role_color, .required = true}},
-            {Record{relief}});
+            {Record{shaded}});
     });
 }
 
@@ -194,6 +198,14 @@ auto seated(const viewport_sheet& sheet, simd_double3 scene, bool solid) -> Seat
     const auto top = simd_dot(start, up);
     const viewport_plane plane{.origin = nearest((solid ? 0.0 : away) * normal), .across = nearest(across), .up = nearest(up)};
     return {.plane = plane, .starts = solid ? std::vector{simd_double2{top, away}, simd_double2{right, away}, simd_double2{right, top}} : std::vector{simd_double2{right, top}}};
+}
+
+auto seated(const viewport_marking& marking) -> Seat {
+    const auto corner = [](const shading_camera_lens& lens) static { return simd_double2{double{lens.center.x} - (0.5 * double{lens.size.x}), double{lens.center.y} + (0.5 * double{lens.size.y})}; };
+    const auto& marks = marking.marks;
+    const auto& lens = marks.camera.camera.lens;
+    const simd_double2 density{lens.width / double{lens.size.x}, lens.height / double{lens.size.y}};
+    return {.plane = marks.frame, .starts = {double{marks.pixel} * density * (corner(entire(marking.whole, marks.camera).camera.lens) - corner(lens))}};
 }
 
 auto repeat_of(const hatch_family& family) -> double {
@@ -226,7 +238,7 @@ auto start_of(const hatch_family& family, simd_double2 from, double largest) -> 
 }
 
 auto height_of(const viewport_marking& marking) -> double {
-    const auto& camera = marking.marks.camera.camera;
+    const auto camera = entire(marking.whole, marking.marks.camera).camera;
     const auto eye = camera.view_to_world.rows[3];
     const auto away = camera.lens.kind == shading_camera_projection_orthographic ? 1.0 : std::hypot(double{eye.x}, double{eye.y}, double{eye.z});
     return marking.visible > 0 ? marking.visible : double{camera.lens.size.y} * away;
@@ -263,7 +275,7 @@ auto planned(const viewport_marking& marking, const scheduling_request& request)
             const auto largest = std::pow(double{stated.growth}, steps);
             const auto scene = place_of(marking.scene);
             const bool solid = stated.paper == viewport_paper_model || stated.paper == viewport_paper_cut;
-            const auto frame = sheets.empty() ? Seat{.plane = stated.frame} : seated(sheets.front(), scene, solid);
+            const auto frame = stated.paper == viewport_paper_screen ? seated(marking) : seated(sheets.front(), scene, solid);
             const auto cuts = sheets | std::views::drop(1) | std::views::transform([&](const viewport_sheet& sheet) { return seated(sheet, scene, false); }) | std::ranges::to<std::vector>();
             const auto padding = std::vector<simd_double2>(3U - frame.starts.size());
             const auto froms = std::views::concat(padding, frame.starts, cuts | std::views::transform(&Seat::starts) | std::views::join);
@@ -351,6 +363,23 @@ auto planned(const viewport_board& board, const scheduling_request& request) -> 
 
 // --- [VISIBILITY]
 
+auto rounds_of(const metal_occlusion_filter& filter, const scheduling_request& request) -> std::vector<metal_occlusion_filter> {
+    constexpr auto widest = 2.0;
+    const auto stride = std::min(double{filter.stride}, double{filter.pixel} * std::max(request.width, request.height));
+    const auto wide = stride / (widest * double{filter.pixel});
+    const auto count = std::max(std::ceil(0.5 * std::log2(1.0 + (3.0 * wide * wide))), 1.0);
+    const auto finest = std::sqrt(3.0 / (std::exp2(2.0 * count) - 1.0));
+    return std::views::indices(static_cast<std::uint32_t>(count)) | std::views::transform([=](std::uint32_t round) {
+        const auto share = finest * std::exp2(round);
+        return metal_occlusion_filter{
+            .smoothing = static_cast<float>(double{filter.smoothing} * share),
+            .normal_power = static_cast<float>(double{filter.normal_power} / (share * share)),
+            .stride = static_cast<float>(stride * share),
+            .pixel = filter.pixel
+        };
+    }) | std::ranges::to<std::vector>();
+}
+
 auto planned(const viewport_occlusion& occlusion, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return every(flat("camera.camera.lens", occlusion.camera), within_limits(occlusion)).transform([&] {
         Plan plan{request, viewport_occlusion_role_picture};
@@ -361,9 +390,20 @@ auto planned(const viewport_occlusion& occlusion, const scheduling_request& requ
         const auto searched = plan.run({.function = "viewport_occluded", .weight = static_cast<float>(occlusion.occlusion.slices) * static_cast<float>(occlusion.occlusion.steps)},
             std::array{plane(viewport_occlusion_role_shares), asked(viewport_occlusion_role_open), asked(viewport_occlusion_role_bounced)},
             {.resources = beside(surface, {light}), .records = {Record{occlusion}}});
+        const auto rounds = rounds_of(occlusion.filter, request);
+        const auto last = static_cast<std::uint32_t>(rounds.size() - 1UZ);
+        const auto settings = [&](std::uint32_t round) {
+            auto smoothed = occlusion;
+            smoothed.filter = rounds[round];
+            return std::vector{Record{smoothed}, Record{last - round}};
+        };
+        const auto shares = std::ranges::fold_left(std::views::indices(last), searched.front(), [&](Resource before, std::uint32_t round) {
+            return plan.run(
+                {.function = "viewport_occlusion_filtered"}, plan.picture(scheduling_format_rgba16_float), {.resources = beside(surface, {before, Resource::none}), .records = settings(round)});
+        });
         plan.output({.function = "viewport_occlusion_filtered"},
             as_role(viewport_occlusion_role_picture, plan.picture(scheduling_format_any)),
-            {.resources = beside(surface, {searched.front(), plan.supplied(viewport_occlusion_role_scene)}), .records = {Record{occlusion}}});
+            {.resources = beside(surface, {shares, plan.supplied(viewport_occlusion_role_scene)}), .records = settings(last)});
         return plan;
     });
 }

@@ -226,4 +226,4 @@ def connected_viewer(addon: Addon, entry: bpy.types.SceneCompositorEffect, keyed
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Measure", "measuring"]
+__all__ = ["measuring"]

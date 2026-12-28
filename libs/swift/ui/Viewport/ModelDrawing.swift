@@ -146,14 +146,14 @@ struct ModelDrawing {
             reading: bodies.merging(reading.mapValues { texture in texture.map { texture in .texture(texture) } }) { bodies, _ in bodies },
             writing: writing.compactMapValues { texture in texture.map { texture in .texture(texture) } }, library: SurfacePicture.library
         ) { [record, rows, shown] request, storage, size, refusal in
-            unsafe shown.withUnsafeBufferPointer { shown in
-                unsafe batches.withUnsafeBufferPointer { batches in
-                    unsafe layers.withUnsafeBufferPointer { layers in
-                        unsafe colors.withUnsafeBufferPointer { colors in
+            shown.withUnsafeBufferPointer { shown in
+                batches.withUnsafeBufferPointer { batches in
+                    layers.withUnsafeBufferPointer { layers in
+                        colors.withUnsafeBufferPointer { colors in
                             let model = unsafe viewport_model(
                                 section: record, bodies: UInt32(rows), shown: shown.baseAddress, batches: batches.baseAddress, layers: layers.isEmpty ? nil : layers.baseAddress,
                                 colors: colors.baseAddress, shown_count: UInt32(shown.count), batch_count: UInt32(batches.count))
-                            return unsafe withUnsafePointer(to: model) { model in unsafe viewport_model_plan(model, request, storage, size, refusal) }
+                            return withUnsafePointer(to: model) { model in unsafe viewport_model_plan(model, request, storage, size, refusal) }
                         }
                     }
                 }
@@ -269,7 +269,7 @@ struct ModelPicture {
     }
 
     func seen(through pose: CameraPose, width: Int, height: Int, pixel: Float, graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, camera: Camera, isRefining: Bool) {
-        let points = style.marks.map(\.record.outline_width).reduce(style.relief.map { relief in max(relief.near_radius, relief.far_radius) } ?? 0, max)
+        let points = style.marks.map(\.record.held.outline_width).reduce((style.relief?.held).map { relief in max(relief.near_radius, relief.far_radius) } ?? 0, max)
         let neighbors = max(points / pixel, style.lines?.reach(across: pixel) ?? 0)
         let faces = LensFaces(around: pose, width: width, height: height, neighbors: Double(neighbors))
         let picture = try graph.texture(SurfacePlanes.descriptor(.rgba16Float, width: width, height: height), label: "Viewport.Lens")

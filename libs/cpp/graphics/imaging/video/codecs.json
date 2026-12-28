@@ -1,7 +1,7 @@
 {
     "imaging_codec_motion": {
-        "picture": { "source": "Settings chosen by eye", "known": 0.25, "unknown": "neighboring" },
-        "clip": { "source": "Settings chosen by eye", "known": 0.25, "unknown": "kept" }
+        "picture": { "source": "Settings chosen by eye", "pace": 1.0, "known": 0.25, "unknown": "neighboring" },
+        "clip": { "source": "Settings chosen by eye", "pace": 1.0, "known": 0.25, "unknown": "kept" }
     },
     "imaging_codec_partition": {
         "quadtree": { "source": "Blocks of 8 to 64 pixels and vectors of a quarter pixel, as in HEVC", "largest": 64, "smallest": 8, "spread": 1.0, "precision": 4.0 },

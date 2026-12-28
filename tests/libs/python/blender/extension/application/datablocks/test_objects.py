@@ -3,12 +3,12 @@
 import bpy
 import numpy
 
-from rasm.datablocks.animation.curves import animate, Animation, Keyframes
+from rasm.datablocks.animation import animate, Animation, Keyframes
+from rasm.datablocks.collections import create_collection, remove_collection
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.datablocks.objects.collections import create_collection, remove_collection
-from rasm.datablocks.objects.creation import acquire_object
-from rasm.datablocks.objects.meshes import write_mesh
-from rasm.datablocks.objects.state import ObjectState, StackEntry
+from rasm.datablocks.meshes import write_mesh
+from rasm.datablocks.objects import acquire_object, ObjectState
+from rasm.datablocks.rna.writes import StackEntry
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 

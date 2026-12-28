@@ -5,6 +5,7 @@
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSWindow.h>
+#import <Foundation/NSCharacterSet.h>
 #import <Foundation/NSString.h>
 #include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
@@ -1655,7 +1656,7 @@ auto type_in(Overlay& overlay, CRhinoDoc& document, Part target, unsigned int vi
         const auto at = std::ranges::find(fields, std::towupper(static_cast<wint_t>(key)), &Field::accelerator);
         return at != fields.end() && enter_value(overlay, document, target, std::nullopt, now, *at, viewport).has_value();
     };
-    const bool numeric = std::iswdigit(static_cast<wint_t>(key)) != 0 || std::wstring_view{L"-+.(="}.contains(key);
+    const bool numeric = [NSCharacterSet.decimalDigitCharacterSet longCharacterIsMember:static_cast<UTF32Char>(key)] || std::wstring_view{L"-+.(=\u066B"}.contains(key);
     return numeric ? enter_value(overlay, document, target, key, now, std::nullopt, viewport).has_value() : accelerate();
 }
 

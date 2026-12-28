@@ -83,7 +83,7 @@ struct Relief_pages {
 
     auto slot_bytes() const -> std::size_t;
 
-    auto plan(const Surveys& measured, std::span<const std::optional<std::size_t>> same, bool surrounded) -> void;
+    auto plan(const Surveys& measured, std::span<const std::optional<std::size_t>> same) -> void;
 
     auto reserve(std::size_t count) -> void;
 
@@ -95,7 +95,7 @@ struct Relief_pages {
 
     auto records(std::span<const Page> pages, std::span<const std::uint32_t> objects) const -> id<MTLBuffer>;
 
-    auto measure(std::size_t survey, std::size_t map, id<MTLBuffer> records, std::size_t pages, const Environment& around) const -> void;
+    auto measure(std::size_t survey, std::size_t map, id<MTLBuffer> records, std::size_t pages) const -> void;
 
     auto mark(Page_map& map, std::span<const Page> pages) const -> void;
 

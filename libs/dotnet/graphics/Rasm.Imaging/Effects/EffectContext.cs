@@ -86,8 +86,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("How far the denoiser that draws this reads around a pixel, unset where a window cannot be cleaned on its own")]
     public Option<Func<GuidePrefilter, Fin<EffectReach>>> Denoiser { get; init; }
 
-    [Description("How far the renderer that draws this reads around a pixel of a filter it plans itself, unset where nothing tells")]
-    public Option<Func<ImageFilter, Fin<EffectReach>>> Reads { get; init; }
+    [Description("How far the renderer that draws this reads around a pixel in a step it plans itself, unset where nothing tells")]
+    public Option<Func<PictureStep, Fin<EffectReach>>> Reads { get; init; }
 
     [Description("Stream every seed of this drawing takes, which each kind of effect has for itself")]
     public uint Stream { get; init; }
@@ -133,7 +133,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     internal Fin<ViewSurface> Surface
         => (View, Required(PlaneRole.Depth)).Apply((camera, depth) => new ViewSurface(camera, depth) {
-            Normals = Guide(PlaneRole.Normal), Albedo = Guide(PlaneRole.Albedo), Working = Working, Canvas = Canvas, PrintWidth = PrintWidth, Stream = Stream,
+            Normals = Guide(PlaneRole.Normal), Albedo = Guide(PlaneRole.Albedo), Working = Working, Window = Window, PrintWidth = PrintWidth, Stream = Stream,
             Before = PreviousCamera.Map(previous => (previous, NodaTime.Duration.FromSeconds(1d / Shot.Map(static shot => shot.Rate).IfNone(24d)))),
             Frame = PreviousCamera.Map(_ => uint.CreateTruncating(Number)).IfNone(0u),
         }).As();
@@ -160,10 +160,20 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("Frame of the shot at a time, as the effect that asks finds it, with what is known of that frame")]
     public Fin<(Picture Input, EffectContext Context)> At(NodaTime.Duration time) => Ahead(Numbered(time), None).Map(static held => (held.Input, held.Context));
 
-    [Description("Light of the frames before and after this one, each with the vectors that lead to it from the light of this one. Fewer where the shot begins or ends, none for a still")]
-    internal Seq<(Picture Frame, Picture Motion)> Beside(Picture light)
-        => Seq(-1, 1).Choose(step => Ahead(Number + step, None).ToOption()).Map(static held => held.Context.Decoded(held.Input))
-            .Map(frame => (Frame: frame, Motion: Field(new Reprojection.Flow(light, frame, FlowSettings.Default)))).Strict();
+    [Description("Light of the frames before and after this one, each with the effect that asks as it is then and what is known of that frame. Fewer where the shot begins or ends, none for a still")]
+    internal Seq<(IEffect State, Picture Light, EffectContext Context)> Beside
+        => Seq(-1, 1).Filter(step => Shot.Exists(shot => shot.Key(Number + step) != shot.Key(Number)))
+            .Choose(step => Ahead(Number + step, None).ToOption()).Map(static held => (held.State, held.Context.Decoded(held.Input), held.Context)).Strict();
+
+    [Description("Vectors that lead from the light of this frame to that of another, with their trust")]
+    internal Picture Motion(Picture light, Picture other) => Field(new Reprojection.Flow(light, other, FlowSettings.Default));
+
+    [Description("Motion of a picture since the frame before, how its vectors read, and the seconds between both. None for a still")]
+    internal Option<(Picture Vectors, motion_field Field, float Seconds)> Since(Picture seen, ColorEncoding encoding)
+        => from shot in Shot.Filter(_ => Time.IsSome)
+           let before = Ahead(Number - 1, None).Map(held => held.Input.Converted(held.Context.Encoding, encoding)).IfFail(seen)
+           let seconds = (float)(1d / shot.Rate)
+           select (Motion(seen, before), ShadingTypes.motion_field_displacement(-seconds), seconds);
 
     [Description("Direction toward the sun of the scene")]
     internal Option<Vector3> Sun => Lights.Bind(static lights => lights.Sun.Map(static sun => sun.AsVector3()));
@@ -217,11 +227,11 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     internal Fin<VaryingNumber> Varied(Picture input, Varying<ShortSideLength> length) => Varied(input, length.Map(size => (float)size.Pixels(Canvas)));
 
-    public Fin<PointScatter> Scattered(Picture input, Scatter scatter, NodaTime.Duration time, float reach = 1f, uint draw = 0u)
-        => Scattered(input, scatter, time, Seeded(scatter.Seed).Use(1u, draw), reach);
+    public Fin<PointScatter> Scattered(Picture input, Scatter scatter, NodaTime.Duration time, uint draw = 0u)
+        => Scattered(input, scatter, time, Seeded(scatter.Seed).Use(1u, draw));
 
-    private Fin<PointScatter> Scattered(Picture input, Scatter scatter, NodaTime.Duration time, HashSeed seed, float reach)
-        => from valid in Fault.Unless(scatter.IsValid && reach is >= 0f and < float.PositiveInfinity, ImagingReason.Range, (scatter, reach))
+    private Fin<PointScatter> Scattered(Picture input, Scatter scatter, NodaTime.Duration time, HashSeed seed)
+        => from valid in Fault.Unless(scatter.IsValid, ImagingReason.Range, scatter)
            from places in scatter.Fitted(Canvas)
            from size in Varied(input, places.Size.Map(static side => (float)side))
            from density in Varied(input, places.Density)
@@ -230,18 +240,16 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
            from stream in places.Alignment > 0f ? places.Stream.Traverse(Required).As() : Option<Picture>.None
            from sites in places.Relaxation.Traverse(rounds => PixelExtent.Validated(rounds.Tile, rounds.Tile)
                .Map(Picture (tile) => new Picture.Generated(tile, new ProceduralField.ScatterSites((uint)places.Seed, rounds)))).As()
-           let placed = new PointScatter(places, density, size, gain, time.TotalSeconds, seed) {
+           select new PointScatter(places, density, size, gain, time.TotalSeconds, seed) {
                Attractor = attractor, Stream = stream, Sites = sites,
                Travel = places.Anchor.Map(at => DistanceField.Point(Canvas, at) - new Vector2(places.Spacing / 2f)).IfNone(Vector2.Zero),
-           }
-           from fit in Fault.Unless(placed.Fits(radius => radius * reach), ImagingReason.Range, (scatter.Size.Value, scatter.Spacing, scatter.Levels, reach))
-           select placed;
+           };
 
-    public Fin<PointPopulation> Populated(Picture input, Scatter scatter, Option<Clustering> clustering, NodaTime.Duration time, float reach = 1f)
-        => from elements in Scattered(input, scatter, time, reach)
+    public Fin<PointPopulation> Populated(Picture input, Scatter scatter, Option<Clustering> clustering, NodaTime.Duration time)
+        => from elements in Scattered(input, scatter, time)
            from clusters in clustering.Traverse(given =>
                from valid in Fault.Unless(given.Members is >= 1f and < float.PositiveInfinity && given.Shape.KnotCount is >= 0 and <= 16, ImagingReason.Range, given)
-               from places in Scattered(input, given.Places, time, Seeded(given.Places.Seed).Use(2u), reach: 1f)
+               from places in Scattered(input, given.Places, time, Seeded(given.Places.Seed).Use(2u))
                select (Places: places with { Gain = places.Gain with { Value = places.Gain.Value * given.Members } }, given.Shape)).As()
            select new PointPopulation(elements, clusters);
 
@@ -320,7 +328,10 @@ public sealed record Shot(
     [property: Description("Frames a second")] double Rate,
     [property: Description("Names what a frame shows, so a frame rendered again has another key")] Func<int, UInt128> Key,
     [property: Description("A frame by its number at the size drawn. Asked for a size, it is as near to it as the source comes, and the context names the size it has")]
-    Func<int, Option<PixelExtent>, Fin<(Picture Input, EffectContext Context)>> Frame);
+    Func<int, Option<PixelExtent>, Fin<(Picture Input, EffectContext Context)>> Frame) {
+    [Description("Whether nobody stated a shot, so every frame is the picture in hand and none tells what its viewer saw before")]
+    internal bool Unstated { get; init; }
+}
 
 public sealed record SceneLights(Option<Vector4> Sun, HashMap<Guid, Vector4> Lights);
 

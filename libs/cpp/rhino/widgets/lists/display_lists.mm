@@ -228,6 +228,7 @@ auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base {
             .taken = evaluation.taken,
             .screen = evaluation.screen,
             .unproject = evaluation.unproject,
+            .pinned_depth = evaluation.pinned_depth,
             .view = evaluation.view,
             .viewport = evaluation.viewport,
             .dark = evaluation.dark

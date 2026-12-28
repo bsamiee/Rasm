@@ -429,8 +429,8 @@ internal static class Overlays {
     internal static Group<Workspace> Folded(string key, string name, Seq<Row<Workspace>> rows)
         => new(rows) { Key = new Key.Named(key), Name = name, Folded = true, Shown = _ => !rows.IsEmpty };
 
-    extension(Command<Workspace> command) {
-        internal Row<Workspace> Chosen(bool chosen) => command with { Emphasis = chosen ? Emphasis.Primary : Emphasis.Standard };
+    extension<TState>(Command<TState> command) where TState : notnull {
+        internal Row<TState> Chosen(bool chosen) => command with { Emphasis = chosen ? Emphasis.Primary : Emphasis.Standard };
     }
 
     internal static Command<Workspace>.Change Done(CultureInfo culture) => Row.Change<Workspace>(Wording.Write(culture, "Pill.Done"), static workspace => workspace.Tooled(None));

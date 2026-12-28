@@ -225,7 +225,7 @@ internal static class CameraNavigation {
                     Speed = workspace.View.CameraSpeed,
                     Start = start,
                     Loop = workspace.View.CameraLoop,
-                    Rejoin = new CameraRejoin(PanelInterface.Move.Length) { Easing = PanelInterface.Move.Easing },
+                    Rejoin = PanelInterface.Move,
                     Returns = true,
                     Shown = time => acquired.Presented.SwapIO(_ => lease.Motion.Index(time / lease.Motion.Track.Length)).Map(unit),
                 }.Drive(doc)

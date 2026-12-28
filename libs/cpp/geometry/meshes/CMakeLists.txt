@@ -1,4 +1,4 @@
-project(rasm-meshes VERSION 0.1.0 DESCRIPTION "Curvature, shelter, thickness, edges, contact and drainage measured on triangle meshes")
+project(rasm-meshes VERSION 0.1.0 DESCRIPTION "Measure curvature, shelter, thickness, edges, contact and drainage on triangle meshes, and lay them flat, through a C23 interface")
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -8,21 +8,15 @@ find_package(TBB CONFIG REQUIRED GLOBAL)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(
-    ${PROJECT_NAME}
-    SHARED
-    atlas.cpp
-    curvature.cpp
-    drainage.cpp
-    lines.cpp
-    openness.cpp
-    scene.cpp
-    topology.cpp
-)
+file(GLOB units CONFIGURE_DEPENDS "*.cpp")
+add_library(${PROJECT_NAME} SHARED ${units})
 target_compile_options(${PROJECT_NAME} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-fexceptions>")
 target_interface(${PROJECT_NAME})
 target_exports(${PROJECT_NAME} mesh_)
-target_link_libraries(${PROJECT_NAME} PUBLIC rasm-shading PRIVATE rasm-outcomes Eigen3::Eigen embree TBB::tbb)
+target_link_libraries(
+    ${PROJECT_NAME}
+    PRIVATE Eigen3::Eigen embree rasm-outcomes rasm-shading TBB::tbb
+)
 
 # --- [LISTING]
 

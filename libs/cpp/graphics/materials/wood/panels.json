@@ -47,6 +47,12 @@
         "spruce_boards": { "wood": { "wood": "spruce", "stem": "conifer", "grain": "straight", "trees": 12 }, "veneer": "plain" },
         "pine_veneer": { "wood": { "wood": "pine", "stem": "conifer", "grain": "straight", "trees": 1 }, "veneer": { "base": "rotary", "distance": 0.16, "feed": 0.003, "pith_scatter": 0.03, "stem_scatter": 1.2 }, "checks": "pine" }
     },
+    "material_panel_damp": {
+        "wet_seasons": { "source": "Plywood outdoors, its edges open and its face blistered. Reach and height estimated", "reach": 0.03, "swelling": 0.08, "parting": 2.6, "blister": 0.0022, "places": { "share": 0.18, "size": 0.35, "finest": 0.08, "hurst": 0.9, "border": 0.03, "seed": 17 } },
+        "soaked": { "source": "Strand board left in water for two days: 22 % thicker at the edge and 12.5 % at 25 mm in, the uncoated board of US patent 7547470", "reach": 0.044, "swelling": 0.22, "parting": 1.5, "blister": 0.0006 },
+        "leak": { "source": "Particle board under a leak. 13 % is the limit of EN 312 for P3 after a day in water", "reach": 0.018, "swelling": 0.13, "parting": 1.8, "blister": 0.0004, "places": { "share": 0.12, "size": 0.3, "finest": 0.1, "hurst": 0.9, "border": 0.03, "seed": 22 } },
+        "wet_floor": { "source": "A fiberboard skirting that drank from the floor. 12 % is the limit of EN 622-5 for boards of 12 to 19 mm after a day in water", "reach": 0.012, "swelling": 0.12 }
+    },
     "material_panel": {
         "birch": {
             "source": "Birch plywood of 13 plies and 18 mm, faces sanded to 1.2 mm",
@@ -91,12 +97,6 @@
                     { "name": "core", "thickness": 0.002, "count": 1 }
                 ]
             }
-        },
-        "pine_delaminated": {
-            "base": "pine",
-            "source": "The same sheet after wet seasons, its edges open and its face blistered. Reach and height estimated",
-            "damp": { "reach": 0.03, "swelling": 0.08, "parting": 2.6, "blister": 0.0022, "places": { "share": 0.18, "size": 0.35, "finest": 0.08, "hurst": 0.9, "border": 0.03, "seed": 17 } },
-            "layup": { "gap": 0.002 }
         },
         "oak_veneered": {
             "base": "birch",
@@ -186,12 +186,6 @@
                 "seed": 31
             }
         },
-        "oriented_swollen": {
-            "base": "oriented",
-            "source": "Left in water for two days: 22 % thicker at the edge and 12.5 % at 25 mm in, the uncoated board of US patent 7547470",
-            "damp": { "reach": 0.044, "swelling": 0.22, "parting": 1.5, "blister": 0.0006 },
-            "substances": { "strands": { "flakes": { "raising": 6.0 } } }
-        },
         "chipboard": {
             "source": "Particle board of 16 mm in three layers, fine at the faces and coarse inside",
             "substances": [{ "name": "particles", "wood": { "wood": { "base": "spruce", "sapwood": [0.72, 0.47, 0.23] }, "stem": "pole", "grain": "straight", "trees": 12 }, "flakes": "particles" }],
@@ -209,11 +203,6 @@
                 "seed": 32
             }
         },
-        "chipboard_swollen": {
-            "base": "chipboard",
-            "source": "A shelf that stood in a leak. 13 % is the limit of EN 312 for P3 after a day in water",
-            "damp": { "reach": 0.018, "swelling": 0.13, "parting": 1.8, "blister": 0.0004, "places": { "share": 0.12, "size": 0.3, "finest": 0.1, "hurst": 0.9, "border": 0.03, "seed": 22 } }
-        },
         "veneered_chipboard": {
             "source": "Flat-pack furniture: walnut of 0.6 mm on particle board, a strip of the same glued over the edge",
             "base": "chipboard",
@@ -226,7 +215,6 @@
             "substances": [{ "name": "fibers", "fibers": "medium_density" }],
             "layup": { "plies": [{ "name": "board", "body": "core", "thickness": 0.018, "substance": "fibers" }], "waves": { "amplitude": 0.00025, "wavelength": 0.03, "finest": 0.008, "hurst": 1.0, "ductility": 1.0 }, "seed": 24 }
         },
-        "medium_density_swollen": { "base": "medium_density", "source": "A skirting that drank from the floor. 12 % is the limit of EN 622-5 for boards of 12 to 19 mm after a day in water", "damp": { "reach": 0.012, "swelling": 0.12 } },
         "oak_fiberboard": {
             "base": "medium_density",
             "source": "Oak of 0.6 mm on fiberboard, with a solid lipping of 6 mm",

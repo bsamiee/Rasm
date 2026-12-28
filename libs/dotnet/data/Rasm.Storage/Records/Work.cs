@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using LanguageExt.Traits.Domain;
 using NodaTime;
 using Rasm.Storage.Serialization;
 
@@ -21,18 +20,6 @@ public enum LeaseOutcome {
     Busy,
     Cancelled,
     Lost,
-}
-
-[ValueObject<Guid>]
-[ValidationError<Fault<StorageReason>>]
-[TypeShape(Marshaler = typeof(NullableKeyMarshaler<WorkId, Guid, Fault<StorageReason>>))]
-public sealed partial class WorkId : DomainType<WorkId, Guid> {
-    public static Fin<WorkId> From(Guid value) => TryCreate(value, out WorkId? item, out Fault<StorageReason>? fault) ? item : fault;
-
-    public Guid To() => _value;
-
-    static partial void ValidateFactoryArguments(ref Fault<StorageReason>? validationError, ref Guid value)
-        => validationError = value == Guid.Empty ? Fault.Of(StorageReason.Invalid, (Type: typeof(WorkId), Value: value)) : null;
 }
 
 public sealed record DeliveryToken(long Fence, Guid Token);
@@ -57,72 +44,52 @@ public sealed record WorkerId(string Host, int ProcessId, Instant ProcessStart) 
     private static Instant Started(Process process) => process.StartTime.ToUniversalTime().ToInstant();
 }
 
-public sealed record WorkItem<TData, TCheckpoint>(WorkId Id, string Partition, WorkStatus Status, TData Data, Option<TCheckpoint> Checkpoint, Option<WorkerId> Owner,
-    Option<Instant> HeartbeatAt, int Attempts, int MaxAttempts, int Priority, Instant VisibleAt, Instant UpdatedAt, Option<string> Detail);
+public sealed record WorkItem<TData, TCheckpoint>(Guid Id, string Partition, WorkStatus Status, TData Data, Option<TCheckpoint> Checkpoint, Option<WorkerId> Owner,
+    Option<Instant> HeartbeatAt, int Attempts, int MaxAttempts, int Priority, Instant VisibleAt, Instant UpdatedAt, Option<string> Detail) {
+    internal WorkItem<TNext, TState> With<TNext, TState>(TNext data, Option<TState> checkpoint)
+        => new(Id, Partition, Status, data, checkpoint, Owner, HeartbeatAt, Attempts, MaxAttempts, Priority, VisibleAt, UpdatedAt, Detail);
+}
 
-public sealed record WorkSummary(WorkId Id, string Partition, WorkStatus Status, bool HasCheckpoint, Option<WorkerId> Owner, Option<Instant> HeartbeatAt, int Attempts,
-    int MaxAttempts, int Priority, Instant VisibleAt, Instant UpdatedAt, Option<string> Detail);
-
-public sealed record WorkFilter(Option<WorkId> Id = default, Option<WorkStatus> Status = default, Option<NodaTime.Duration> StaleAfter = default, Option<WorkId> After = default,
-    Option<int> Limit = default, Option<Instant> UpdatedSince = default, Option<string> Partition = default, Seq<WorkStatus> Statuses = default);
+public sealed record WorkFilter(Option<Guid> Id = default, Seq<WorkStatus> Status = default, Option<NodaTime.Duration> StaleAfter = default, Option<Guid> After = default,
+    Option<int> Limit = default, Option<Instant> UpdatedSince = default, Option<string> Partition = default);
 
 public sealed record Dedupe(string Key, Option<NodaTime.Duration> For = default);
 
+public sealed record WorkOutcome(
+    WorkStatus Status,
+    [property: Description("Time until the work is due again. A negative one keeps it ahead of work of its priority that came later")] NodaTime.Duration Delay = default,
+    Option<string> Detail = default) {
+    public static WorkOutcome Complete { get; } = new(WorkStatus.Completed);
+
+    public static WorkOutcome Cancel { get; } = new(WorkStatus.Cancelled);
+
+    public static WorkOutcome Retry(NodaTime.Duration delay = default, Option<string> detail = default) => new(WorkStatus.Ready, delay, detail);
+
+    public static WorkOutcome DeadLetter(string detail) => new(WorkStatus.DeadLettered, Detail: detail);
+}
+
+public sealed record LeaseUpdate(Option<EncodedBytes> Checkpoint = default, Option<NodaTime.Duration> Extension = default, Option<WorkOutcome> Outcome = default) {
+    internal bool IsValid
+        => (Extension.IsNone || Outcome.IsNone)
+            && Extension.ForAll(static span => span > NodaTime.Duration.Zero)
+            && Outcome.ForAll(static outcome => Enum.IsDefined(outcome.Status) && outcome.Status is not WorkStatus.Leased);
+}
+
 public sealed record LeaseTransition(LeaseOutcome Outcome, Option<Instant> ExpiresAt);
 
-public sealed record Lease<TData, TCheckpoint>(string Queue, WorkId Id, string Partition, DeliveryToken Token, TData Data, Option<TCheckpoint> Resume, int Attempt,
+public sealed record Lease<TData, TCheckpoint>(string Queue, Guid Id, string Partition, DeliveryToken Token, TData Data, Option<TCheckpoint> Resume, int Attempt,
     Instant ExpiresAt) {
     internal Option<StoreCodec<TCheckpoint>> Codec { get; init; }
 
-    public Operation<LeaseOutcome> Renew(NodaTime.Duration extension)
-        => Work.Update(Queue, Id, Token, new LeaseAction.Renew(extension));
+    public Operation<LeaseTransition> Renew(NodaTime.Duration extension) => Work.Apply(Queue, Id, Token, new LeaseUpdate(Extension: extension));
 
-    public Operation<LeaseTransition> Extend(NodaTime.Duration extension)
-        => Work.Apply(Queue, Id, Token, new LeaseAction.Renew(extension));
-
-    public Operation<LeaseOutcome> Checkpoint(TCheckpoint state)
-        => Work.Update(Queue, Id, Token, EncodedCheckpoint(state, None));
-
-    public Operation<LeaseTransition> Checkpoint(TCheckpoint state, Option<NodaTime.Duration> extension)
-        => Work.Apply(Queue, Id, Token, EncodedCheckpoint(state, extension));
-
-    public Operation<LeaseOutcome> Finish(WorkOutcome outcome)
-        => Work.Update(Queue, Id, Token, new LeaseAction.Finish(outcome));
-
-    private Fin<LeaseAction> EncodedCheckpoint(TCheckpoint state, Option<NodaTime.Duration> extension)
-        => Codec
+    public Operation<LeaseTransition> Checkpoint(TCheckpoint state, Option<NodaTime.Duration> extension = default)
+        => Work.Apply(Queue, Id, Token, Codec
             .ToFin(Fault.Of(StorageReason.Invalid, (Queue, Id, Checkpoint: typeof(TCheckpoint))))
             .Bind(codec => codec.Encode(state))
-            .Map<LeaseAction>(bytes => new LeaseAction.Checkpoint(bytes, extension));
-}
+            .Map(bytes => new LeaseUpdate(bytes, extension)));
 
-[TypeShape(InferClosedTypePolymorphism = true)]
-public closed record WorkOutcome {
-    public sealed record Complete : WorkOutcome;
-
-    public sealed record Retry(
-        [property: Description("Time until the work is due again. A negative one keeps it ahead of work of its priority that came later")] NodaTime.Duration Delay,
-        Option<string> Detail = default) : WorkOutcome;
-
-    public sealed record DeadLetter(string Detail) : WorkOutcome;
-
-    public sealed record Cancel : WorkOutcome;
-}
-
-[TypeShape(InferClosedTypePolymorphism = true)]
-public closed record LeaseAction {
-    public sealed record Renew(NodaTime.Duration Extension) : LeaseAction;
-
-    public sealed record Checkpoint(EncodedBytes State, Option<NodaTime.Duration> Extension = default) : LeaseAction;
-
-    public sealed record Finish(WorkOutcome Outcome) : LeaseAction;
-
-    internal bool IsValid
-        => this switch {
-            Renew { Extension: var extension } => extension > NodaTime.Duration.Zero,
-            Checkpoint { Extension: var extension } => extension.ForAll(static span => span > NodaTime.Duration.Zero),
-            Finish => true,
-        };
+    public Operation<LeaseTransition> Finish(WorkOutcome outcome) => Work.Apply(Queue, Id, Token, new LeaseUpdate(Outcome: outcome));
 }
 
 [TypeShape(InferClosedTypePolymorphism = true)]
@@ -136,7 +103,7 @@ public closed record ReleaseAction {
     public sealed record Prioritize(int Priority) : ReleaseAction;
 }
 
-public sealed record LeaseRunnerOptions(NodaTime.Duration LeaseDuration, NodaTime.Duration HeartbeatInterval, TimeProvider Clock) {
+public sealed record WorkerOptions(NodaTime.Duration LeaseDuration, NodaTime.Duration HeartbeatInterval, TimeProvider Clock) {
     public NodaTime.Duration InitialBackoff { get; init; } = NodaTime.Duration.FromMilliseconds(250);
 
     public NodaTime.Duration MaxBackoff { get; init; } = NodaTime.Duration.FromSeconds(5);
@@ -149,13 +116,14 @@ public sealed record LeaseRunnerOptions(NodaTime.Duration LeaseDuration, NodaTim
 
     public Option<int> MaxActive { get; init; }
 
+    [Description("Ends once no work waits and no worker holds any, so work a dead worker held is done first")]
     public bool StopWhenIdle { get; init; }
 
     public Option<int> MaxLeases { get; init; }
 
-    public Func<Error, WorkOutcome> OnFailure { get; init; } = static error => new WorkOutcome.Retry(NodaTime.Duration.Zero, Some(error.Message));
+    public Func<Error, WorkOutcome> OnFailure { get; init; } = static error => WorkOutcome.Retry(detail: Some(error.Message));
 
-    public Func<WorkOutcome> OnShutdown { get; init; } = static () => new WorkOutcome.Retry(NodaTime.Duration.Zero, Some("worker stopping"));
+    public Func<WorkOutcome> OnShutdown { get; init; } = static () => WorkOutcome.Retry(detail: Some("worker stopping"));
 
     public Option<Func<CancellationToken, ValueTask>> WaitForSignal { get; init; }
 
@@ -175,56 +143,67 @@ public sealed record LeaseRunnerOptions(NodaTime.Duration LeaseDuration, NodaTim
             this);
 }
 
-public closed record LeaseRunOutcome(WorkId Id, DeliveryToken Token) {
-    public sealed record Finished(WorkId Id, DeliveryToken Token, WorkOutcome Outcome, LeaseOutcome LeaseOutcome) : LeaseRunOutcome(Id, Token);
-
-    public sealed record Cancelled(WorkId Id, DeliveryToken Token, LeaseOutcome LeaseOutcome) : LeaseRunOutcome(Id, Token);
-
-    public sealed record Lost(WorkId Id, DeliveryToken Token, Option<Error> Cause = default) : LeaseRunOutcome(Id, Token);
-}
+public sealed record LeaseRunOutcome(Guid Id, DeliveryToken Token, LeaseOutcome Lease, Option<WorkOutcome> Outcome = default, Option<Error> Cause = default);
 
 public sealed class LeaseScope<TData, TCheckpoint> {
     private readonly Store _store;
-    private readonly LeaseRunnerOptions _options;
-    private readonly Atom<Instant> _expiresAt;
-    private readonly Func<LeaseOutcome, Option<Error>, Unit> _signalLoss;
+    private readonly WorkerOptions _options;
+    private readonly CancellationTokenSource _work;
+    private readonly Atom<(Instant ExpiresAt, long Renewed)> _held;
+    private readonly Atom<Option<(LeaseOutcome Outcome, Option<Error> Cause)>> _loss = Atom(Option<(LeaseOutcome Outcome, Option<Error> Cause)>.None);
 
-    internal LeaseScope(Store store, Lease<TData, TCheckpoint> lease, LeaseRunnerOptions options,
-        Atom<Instant> expiresAt, Func<LeaseOutcome, Option<Error>, Unit> signalLoss, CancellationToken token)
-        => (_store, Lease, _options, Token, _expiresAt, _signalLoss) = (store, lease, options, token, expiresAt, signalLoss);
+    internal LeaseScope(Store store, Lease<TData, TCheckpoint> lease, WorkerOptions options, CancellationTokenSource work)
+        => (_store, Lease, _options, _work, Token, _held) = (store, lease, options, work, work.Token, Atom((lease.ExpiresAt, Renewed: options.Clock.GetTimestamp())));
 
     public Lease<TData, TCheckpoint> Lease { get; }
 
     public CancellationToken Token { get; }
 
-    public Instant ExpiresAt => _expiresAt.Value;
+    public Instant ExpiresAt => _held.Value.ExpiresAt;
 
-    public IO<LeaseTransition> Checkpoint(TCheckpoint state, bool renew = true)
-        => Apply(Lease.Checkpoint(state, renew ? Some(_options.LeaseDuration) : None), identity);
+    internal Option<(LeaseOutcome Outcome, Option<Error> Cause)> Loss => _loss.Value;
 
-    public IO<(TCheckpoint Checkpoint, TDecision Decision)> Checkpoint<TDecision>(
-        Func<Store, IO<(TCheckpoint Checkpoint, TDecision Decision)>> prepare, Func<Store, TDecision, IO<Unit>> settle, bool renew = true)
-        => Apply(Operation.Transaction(scoped =>
-                from prepared in prepare(scoped)
-                from transition in scoped.Run(Lease.Checkpoint(prepared.Checkpoint, renew ? Some(_options.LeaseDuration) : None))
-                from settled in transition.Outcome is LeaseOutcome.Applied ? settle(scoped, prepared.Decision) : unitIO
-                select (Prepared: prepared, Transition: transition)),
-            static result => result.Transition).Map(static result => result.Prepared);
+    public IO<LeaseTransition> Renew() => Applied(Lease.Renew(_options.LeaseDuration), identity);
 
-    public IO<LeaseTransition> Renew() => Apply(Lease.Extend(_options.LeaseDuration), identity);
+    public IO<LeaseTransition> Checkpoint(TCheckpoint state, bool renew = true) => Applied(Lease.Checkpoint(state, Extension(renew)), identity);
 
-    private IO<T> Apply<T>(Operation<T> operation, Func<T, LeaseTransition> transition)
-        => Work.ApplyWithBackoff(_store, operation, _options, result => transition(result).Outcome)
-            .Bind(result => Observe(transition(result)) switch {
-                LeaseOutcome.Applied => IO.pure(result),
-                LeaseOutcome.Cancelled => IO.fail<T>(Errors.Cancelled),
-                (LeaseOutcome.Lost or LeaseOutcome.Busy) and var lost => IO.fail<T>(Fault.Of(StorageReason.Fenced, (Lease.Queue, Lease.Id, lost))),
-            });
+    [Description("Commits what the work writes together with its checkpoint, and runs none of it once the lease is gone")]
+    public IO<TResult> Checkpoint<TResult>(Func<Store, IO<(TCheckpoint State, TResult Result)>> work, bool renew = true)
+        => Applied(Operation.Transaction(scoped => scoped.Run(Work.Apply(Lease.Queue, Lease.Id, Lease.Token, new LeaseUpdate())).Bind(held => held.Outcome is LeaseOutcome.Applied
+                ? (from done in work(scoped)
+                   from saved in scoped.Run(Lease.Checkpoint(done.State, Extension(renew)))
+                   select (Transition: saved, Result: Some(done.Result)))
+                : IO.pure((Transition: held, Result: Option<TResult>.None)))),
+            static done => done.Transition).Bind(static done => IO.lift(done.Result.ToFin(Errors.Cancelled)));
 
-    internal LeaseOutcome Observe(LeaseTransition transition) {
-        _ = transition.ExpiresAt.Iter(next => _expiresAt.Swap(current => Instant.Max(current, next)));
-        _ = transition.Outcome is LeaseOutcome.Applied ? unit : _signalLoss(transition.Outcome, None);
-        return transition.Outcome;
+    private Option<NodaTime.Duration> Extension(bool renew) => renew ? Some(_options.LeaseDuration) : None;
+
+    private IO<T> Applied<T>(Operation<T> operation, Func<T, LeaseTransition> transition)
+        => from begun in IO.lift(_options.Clock.GetTimestamp)
+           from result in Work.Retried(_store, operation, _options, done => transition(done).Outcome)
+           from held in Observed(transition(result), begun) switch {
+               LeaseOutcome.Applied => IO.pure(result),
+               LeaseOutcome.Cancelled => IO.fail<T>(Errors.Cancelled),
+               LeaseOutcome.Busy => IO.fail<T>(Fault.Of(StorageReason.Contended, (Lease.Queue, Lease.Id))),
+               LeaseOutcome.Lost => IO.fail<T>(Fault.Of(StorageReason.Fenced, (Lease.Queue, Lease.Id))),
+           }
+           select held;
+
+    internal LeaseOutcome Observed(Fin<LeaseTransition> answer, long begun) {
+        (LeaseOutcome outcome, Option<Instant> expiry, Option<Error> cause) = answer.Match(
+            Succ: static transition => (transition.Outcome, transition.ExpiresAt, Option<Error>.None),
+            Fail: static error => (LeaseOutcome.Busy, Option<Instant>.None, Some(error)));
+        _ = expiry.Iter(next => _held.Swap(held => next > held.ExpiresAt ? (next, begun) : held));
+        bool lasts = _options.Clock.GetElapsedTime(_held.Value.Renewed) + _options.HeartbeatInterval.ToTimeSpan() < _options.LeaseDuration.ToTimeSpan();
+        LeaseOutcome settled = outcome is LeaseOutcome.Busy && !lasts ? LeaseOutcome.Lost : outcome;
+        if (settled is LeaseOutcome.Cancelled or LeaseOutcome.Lost) {
+            _ = _loss.Swap(prior => prior || Some((Outcome: settled, Cause: cause)));
+            try {
+                _work.Cancel();
+            } catch (ObjectDisposedException) { }
+        }
+
+        return settled;
     }
 }
 
@@ -234,11 +213,11 @@ public static class Work {
 
     // --- [QUEUES]
 
-    public static Operation<WriteOutcome<WorkId>> Enqueue<TData>(string queue, string partition, TData data, StoreCodec<TData> codec, int maxAttempts, int priority = 0,
+    public static Operation<WriteOutcome<Guid>> Enqueue<TData>(string queue, string partition, TData data, StoreCodec<TData> codec, int maxAttempts, int priority = 0,
         Option<NodaTime.Duration> delay = default, Option<Dedupe> dedupe = default)
         => Enqueue(queue, partition, codec.Encode(data), maxAttempts, priority, delay, dedupe);
 
-    internal static Operation<WriteOutcome<WorkId>> Enqueue(string queue, string partition, Fin<EncodedBytes> data, int maxAttempts, int priority,
+    internal static Operation<WriteOutcome<Guid>> Enqueue(string queue, string partition, Fin<EncodedBytes> data, int maxAttempts, int priority,
         Option<NodaTime.Duration> delay, Option<Dedupe> dedupe)
         => (
                 Fault.Unless(
@@ -278,15 +257,12 @@ public static class Work {
             (scope.IsNone && target.Capabilities.HasFlag(StoreCapabilities.WriteTransaction) ? scoped : claim).Prepare()(target, scope, policy));
     }
 
-    internal static Operation<LeaseOutcome> Update(string queue, WorkId id, DeliveryToken token, Fin<LeaseAction> action)
-        => Apply(queue, id, token, action).Map(static transition => transition.Outcome);
-
-    internal static Operation<LeaseTransition> Apply(string queue, WorkId id, DeliveryToken token, Fin<LeaseAction> action)
-        => action.Bind(held => Fault.Unless(held.IsValid, StorageReason.Invalid, (Queue: queue, Id: id, Action: held)).Map(_ => held))
-            .Writing(action.Exists(static held => held is LeaseAction.Checkpoint { Extension.IsNone: true }) ? Replay.Idempotent : Replay.Atomic,
+    internal static Operation<LeaseTransition> Apply(string queue, Guid id, DeliveryToken token, Fin<LeaseUpdate> update)
+        => update.Bind(held => Fault.Unless(held.IsValid, StorageReason.Invalid, (Queue: queue, Id: id, Update: held)).Map(_ => held))
+            .Writing(update.Exists(static held => held is { Extension.IsNone: true, Outcome.IsNone: true }) ? Replay.Idempotent : Replay.Atomic,
                 (target, held) => target.ApplyLease(queue, id, token, held));
 
-    public static Operation<bool> Release(string queue, WorkId id, ReleaseAction action)
+    public static Operation<bool> Release(string queue, Guid id, ReleaseAction action)
         => Fault
             .Unless(
                 action switch {
@@ -298,42 +274,31 @@ public static class Work {
                 (Queue: queue, Id: id, Action: action))
             .Writing(Replay.Atomic, (target, _) => target.Release(queue, id, action));
 
-    public static Operation<Seq<WorkSummary>> Inspect(string queue, Option<WorkFilter> where = default) {
-        WorkFilter filter = where.IfNone(static () => new WorkFilter());
-        return ValidFilter(queue, filter).Reading((target, valid) => target.InspectSummary(queue, valid));
-    }
+    public static Operation<Seq<WorkItem<Unit, Unit>>> Inspect(string queue, Option<WorkFilter> where = default)
+        => ValidFilter(queue, where).Reading((target, valid) => target.InspectSummary(queue, valid));
 
     public static Operation<Seq<WorkItem<TData, TCheckpoint>>> Inspect<TData, TCheckpoint>(string queue, StoreCodec<TData> dataCodec, StoreCodec<TCheckpoint> checkpointCodec,
-        Option<WorkFilter> where = default) {
-        return Inspect(queue, where.IfNone(static () => new WorkFilter()), items => items.Traverse(Decode).As());
+        Option<WorkFilter> where = default)
+        => Inspect(queue, where, items => items.Traverse(item => (dataCodec.Decode(item.Data), item.Checkpoint.Traverse(checkpointCodec.Decode).As())
+            .Apply(item.With)
+            .As()).As());
 
-        Fin<WorkItem<TData, TCheckpoint>> Decode(WorkItem<EncodedBytes, EncodedBytes> item)
-            => (dataCodec.Decode(item.Data), item.Checkpoint.Traverse(checkpointCodec.Decode).As())
-                .Apply((data, checkpoint) => new WorkItem<TData, TCheckpoint>(item.Id, item.Partition, item.Status, data, checkpoint, item.Owner, item.HeartbeatAt,
-                    item.Attempts, item.MaxAttempts, item.Priority, item.VisibleAt, item.UpdatedAt, item.Detail))
-                .As();
-    }
-
-    internal static Operation<TResult> Inspect<TResult>(string queue, WorkFilter where, Func<Seq<WorkItem<EncodedBytes, EncodedBytes>>, Fin<TResult>> read)
+    internal static Operation<TResult> Inspect<TResult>(string queue, Option<WorkFilter> where, Func<Seq<WorkItem<EncodedBytes, EncodedBytes>>, Fin<TResult>> read)
         => ValidFilter(queue, where).Reading((target, valid) => target.Inspect(queue, valid).Then(items => IO.lift(read(items))));
 
-    private static Fin<WorkFilter> ValidFilter(string queue, WorkFilter where)
-        => Fault
+    private static Fin<WorkFilter> ValidFilter(string queue, Option<WorkFilter> where) {
+        WorkFilter filter = where.IfNone(static () => new WorkFilter());
+        return Fault
             .Unless(
-                where.Limit.ForAll(static limit => limit >= 1)
-                    && where.StaleAfter.ForAll(static span => span >= NodaTime.Duration.Zero)
-                    && where.Status.ForAll(Enum.IsDefined)
-                    && where.Statuses.ForAll(Enum.IsDefined),
+                filter.Limit.ForAll(static limit => limit >= 1) && filter.StaleAfter.ForAll(static span => span >= NodaTime.Duration.Zero) && filter.Status.ForAll(Enum.IsDefined),
                 StorageReason.Invalid,
-                (Queue: queue, Where: where))
-            .Map(_ => where);
+                (Queue: queue, Where: filter))
+            .Map(_ => filter);
+    }
 
     // --- [WORKERS]
 
-    public static IO<LeaseRunOutcome> ExecuteLease<TData, TCheckpoint>(
-        Store store,
-        Lease<TData, TCheckpoint> lease,
-        LeaseRunnerOptions options,
+    public static IO<LeaseRunOutcome> ExecuteLease<TData, TCheckpoint>(Store store, Lease<TData, TCheckpoint> lease, WorkerOptions options,
         Func<LeaseScope<TData, TCheckpoint>, IO<WorkOutcome>> execute)
         => IO.lift(options.Validated()).Bind(_ => IO.liftVAsync(env => ExecuteLeaseAsync(store, lease, options, execute, env)));
 
@@ -343,13 +308,13 @@ public static class Work {
         WorkerId worker,
         StoreCodec<TData> dataCodec,
         StoreCodec<TCheckpoint> checkpointCodec,
-        LeaseRunnerOptions options,
+        WorkerOptions options,
         Func<LeaseScope<TData, TCheckpoint>, IO<WorkOutcome>> execute,
         Option<string> partition = default,
         Func<LeaseRunOutcome, IO<Unit>>? onOutcome = null) {
         return RunWorkerCore(store, Lease(queue, worker, options.LeaseDuration, dataCodec, checkpointCodec, partition: partition, maxActive: options.MaxActive)
                 .Map(static leases => leases.Head),
-            Inspect(queue, new WorkFilter(Limit: 1, Partition: partition, Statuses: [WorkStatus.Ready])).Map(static ready => !ready.IsEmpty),
+            Inspect(queue, new WorkFilter(Status: [WorkStatus.Ready, WorkStatus.Leased], Limit: 1, Partition: partition)).Map(static open => !open.IsEmpty),
             options, ProcessAsync);
 
         async ValueTask<Unit> ProcessAsync(Lease<TData, TCheckpoint> lease, EnvIO env) {
@@ -360,11 +325,11 @@ public static class Work {
     }
 
     public static IO<long> RunWorker<TData, TCheckpoint>(Store store, Operation<Option<Lease<TData, TCheckpoint>>> claim,
-        Operation<bool> pending, LeaseRunnerOptions options, Func<Lease<TData, TCheckpoint>, IO<Unit>> process)
+        Operation<bool> pending, WorkerOptions options, Func<Lease<TData, TCheckpoint>, IO<Unit>> process)
         => RunWorkerCore(store, claim, pending, options, (lease, env) => process(lease).RunAsync(env));
 
     private static IO<long> RunWorkerCore<TData, TCheckpoint>(Store store, Operation<Option<Lease<TData, TCheckpoint>>> claim,
-        Operation<bool> pending, LeaseRunnerOptions options, Func<Lease<TData, TCheckpoint>, EnvIO, ValueTask<Unit>> process) {
+        Operation<bool> pending, WorkerOptions options, Func<Lease<TData, TCheckpoint>, EnvIO, ValueTask<Unit>> process) {
         IO<Option<Option<Lease<TData, TCheckpoint>>>> attempt = store.Run(claim).Map(Some);
         IO<Option<Option<Lease<TData, TCheckpoint>>>> take = claim.Replay is Replay.Once ? attempt : attempt
             | @catch(static error => StorageFailure.Aborted(error) && StorageReason.Contended.IsCauseOf(error),
@@ -422,101 +387,61 @@ public static class Work {
         }
     }
 
-    private static async ValueTask<LeaseRunOutcome> ExecuteLeaseAsync<TData, TCheckpoint>(
-        Store store,
-        Lease<TData, TCheckpoint> lease,
-        LeaseRunnerOptions options,
-        Func<LeaseScope<TData, TCheckpoint>, IO<WorkOutcome>> execute,
-        EnvIO env) {
+    private static async ValueTask<LeaseRunOutcome> ExecuteLeaseAsync<TData, TCheckpoint>(Store store, Lease<TData, TCheckpoint> lease, WorkerOptions options,
+        Func<LeaseScope<TData, TCheckpoint>, IO<WorkOutcome>> execute, EnvIO env) {
         if (env.Token.IsCancellationRequested)
-            return await FinalizeAsync(options.OnShutdown(), interrupted: true).ConfigureAwait(false);
+            return await SettledAsync(options.OnShutdown(), interrupted: true).ConfigureAwait(false);
 
-        using CancellationTokenSource jobCts = CancellationTokenSource.CreateLinkedTokenSource(env.Token);
-        using CancellationTokenSource heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(env.Token);
-        Atom<Instant> expiresAt = Atom(lease.ExpiresAt);
-        Atom<Option<(LeaseOutcome Outcome, Option<Error> Cause)>> loss = Atom(Option<(LeaseOutcome Outcome, Option<Error> Cause)>.None);
-        int disposed = 0;
-
-        Unit SignalLoss(LeaseOutcome outcome, Option<Error> cause) {
-            _ = loss.Swap(existing => existing || Some((Outcome: outcome, Cause: cause)));
-            if (Volatile.Read(ref disposed) is 0) {
-                try {
-                    jobCts.Cancel();
-                } catch (ObjectDisposedException) { }
-            }
-
-            return unit;
-        }
-
-        LeaseScope<TData, TCheckpoint> leaseScope = new(store, lease, options, expiresAt, SignalLoss, jobCts.Token);
-        Task heartbeatTask = HeartbeatAsync();
-        Fin<WorkOutcome> jobResult;
+        using CancellationTokenSource work = CancellationTokenSource.CreateLinkedTokenSource(env.Token);
+        using CancellationTokenSource beats = CancellationTokenSource.CreateLinkedTokenSource(env.Token);
+        LeaseScope<TData, TCheckpoint> scope = new(store, lease, options, work);
+        Task beating = BeatAsync();
+        Fin<WorkOutcome> done;
         try {
-            using EnvIO jobEnv = EnvIO.New(resources: null, token: jobCts.Token, source: jobCts, syncContext: env.SyncContext);
-            jobResult = await IO.lift(() => execute(leaseScope)).Flatten().Bracket().Try().runFin.As().RunAsync(jobEnv).ConfigureAwait(false);
-        } catch (OperationCanceledException) when (jobCts.IsCancellationRequested) {
-            jobResult = Errors.Cancelled;
+            using EnvIO workEnv = EnvIO.New(resources: null, token: work.Token, source: work, syncContext: env.SyncContext);
+            done = await IO.lift(() => execute(scope)).Flatten().Bracket().Try().runFin.As().RunAsync(workEnv).ConfigureAwait(false);
+        } catch (OperationCanceledException) when (work.IsCancellationRequested) {
+            done = Errors.Cancelled;
         } finally {
-            _ = Interlocked.Exchange(ref disposed, 1);
-            await heartbeatCts.CancelAsync().ConfigureAwait(false);
-            await heartbeatTask.ConfigureAwait(false);
+            await beats.CancelAsync().ConfigureAwait(false);
+            await beating.ConfigureAwait(false);
         }
 
-        return await loss.Value.Match(
-            Some: held => held.Outcome switch {
-                LeaseOutcome.Cancelled => FinalizeAsync(new WorkOutcome.Cancel(), interrupted: true),
-                LeaseOutcome.Lost or LeaseOutcome.Busy => ValueTask.FromResult<LeaseRunOutcome>(new LeaseRunOutcome.Lost(lease.Id, lease.Token, held.Cause)),
-                LeaseOutcome.Applied => FinalizeJobAsync(),
-            },
-            None: FinalizeJobAsync).ConfigureAwait(false);
+        return await scope.Loss.Match(
+            Some: loss => loss.Outcome is LeaseOutcome.Cancelled
+                ? SettledAsync(WorkOutcome.Cancel, interrupted: true)
+                : ValueTask.FromResult(new LeaseRunOutcome(lease.Id, lease.Token, LeaseOutcome.Lost, Cause: loss.Cause)),
+            None: () => env.Token.IsCancellationRequested
+                ? SettledAsync(options.OnShutdown(), interrupted: true)
+                : SettledAsync(done.IfFail(error => StorageReason.IsCancelled(error) ? WorkOutcome.Cancel : options.OnFailure(error)), interrupted: false)).ConfigureAwait(false);
 
-        ValueTask<LeaseRunOutcome> FinalizeJobAsync()
-            => env.Token.IsCancellationRequested
-                ? FinalizeAsync(options.OnShutdown(), interrupted: true)
-                : FinalizeAsync(jobResult.IfFail(error => StorageReason.IsCancelled(error) ? new WorkOutcome.Cancel() : options.OnFailure(error)), interrupted: false);
-
-        async Task HeartbeatAsync() {
-            using EnvIO heartbeatEnv = EnvIO.New(resources: null, token: heartbeatCts.Token, source: heartbeatCts, syncContext: null);
-            IO<Fin<LeaseTransition>> heartbeat = IO.liftAsync(state => Task.Delay(options.HeartbeatInterval.ToTimeSpan(), options.Clock, state.Token).ToUnit())
-                .Bind(_ => ApplyWithBackoff(store, lease.Extend(options.LeaseDuration), options)).Try().runFin.As();
-            long renewed = options.Clock.GetTimestamp();
+        async Task BeatAsync() {
+            using EnvIO beatEnv = EnvIO.New(resources: null, token: beats.Token, source: beats, syncContext: null);
+            IO<Fin<LeaseTransition>> beat = Retried(store, lease.Renew(options.LeaseDuration), options, static transition => transition.Outcome).Try().runFin.As();
             try {
-                while (!heartbeatCts.Token.IsCancellationRequested) {
+                while (scope.Loss.IsNone) {
+                    await Task.Delay(options.HeartbeatInterval.ToTimeSpan(), options.Clock, beats.Token).ConfigureAwait(false);
                     long begun = options.Clock.GetTimestamp();
-                    Fin<LeaseTransition> beat = await heartbeat.RunAsync(heartbeatEnv).ConfigureAwait(false);
-                    renewed = beat.IsSucc ? begun : renewed;
-                    if (beat.Match(Succ: leaseScope.Observe, Fail: Failed) is not LeaseOutcome.Applied)
-                        return;
+                    Fin<LeaseTransition> answer = await beat.RunAsync(beatEnv).ConfigureAwait(false);
+                    beats.Token.ThrowIfCancellationRequested();
+                    _ = scope.Observed(answer, begun);
                 }
-            } catch (OperationCanceledException) when (heartbeatCts.Token.IsCancellationRequested) { }
-
-            LeaseOutcome Failed(Error error) {
-                bool lasts = options.Clock.GetElapsedTime(renewed) + options.HeartbeatInterval.ToTimeSpan() < options.LeaseDuration.ToTimeSpan();
-                _ = lasts || heartbeatCts.Token.IsCancellationRequested ? unit : SignalLoss(LeaseOutcome.Lost, Some(error));
-                return lasts ? LeaseOutcome.Applied : LeaseOutcome.Lost;
-            }
+            } catch (OperationCanceledException) when (beats.Token.IsCancellationRequested) { }
         }
 
-        async ValueTask<LeaseRunOutcome> FinalizeAsync(WorkOutcome outcome, bool interrupted) {
+        async ValueTask<LeaseRunOutcome> SettledAsync(WorkOutcome outcome, bool interrupted) {
             using EnvIO finalEnv = EnvIO.New(env.Resources, CancellationToken.None, syncContext: env.SyncContext);
-            Fin<LeaseTransition> finalized = await ApplyWithBackoff(store, Apply(lease.Queue, lease.Id, lease.Token, new LeaseAction.Finish(outcome)), options)
+            Fin<LeaseTransition> settled = await Retried(store, lease.Finish(outcome), options, static transition => transition.Outcome)
                 .Try().runFin.As().RunAsync(finalEnv).ConfigureAwait(false);
-            return finalized.Match(
-                Succ: transition => transition.Outcome is LeaseOutcome.Lost or LeaseOutcome.Busy
-                    ? new LeaseRunOutcome.Lost(lease.Id, lease.Token)
-                    : interrupted || (transition.Outcome is LeaseOutcome.Cancelled && outcome is not WorkOutcome.Cancel)
-                        ? new LeaseRunOutcome.Cancelled(lease.Id, lease.Token, transition.Outcome)
-                        : new LeaseRunOutcome.Finished(lease.Id, lease.Token, outcome, transition.Outcome),
+            return settled.Match(
+                Succ: transition => new LeaseRunOutcome(lease.Id, lease.Token, transition.Outcome is LeaseOutcome.Busy ? LeaseOutcome.Lost : transition.Outcome, outcome),
                 Fail: error => interrupted || StorageReason.Fenced.IsCauseOf(error)
-                    ? new LeaseRunOutcome.Lost(lease.Id, lease.Token, Some(error))
+                    ? new LeaseRunOutcome(lease.Id, lease.Token, LeaseOutcome.Lost, outcome, error)
                     : error.Throw<LeaseRunOutcome>());
         }
     }
 
-    private static IO<LeaseTransition> ApplyWithBackoff(Store store, Operation<LeaseTransition> operation, LeaseRunnerOptions options)
-        => ApplyWithBackoff(store, operation, options, static transition => transition.Outcome);
-
-    internal static IO<T> ApplyWithBackoff<T>(Store store, Operation<T> operation, LeaseRunnerOptions options, Func<T, LeaseOutcome> outcome) {
+    internal static IO<T> Retried<T>(Store store, Operation<T> operation, WorkerOptions options, Func<T, LeaseOutcome> outcome) {
         IO<Next<(int Attempt, NodaTime.Duration Delay), T>> Backoff((int Attempt, NodaTime.Duration Delay) state)
             => IO.liftAsync(env => Task.Delay(state.Delay.ToTimeSpan(), options.Clock, env.Token).ToUnit())
                 .Map(_ => Next.Loop<(int Attempt, NodaTime.Duration Delay), T>(

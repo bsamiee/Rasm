@@ -241,6 +241,7 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
+          "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
         }
@@ -282,7 +283,6 @@
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
           "Nerdbank.MessagePack": "[1.5.70-alpha, )",
           "NodaTime": "[3.3.7, )",
-          "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
@@ -309,6 +309,8 @@
         "type": "Project",
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
+          "NodaTime": "[3.3.7, )",
+          "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
           "QuikGraph": "[2.5.0, )"
         }
       },

@@ -48,6 +48,8 @@ template <typename Read>
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+[[kernel]] void simulation_fill(metal::texture3d<float, metal::access::write> output [[texture(0)]], constant packed_float4& value [[buffer(0)]]) { output.write(float4(value), grid_index()); }
+
 // --- [FORCES]
 
 [[kernel]] void simulation_vorticity(

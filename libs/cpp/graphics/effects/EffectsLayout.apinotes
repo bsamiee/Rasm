@@ -4,11 +4,6 @@ Tags:
     - { Name: effect_layer_content, EnumKind: CFClosedEnum }
     - { Name: effect_layer_outline_source, EnumKind: CFClosedEnum }
     - { Name: effect_layer_relief_source, EnumKind: CFClosedEnum }
-    - { Name: effect_layer_section, SwiftConformsTo: Swift.Equatable }
-    - { Name: effect_foil_relief, SwiftConformsTo: Swift.Equatable }
-    - { Name: effect_background_grain, SwiftConformsTo: Swift.Equatable }
-    - { Name: effect_background_bend, SwiftConformsTo: Swift.Equatable }
-    - { Name: effect_layer_line, SwiftConformsTo: Swift.Equatable }
     - { Name: effect_plane_source, EnumKind: CFClosedEnum }
     - { Name: shader_image_pairing, EnumKind: CFClosedEnum }
 Globals:

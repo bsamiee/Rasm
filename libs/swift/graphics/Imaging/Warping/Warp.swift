@@ -257,7 +257,7 @@ extension ImageWarp {
         let extent = SIMD2<Float>(source)
         let encoded = try encoded(over: extent, on: nil)
         return withUnsafePointer(to: encoded.sampling) { sampling in
-            encoded.moments.withUnsafeBytes { bytes in unsafe imaging_warp_reach(sampling, bytes.baseAddress.unsafelyUnwrapped, bytes.count, extent, part ?? Warp_box(low: .zero, high: extent)) }
+            unsafe encoded.moments.withUnsafeBytes { bytes in unsafe imaging_warp_reach(sampling, bytes.baseAddress.unsafelyUnwrapped, bytes.count, extent, part ?? Warp_box(low: .zero, high: extent)) }
         }
     }
 }

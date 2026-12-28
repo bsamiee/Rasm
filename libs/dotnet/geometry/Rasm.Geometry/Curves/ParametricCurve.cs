@@ -108,7 +108,7 @@ public closed record ParametricCurve {
                from moves in Fault.Unless(spin is not 0L && !(spin == -wheel && arm == rollingRadius), GeometryReason.Degenerate, teeth)
                from made in Cusped([
                    ((int)wheel, new(orbit, 0d, 0d), new(0d, orbit, 0d)),
-                   ((int)long.Abs(spin), new(sense * arm, 0d, 0d), new(0d, sense * long.Sign(spin) * arm, 0d)),
+                   ((int)long.Abs(spin), new(sense * arm, 0d, 0d), new(0d, sense * arm * long.Sign(spin), 0d)),
                ], default, (int)arches, turns: 1)
                select made;
 

@@ -14,7 +14,6 @@ from numpy.typing import ArrayLike, NDArray
 
 from rasm.addons.drawing.framebuffer import Blend, blended, mapped
 from rasm.addons.rectangles import Rect
-from rasm.addons.registration.lifetimes import RELEASED
 from rasm.addons.theme import Color
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -244,7 +243,7 @@ void main() {{
 # --- [LIFETIMES]
 
 
-def _released() -> None:
+def release_shaders() -> None:
     """Forgets the programs and uploads, while the GPU context they were made in still stands."""
     held = (_compiled, box_program, geometry_program, uploads)
     if any(made.cache_info().currsize for made in held):
@@ -282,11 +281,6 @@ def on_gpu(geometry: Geometry, /) -> tuple[gpu.types.GPUStorageBuf, int] | None:
     records = numpy.zeros((order.size, 8), dtype=numpy.float32)
     records[:, : points.shape[1]], records[:, 4:] = points[order], numpy.broadcast_to(geometry.colors, (len(points), 4))[order]
     return copies.setdefault(geometry, (gpu.types.GPUStorageBuf(floats(records)), count))
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-RELEASED.append(_released)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

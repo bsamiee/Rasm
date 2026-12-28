@@ -18,7 +18,7 @@ public sealed class BrepEditTests {
     public async Task ThreeSelectedFacesCannotFallBackToMergingTheEntireBrep() {
         using Brep box = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep();
         Assert.NotNull(box);
-        BrepEdit.MergeCoplanar merge = new() { Faces = [0, 1, 2] };
+        BrepEdit.MergeFaces merge = new() { Faces = [0, 1, 2] };
         _ = await Expect.FailReasonAsync(merge.Run(ModelGrid.Model, box), RhinoReason.Mismatched);
     }
 
@@ -86,9 +86,56 @@ public sealed class BrepEditTests {
                 toSeq(Enumerable.Repeat(absent, 1).Select(static edge => {
                     Assert.True(RhinoApp.IsOnMainThread);
                     return edge;
-                })), guide).Run(ModelGrid.Model, piece))
+                })), BrepReplaceEdgeMethod.Curve) { Path = Some(guide) }.Run(ModelGrid.Model, piece))
             from outcome in IO.liftVAsync(scope => new ValueTask<Fin<Brep>>(worker.WaitAsync(scope.Token)))
             select outcome));
         _ = Expect.FailedReason(result, RhinoReason.OutOfRange);
+    }
+
+    // --- [BREPS]
+
+    [Theory]
+    [InlineData(-5)]
+    [InlineData(5)]
+    public async Task ExtrudingASheetByItsBrepFaceOrLoopEnclosesTheSameOutwardPrism(int rise) {
+        using PlaneSurface sheet = new(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3));
+        using Brep source = sheet.ToBrep();
+        Assert.NotNull(source);
+        BrepFace face = Assert.Single(source.Faces);
+        using LineCurve path = new(Point3d.Origin, new Point3d(0, 0, rise));
+        BrepEdit.Extrude extrusion = new(path);
+        await Assert.AllAsync([
+            extrusion,
+            extrusion with { Faces = [face.FaceIndex] },
+            extrusion with { Loop = Some(face.OuterLoop.LoopIndex) },
+        ], async asked => {
+            using Brep solid = await RhinoHost.RunAsync(asked.Run(ModelGrid.Model, source));
+            Assert.Equal(BrepSolidOrientation.Outward, solid.SolidOrientation);
+            Assert.Equal(12d * Math.Abs(rise), solid.GetVolume(), solid.GetArea() * ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(new Point3d(2, 1.5, rise / 2d), solid.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);
+        });
+    }
+
+    [Fact]
+    public async Task ExtrudingOneFaceOfABoxReturnsTheBodyAboveThatFaceAlone() {
+        using Brep box = new BoundingBox(0, 0, 0, 4, 3, 2).ToBrep();
+        Assert.NotNull(box);
+        using LineCurve path = new(Point3d.Origin, new Point3d(0, 0, 5));
+        BrepFace top = box.Faces.Single(static face => face.GetBoundingBox(accurate: true).Min.Z is 2d);
+        using Brep body = await RhinoHost.RunAsync(new BrepEdit.Extrude(path) { Faces = [top.FaceIndex] }.Run(ModelGrid.Model, box));
+        Assert.True(body.IsSolid);
+        Assert.Equal(60d, body.GetVolume(), body.GetArea() * ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(new Point3d(2, 1.5, 4.5), body.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);
+    }
+
+    [Fact]
+    public async Task ALoopFromTheOppositeFaceCannotBeUsedForExtrusion() {
+        using Brep box = new BoundingBox(0, 0, 0, 4, 3, 2).ToBrep();
+        Assert.NotNull(box);
+        using LineCurve path = new(Point3d.Origin, new Point3d(0, 0, 5));
+        BrepFace top = box.Faces.Single(static face => face.GetBoundingBox(accurate: true).Min.Z is 2d);
+        BrepFace bottom = box.Faces.Single(static face => face.GetBoundingBox(accurate: true).Max.Z is 0d);
+        BrepEdit.Extrude extrusion = new(path) { Faces = [top.FaceIndex], Loop = Some(bottom.OuterLoop.LoopIndex) };
+        _ = await Expect.FailReasonAsync(extrusion.Run(ModelGrid.Model, box), RhinoReason.Unsupported);
     }
 }

@@ -209,7 +209,7 @@ internal static class ViewRows {
                 from stopped in CameraNavigation.Stop(workspace.Document)
                 from placed in CameraMotion.Picking(workspace.Document,
                     from location in PickedCameraPoint(workspace.Document, "AddView.CameraLocation")
-                    from camera in new CameraSource.Port(location.Source).Read(workspace.Document)
+                    from camera in CameraView.Read(workspace.Document, location.Source)
                     from target in PickedCameraPoint(workspace.Document, "AddView.CameraTarget", Some(location.Point), Some(camera))
                     from aimed in IO.lift(camera.Aimed(location.Point, target.Point))
                     select (location.Source, Camera: aimed))
@@ -303,12 +303,11 @@ internal static class ViewRows {
                 static row => IO.pure((row.Target, Redraw: new Redraw.View(row.View))))
             let target = port.Target
             let timing = PanelInterface.Move
-            from here in new CameraSource.Port(target).Read(doc)
+            from here in CameraView.Read(doc, target)
             from destination in IO.lift(camera.In(here.Unit).Sized(here.Pixels))
             from moved in destination.SameProjection(here) ? unitIO : look.Theme.Motion == MotionLevel.Full
-                ? new CameraMove(target, destination, timing.Length,
-                    share => timing.Easing.At(Fraction.Clamped((float)share)).Map(static at => at.Progress).IfNone(share),
-                    port.Redraw) { Clock = DarkroomPlugIn.Clock }.Drive(doc).Bind(static motion => motion.Completed)
+                ? new CameraMove(target, start => CameraTrack.Between(start, destination, timing.Length, timing.Easing)) { Clock = DarkroomPlugIn.Clock, Drawing = port.Redraw }
+                    .Drive(doc).Bind(static motion => motion.Completed)
                 : destination.Write(doc, target, port.Redraw).Map(unit)
             select unit).Bracket().OnMainThread;
 

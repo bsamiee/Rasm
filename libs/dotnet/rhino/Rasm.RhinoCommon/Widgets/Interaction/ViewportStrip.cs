@@ -230,7 +230,7 @@ public static class ViewportStrip {
             Style = member.Highlight.IsNone ? surface : surface.Combine(new WidgetStyle {
                 States = HashMap((WidgetStyleState.Hover, backing), (WidgetStyleState.Focused, backing), (WidgetStyleState.Pressed, backing)),
             }),
-            Tooltip = help.Bind(text => Conversions.Present(text.Written(theme.Host.Format, ScalarScope.Still))),
+            Tooltip = help.Bind(text => Conversions.Present(text.Written(theme.Host.Format))),
         };
         Scalar weight = new Scalar.StateWeight(tile, WidgetStyleState.Hover, WidgetStyleState.Focused, WidgetStyleState.Pressed).Max(0d).Min(1d);
         double bottom = center.Y - size.Y / 2d;

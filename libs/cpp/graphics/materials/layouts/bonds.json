@@ -433,12 +433,12 @@
         "samanid_weave": {
             "base": "double_stretcher",
             "synonyms": ["ajor-kari-ye hasiri", "آجرکاری حصیری"],
-            "source": "Tomb of the Samanids, Bukhara: Mohammadi and others 2015, p. 37, bricks in groups of three. Those turned on their corner fill the gaps. A stack and a gap take 387 mm and two tiers 291 mm over 20 repeats, studies/evidence/references/brickwork.md",
+            "source": "Tomb of the Samanids, Bukhara: Mohammadi and others 2015, p. 37, bricks of 240 by 35 mm in groups of three, in courses of 48. Those turned on their corner fill the gaps. A stack and a gap stand to two tiers as 1.36 to 1 in the public domain picture Samanid Mausoleum in August 2026.jpg",
             "kinds": { "[6]": "cornerwise" },
             "divisions": {
                 "courses": { "units": { "[0]": { "count": 3 }, "[1]": { "count": 3 } } },
-                "stretchers": { "endings": [], "units": ["stretcher", { "span": [0.55, 0, 0], "kind": "cornerwise" }] },
-                "lapped": { "shift": [0.775, 0, 0], "first": [], "endings": [], "units": ["stretcher", { "span": [0.55, 0, 0], "kind": "cornerwise" }] }
+                "stretchers": { "endings": [], "units": ["stretcher", { "span": [0.567, 0, 0], "kind": "cornerwise" }] },
+                "lapped": { "shift": [0.7835, 0, 0], "first": [], "endings": [], "units": ["stretcher", { "span": [0.567, 0, 0], "kind": "cornerwise" }] }
             }
         },
         "plugged": {
@@ -713,6 +713,28 @@
                 { "base": "courses", "name": "lying", "units": [{ "span": [0, 1, 0] }] },
                 { "name": "standing", "axis": "along", "joint": "perpend", "units": ["soldier"] }
             ]
+        },
+        "samanid_uprights": {
+            "base": "basket_weave",
+            "source": "Tomb of the Samanids, Bukhara, the weave above: Mohammadi and others 2015, p. 37, for the brick, and the public domain picture Samanid Mausoleum in August 2026.jpg: cells one brick wide and three courses high, every other one with three uprights of 35 mm, which leave 135 mm of its 240 open. Four even gaps are an estimate",
+            "joints": ["perpend", "bed", "tight"],
+            "kinds": ["stretcher", "upright", "open_joint"],
+            "divisions": {
+                "courses": { "units": [{ "span": [0, 3, 0], "inside": "panels" }] },
+                "panels": { "units": { "[1]": { "kind": "upright" } } },
+                "standing": {
+                    "joint": "tight",
+                    "units": [
+                        { "span": [0.175, 0, 0], "kind": "open_joint" },
+                        { "span": [0, 1, 0], "kind": "upright" },
+                        { "span": [0.175, 0, 0], "kind": "open_joint" },
+                        { "span": [0, 1, 0], "kind": "upright" },
+                        { "span": [0.175, 0, 0], "kind": "open_joint" },
+                        { "span": [0, 1, 0], "kind": "upright" },
+                        { "span": [0.175, 0, 0], "kind": "open_joint" }
+                    ]
+                }
+            }
         },
         "single_basket": {
             "base": "basket_weave",

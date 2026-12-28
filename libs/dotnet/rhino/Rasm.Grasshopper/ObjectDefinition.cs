@@ -65,7 +65,7 @@ public abstract record ObjectDefinition(Guid Id) {
     }
 }
 
-public sealed record ObjectFactory(ObjectDefinition Definition, Type Host, Func<IDocumentObject> Create);
+internal sealed record ObjectFactory(ObjectDefinition Definition, Type Host, Func<IDocumentObject> Create);
 
 public closed record Former {
     public sealed record Identity(Guid Id) : Former;

@@ -32,6 +32,7 @@ using scheduling::as_role;
 using scheduling::buffer;
 using scheduling::each_row;
 using scheduling::every;
+using scheduling::everywhere;
 using scheduling::forgetting;
 using scheduling::greatest_finite;
 using scheduling::Handle;
@@ -40,8 +41,10 @@ using scheduling::least_normal;
 using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
+using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::standing_whole;
 using scheduling::until_faded;
 using scheduling::within;
 using scheduling::within_limits;
@@ -233,7 +236,7 @@ auto accepted(const effect_volume_scene& scene, const scheduling_request& reques
 
 auto supplied(Plan& plan, std::uint32_t first, std::uint32_t count, scheduling_resource_kind kind) -> std::vector<Resource> {
     return std::views::indices(count)
-           | std::views::transform([&, first, kind](std::uint32_t index) { return plan.supplied(first + index, {.kind = kind, .format = scheduling_format_any}); })
+           | std::views::transform([&, first, kind](std::uint32_t index) { return plan.supplied(first + index, standing_whole({.kind = kind, .format = scheduling_format_any})); })
            | std::ranges::to<std::vector>();
 }
 
@@ -286,7 +289,7 @@ auto prepare_matter(Plan& plan, const Lit_scene& lit) -> Resource {
 auto prepare_glow(Plan& plan, const Lit_scene& lit) -> Resource {
     const auto rows =
         lit.fires | std::views::transform([&](std::uint32_t index) { return Volume_fire{.fire = lit.volumes[index].fire, .medium = lit.volumes[index].medium}; }) | std::ranges::to<std::vector>();
-    const auto content = plane(scheduling_format_rgba32_float, effect_fire_temperatures, static_cast<std::uint32_t>(rows.size()) * std::uint32_t{effect_fire_rows});
+    const auto content = standing_whole(plane(scheduling_format_rgba32_float, effect_fire_temperatures, static_cast<std::uint32_t>(rows.size()) * std::uint32_t{effect_fire_rows}));
     const auto made = [&](Plan& apart) {
         return apart.run({.function = "effect_fire_glow", .weight = static_cast<float>(effect_fire_temperatures) / 2.0F}, as_role(effect_volume_role_glow, content), {.records = {Record{rows}}});
     };
@@ -345,7 +348,7 @@ auto prepare_light(Plan& plan, const Lit_scene& lit) -> Prepared {
 auto averaged(Plan& plan, const effect_volume_scene& scene, const effect_froxels& froxels, Resource drawn, const Slices& slices) -> void {
     const auto& [roles, content] = slices;
     const auto& settings = scene.accumulation;
-    const auto left = std::exp2(-double{settings.interval} / std::max(settings.half_life, settings.response));
+    const auto left = std::exp2(-double{settings.interval} / double{std::max(settings.half_life, settings.response)});
     const Froxel_history history{.accumulation = settings, .current = {.camera = scene.view.camera.camera, .reach = froxels.reach, .growth = froxels.growth}, .previous = scene.previous};
     const auto kept = [&](std::uint32_t role, scheduling_format format) {
         constexpr auto half_digits = 11.0;
@@ -379,10 +382,13 @@ auto planned(const effect_volume_scene& scene, const scheduling_request& request
         const auto searched = 1.0F + static_cast<float>(scene.view.shadow_samples * lit.filled) * (static_cast<float>(lit.frame.lamps) + (scene.view.stored != 0U ? 0.0F : 2.0F));
         const auto cost = static_cast<float>(scene.view.march.samples) * searched;
 
+        const auto& contact = scene.view.contact;
+        const bool cuts = scene.view.contact_reach > 0.0F && contact.thickness > contact.bias && contact.steps > 0U && !lit.lamps.empty();
+
         const auto marched = [&](std::span<const scheduling_resource> outputs, Resource scene_depth, std::array<std::uint32_t, 2> rays, float weight) {
             return plan.run({.function = "effect_volume_light", .grid = {rays[0], rays[1], 1U}, .cut = scheduling_axis_flags_all, .weight = weight},
                 outputs,
-                {.resources = joined({std::array{scene_depth}, around}), .records = shone.records, .handles = shone.handles});
+                {.resources = joined({std::array{scene_depth}, around}), .records = shone.records, .handles = shone.handles, .reach = {cuts ? everywhere : Reach{}}});
         };
 
         // --- [PIXELS]
@@ -401,12 +407,14 @@ auto planned(const effect_volume_scene& scene, const scheduling_request& request
         const bool bends = scene.view.refractivity > 0.0F && std::ranges::any_of(lit.volumes, [](const effect_volume& volume) static { return volume.temperature.picture.slot != 0U; });
         const auto deflection = bends ? plan.run({.function = "effect_volume_deflection", .weight = 6.0F * static_cast<float>(scene.view.march.samples)},
                                             as_role(effect_volume_role_deflection, plan.picture(scheduling_format_rg16_float)),
-                                            {.resources = joined({std::array{surfaces}, held.grids, std::array{held.matter}}), .records = {Record{lit.frame}}})
+                                            {.resources = joined({std::array{surfaces}, held.grids, std::array{held.matter}}), .records = {Record{lit.frame}}, .reach = {Reach{}}})
                                       : Resource::none;
         const bool stands = !lit.volumes.empty();
         plan.output({.function = "effect_volume_picture"},
             as_role(effect_volume_role_picture, plan.picture(scheduling_format_any)),
-            {.resources = {plan.supplied(effect_volume_role_scene), stands ? drawn[0] : Resource::none, stands ? drawn[1] : Resource::none, deflection}, .records = {Record{lit.frame}}});
+            {.resources = {plan.supplied(effect_volume_role_scene), stands ? drawn[0] : Resource::none, stands ? drawn[1] : Resource::none, deflection},
+                .records = {Record{lit.frame}},
+                .reach = {bends ? everywhere : Reach{}}});
 
         // --- [FROXELS]
 

@@ -16,52 +16,6 @@ final class PictureCache: Sendable {
         var isMipmapped = true
     }
 
-    private struct Texels {
-        enum Depth {
-            case byte
-            case short
-            case half
-            case float
-
-            init(bits: Int, isFloat: Bool) {
-                self =
-                    switch (bits, isFloat) {
-                    case (...8, _): .byte
-                    case (...16, false): .short
-                    case (...16, true): .half
-                    case (_, _): .float
-                    }
-            }
-        }
-
-        let depth: Depth
-        let isSingle: Bool
-
-        init(_ properties: [String: Any]) {
-            depth = Depth(bits: properties[kCGImagePropertyDepth as String] as? Int ?? Float.bitWidth, isFloat: properties[kCGImagePropertyIsFloat as String] as? Bool ?? false)
-            isSingle =
-                properties[kCGImagePropertyColorModel as String] as? String == kCGImagePropertyColorModelGray as String && properties[kCGImagePropertyHasAlpha as String] as? Bool != true
-        }
-
-        init(_ image: CGImage) {
-            depth = Depth(bits: image.bitsPerComponent, isFloat: image.bitmapInfo.component == .float)
-            isSingle = image.colorSpace?.model == .monochrome && [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
-        }
-
-        var format: MTLPixelFormat {
-            switch (depth, isSingle) {
-            case (.byte, true): .r8Unorm
-            case (.byte, false): .rgba8Unorm
-            case (.short, true): .r16Unorm
-            case (.short, false): .rgba16Unorm
-            case (.half, true): .r16Float
-            case (.half, false): .rgba16Float
-            case (.float, true): .r32Float
-            case (.float, false): .rgba32Float
-            }
-        }
-    }
-
     private struct Key: Hashable, Sendable {
         let source: Source
         let modified: Date?
@@ -112,23 +66,26 @@ final class PictureCache: Sendable {
         try RenderingError.checkCancellation()
         let isColor = source.picture.holds == .color
         let options: [CIImageOption: Any] = isColor ? [.applyOrientationProperty: true] : [.applyOrientationProperty: true, .colorSpace: NSNull()]
-        let (name, image, texels): (String, CIImage, Texels)
+        let (name, image, layout): (String, CIImage, BitmapLayout)
         switch source.picture.source {
         case .file(let url):
             switch CIImage(contentsOf: url, options: options) {
-            case let read?: (name, image, texels) = (url.lastPathComponent, read, Texels(read.properties))
+            case let read?: (name, image, layout) = (url.lastPathComponent, read, Self.layout(read.properties))
             case nil: throw .unreadable(url)
             }
-        case .image(let drawn): (name, image, texels) = ("The image", CIImage(cgImage: drawn, options: options), Texels(drawn))
+        case .image(let drawn):
+            let depth = BitmapLayout.Depth(bits: drawn.bitsPerComponent, isFloating: drawn.bitmapInfo.component == .float)
+            let isOpaque = [.none, .noneSkipFirst, .noneSkipLast].contains(drawn.alphaInfo)
+            (name, image, layout) = ("The image", CIImage(cgImage: drawn, options: options), BitmapLayout(depth, isGray: drawn.colorSpace?.model == .monochrome, isOpaque: isOpaque))
         case .content, .made, .texture: throw .unmet(.requiredInput)
         }
         let bounds = try image.extent.finitePixelExtent()
-        let isEncoded = isColor && texels.depth == .byte && image.colorSpace?.name == CGColorSpace.sRGB
+        let isEncoded = isColor && layout.depth == .byte && image.colorSpace?.name == CGColorSpace.sRGB
         let (format, space): (MTLPixelFormat, PixelColorSpace?) =
             switch (isColor, isEncoded) {
             case (_, true): (.rgba8Unorm, .sRGB)
             case (true, false): (.rgba16Float, .extendedLinearSRGB)
-            case (false, false): (texels.format, nil)
+            case (false, false): (layout.metalFormat, nil)
             }
         let filters = queue.device.supports32BitFloatFiltering || ![.r32Float, .rgba32Float].contains(format)
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: bounds.width, height: bounds.height, mipmapped: source.isMipmapped && filters)
@@ -136,8 +93,8 @@ final class PictureCache: Sendable {
         descriptor.storageMode = .private
         try admit(descriptor, holding: name)
         let texture = try queue.device.texture(descriptor)
-        let isSingle = !isColor && texels.isSingle
-        try await context.render(isColor && texels.depth == .float ? Self.bounded(image) : image, to: texture, bounds: bounds.integral, on: queue) { destination in
+        let isSingle = !isColor && layout.isGray && layout.isOpaque
+        try await context.render(isColor && layout.depth == .float ? Self.bounded(image) : image, to: texture, bounds: bounds.integral, on: queue) { destination in
             destination.colorSpace = space?.cgColorSpace
             destination.alphaMode = isSingle ? .none : .unpremultiplied
             destination.isFlipped = true
@@ -155,6 +112,11 @@ final class PictureCache: Sendable {
         default: try await reduce(isEncoded ? shown : texture)
         }
         return MaterialProgram.ImageBinding(shown)
+    }
+
+    private static func layout(_ facts: [String: Any]) -> BitmapLayout {
+        let depth = BitmapLayout.Depth(bits: facts[kCGImagePropertyDepth as String] as? Int ?? Float.bitWidth, isFloating: facts[kCGImagePropertyIsFloat as String] as? Bool ?? false)
+        return BitmapLayout(depth, isGray: facts[kCGImagePropertyColorModel as String] as? String == kCGImagePropertyColorModelGray as String, isOpaque: facts[kCGImagePropertyHasAlpha as String] as? Bool != true)
     }
 
     private func admit(_ descriptor: MTLTextureDescriptor, holding name: String) throws(RenderingError) {

@@ -102,7 +102,7 @@ public struct Warp: DrawnEffect {
         var chains = moments.bytes
         chains.count = RecordArena.aligned(chains.count)
         let farthest = withUnsafePointer(to: sampling) { sampling in
-            chains.withUnsafeBytes { bytes in unsafe imaging_warp_reach(sampling, bytes.baseAddress.unsafelyUnwrapped, bytes.count, extent, whole).farthest }
+            unsafe chains.withUnsafeBytes { bytes in unsafe imaging_warp_reach(sampling, bytes.baseAddress.unsafelyUnwrapped, bytes.count, extent, whole).farthest }
         }
         return simd_min(farthest, extent)
     }

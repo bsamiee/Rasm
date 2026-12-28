@@ -73,7 +73,7 @@ internal import Vector
 
     @unsafe private func stations(of scene: simulation_growth_scene, room: Int) throws(RenderingError) -> [field_branch_station] {
         var (count, refusal) = unsafe (0, scheduling_refusal())
-        let rows = unsafe withUnsafePointer(to: scene) { scene in
+        let rows = withUnsafePointer(to: scene) { scene in
             unsafe [field_branch_station](unsafeUninitializedCapacity: room) { rows, written in
                 count =
                     switch form {

@@ -174,11 +174,9 @@ public sealed class RemoteCatalog {
             Command.Maintain maintain => Maintenance.Run(maintain.Mode, maintain.Retention).Map<Reply>(static steps => new Reply.MaintenanceSteps(steps)),
             Command.Enqueue enqueue => Work.Enqueue(enqueue.Queue, enqueue.Partition, enqueue.Data, enqueue.MaxAttempts, enqueue.Priority, enqueue.Delay, enqueue.Dedupe)
                 .Map<Reply>(static work => new Reply.Work(work)),
-            Command.Lease lease => Work.Lease<Reply>(lease.Queue, lease.Worker, lease.Duration, lease.Count, lease.Partition, None, static held => new Reply.Leases(held)),
-            Command.LeaseBounded lease => Work.Lease<Reply>(lease.Queue, lease.Worker, lease.Duration, lease.Count, lease.Partition, lease.MaxActive,
+            Command.Lease lease => Work.Lease<Reply>(lease.Queue, lease.Worker, lease.Duration, lease.Count, lease.Partition, lease.MaxActive,
                 static held => new Reply.Leases(held)),
-            Command.UpdateLease update => Work.Update(update.Queue, update.Id, update.Token, update.Action).Map<Reply>(static outcome => new Reply.LeaseStatus(outcome)),
-            Command.ApplyLease apply => Work.Apply(apply.Queue, apply.Id, apply.Token, apply.Action).Map<Reply>(static transition => new Reply.LeaseResult(transition)),
+            Command.ApplyLease apply => Work.Apply(apply.Queue, apply.Id, apply.Token, apply.Update).Map<Reply>(static transition => new Reply.LeaseResult(transition)),
             Command.Release release => Work.Release(release.Queue, release.Id, release.Action).Map<Reply>(static released => new Reply.Flag(released)),
             Command.Inspect inspect => Work.Inspect<Reply>(inspect.Queue, inspect.Where, static items => new Reply.WorkItems(items)),
             Command.InspectSummary inspect => Work.Inspect(inspect.Queue, Some(inspect.Where)).Map<Reply>(static summaries => new Reply.WorkSummaries(summaries)),

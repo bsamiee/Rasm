@@ -2,10 +2,12 @@ using System.ComponentModel;
 using System.Numerics;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Textures;
 
@@ -144,11 +146,13 @@ internal static class WarpMaps {
     private static Warp_stroke Stroke(BrushStroke stroke)
         => new() {
             center = stroke.Center, travel = stroke.Travel, radius = stroke.Radius, pressure = stroke.Pressure, turn = (float)stroke.Turn.Radians, falloff = stroke.Falloff,
+            restored = stroke.Restored, frozen = stroke.Frozen, resting = stroke.Resting,
         };
 
-    internal static Picture Brushwork(Seq<BrushStroke> strokes, Picture input)
-        => new KernelRun(KernelRecord.Kernel(new Warp_brushwork { count = (uint)strokes.Count }, ShaderFunction.ImagingWarpStrokes) with {
-            Reads = [KernelResource.Unbound, KernelResource.Unbound, KernelRows.Of<Warp_stroke>([.. strokes.Map(Stroke)])],
-            Constants = [((int)InternalMetalTypes.warp_constant_freezing, 0u)],
-        }, new KernelOutput.Picture { Like = input }).Picture();
+    internal static Picture Brushwork(Seq<BrushStroke> strokes, Picture input) => new Picture.Filtered(input, new ImageFilter.Brushwork(strokes));
+
+    internal static unsafe IO<Unit> Brushed(Target target, Seq<BrushStroke> strokes)
+        => target.Scope.Record(nameof(Planners.imaging_warp_strokes_plan), pins => new Warp_brushing {
+            work = new Warp_brushwork { count = (uint)strokes.Count }, strokes = pins.Of<Warp_stroke>(strokes.Map(Stroke).ToArray()),
+        }, (warp_strokes_role.offsets, target.Destination));
 }

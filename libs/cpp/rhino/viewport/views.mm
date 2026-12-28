@@ -9,8 +9,8 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <memory>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <type_traits>

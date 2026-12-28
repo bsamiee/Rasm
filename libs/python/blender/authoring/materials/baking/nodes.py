@@ -163,7 +163,7 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def _joined(self, texels: Mapping[_Worn, tuple[NDArray[numpy.intp], ...]], samples: Mapping[_Worn, Plane], covered: NDArray[numpy.bool_], pitch: float, /) -> Mapping[str, Plane]:
         """Joins the closures of every texel into listed properties, and leaves out those of an untouched surface."""
-        unit = 1.0 if self.context.scene is None else length_scale(self.context.scene.unit_settings)
+        unit = length_scale(self.context.scene)
         planes = {COVERAGE: covered[..., None].astype(numpy.float32)}
         for worn, (down, across) in texels.items():
             for part in (slice(start, start + _CHUNK) for start in range(0, len(across), _CHUNK)):

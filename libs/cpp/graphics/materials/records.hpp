@@ -132,8 +132,6 @@ struct Listed_preset {
 
 // --- [CODECS]
 
-inline constexpr std::string_view constant_field{"field_value"};
-
 struct Numbering {
     std::function<std::expected<std::uint32_t, Refusal>(const Source&, const std::string&)> field;
     std::function<std::expected<std::uint32_t, Refusal>(const std::string&, const std::string&)> surface;

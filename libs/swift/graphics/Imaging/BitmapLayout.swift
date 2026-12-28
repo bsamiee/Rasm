@@ -1,6 +1,7 @@
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import Foundation
+@unsafe @preconcurrency package import Metal
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -11,7 +12,7 @@ public struct BitmapLayout: Hashable, Sendable {
         case half
         case float
 
-        init(bits: Int, isFloating: Bool) {
+        package init(bits: Int, isFloating: Bool) {
             self =
                 switch (bits, isFloating) {
                 case (...8, false): .byte
@@ -52,6 +53,19 @@ public struct BitmapLayout: Hashable, Sendable {
         case (false, _): traits.color
         case (true, false): traits.gray
         case (true, true): traits.opaqueGray
+        }
+    }
+
+    package var metalFormat: MTLPixelFormat {
+        switch (depth, isGray && isOpaque) {
+        case (.byte, true): .r8Unorm
+        case (.byte, false): .rgba8Unorm
+        case (.short, true): .r16Unorm
+        case (.short, false): .rgba16Unorm
+        case (.half, true): .r16Float
+        case (.half, false): .rgba16Float
+        case (.float, true): .r32Float
+        case (.float, false): .rgba32Float
         }
     }
 

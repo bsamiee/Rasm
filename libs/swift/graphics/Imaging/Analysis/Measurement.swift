@@ -121,16 +121,16 @@ public import simd
     private func withRecord(_ body: (UnsafePointer<imaging_measurement>) -> Int) -> Int {
         let parts = Parts(followed: followed ?? .init(), palette: palette ?? .init(), tiles: tiles ?? .init(), patches: patches ?? .init(), sum: sum ?? .init())
         let (shares, marks) = (ranks?.shares ?? [], scope?.marks ?? [])
-        return unsafe rows.withUnsafeBufferPointer { rows in
-            unsafe shares.withUnsafeBufferPointer { shares in
-                unsafe marks.withUnsafeBufferPointer { marks in
-                    unsafe withUnsafePointer(to: parts) { parts in
+        return rows.withUnsafeBufferPointer { rows in
+            shares.withUnsafeBufferPointer { shares in
+                marks.withUnsafeBufferPointer { marks in
+                    withUnsafePointer(to: parts) { parts in
                         let ranked = unsafe shares.baseAddress.map { first in
                             unsafe imaging_ranks(shares: first, count: shares.count, order: ranks?.order ?? .ranged, lanes: ranks?.takesLanes == true ? 1 : 0)
                         }
                         let view = unsafe imaging_scope_view(
                             drawing: scope?.drawing ?? .init(), marks: marks.baseAddress, mark_count: marks.count, width: UInt32(scope?.size.x ?? 0), height: UInt32(scope?.size.y ?? 0))
-                        return unsafe withUnsafePointer(to: view) { view in
+                        return withUnsafePointer(to: view) { view in
                             unsafe [ranked].compactMap(\.self).withUnsafeBufferPointer { ranked in
                                 unsafe withUnsafePointer(
                                     to: imaging_measurement(

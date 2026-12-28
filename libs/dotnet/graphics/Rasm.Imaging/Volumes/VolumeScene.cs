@@ -15,11 +15,20 @@ namespace Rasm.Imaging.Volumes;
 
 // --- [MATTER]
 
-[Description("Cells of a volume on the graphics card, with the unit, box and edges they are read by, as a solver gives them")]
-public sealed record VolumeGrid(KernelVolume Cells, field_picture Reading);
+[Description("Cells of a volume on the graphics card, with the unit, box and edges they are read by, as a solver gives them. Its box lies in the world")]
+public sealed record VolumeGrid(KernelVolume Cells, field_picture Reading) {
+    [Description("Whether its cells are written again after the moment they serve, as those of a solver are. What follows them is then solved once")]
+    public bool Rewritten { get; init; }
+
+    [Description("A volume of the caller's own by the first corner of its box and its size in meters, its numbers taken as they stand. Without a size it lies over the whole of what reads it")]
+    public static VolumeGrid Of(KernelVolume cells, Vector3 corner = default, Vector3 size = default)
+        => new(cells, new field_picture {
+            picture = new field_picture_slot { form = field_picture_form.volume }, sampling = field_sampling.linear, place = new field_placement { basis = field_basis.site, origin = corner }, extent = size,
+        });
+}
 
 public sealed partial record Volume {
-    [Description("Middle of the floor of its box in the world, where a flame stands")]
+    [Description("Middle of the floor of its box in the world, where a flame stands. A volume without a size stands where its density does")]
     public Vector3 Floor { get; init; }
 
     [Description("Turn of its box in the world")]
@@ -45,6 +54,19 @@ public sealed partial record Volume {
 
     [Description("Number of the volume its color comes from, in place of the tint")]
     public Option<int> Color { get; init; }
+
+    [Description("This matter as solved volumes give it, each by its number, in the box they were solved in and as dense as they say")]
+    public Volume Solved(int density, Option<int> temperature = default, Option<int> burning = default, Option<int> color = default)
+        => this with {
+            Density = density,
+            Temperature = temperature,
+            Burning = burning,
+            Color = color,
+            Amount = 1f,
+            SizeX = UnitsNet.Length.Zero,
+            SizeY = UnitsNet.Length.Zero,
+            SizeZ = UnitsNet.Length.Zero,
+        };
 
     internal bool Moves => (Wind != Vector3.Zero || Noise.Evolution is not 0f) && Variation > 0f || (Form is VolumeForm.Flame && this is not { Rise: 0f, Turnover: 0f });
 }

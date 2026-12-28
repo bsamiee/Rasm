@@ -23,7 +23,6 @@ constexpr constant float gray_card = 0.18F;
 constexpr constant float points_per_stop = 12.0F;
 
 constant bool moved_stated [[function_constant(imaging_film_constant_moved)]];
-constant bool spectrum_moved = is_function_constant_defined(moved_stated) && moved_stated;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -579,7 +578,7 @@ static inline auto convolve_film_line(const metal::texture2d<float, metal::acces
     metal::texture2d<float, metal::access::read> held [[texture(3)]],
     metal::texture2d<float, metal::access::read> table [[texture(4)]],
     constant Film_exposure& settings [[buffer(0)]],
-    constant Film_frame& lens [[buffer(1), function_constant(spectrum_moved)]],
+    constant Film_frame& lens [[buffer(1), function_constant(moved_stated)]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint3 lanes [[threads_per_threadgroup]]) {
     constexpr uint most_slices = 256U;
@@ -601,6 +600,7 @@ static inline auto convolve_film_line(const metal::texture2d<float, metal::acces
         const Film_frame frame = lens;
         return frame.straight().picture(rotation(frame.gauge.travel) * frame.point(shading::sample_position(at)));
     };
+    const bool spectrum_moved = is_function_constant_defined(moved_stated) && moved_stated;
     const Film_picture seen = spectrum_moved ? passing() : Film_picture{float2(0.0F), 1.0F};
     const auto light = [&](const uint slice) { return spectrum_moved ? slices.sample(linear_clamp, seen.texel, slice).r : slices.read(at, slice).r; };
     const auto integrated = [&] {
@@ -665,12 +665,13 @@ static inline auto convolve_film_line(const metal::texture2d<float, metal::acces
     metal::texture2d<float, metal::access::sample> returned [[texture(2)]],
     metal::texture2d<float, metal::access::read> inhibitor [[texture(3)]],
     metal::texture2d<float, metal::access::read> table [[texture(4)]],
-    constant Film_frame& frame [[buffer(0)]]) {
+    constant Film_frame& frame [[buffer(0)]],
+    constant metal_grid_origin (&spanned)[2] [[buffer(1)]]) {
     const uint2 at = grid_position();
     const Film_table film{table};
-    const float2 scale = float2(texture_extent(returned)) / float2(texture_extent(light));
-    const float4 halo = returned.sample(linear_clamp, shading::sample_position(at) * scale);
-    output.write(film.developed(frame.stage, light.read(at) + halo, inhibitor.read(at)), at);
+    const auto pixels = [&](const uint index) { return float2(float(spanned[index].x), float(spanned[index].y)); };
+    const auto halo = [&] { return returned.sample(linear_clamp, (pixels(0U) + shading::sample_position(at)) * (float2(texture_extent(returned)) / pixels(1U))); };
+    output.write(film.developed(frame.stage, light.read(at) + (metal::is_null_texture(returned) ? float4(0.0F) : halo()), inhibitor.read(at)), at);
 }
 
 // --- [IMAGE]

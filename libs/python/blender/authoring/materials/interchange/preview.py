@@ -6,7 +6,7 @@ from importlib import import_module
 from itertools import count, starmap
 from pathlib import Path
 from types import MappingProxyType
-from typing import Final
+from typing import Final, Literal
 
 from expression import Ok
 from MaterialX.PyMaterialXCore import Document, Node
@@ -31,7 +31,7 @@ from rasm.records.iterables import grouped
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import data_library
 from rasm.textures.materialx.evaluation import graph_samples, SampledImage, Samples
-from rasm.textures.materialx.networks import unwrap
+from rasm.textures.materialx.networks import Network, unwrap
 from rasm.textures.materialx.surfaces import OPENPBR
 
 gf, sdf, sdr, shade, usd = map(import_module, ("pxr.Gf", "pxr.Sdf", "pxr.Sdr", "pxr.UsdShade", "pxr.Usd"))
@@ -56,10 +56,16 @@ _LOBES: Final[Mapping[str, str]] = MappingProxyType({
     "base_diffuse_roughness": "the roughness of its body",
 })
 """Inputs of OpenPBR that Preview Surface has no counterpart for."""
-_WRAPS: Final[Mapping[str, str]] = MappingProxyType({"periodic": "grid-wrap", "mirror": "grid-mirror", "clamp": "nearest", "constant": "grid-constant"})
+_WRAPS: Final[Mapping[str, Literal["grid-wrap", "grid-mirror", "nearest", "grid-constant"]]] = MappingProxyType({
+    "periodic": "grid-wrap",
+    "mirror": "grid-mirror",
+    "clamp": "nearest",
+    "constant": "grid-constant",
+})
 """What SciPy calls the address modes of MaterialX."""
+_ROWS: Final = 256
+"""Rows of an image rendered at once, so a large one takes no more memory than it holds itself."""
 _CORNERS: Final = numpy.array(((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (0.37, 0.71)))
-_TRIALS: Final = 48
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -233,7 +239,7 @@ def _native(sample: Sample, image: SampledImage, pictures: Pictures, /) -> Sampl
 def _resampled(values: NDArray[numpy.float32], uv: Samples, image: SampledImage, /) -> Samples:
     """Samples a pixel plane at UV coordinates under the image's wrap, border and filter."""
     height, width = values.shape[:2]
-    places, order = ((1.0 - uv[..., 1]) * height - 0.5, uv[..., 0] * width - 0.5), int(image.filter != "closest")
+    places, order = numpy.stack(((1.0 - uv[..., 1]) * height - 0.5, uv[..., 0] * width - 0.5)), int(image.filter != "closest")
     lanes = (map_coordinates(values[..., lane], places, order=order, mode=_WRAPS[image.wrap[0]], cval=border, prefilter=False) for lane, border in enumerate(image.border))
     return numpy.stack(tuple(lanes), axis=-1)
 
@@ -241,7 +247,7 @@ def _resampled(values: NDArray[numpy.float32], uv: Samples, image: SampledImage,
 # --- [REDUCTION]
 
 
-class Reduction(Struct, frozen=True, eq=False):
+class Reduction(Struct, eq=False):
     """Inputs of Preview Surface that `appearance` calculates from a document, made of constants and texture samples, `causes` naming what kept a value from being read."""
 
     prim: object
@@ -262,7 +268,7 @@ class Reduction(Struct, frozen=True, eq=False):
 
         def read(node: Node, name: str, /) -> Samples:
             try:
-                return value(node.getActiveInput(name) or node.getNodeDef().getActiveInput(name))
+                return value(Network.port(node, name))
             except (ArithmeticError, MaterialXError) as cause:
                 self.causes[str(cause)] = None
                 return numpy.full(1, numpy.nan)
@@ -298,7 +304,7 @@ class Reduction(Struct, frozen=True, eq=False):
         placed = self.placed(random)
         slots = tuple(dict.fromkeys(row for row in placed if self.pictures.tiles(row[0].file)))
         low, most = numpy.array([self.pictures.reach(image) for image, _ in slots]).reshape((-1, 2, 4)).swapaxes(0, 1)
-        shares = numpy.concatenate((numpy.zeros((1, *low.shape)), numpy.eye(low.size).reshape((low.size, *low.shape)), random.random((_TRIALS, *low.shape))))
+        shares = numpy.concatenate((numpy.zeros((1, *low.shape)), numpy.eye(low.size).reshape((low.size, *low.shape)), random.random((48, *low.shape))))
         lanes, asked = low + (most - low) * shares, iter(placed)
 
         def tried(image: SampledImage, _uv: Samples, /) -> Samples:
@@ -356,15 +362,22 @@ class Reduction(Struct, frozen=True, eq=False):
             return size if shared or lying is None else 2.0 * numpy.abs(lying.linear @ numpy.linalg.inv(frame.linear) * size[:, None]).sum(axis=0)
 
         columns, height = numpy.clip(numpy.ceil(numpy.max(list(starmap(extent, involved)) or [(1024, 1024)], axis=0)), 2, 8192).astype(int)
-        grid = numpy.stack(numpy.meshgrid((numpy.arange(columns) + 0.5) / columns, 1.0 - (numpy.arange(height) + 0.5) / height), axis=-1)
         outside = self.shown({}, lambda image, _: numpy.array(image.border)) if "black" in wrap else {}
         bias = {name: numpy.broadcast_to(numpy.nan_to_num(outside.get(name, numpy.zeros(1))), (width,)) for name, width in widths.items()}
         assets = {name: f"textures/{material}_{name}{'.<UDIM>' if tiles[-1] else ''}.exr" for name in widths}
+
+        def band(tile: str, top: int, /) -> dict[str, NDArray[numpy.float32]]:
+            """Renders some rows of a tile, calculated with the row on either side, which a height takes its slope from."""
+            rows = numpy.arange(max(top - 1, 0), min(top + _ROWS + 1, height))
+            grid = numpy.stack(numpy.meshgrid((numpy.arange(columns) + 0.5) / columns, 1.0 - (rows + 0.5) / height), axis=-1)
+            values, first = self.shown({frame.chart: frame.unlaid(grid + _corner(tile))}, looked), int(top - rows[0])
+            return {name: (numpy.broadcast_to(values[name], (rows.size, columns, width))[first : first + _ROWS] - bias[name]).astype(numpy.float32) for name, width in widths.items()}
+
         whole = dict.fromkeys(widths, True)
         for tile in tiles:
-            values = self.shown({frame.chart: frame.unlaid(grid + _corner(tile))}, looked)
-            for name, width in widths.items():
-                pixels = numpy.ascontiguousarray(numpy.broadcast_to(values[name], (height, columns, width)) - bias[name], dtype=numpy.float32)
+            bands = tuple(band(tile, top) for top in range(0, height, _ROWS))
+            for name in widths:
+                pixels = numpy.ascontiguousarray(numpy.concatenate(tuple(rows[name] for rows in bands)))
                 whole[name] = bool(whole[name] and numpy.isfinite(pixels).all())
                 if whole[name]:
                     path = folder / assets[name].replace("<UDIM>", tile)
@@ -397,7 +410,7 @@ def author_preview(prim: object, document: Document, meshes: BoundMeshes, /) -> 
     """
     name, plain, scale = f"The Preview Surface of {usd.Prim.GetName(prim)}", document.copy(), meshes.world_scale
     plain.setDataLibrary(data_library())
-    plain.flattenSubgraphs("", lambda node: node.getNodeDef().hasAttribute("blender_node"))
+    plain.flattenSubgraphs("", lambda node: (held := node.getNodeDef()) is not None and held.hasAttribute("blender_node"))
     worn, values, losses = plain.getMaterialNodes()[0], dict[str, tuple[float, ...] | Sample](), list[tuple[TextureReason, str, str | None]]()
     pictures = pictures_of(usd.Prim.GetStage(prim).GetRootLayer(), PyOpenColorIO.GetCurrentConfig())
 
@@ -434,7 +447,10 @@ def _connected(prim: object, values: Mapping[str, tuple[float, ...] | Sample], m
         built.CreateIdAttr(identifier)
         for name, (kind, value) in inputs.items():
             port = built.CreateInput(name, kind)
-            port.ConnectToSource(value) if isinstance(value, shade.Output) else port.Set(value)
+            if isinstance(value, shade.Output):
+                port.ConnectToSource(value)
+            else:
+                port.Set(value)
         return built
 
     def read(built: object, name: str, kind: object, /) -> object:

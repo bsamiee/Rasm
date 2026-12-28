@@ -8,7 +8,7 @@ extension imaging_structure {
     public init(deviation: Float) { self.init(deviation: deviation, faint: imaging_structure_faint) }
 
     public func plan(of guides: [imaging_structure_role: any MTLTexture], into form: any MTLTexture) -> Pass.Plan {
-        Pass.Plan(imaging_structure_plan, self, reading: guides.mapValues { .texture($0) }, writing: [.form: .texture(form)], library: .imaging)
+        Pass.Plan(unsafe imaging_structure_plan, self, reading: guides.mapValues { .texture($0) }, writing: [.form: .texture(form)], library: .imaging)
     }
 }
 
@@ -35,7 +35,7 @@ extension Stripes {
         let (stripes, waves) = (try surface(grid), try surface(grid))
         let reading = guides.roles(from: imaging_stripes_role.guides).merging(tone.map { [.tone: $0] } ?? [:]) { guide, _ in guide }
         let plan = Pass.Plan(
-            imaging_stripes_plan, self, size: size, reading: reading.mapValues { .texture($0) }, writing: [.stripes: .texture(stripes), .waves: .texture(waves)], stream: stream, library: .imaging)
+            unsafe imaging_stripes_plan, self, size: size, reading: reading.mapValues { .texture($0) }, writing: [.stripes: .texture(stripes), .waves: .texture(waves)], stream: stream, library: .imaging)
         return (stripes, waves, .plan(plan))
     }
 }

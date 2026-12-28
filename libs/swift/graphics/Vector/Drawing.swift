@@ -215,7 +215,7 @@ struct VectorRows {
         var refusal = unsafe scheduling_refusal()
         func write(into room: UnsafeMutableRawBufferPointer?) -> Int {
             previous.withUnsafeBytes { held in
-                unsafe withUnsafePointer(to: drawing) { drawing in
+                withUnsafePointer(to: drawing) { drawing in
                     unsafe vector_drawing_write(drawing, held.isEmpty ? nil : held.baseAddress, &changed, room?.baseAddress, room?.count ?? 0, &refusal)
                 }
             }

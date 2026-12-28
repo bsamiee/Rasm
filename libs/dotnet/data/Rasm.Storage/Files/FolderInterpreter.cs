@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO.Enumeration;
 using NodaTime;
 using Rasm.Storage.Digests;
@@ -196,16 +197,16 @@ internal sealed class FolderInterpreter : StoreInterpreter {
 
     // --- [QUEUES]
 
-    protected internal override Fin<Execution<WriteOutcome<WorkId>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
+    protected internal override Fin<Execution<WriteOutcome<Guid>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
         Option<NodaTime.Duration> delay, Option<Dedupe> dedupe) => _queues.Enqueue(queue, partition, data, priority, maxAttempts, delay, dedupe);
 
     protected internal override Fin<Execution<Seq<Lease<EncodedBytes, EncodedBytes>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
         Option<string> partition, Option<int> maxActive) => _queues.Lease(queue, worker, lease, count, partition, maxActive);
 
-    protected internal override Fin<Execution<LeaseTransition>> ApplyLease(string queue, WorkId id, DeliveryToken token, LeaseAction action)
-        => _queues.Apply(queue, id, token, action);
+    protected internal override Fin<Execution<LeaseTransition>> ApplyLease(string queue, Guid id, DeliveryToken token, LeaseUpdate update)
+        => _queues.Apply(queue, id, token, update);
 
-    protected internal override Fin<Execution<bool>> Release(string queue, WorkId id, ReleaseAction action) => _queues.Release(queue, id, action);
+    protected internal override Fin<Execution<bool>> Release(string queue, Guid id, ReleaseAction action) => _queues.Release(queue, id, action);
 
     protected internal override Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where) => _queues.Inspect(queue, where);
 
@@ -218,6 +219,7 @@ internal sealed class FolderInterpreter : StoreInterpreter {
             from _ in NativeFiles.OffUi(NativeFiles.Answered(folder, IO.lift(() => _address.Confined(folder)).Bind(_ => IO.lift(() => Directory.CreateDirectory(folder)))))
             from watcher in use(() => new FileWatcher(folder, prefix))
             from started in IO.lift(watcher.Started)
+            from looking in _address.Looks.Traverse(started.Looking).As()
             select new Source<ChangeNotice>(
                 from notice in started.Notices.runSource
                 from at in Now
@@ -357,6 +359,25 @@ internal sealed class FileWatcher(FolderPath folder, Option<string> prefix) : ID
         });
         _watcher.EnableRaisingEvents = true;
         return this;
+    }
+
+    [Description("Lists the folder again and again, and reports what another machine changed since the last look")]
+    internal IO<ForkIO<Unit>> Looking(NodaTime.Duration interval)
+        => Listed.Bind(first => use(Monad.recur(first, prior =>
+                from waited in IO.yieldFor(interval.ToTimeSpan())
+                from current in Listed | @catch(static error => error.HasException<IOException>(), _ => IO.pure(prior))
+                select Next.Loop<HashMap<string, (DateTime Written, long Length)>, Unit>(Compared(prior, current))).As().Fork(),
+            static looking => looking.Cancel));
+
+    private IO<HashMap<string, (DateTime Written, long Length)>> Listed
+        => NativeFiles.OffUi(IO.lift(() => toHashMap(new DirectoryInfo(folder.To()).EnumerateFiles("*", SearchOption.AllDirectories)
+            .Where(file => Scoped(Key(file.FullName)).IsSome)
+            .Select(static file => (file.FullName, (Written: file.LastWriteTimeUtc, file.Length))))));
+
+    private HashMap<string, (DateTime Written, long Length)> Compared(HashMap<string, (DateTime Written, long Length)> prior, HashMap<string, (DateTime Written, long Length)> current) {
+        _ = current.Filter((path, stamp) => prior.Find(path) != Some(stamp)).Keys.Iter(path => Posted(Key(path), ChangeKind.Upserted, None));
+        _ = prior.Filter((path, _) => !current.ContainsKey(path)).Keys.Iter(path => Posted(Key(path), ChangeKind.Deleted, None));
+        return current;
     }
 
     private Option<string> Key(string path)

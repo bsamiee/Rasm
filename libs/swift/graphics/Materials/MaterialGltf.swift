@@ -1,4 +1,4 @@
-internal import Encoding
+package import Encoding
 public import Foundation
 internal import Imaging
 internal import MaterialsLayout
@@ -16,33 +16,50 @@ private enum GltfPlace: Hashable {
 }
 
 private struct GltfSlot {
+    struct Factor {
+        let name: String
+        let lane: Int
+        let port: String
+        var absent: Float = 0
+    }
+
     let place: GltfPlace
     let texture: String
     let picture: String
     let lanes: ClosedRange<Int>
-    var color: String? = nil
-    var factors: [(name: String, lane: Int)] = []
+    var color: (name: String, port: String, absent: Float)? = nil
+    var factors: [Factor] = []
 
     static let all: [Self] = [
-        .init(place: .metallicRoughness, texture: "baseColorTexture", picture: "basecolor", lanes: 0...3, color: "baseColorFactor"),
-        .init(place: .metallicRoughness, texture: "metallicRoughnessTexture", picture: "orm", lanes: 1...2, factors: [("roughnessFactor", 1), ("metallicFactor", 2)]),
+        .init(place: .metallicRoughness, texture: "baseColorTexture", picture: "basecolor", lanes: 0...3, color: ("baseColorFactor", "base_color", 1)),
+        .init(
+            place: .metallicRoughness, texture: "metallicRoughnessTexture", picture: "orm", lanes: 1...2,
+            factors: [.init(name: "roughnessFactor", lane: 1, port: "roughness", absent: 1), .init(name: "metallicFactor", lane: 2, port: "metallic", absent: 1)]),
         .init(place: .material, texture: "occlusionTexture", picture: "orm", lanes: 0...0), .init(place: .material, texture: "normalTexture", picture: "normal", lanes: 0...2),
-        .init(place: .material, texture: "emissiveTexture", picture: "emissive", lanes: 0...2),
-        .init(place: .extension("specular"), texture: "specularColorTexture", picture: "specular", lanes: 0...2, color: "specularColorFactor"),
-        .init(place: .extension("clearcoat"), texture: "clearcoatTexture", picture: "clearcoat", lanes: 0...0, factors: [("clearcoatFactor", 0)]),
-        .init(place: .extension("clearcoat"), texture: "clearcoatRoughnessTexture", picture: "clearcoat", lanes: 1...1, factors: [("clearcoatRoughnessFactor", 1)]),
+        .init(place: .material, texture: "emissiveTexture", picture: "emissive", lanes: 0...2, color: ("emissiveFactor", "emissive", 0)),
+        .init(place: .extension("specular"), texture: "specularColorTexture", picture: "specular", lanes: 0...2, color: ("specularColorFactor", "specular_color", 1)),
+        .init(place: .extension("specular"), texture: "specularTexture", picture: "", lanes: 3...3, factors: [.init(name: "specularFactor", lane: 3, port: "specular", absent: 1)]),
+        .init(place: .extension("clearcoat"), texture: "clearcoatTexture", picture: "clearcoat", lanes: 0...0, factors: [.init(name: "clearcoatFactor", lane: 0, port: "clearcoat")]),
+        .init(
+            place: .extension("clearcoat"), texture: "clearcoatRoughnessTexture", picture: "clearcoat", lanes: 1...1,
+            factors: [.init(name: "clearcoatRoughnessFactor", lane: 1, port: "clearcoat_roughness")]),
         .init(place: .extension("clearcoat"), texture: "clearcoatNormalTexture", picture: "clearcoat_normal", lanes: 0...2),
-        .init(place: .extension("transmission"), texture: "transmissionTexture", picture: "transmission", lanes: 0...0, factors: [("transmissionFactor", 0)]),
-        .init(place: .extension("volume"), texture: "thicknessTexture", picture: "transmission", lanes: 1...1, factors: [("thicknessFactor", 1)]),
-        .init(place: .extension("sheen"), texture: "sheenColorTexture", picture: "sheen", lanes: 0...2, color: "sheenColorFactor"),
-        .init(place: .extension("sheen"), texture: "sheenRoughnessTexture", picture: "sheen", lanes: 3...3, factors: [("sheenRoughnessFactor", 3)]),
-        .init(place: .extension("iridescence"), texture: "iridescenceTexture", picture: "iridescence", lanes: 0...0, factors: [("iridescenceFactor", 0)]),
+        .init(place: .extension("transmission"), texture: "transmissionTexture", picture: "transmission", lanes: 0...0, factors: [.init(name: "transmissionFactor", lane: 0, port: "transmission")]),
+        .init(place: .extension("volume"), texture: "thicknessTexture", picture: "transmission", lanes: 1...1, factors: [.init(name: "thicknessFactor", lane: 1, port: "thickness")]),
+        .init(place: .extension("sheen"), texture: "sheenColorTexture", picture: "sheen", lanes: 0...2, color: ("sheenColorFactor", "sheen_color", 0)),
+        .init(place: .extension("sheen"), texture: "sheenRoughnessTexture", picture: "sheen", lanes: 3...3, factors: [.init(name: "sheenRoughnessFactor", lane: 3, port: "sheen_roughness")]),
+        .init(place: .extension("iridescence"), texture: "iridescenceTexture", picture: "iridescence", lanes: 0...0, factors: [.init(name: "iridescenceFactor", lane: 0, port: "iridescence")]),
         .init(place: .extension("iridescence"), texture: "iridescenceThicknessTexture", picture: "iridescence", lanes: 1...1),
         .init(
-            place: .extension("diffuse_transmission"), texture: "diffuseTransmissionColorTexture", picture: "diffuse_transmission", lanes: 0...2, color: "diffuseTransmissionColorFactor"),
+            place: .extension("diffuse_transmission"), texture: "diffuseTransmissionColorTexture", picture: "diffuse_transmission", lanes: 0...2,
+            color: ("diffuseTransmissionColorFactor", "diffuse_transmission_color", 1)),
         .init(
-            place: .extension("diffuse_transmission"), texture: "diffuseTransmissionTexture", picture: "diffuse_transmission", lanes: 3...3, factors: [("diffuseTransmissionFactor", 3)]),
-        .init(place: .extension("anisotropy"), texture: "anisotropyTexture", picture: "anisotropy", lanes: 0...2)
+            place: .extension("diffuse_transmission"), texture: "diffuseTransmissionTexture", picture: "diffuse_transmission", lanes: 3...3,
+            factors: [.init(name: "diffuseTransmissionFactor", lane: 3, port: "diffuse_transmission")]),
+        .init(place: .extension("anisotropy"), texture: "anisotropyTexture", picture: "anisotropy", lanes: 0...2, factors: [.init(name: "anisotropyStrength", lane: 2, port: "anisotropy_strength")]),
+        .init(
+            place: .extension("retroreflection"), texture: "retroreflectionTexture", picture: "retroreflection", lanes: 0...0,
+            factors: [.init(name: "retroreflectionFactor", lane: 0, port: "retroreflection")])
     ]
 }
 
@@ -95,7 +112,7 @@ private struct GltfAsset {
     let found: MaterialFindings
     let domain: MaterialProgram.Domain
     let vertices: ShapeVertices?
-    let notes: [(String, String)]
+    let statement: OrderedDictionary<String, String>
 
     private var isSolid: Bool { found.range(.geometry_thin_walled, lane: 0).lowerBound < 1 }
 
@@ -117,7 +134,7 @@ private struct GltfAsset {
     }
 
     private func fields(of slot: GltfSlot, from picture: MeasuredPicture) -> [String: JSONValue] {
-        let color = slot.color.map { name -> [String: JSONValue] in
+        let color = slot.color.map { name, _, _ -> [String: JSONValue] in
             let held = picture.isColorful ? SIMD3(picture.scale.x, picture.scale.y, picture.scale.z) : picture.color
             let shown = picture.picture.colors == .peak ? held : simd_min(held, .one)
             return [name: JSONValue.array([shown.x, shown.y, shown.z].map(JSONValue.init) + (slot.lanes.contains(3) ? [JSONValue(picture.factor(3))] : []))]
@@ -150,12 +167,7 @@ private struct GltfAsset {
                 "anisotropyStrength": JSONValue(picture.isMap ? 1 : picture.most.z), "anisotropyRotation": JSONValue(picture.isMap ? 0 : atan2(way.y, way.x))
             ]
         }
-        let returned = pictures["retroreflection"].map { picture in
-            ["retroreflectionFactor": JSONValue(picture.factor(0))].merging(picture.isMap ? ["retroreflectionTexture": texture("retroreflection")] : [:]) { one, _ in one }
-        }
-        let held: [(String, [String: JSONValue]?)] = [
-            ("iridescence", film), ("anisotropy", grain), ("retroreflection", returned), ("ior", ["ior": JSONValue(found.range(.specular_ior, lane: 0).upperBound)])
-        ]
+        let held: [(String, [String: JSONValue]?)] = [("iridescence", film), ("anisotropy", grain), ("ior", ["ior": JSONValue(found.range(.specular_ior, lane: 0).upperBound)])]
         return Dictionary(uniqueKeysWithValues: held.compactMap { name, fields in fields.map { fields in (.extension(name), fields) } })
     }
 
@@ -185,7 +197,7 @@ private struct GltfAsset {
         let mode = opacity?.bounds.least.w == 1 ? "OPAQUE" : opacity?.bounds.isPartClear == true ? "BLEND" : "MASK"
         let own: [String: JSONValue] = [
             "name": .string(name), "doubleSided": .bool(!isSolid), "alphaMode": .string(mode), "pbrMetallicRoughness": .object(fields[.metallicRoughness] ?? [:]), "extensions": .object(extensions),
-            "extras": .object(Dictionary(uniqueKeysWithValues: notes.map { key, text in (key, .string(text)) }))
+            "extras": .object(Dictionary(uniqueKeysWithValues: statement.map { key, text in (key, .string(text)) }))
         ]
         return .object(own.merging(fields[.material] ?? [:]) { one, _ in one })
     }
@@ -287,130 +299,194 @@ extension metal_wrap_mode_code {
 
 // --- [READING] -------------------------------------------------------------------------
 
-struct GltfSource {
-    private static let read: Set<String> = ["clearcoat", "transmission", "volume", "sheen", "specular", "ior", "emissive_strength", "iridescence", "unlit"]
+package struct GltfDocument: Sendable {
+    private static let glossy = "KHR_materials_pbrSpecularGlossiness"
+    private static let known: Set<String> = Set(
+        GltfSlot.all.compactMap { slot in
+            switch slot.place {
+            case .extension(let name): "KHR_materials_\(name)"
+            case .metallicRoughness, .material: nil
+            }
+        } + ["KHR_materials_ior", "KHR_materials_emissive_strength", "KHR_materials_dispersion", "KHR_materials_unlit", glossy])
 
-    private let root: JSONValue
-    private let binary: Data
+    package let root: JSONValue
+    package let pictures: PictureFolder
+    private let title: String
+    private let buffers: [Data]
 
-    init(contentsOf url: URL) throws(any Error) {
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        func word(_ place: Int) -> Int { data.count < place + 4 ? 0 : Int(data.withUnsafeBytes { bytes in unsafe UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: place, as: UInt32.self)) }) }
-        let isPacked = word(0) == 0x4654_6C67
-        let end = isPacked ? min(data.count, 20 + word(12)) : data.count
-        root = try JSONDecoder().decode(JSONValue.self, from: data.subdata(in: (isPacked ? 20 : 0)..<end))
-        binary = isPacked && data.count > end + 8 ? data.subdata(in: end + 8..<min(data.count, end + 8 + word(end))) : Data()
+    package init(contentsOf url: URL) throws(RenderingError) {
+        let data = try RenderingError.bridging(as: { _ in .unreadable(url, as: "a glTF") }) { try Data(contentsOf: url, options: .mappedIfSafe) }
+        try self.init(data, named: url.lastPathComponent, in: PictureFolder(of: url))
     }
 
-    var held: [String: Data] {
-        let images = root["images"].rows.enumerated().compactMap { index, image -> (String, Data)? in
-            let view = image["bufferView"]?.whole.flatMap { view in root["bufferViews"].rows.at(view) }
-            let start = view?["byteOffset"]?.whole ?? 0
-            let packed = view?["byteLength"]?.whole.flatMap { count in start + count <= binary.count ? binary.subdata(in: binary.startIndex + start..<binary.startIndex + start + count) : nil }
-            let written = image["uri"]?.string.flatMap { text in text.hasPrefix("data:") ? text.split(separator: ",").last.flatMap { body in Data(base64Encoded: String(body)) } : nil }
-            return (packed ?? written).map { data in (name(of: image, at: index), data) }
+    init(_ data: Data, named title: String, in folder: PictureFolder) throws(RenderingError) {
+        func refusal(_ reason: RenderingError.Refusal.Reason, _ statement: String) -> RenderingError { .refused(RenderingError.Refusal(reason, stating: "\(title) \(statement)")) }
+        let isPacked = data.word(0) == 0x4654_6C67
+        let (start, length) = isPacked ? (20, data.word(12) ?? .max) : (0, data.count)
+        let text = data.dropFirst(start).prefix(length)
+        let root = try RenderingError.bridging(as: { _ in refusal(.malformed, text.count == length ? "holds no text of a glTF" : "ends before its text does") }) {
+            try JSONDecoder().decode(JSONValue.self, from: Data(text))
         }
-        return Dictionary(images) { first, _ in first }
+        let end = start + text.count
+        let chunk = isPacked && data.word(end + 4) == 0x004E_4942 ? data.dropFirst(end + 8).prefix(data.word(end) ?? 0) : Data()
+        let buffers = root["buffers"].rows.map { buffer in
+            switch buffer["uri"]?.string {
+            case nil: chunk
+            case let link?: Self.stated(link) ?? (try? folder.data(link.removingPercentEncoding ?? link)) ?? Data()
+            }
+        }
+        (self.root, self.title, self.buffers) = (root, title, buffers)
+        let views = root["bufferViews"].rows
+        let images = root["images"].rows.enumerated().compactMap { index, image -> (String, Data)? in
+            let packed = image["bufferView"]?.whole.flatMap { view in Self.bytes(of: views.at(view), in: buffers) }
+            return (packed ?? image["uri"]?.string.flatMap(Self.stated)).map { data in (Self.name(of: image, at: index), data) }
+        }
+        pictures = folder.holding(Dictionary(uniqueKeysWithValues: images))
+        switch root["asset"]?["version"]?.string?.hasPrefix("2") {
+        case true?: ()
+        case false?, nil: throw refusal(.unsupported, "is no glTF of version 2")
+        }
     }
 
-    var surfaces: [PictureSurface] { root["materials"].rows.enumerated().map { index, material in surface(material, named: material["name"]?.string ?? "material_\(index)") } }
+    // --- [BYTES]
 
-    private func name(of image: JSONValue, at index: Int) -> String {
+    package func bytes(ofView index: Int) throws(RenderingError) -> Data {
+        switch Self.bytes(of: root["bufferViews"].rows.at(index), in: buffers) {
+        case let bytes?: return bytes
+        case nil: throw .refused(RenderingError.Refusal(.malformed, stating: "\(title) states bytes it does not have, in its buffer view \(index)"))
+        }
+    }
+
+    private static func bytes(of view: JSONValue?, in buffers: [Data]) -> Data? {
+        let buffer = view?["buffer"]?.whole.flatMap(buffers.at)
+        let (start, count) = (view?["byteOffset"]?.whole ?? 0, view?["byteLength"]?.whole ?? -1)
+        return buffer.flatMap { buffer in start >= 0 && count >= 0 && count <= buffer.count && start <= buffer.count - count ? buffer.dropFirst(start).prefix(count) : nil }
+    }
+
+    private static func stated(_ link: String) -> Data? {
+        link.hasPrefix("data:") ? link.firstIndex(of: ",").flatMap { comma in Data(base64Encoded: String(link[link.index(after: comma)...]), options: .ignoreUnknownCharacters) } : nil
+    }
+
+    private static func name(of image: JSONValue, at index: Int) -> String {
         let link = image["uri"]?.string.flatMap { text in text.hasPrefix("data:") ? nil : text.removingPercentEncoding ?? text }
-        return link ?? "\(image["name"]?.string ?? "image_\(index)").\(image["mimeType"]?.string == "image/jpeg" ? "jpg" : "png")"
+        let kind = (image["mimeType"]?.string ?? "image/png").split(separator: "/").last.map { kind in kind == "jpeg" ? "jpg" : String(kind) } ?? "png"
+        return link ?? "\(image["name"]?.string ?? "image")_\(index).\(kind)"
     }
 
     // --- [MATERIAL]
 
-    private func surface(_ material: JSONValue, named name: String) -> PictureSurface {
-        let (body, extensions) = (material["pbrMetallicRoughness"], material["extensions"]?.object ?? [:])
-        func own(_ name: String) -> JSONValue? { extensions["KHR_materials_\(name)"] }
-        func factor(_ held: JSONValue?, _ key: String, _ absent: Float) -> Float { held?[key]?.float ?? absent }
-        func color(_ held: JSONValue?, _ key: String, _ absent: Float) -> SIMD3<Float> {
-            let lanes = held?[key].rows.compactMap(\.float) ?? []
-            return lanes.count < 3 ? SIMD3(repeating: absent) : SIMD3(lanes[0], lanes[1], lanes[2])
-        }
-        func scaled(_ port: String, _ map: MaterialXNode.Value?, _ factor: MaterialXNode.Value) -> MaterialXNode.Value {
-            map.map { map in .node(MaterialXNode("\(name)_\(port)", "multiply", factor.type, ["in1": map, "in2": factor])) } ?? factor
-        }
-        func lane(_ port: String, _ held: JSONValue?, _ key: String, _ outlet: String, _ value: Float) -> MaterialXNode.Value { scaled(port, map(held?[key])?.value(outlet), .number(value)) }
-        func tint(_ port: String, _ held: JSONValue?, _ key: String, _ value: SIMD3<Float>) -> MaterialXNode.Value { scaled(port, map(held?[key], isColor: true)?.value(nil), .color(value)) }
-
-        let alpha = scaled("alpha", map(body?["baseColorTexture"], isColor: true)?.value("a"), .number(body?["baseColorFactor"].rows.at(3)?.float ?? 1))
-        let opacity: MaterialXNode.Value =
-            switch material["alphaMode"]?.string {
-            case "BLEND"?: alpha
-            case "MASK"?: .node(MaterialXNode("\(name)_cutout", "ifgreatereq", "float", ["value1": alpha, "value2": .number(factor(material, "alphaCutoff", 0.5))]))
-            case _: .number(1)
-            }
-        let shade = map(material["occlusionTexture"]).map { held in
-            MaterialXNode("\(name)_occlusion", "mix", "float", ["bg": .number(1), "fg": held.value("r"), "mix": .number(factor(material["occlusionTexture"], "strength", 1))])
-        }
-        let normal = map(material["normalTexture"]).map { held in
-            MaterialXNode("\(name)_normal", "normalmap", "vector3", ["in": .node(held), "scale": .number(factor(material["normalTexture"], "scale", 1))])
-        }
-        let film = own("iridescence").map { held in
-            let (thin, thick) = (factor(held, "iridescenceThicknessMinimum", 100), factor(held, "iridescenceThicknessMaximum", 400))
-            return map(held["iridescenceThicknessTexture"]).map { map in
-                MaterialXNode.Value.node(MaterialXNode("\(name)_thickness", "remap", "float", ["in": map.value("g"), "outlow": .number(thin), "outhigh": .number(thick)]))
-            } ?? .number(thick)
-        }
-        let inputs: [(String, MaterialXNode.Value?)] = [
-            ("base_color", tint("base_color", body, "baseColorTexture", color(body, "baseColorFactor", 1))), ("alpha", opacity),
-            ("metallic", own("unlit") == nil ? lane("metallic", body, "metallicRoughnessTexture", "b", factor(body, "metallicFactor", 1)) : .number(0)),
-            ("roughness", lane("roughness", body, "metallicRoughnessTexture", "g", factor(body, "roughnessFactor", 1))), ("occlusion", shade.map(MaterialXNode.Value.node)),
-            ("normal", normal.map(MaterialXNode.Value.node)), ("emissive", tint("emissive", material, "emissiveTexture", color(material, "emissiveFactor", 0))),
-            ("emissive_strength", own("emissive_strength").map { held in .number(factor(held, "emissiveStrength", 1)) }), ("ior", own("ior").map { held in .number(factor(held, "ior", 1.5)) }),
-            ("specular", own("specular").map { held in lane("specular", held, "specularTexture", "a", factor(held, "specularFactor", 1)) }),
-            ("specular_color", own("specular").map { held in tint("specular_color", held, "specularColorTexture", color(held, "specularColorFactor", 1)) }),
-            ("clearcoat", own("clearcoat").map { held in lane("clearcoat", held, "clearcoatTexture", "r", factor(held, "clearcoatFactor", 0)) }),
-            ("clearcoat_roughness", own("clearcoat").map { held in lane("clearcoat_roughness", held, "clearcoatRoughnessTexture", "g", factor(held, "clearcoatRoughnessFactor", 0)) }),
-            ("transmission", own("transmission").map { held in lane("transmission", held, "transmissionTexture", "r", factor(held, "transmissionFactor", 0)) }),
-            ("attenuation_color", own("volume").map { held in .color(color(held, "attenuationColor", 1)) }),
-            ("attenuation_distance", own("volume")?["attenuationDistance"]?.float.map(MaterialXNode.Value.length)),
-            ("sheen_color", own("sheen").map { held in tint("sheen_color", held, "sheenColorTexture", color(held, "sheenColorFactor", 0)) }),
-            ("sheen_roughness", own("sheen").map { held in lane("sheen_roughness", held, "sheenRoughnessTexture", "a", factor(held, "sheenRoughnessFactor", 0)) }),
-            ("iridescence", own("iridescence").map { held in lane("iridescence", held, "iridescenceTexture", "r", factor(held, "iridescenceFactor", 0)) }), ("iridescence_thickness", film),
-            ("iridescence_ior", own("iridescence").map { held in .number(factor(held, "iridescenceIor", 1.3)) })
-        ]
-        let lost = extensions.keys.filter { key in !Self.read.contains(key.replacing("KHR_materials_", with: "")) }.sorted()
-        let worn = (map(own("clearcoat")?["clearcoatNormalTexture"]) == nil ? [] : ["clearcoatNormalTexture"]) + ((own("volume")?["thicknessFactor"]?.float ?? 0) > 0 ? ["thicknessFactor"] : [])
-        let turned = root["extensionsUsed"].rows.contains(.string("KHR_texture_transform")) ? ["KHR_texture_transform"] : []
-        return PictureSurface(
-            name: name, shader: MaterialXNode(name, "gltf_pbr", "surfaceshader", OrderedDictionary(uniqueKeysWithValues: inputs.compactMap { port, value in value.map { value in (port, value) } })),
-            statement: material["extras"]?.object?.compactMapValues(\.string) ?? [:], unread: lost + worn + turned)
+    package func surfaces(at indices: Set<Int>? = nil) -> [SurfaceGraph] {
+        root["materials"].rows.enumerated().filter { index, _ in indices?.contains(index) ?? true }.map { index, material in surface(material, at: index) }
     }
 
-    private func map(_ info: JSONValue?, isColor: Bool = false) -> MaterialXNode? {
-        let texture = info?["index"]?.whole.flatMap { index in root["textures"].rows.at(index) }
-        let source = texture?["source"]?.whole ?? texture?["extensions"]?["EXT_texture_webp"]?["source"]?.whole
-        return source.flatMap { index in
-            root["images"].rows.at(index).map { image in
-                let sampler = texture?["sampler"]?.whole.flatMap { sampler in root["samplers"].rows.at(sampler) }
-                func edge(_ key: String) -> MaterialXNode.Value { .text([33071: "clamp", 33648: "mirror"][sampler?[key]?.whole ?? 10497] ?? "periodic") }
-                let scale = info?["extensions"]?["KHR_texture_transform"]?["scale"].rows.compactMap(\.float) ?? []
-                let tiling = scale.count == 2 ? SIMD2(scale[0], scale[1]) : .one
-                return MaterialXNode(
-                    "image_\(index)_\(isColor ? "color" : "data")_\(tiling.x)_\(tiling.y)", "image", "vector4",
-                    [
-                        "file": .file(name(of: image, at: index), colorSpace: isColor ? "srgb_texture" : nil), "uaddressmode": edge("wrapS"), "vaddressmode": edge("wrapT"),
-                        "uvtiling": .pair(tiling)
-                    ])
+    private func surface(_ material: JSONValue, at index: Int) -> SurfaceGraph {
+        let own = material["extensions"]?.object ?? [:]
+        let stated = (material["extras"]?.object ?? [:]).compactMap { key, value in value.string.map { text in (key, text) } }.sorted { one, other in one.0 < other.0 }
+        var graph = SurfaceGraph(material["name"]?.string ?? "material_\(index)", at: "\(index)", stating: OrderedDictionary(uniqueKeysWithValues: stated))
+        let slots = GltfSlot.all.flatMap { slot -> [(String, SurfaceGraph.Value)] in
+            let held: JSONValue? =
+                switch slot.place {
+                case .metallicRoughness: material["pbrMetallicRoughness"] ?? .object([:])
+                case .material: material
+                case .extension(let name): own["KHR_materials_\(name)"]
+                }
+            return held.map { held in ports(of: slot, in: held, into: &graph) } ?? []
+        }
+        func single(_ name: String, _ key: String) -> SurfaceGraph.Value? { own["KHR_materials_\(name)"]?[key]?.float.map(SurfaceGraph.Value.number) }
+        let singles: [(String, SurfaceGraph.Value?)] = [
+            ("alpha_mode", .integer(["MASK": 1, "BLEND": 2][material["alphaMode"]?.string ?? ""] ?? 0)), ("alpha_cutoff", .number(material["alphaCutoff"]?.float ?? 0.5)), ("ior", single("ior", "ior")),
+            ("emissive_strength", single("emissive_strength", "emissiveStrength")), ("dispersion", single("dispersion", "dispersion")), ("attenuation_distance", single("volume", "attenuationDistance")),
+            ("attenuation_color", own["KHR_materials_volume"]?["attenuationColor"].color.map(SurfaceGraph.Value.color)), ("metallic", own["KHR_materials_unlit"].map { _ in .number(0) })
+        ]
+        let divided = own[Self.glossy].map { held in glossiness(held, into: &graph) }
+        let replaced: Set<String> = divided == nil ? [] : ["base_color", "metallic", "roughness", "specular_color", "ior"]
+        let ports = (slots.filter { port, _ in !replaced.contains(port) } + singles.compactMap { port, value in value.map { value in (port, value) } } + (divided ?? []))
+        let inputs = OrderedDictionary(ports) { _, latest in latest }
+        graph.surface = graph.add("surface", divided == nil ? "gltf_pbr" : "gltf_specular_glossiness", "surfaceshader", inputs)
+        graph.unread += own.keys.filter { name in !Self.known.contains(name) }.sorted()
+        return graph
+    }
+
+    private func ports(of slot: GltfSlot, in held: JSONValue, into graph: inout SurfaceGraph) -> [(String, SurfaceGraph.Value)] {
+        let info = held[slot.texture]
+        let picture = image(info, isColor: slot.color != nil, into: &graph)
+        func number(_ held: JSONValue?, _ key: String, _ absent: Float) -> SurfaceGraph.Value { .number(held?[key]?.float ?? absent) }
+        let color = slot.color.map { name, port, absent in (port, graph.scaled(port, picture, by: .color(held[name].color ?? SIMD3(repeating: absent)))) }
+        let alpha = slot.color.flatMap { name, _, _ in
+            slot.lanes.contains(3) ? ("alpha", graph.scaled("alpha", picture?.outlet("a"), by: .number(held[name].rows.at(3)?.float ?? 1))) : nil
+        }
+        let factors = slot.factors.map { factor in
+            (factor.port, graph.scaled(factor.port, picture?.outlet(["r", "g", "b", "a"][factor.lane]), by: number(held, factor.name, factor.absent)))
+        }
+        let shaped: [(String, SurfaceGraph.Value)] =
+            switch (slot.texture, picture) {
+            case ("normalTexture", let map?): [("normal", graph.add("normal", "normalmap", "vector3", ["in": map, "scale": number(info, "scale", 1)]))]
+            case ("clearcoatNormalTexture", let map?): [("clearcoat_normal", graph.add("clearcoat_normal", "normalmap", "vector3", ["in": map, "scale": number(info, "scale", 1)]))]
+            case ("occlusionTexture", let map?):
+                [("occlusion", graph.add("occlusion", "mix", "float", ["bg": .number(1), "fg": map.outlet("r"), "mix": number(info, "strength", 1)]))]
+            case ("iridescenceThicknessTexture", let map):
+                [
+                    ("iridescence_ior", number(held, "iridescenceIor", 1.3)),
+                    ("iridescence_thickness", graph.add("iridescence_thickness", "mix", "float", [
+                        "bg": number(held, "iridescenceThicknessMinimum", 100), "fg": number(held, "iridescenceThicknessMaximum", 400), "mix": map?.outlet("g") ?? .number(1)
+                    ]))
+                ]
+            case (_, _): []
             }
+        return [color, alpha].compactMap(\.self) + factors + shaped
+    }
+
+    private func glossiness(_ held: JSONValue, into graph: inout SurfaceGraph) -> [(String, SurfaceGraph.Value)] {
+        let (seen, mirror) = (image(held["diffuseTexture"], isColor: true, into: &graph), image(held["specularGlossinessTexture"], isColor: true, into: &graph))
+        return [
+            ("diffuse", graph.scaled("diffuse", seen, by: .color(held["diffuseFactor"].color ?? .one))),
+            ("alpha", graph.scaled("diffuse_alpha", seen?.outlet("a"), by: .number(held["diffuseFactor"].rows.at(3)?.float ?? 1))),
+            ("specular", graph.scaled("mirror", mirror, by: .color(held["specularFactor"].color ?? .one))),
+            ("glossiness", graph.scaled("glossiness", mirror?.outlet("a"), by: .number(held["glossinessFactor"]?.float ?? 1)))
+        ]
+    }
+
+    private func image(_ info: JSONValue?, isColor: Bool, into graph: inout SurfaceGraph) -> SurfaceGraph.Value? {
+        let texture = info?["index"]?.whole.flatMap { index in root["textures"].rows.at(index) }
+        let others = ["EXT_texture_webp", "EXT_texture_avif", "KHR_texture_basisu"].lazy.compactMap { name in texture?["extensions"]?[name]?["source"]?.whole }
+        let source = (texture?["source"]?.whole ?? others.first).flatMap { index in root["images"].rows.at(index).map { image in Self.name(of: image, at: index) } }
+        let sampler = texture?["sampler"]?.whole.flatMap { sampler in root["samplers"].rows.at(sampler) }
+        func edge(_ key: String) -> SurfaceGraph.Value { .text([33071: "clamp", 33648: "mirror"][sampler?[key]?.whole ?? 10497] ?? "periodic") }
+        let laid = info?["extensions"]?["KHR_texture_transform"]
+        func pair(_ key: String, _ absent: Float) -> SIMD2<Float> {
+            let lanes = laid?[key].rows.compactMap(\.float) ?? []
+            return lanes.count == 2 ? SIMD2(lanes[0], lanes[1]) : SIMD2(repeating: absent)
+        }
+        let (scale, offset, turn, set) = (pair("scale", 1), pair("offset", 0), laid?["rotation"]?.float ?? 0, laid?["texCoord"]?.whole ?? info?["texCoord"]?.whole ?? 0)
+        graph.unread += set > 0 && source != nil && !graph.unread.contains("TEXCOORD_\(set)") ? ["TEXCOORD_\(set)"] : []
+        return source.map { source in
+            let name = "\(source) \(isColor) \(edge("wrapS")) \(edge("wrapT")) \(scale) \(offset) \(turn)"
+            let chart = laid.map { _ in
+                graph.add("\(name) laid", "UsdTransform2d", "vector2", ["scale": .pair(scale), "translation": .pair(SIMD2(offset.x, 1 - scale.y - offset.y)), "rotation": .number(turn)])
+            }
+            let inputs: [(String, SurfaceGraph.Value?)] = [
+                ("file", .file(source, colorSpace: isColor ? "srgb_texture" : nil)), ("uaddressmode", edge("wrapS")), ("vaddressmode", edge("wrapT")), ("texcoord", chart)
+            ]
+            return graph.add(name, "image", "vector4", OrderedDictionary(uniqueKeysWithValues: inputs.compactMap { port, value in value.map { value in (port, value) } }))
         }
     }
 }
 
 extension JSONValue {
-    fileprivate subscript(_ key: String) -> Self? { object?[key] }
-
-    fileprivate var float: Float? { number.map { value in Float(value) } ?? whole.map { value in Float(value) } }
-    fileprivate var whole: Int? { integer.flatMap { value in Int(exactly: value) } ?? number.flatMap { value in Int(exactly: value) } }
+    var float: Float? { double.map { value in Float(value) } }
+    var whole: Int? { integer.flatMap { value in Int(exactly: value) } ?? number.flatMap { value in Int(exactly: value) } }
 }
 
-extension JSONValue? { fileprivate var rows: [JSONValue] { self?.array ?? [] } }
+extension JSONValue? {
+    var rows: [JSONValue] { self?.array ?? [] }
 
-extension Array { fileprivate func at(_ index: Int) -> Element? { indices.contains(index) ? self[index] : nil } }
+    fileprivate var color: SIMD3<Float>? {
+        let lanes = rows.compactMap(\.float)
+        return lanes.count < 3 ? nil : SIMD3(lanes[0], lanes[1], lanes[2])
+    }
+}
+
+extension Array { func at(_ index: Int) -> Element? { indices.contains(index) ? self[index] : nil } }
 
 // --- [PICTURES] ------------------------------------------------------------------------
 
@@ -448,14 +524,13 @@ extension MaterialBake {
         let found = try await findings()
         let vertices = try ShapeVertices(shape, over: domain)
         let pictures = try await measured(ExchangePicture.gltf(facing: found.range(.specular_ior, lane: 0).upperBound), within: found.measure)
-        let lost = library.deliveries["gltf"]?.outcomes(for: found).filter { outcome in outcome.rule.fidelity == .dropped }.map(\.property) ?? []
         let stem = url.deletingPathExtension().lastPathComponent
         let maps = pictures.values.filter(\.isMap)
         let asset = GltfAsset(
             name: stem, pictures: pictures, order: maps.map(\.picture.suffix).sorted(), found: found, domain: domain, vertices: vertices,
-            notes: found.fields(over: domain, white: nil, where: Set(lost + [.coat, .coat_ior, .coat_darkening]).contains))
+            statement: found.statement(for: library.deliveries["gltf"], over: domain, besides: [.coat, .coat_ior, .coat_darkening]))
         return try await deliver(to: url.deletingLastPathComponent()) { staging async throws(RenderingError) in
-            try await write(maps.map { map in (map.file(of: stem), map.storing) }, to: staging, within: found.measure, progress: progress, material_exchanged)
+            try await write(maps.map { map in (map.file(of: stem), map.picture.pack) }, to: staging, within: found.measure, progress: progress, material_exchanged)
             return try asset.write(url.lastPathComponent, in: staging)
         }
     }

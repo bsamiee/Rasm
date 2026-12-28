@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Render.Content;
@@ -65,7 +66,7 @@ public sealed class SceneQueue : ChangeQueue {
            from queue in use(() => new SceneQueue(product, doc, view, policy, attributes, wake), static held => IO.lift(held.Dispose).OnMainThread)
            from changed in when(policy.NotifyChanges,
                (Contents.Changes.In(doc).Choose(static change => Conversions.Present(change.Kind is RenderContentKind.Environment, unit))
-                   + ContentEvent.Family.Of<ContentEvent.EnvironmentChosen>().In(doc).Signal())
+                   + RenderEvents.EnvironmentChosen.In(doc).Signal())
                .PerTurn().Within(_ => queue.Rehashed(doc) >> queue.Drain)).As()
            select queue;
 
@@ -127,7 +128,7 @@ public sealed class SceneQueue : ChangeQueue {
     // --- [CHANGES]
 
     protected override void ApplyViewChange(ViewInfo viewInfo)
-        => Collect(IO.lift(() => _viewed.Traverse(viewed => CameraSource.Viewed(viewInfo, viewed.Document).Map(camera => (Camera: camera, Frame: _policy.Frame(viewInfo)))).As())
+        => Collect(IO.lift(() => _viewed.Traverse(viewed => CameraView.Of(viewInfo, viewed.Document).Map(camera => (Camera: camera, Frame: _policy.Frame(viewInfo)))).As())
             .Map(static shown => new SceneChanges { View = shown.Map(static view => view.Camera), Frame = shown.Map(static view => view.Frame) }));
 
     protected override void ApplyLinearWorkflowChanges(LinearWorkflow lw) => Collect(use(() => new LinearWorkflow(lw)).Map(static workflow => new SceneChanges { Workflow = Some(workflow) }));

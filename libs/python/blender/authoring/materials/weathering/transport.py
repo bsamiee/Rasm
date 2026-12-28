@@ -12,7 +12,7 @@ from rasm.materials.forming.fields import Amount, Length, Share
 from rasm.nodes.expressions.conditions import compare, switch
 from rasm.nodes.expressions.values import clamp, combine_transform, combine_xyz, Expr, Input, invert_matrix, math, positive, transform_direction, vector_math
 from rasm.nodes.expressions.zones import mapped, repeat_zone
-from rasm.nodes.geometry.fields import capture_attribute, EdgeFaces, face_corner_sum, INDEX, named_attribute, next_edge_value, POSITION, self_object_transform, shader_attribute
+from rasm.nodes.geometry.fields import capture_attribute, EdgeFaces, face_corner_sum, INDEX, named_attribute, next_edge_value, POSITION, self_object_transform, shader_attribute, sum_points_on_faces
 from rasm.nodes.groups.definitions import node_group
 
 if TYPE_CHECKING:
@@ -80,7 +80,7 @@ class Stored(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def under(cls, prefix: Input, /) -> Self:
         """Reads the fields stored under a prefix in the receiving geometry context, zero where it lacks them."""
-        return cls.read(lambda name, kind: named_attribute(_prefixed(prefix, name), kind))
+        return cls.read(lambda name, kind: named_attribute(prefixed(prefix, name), kind))
 
     @classmethod
     def shaded(cls, prefix: str, /) -> Self:
@@ -90,7 +90,7 @@ class Stored(msgspec.Struct, frozen=True, kw_only=True):
     def published(self, geometry: Expr, prefix: Input, domain: "rna_enums.AttributeDomainItems", /) -> Expr:
         """Stores the fields under a prefix on a geometry domain."""
         rows = msgspec.structs.asdict(self).items()
-        return reduce(lambda held, row: Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, held, None, _prefixed(prefix, row[0]), row[1], domain=domain), rows, geometry)
+        return reduce(lambda held, row: Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, held, None, prefixed(prefix, row[0]), row[1], domain=domain), rows, geometry)
 
 
 class Load(Stored, frozen=True, kw_only=True):
@@ -102,6 +102,14 @@ class Load(Stored, frozen=True, kw_only=True):
     def each(self, apply: Callable[[Expr], Expr], /) -> "Load":
         """Applies one operation to water and salt."""
         return Load(water=apply(self.water), salt=apply(self.salt))
+
+
+class Packet(Load, frozen=True, kw_only=True):
+    """Load that arrives from a start on for a duration in seconds, on a face counted from 1."""
+
+    start: Expr
+    duration: Expr
+    face: Annotated[Expr, bpy.types.NodeSocketInt] = Expr.of(bpy.types.FunctionNodeInputInt, socket_type=bpy.types.NodeSocketInt)
 
 
 class Contents(Stored, frozen=True, kw_only=True):
@@ -188,11 +196,12 @@ class Way(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class March(msgspec.Struct, frozen=True, kw_only=True):
-    """Mesh with the stock of its faces and what crossed them so far."""
+    """Mesh with the stock of its faces and what crossed them so far, and the packets that ran off it."""
 
     mesh: Expr
     stock: Contents
     budget: Budget
+    packets: Expr
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -202,11 +211,12 @@ class March(msgspec.Struct, frozen=True, kw_only=True):
 def transport(
     geometry: Annotated[Expr, bpy.types.NodeSocketGeometry],
     rain: Annotated[Amount, msgspec.Meta(description="Depth a place takes in a second while the rain lasts", extra={"unit": "m/s"})] = 0.0,
-    inflow: Annotated[Amount, msgspec.Meta(description="Depth that arrives in a second from elsewhere, the whole time", extra={"unit": "m/s"})] = 0.0,
-    inflow_salt: Annotated[Amount, msgspec.Meta(description="Salt that comes with it", extra={"unit": "kg/(m2 s)"})] = 0.0,
     *,
+    arrivals: Annotated[Expr | None, bpy.types.NodeSocketGeometry, msgspec.Meta(description="Points under Arriving, each a `Packet` for one face")] = None,
+    arriving: Annotated[Input, bpy.types.NodeSocketString] = "arriving",
     earlier: Annotated[Expr | None, bpy.types.NodeSocketGeometry, msgspec.Meta(description="The same faces as an earlier interval left them. Empty starts dry")] = None,
     attribute: Annotated[Input, bpy.types.NodeSocketString] = "water",
+    begin: Seconds = 0.0,
     time: Seconds = 1.0,
     rain_time: Seconds = 1.0,
     step: Seconds = 1.0,
@@ -224,7 +234,8 @@ def transport(
     Contact angle, texture depth, pores and gravity can vary over the mesh.
 
     Returns:
-        Mesh whose faces hold an `Exposed` and a `Budget` record under the prefix.
+        Mesh whose faces hold an `Exposed` and a `Budget` record under the prefix, with a point for each
+        step and face water ran off, which holds it as a `Packet`.
     """
     frame = combine_transform(scale=positive(flow.meters_per_unit)) @ self_object_transform()
     inverse, determinant = invert_matrix(frame), Expr.of(bpy.types.FunctionNodeMatrixDeterminant, frame)
@@ -239,8 +250,8 @@ def transport(
     pressure, mobility = positive(-vector_math("DOT_PRODUCT", flow.gravity, normal)), (area > 0.0) * positive(flow.permeability) / positive(flow.viscosity)
     held = Face(area=area, normal=normal, center=transform_direction(POSITION, frame), pressure=pressure, mobility=mobility)
     touched = msgspec.structs.replace(mapped(wetting, positive), affinity=clamp(wetting.affinity, -1.0, 1.0))
-    falling, arriving = Load(water=positive(rain), salt=positive(rain) * positive(solute.concentration)), Load(water=positive(inflow), salt=positive(inflow_salt))
-    mesh, (face, contact, pores, solute, falling, arriving) = capture_attribute(geometry, "FACE", (held, touched, mapped(pores, positive), mapped(solute, positive), falling, arriving))
+    falling = Load(water=positive(rain), salt=positive(rain) * positive(solute.concentration))
+    mesh, (face, contact, pores, solute, falling) = capture_attribute(geometry, "FACE", (held, touched, mapped(pores, positive), mapped(solute, positive), falling))
     mesh, crossing = Crossing.captured(mesh, flow.chart)
 
     start = transform_direction(POSITION, frame)
@@ -271,7 +282,8 @@ def transport(
     # --- [STEPS]
 
     steps = Expr.of(bpy.types.FunctionNodeFloatToInt, positive(time) / positive(step), rounding_mode="CEILING")
-    elapsed = positive(time) / steps
+    elapsed, packet = positive(time) / steps, Packet.under(arriving)
+    pouring = Expr.of(bpy.types.GeometryNodeAttributeDomainSize, arrivals, socket="Point Count", component="POINTCLOUD") > 0
 
     def fraction(rate: Input[float], seconds: Expr) -> Expr:
         return 1.0 - math("EXPONENT", -seconds * rate)
@@ -303,13 +315,16 @@ def transport(
 
     def advanced(iteration: Expr, held: March) -> March:
         stock, passed = held.stock, held.budget
-        raining = clamp(rain_time / elapsed - iteration)
-        half = Load(water=0.5 * elapsed * (falling.water * raining + arriving.water), salt=0.5 * elapsed * (falling.salt * raining + arriving.salt))
+        raining, now = clamp(rain_time / elapsed - iteration), begin + iteration * elapsed
+        overlap = positive(math("MINIMUM", now + elapsed, packet.start + packet.duration) - math("MAXIMUM", now, packet.start)) / packet.duration
+        poured = sum_points_on_faces(mesh, arrivals, packet.face - 1, packet.each(lambda part: part * overlap)).each(lambda part: switch(pouring, 0.0, part) / face.area)
+        rained = falling.each(lambda part: part * elapsed * raining)
+        work, half = capture_attribute(held.mesh, "FACE", Load(water=0.5 * (rained.water + poured.water), salt=0.5 * (rained.salt + poured.salt)))
 
         depth, offered = stock.film + half.water, stock.dissolved + half.salt
         dissolved = math("MINIMUM", offered, depth * solute.solubility)
         redissolved = math("MINIMUM", stock.residue, positive(depth * solute.solubility - offered)) * fraction(solute.dissolution_rate, elapsed * wetted(depth))
-        work, flux = crossed(held.mesh, depth)
+        work, flux = crossed(work, depth)
         work, given = capture_attribute(work, "CORNER", Load(water=flux, salt=flux * (dissolved + redissolved) / depth))
         net = given.each(lambda part: elapsed * face_corner_sum(crossing.net(part)) / face.area)
         gone = given.each(lambda part: elapsed * face_corner_sum(part * crossing.boundary) / face.area)
@@ -344,15 +359,17 @@ def transport(
             released_salt=passed.released_salt + gone.salt,
             evaporated_water=passed.evaporated_water + (remaining - fill - film) + stock.pore_water * drained,
         )
-        surface, (stock, budget) = capture_attribute(work, "FACE", (left, tally))
-        return March(mesh=surface, stock=stock, budget=budget)
+        surface, (stock, budget, gone) = capture_attribute(work, "FACE", (left, tally, gone))
+        shed = Packet(water=gone.water * face.area, salt=gone.salt * face.area, start=now, duration=elapsed)
+        packets = shed.published(Expr.of(bpy.types.GeometryNodeMeshToPoints, surface, gone.water > 0.0, None, 0.0, mode="FACES"), prefixed(attribute, "packet"), "POINT")
+        return March(mesh=surface, stock=stock, budget=budget, packets=Expr.of(bpy.types.GeometryNodeJoinGeometry, (held.packets, packets)))
 
     # --- [STATE]
 
     def before(field: Input) -> Expr:
         return positive(Expr.of(bpy.types.GeometryNodeSampleIndex, earlier, field, INDEX, domain="FACE"))
 
-    prior, former = mapped(Exposed.under(attribute), before), before(named_attribute(_prefixed(attribute, "area")))
+    prior, former = mapped(Exposed.under(attribute), before), before(named_attribute(prefixed(attribute, "area")))
     stretch = switch(former > 0.0, 1.0, former / face.area)
     pore_water, pore_solute = prior.pore_water * stretch, prior.pore_solute * stretch
     kept = math("MINIMUM", pore_water, pores.pore_capacity)
@@ -366,13 +383,13 @@ def transport(
         contact=prior.contact,
     )
     mesh, (stock, nothing) = capture_attribute(mesh, "FACE", (initial, Budget.read(lambda _name, _kind: math("ADD", 0.0, 0.0))))
-    end = repeat_zone(steps, March(mesh=mesh, stock=stock, budget=nothing), advanced)
+    end = repeat_zone(steps, March(mesh=mesh, stock=stock, budget=nothing, packets=Expr.of(bpy.types.GeometryNodeMeshToPoints, mesh, False)), advanced)
     exposed = Exposed(**msgspec.structs.asdict(end.stock), absorbed=end.stock.pore_water / pores.pore_capacity)
-    measured = Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, end.mesh, None, _prefixed(attribute, "area"), face.area, domain="FACE")
-    return end.budget.published(exposed.published(measured, attribute, "FACE"), attribute, "FACE")
+    measured = Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, end.mesh, None, prefixed(attribute, "area"), face.area, domain="FACE")
+    return Expr.of(bpy.types.GeometryNodeJoinGeometry, (end.budget.published(exposed.published(measured, attribute, "FACE"), attribute, "FACE"), end.packets))
 
 
-def _prefixed(prefix: Input, suffix: str, /) -> Expr:
+def prefixed(prefix: Input, suffix: str, /) -> Expr:
     """Joins an attribute prefix and field name within a node tree."""
     string = bpy.types.NodeSocketString
     text = f"{prefix}_{suffix}" if isinstance(prefix, str) else suffix

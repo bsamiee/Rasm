@@ -223,15 +223,12 @@ internal static class DerivedDefaults<T> where T : notnull {
 
     // --- [TEXT]
 
-    internal static Option<T> Choice(Seq<Preset<T>> presets, string text) => Chosen(presets, text.Trim());
-
-    private static Option<T> Chosen(Seq<Preset<T>> presets, string name)
-        => presets.Find(preset => string.Equals(preset.Name, name, StringComparison.Ordinal)).Map(static preset => preset.Value)
-            || presets.Filter(preset => string.Equals(preset.Name, name, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(preset.Info, name, StringComparison.OrdinalIgnoreCase)) switch {
-                    [var only] => Some(only.Value),
-                    _ => None,
-                };
+    internal static Option<T> Choice(Seq<Preset<T>> presets, string text) {
+        string name = text.Trim();
+        return (presets.Find(preset => string.Equals(preset.Name, name, StringComparison.Ordinal))
+            || presets.Filter(preset => StringComparer.OrdinalIgnoreCase.Equals(preset.Name, name) || StringComparer.OrdinalIgnoreCase.Equals(preset.Info, name)) switch { [var only] => Some(only), _ => None })
+            .Map(static preset => preset.Value);
+    }
 
     internal static Option<TextForm<T>> Text(Seq<Preset<T>> presets)
         => Keyed.Map(static keyed => new TextForm<T>(
@@ -317,10 +314,10 @@ internal static class DerivedDefaults<T> where T : notnull {
                .Map(value => Garden.Pear(value, leaf.Pear.Meta)).ValueUnsafe())))
            select added.Count > vacant.Count ? edited.Add(edited.Paths.Last ?? Grasshopper2.Data.Path.Zero, added.Skip(vacant.Count)) : edited;
 
-    private static Option<decimal> Stepped(UiNumber limits, T value)
+    internal static Option<decimal> Stepped(UiNumber limits, T value)
         => Domain.Number(value).Filter(double.IsFinite).Map(number => limits.ProcessValue(decimal.CreateSaturating(number)));
 
-    private static Fin<T> Numbered(Option<T> current, decimal number)
+    internal static Fin<T> Numbered(Option<T> current, decimal number)
         => Domain.Numbered(current, (double)number).IfNone(() => Fault.Of(RhinoReason.OutOfRange, number));
 
     // --- [SHAPES]

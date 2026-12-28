@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using Microsoft.VisualStudio.Threading;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -9,8 +10,10 @@ namespace Rasm.RhinoCommon.Documents.Events;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Transition<TState>(TState Before, TState After);
-
+[Description("""
+    A value read from a document, kept while someone holds it and read again once in a turn that marks it. `Updates` changes the value it holds in place of a new reading.
+    It is read on the main thread. Work that takes time follows an event with `Delivery.Latest` instead
+    """)]
 public sealed class ReadModel<TState>(HostEvent<uint> marks, Func<RhinoDoc, IO<TState>> read) where TState : notnull {
     public HostEvent<uint> Marks { get; } = marks;
 
@@ -32,7 +35,7 @@ public sealed class ReadModel<TState>(HostEvent<uint> marks, Func<RhinoDoc, IO<T
                 () => ignore(doc.RuntimeData.Remove(key)))
             select live).OnMainThread;
 
-    public HostEvent<Transition<TState>> Changed(RhinoDoc doc) => new(Marks.Label, deliver => Scopes.Attached(In(doc).Bind(live => live.Changed.Subscribe(deliver))));
+    public HostEvent<(TState Before, TState After)> Changed(RhinoDoc doc) => new(Marks.Label, deliver => Scopes.Attached(In(doc).Bind(live => live.Changed.Subscribe(deliver))));
 
     public StateReading<TState> State(RhinoDoc doc)
         => new(
@@ -45,7 +48,7 @@ public sealed class ReadModel<TState>(HostEvent<uint> marks, Func<RhinoDoc, IO<T
 }
 
 public sealed class LiveModel<TState> where TState : notnull {
-    private sealed record Reading(Option<TState> Current, Option<Transition<TState>> Change, Option<Seq<Func<TState, IO<TState>>>> Patches) {
+    private sealed record Reading(Option<TState> Current, Option<(TState Before, TState After)> Change, Option<Seq<Func<TState, IO<TState>>>> Patches) {
         internal bool Stale => !Patches.Exists(static patches => patches.IsEmpty);
 
         internal IO<TState> Read(IO<TState> read)
@@ -65,7 +68,7 @@ public sealed class LiveModel<TState> where TState : notnull {
 
     public Option<TState> Value => _reading.Value.Current;
 
-    public HostEvent<Transition<TState>> Changed => HostEvent.Of(_reading).Choose(static reading => reading.Change);
+    public HostEvent<(TState Before, TState After)> Changed => HostEvent.Of(_reading).Choose(static reading => reading.Change);
 
     internal IO<TState> ReadCurrent(IO<TState> read) => _reading.ValueIO.Bind(state => state.Read(read));
 
@@ -104,7 +107,7 @@ public sealed class LiveModel<TState> where TState : notnull {
                     ReferenceEquals(current, held)
                         ? Some(current with {
                             Current = Some(next),
-                            Change = current.Current.Filter(prior => !EqualityComparer<TState>.Default.Equals(prior, next)).Map(prior => new Transition<TState>(prior, next)),
+                            Change = current.Current.Filter(prior => !EqualityComparer<TState>.Default.Equals(prior, next)).Map(prior => (prior, next)),
                             Patches = Some(Seq<Func<TState, IO<TState>>>()),
                         })
                         : None)).Map(_ => Next.Loop<int, Unit>(remaining - 1)),

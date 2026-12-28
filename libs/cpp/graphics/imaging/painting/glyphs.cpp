@@ -9,9 +9,9 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/stripes.hpp"
+#include "graphics/imaging/filters/resizing.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/kernel.h"

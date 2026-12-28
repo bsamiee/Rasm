@@ -31,7 +31,7 @@ extension FieldNodes {
     @safe internal func pictures(_ read: (UnsafeMutablePointer<field_picture_slot>?, Int) -> Int) -> [FieldPicture] {
         var slots = unsafe [field_picture_slot](repeating: .init(), count: read(nil, 0))
         let count = slots.count
-        _ = unsafe slots.withUnsafeMutableBufferPointer { slots in unsafe read(slots.baseAddress, count) }
+        _ = slots.withUnsafeMutableBufferPointer { slots in unsafe read(slots.baseAddress, count) }
         return unsafe slots.compactMap { slot in unsafe picture(in: slot) }
     }
 }
@@ -71,7 +71,7 @@ extension Field {
             }
         }
         let isLaid = bases[record.name, default: []].contains { offset in
-            let basis = record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self) }
+            let basis = unsafe record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self) }
             return basis == field_basis.frame.rawValue || basis == field_basis.side.rawValue
         }
         return below(over: extent).reduce(Contents(isFramed: isDrawn || isLaid, isShared: bases[record.name] != nil)) { held, next in held.beside(next.contents(over: extent)) }

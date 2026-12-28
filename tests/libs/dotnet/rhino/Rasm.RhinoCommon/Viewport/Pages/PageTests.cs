@@ -204,7 +204,7 @@ public sealed class PageTests(Fixtures fixtures) {
             }))
             from page in Page(doc, 200d, 100d)
             from detail in Details.Add(page, "Plan", new BoundingBox(10, 10, 0, 190, 90, 0), DefinedViewportProjection.Top, new DetailState(Scale: DrawingScale.Full),
-                new CameraFit.Extents(new BoundingBox(-50d, -30d, 0d, 50d, 30d, 20d)))
+                Some<CameraFit>(new CameraFit.Extents(new BoundingBox(-50d, -30d, 0d, 50d, 30d, 20d))))
             from cut in ClippingPlanes.Add(doc, new Plane(new Point3d(-60d, 40d, 10d), Vector3d.XAxis, -Vector3d.YAxis),
                 [ClippingPlanes.SetExtents(new Interval(0d, 120d), new Interval(0d, 80d)), ClippingPlanes.Viewports([Detail(doc, detail).DetailGeometry.Viewport.Id])])
             from found in print.Preflight(page)

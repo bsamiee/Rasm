@@ -105,6 +105,12 @@ static_assert(sizeof(effect_layer_finish) == sizeof(effect_layer_body) + sizeof(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+MEANING("Farthest a flake or its flash shows from its place, held to two cells of its level") [[gnu::always_inline]] static inline float effect_layer_flake_reach(
+    const effect_layer_flake flake, const float size, const float cell, const float pixel) {
+    const float rays = flake.spike * flake.glint > 0.0F ? flake.spike_reach * __builtin_fmaxf(size, 1.4142136F * pixel) : 0.0F;
+    return __builtin_fminf(__builtin_fmaxf(size, rays), 2.0F * cell);
+}
+
 #ifdef __METAL_VERSION__
 
 // --- [LAMPS]
@@ -220,9 +226,7 @@ struct Layer_finish {
         const auto spiked = rotation(flake.spike_angle);
         const float spread = flake.spike * flake.glint > 0.0F ? flake.spike_reach : 0.0F;
         const auto read = elements.scatter(__builtin_offsetof(effect_layer_finish, flakes), at.site.middle(), float2(side));
-        const auto reach = [=](const float size, const float, const Scatter_lattice lattice) {
-            return metal::min(metal::max(size, metal::max(size, M_SQRT2_F * pixel) * spread), 2.0F * lattice.cell);
-        };
+        const auto reach = [=](const float size, const float, const Scatter_lattice lattice) { return effect_layer_flake_reach(flake, size, lattice.cell, pixel); };
         const float4 sent =
             Scatter(record.flakes)
                 .fold(at.site.centered() / side, reach, M_SQRT2_F * pixel, read, float4(0.0F), [&](const float4 held, const Scatter_element found, const float2 offset, const Scatter_lattice) {

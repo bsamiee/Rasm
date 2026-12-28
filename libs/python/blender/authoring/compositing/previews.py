@@ -50,10 +50,11 @@ from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.capture.frames import CompletedRender
 from rasm.render.capture.results import RENDERS, ResultRead
 from rasm.render.compositor_effects import Enabled, move_effect
+from rasm.render.dependencies import content_fingerprint
 from rasm.render.execution.render import private_scenes
 from rasm.render.previews.compositor import RoutedEntry, Staging
 from rasm.render.previews.feeds import PictureFeed, PreviewPriority
-from rasm.render.previews.fingerprints import content_fingerprint, REVISIONS
+from rasm.render.previews.fingerprints import REVISIONS
 from rasm.render.previews.scene import PreviewScene
 from rasm.render.previews.studio import PreviewLighting
 from rasm.render.resolution.framing import render_rasters

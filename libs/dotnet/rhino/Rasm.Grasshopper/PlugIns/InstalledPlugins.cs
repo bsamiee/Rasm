@@ -78,11 +78,7 @@ public static class InstalledPlugins {
             FailureKind.None => unit,
             FailureKind.MissingFile and var kind => Fault.Of(RhinoReason.Missing, (path, kind)),
             (FailureKind.AlreadyScoped or FailureKind.AlreadyLoaded or FailureKind.ConflictingPluginId) and var kind => Fault.Of(RhinoReason.Taken, (path, kind)),
-            (FailureKind.NotYetScoped or FailureKind.AlreadyFailed or FailureKind.NoFileAccess or FailureKind.AssemblyNull
-                or FailureKind.ReflectionOnly or FailureKind.MissingManifest or FailureKind.MissingGrasshopperReference
-                or FailureKind.MissingPluginClass or FailureKind.NotAGrasshopperPlugin or FailureKind.ExceptedPluginInfo
-                or FailureKind.ExceptedTypeHarvest or FailureKind.VersioningMismatch or FailureKind.ExpiredLicense
-                or FailureKind.LoadAborted or FailureKind.WrongRuntime) and var kind => Fault.Of(RhinoReason.Declined, (path, kind)),
+            var kind => Fault.Of(RhinoReason.Declined, (path, kind)),
         }).OnMainThread;
 
     public static IO<string> Uninstall(Guid id)

@@ -90,7 +90,7 @@ inline auto material_cement::set(const material_matrix matrix, const float gaine
 
     const Formed_face face = form.pressed(held, ties.rim(held));
     const bool layered = lifts.height > 0.0F;
-    const Lift lift = layered ? lifts.laid(held.site, wall_period(held)) : Lift{};
+    const Lift lift = layered ? lifts.laid(held.site, held.period) : Lift{};
     const Dual<2> worn = max(held.surroundings.worn, 0.0F);
     const Dual<2> skin = 1.0F - saturate((worn + face.state.unit.break_depth.field() + exposure.recess) / metal::max(matrix.skin.thickness, finest_relief));
 

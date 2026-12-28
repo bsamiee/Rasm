@@ -30,7 +30,7 @@ public import ShadingLayout
     public var down: metal_wrap_mode_code = .clamp
 }
 
-public enum ImageDetail {
+public enum ImageDetail: Sendable {
     public static func restored(
         of source: any MTLTexture, from reference: any MTLTexture, to estimate: any MTLTexture, into target: any MTLTexture, isDenoised: Bool = false
     ) throws(RenderingError) -> [Pass] {
@@ -50,12 +50,12 @@ extension ImageCorrelation {
         let (records, weights) = (filters.map(\.record), filters.flatMap(\.weights))
         return Pass.Plan(reading: [imaging_correlation_role.picture: .texture(picture)], writing: [.answer: .texture(answer)], library: .imaging) {
             [joining, gain, across, down] request, storage, size, refusal in
-            unsafe records.withUnsafeBufferPointer { records in
-                unsafe weights.withUnsafeBufferPointer { weights in
+            records.withUnsafeBufferPointer { records in
+                weights.withUnsafeBufferPointer { weights in
                     let correlation = unsafe imaging_correlation(
                         filters: records.baseAddress.unsafelyUnwrapped, filter_count: records.count, weights: weights.baseAddress.unsafelyUnwrapped, weight_count: weights.count, joining: joining,
                         gain: gain, across: across, down: down)
-                    return unsafe withUnsafePointer(to: correlation) { correlation in unsafe imaging_correlation_plan(correlation, request, storage, size, refusal) }
+                    return withUnsafePointer(to: correlation) { correlation in unsafe imaging_correlation_plan(correlation, request, storage, size, refusal) }
                 }
             }
         }

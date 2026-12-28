@@ -14,7 +14,6 @@
 
 constant bool notched [[function_constant(viewport_section_constant_notched)]];
 constant bool colored [[function_constant(viewport_section_constant_colored)]];
-constant bool writes_color = is_function_constant_defined(colored) && colored;
 
 constexpr constant uint section_ways = viewport_section_curve_vertices / 3U;
 constexpr constant float4 out_of_sight(2.0F, 2.0F, 2.0F, 1.0F);
@@ -74,14 +73,14 @@ struct Surface_planes {
     float4 position [[color(0)]];
     float4 normal [[color(1)]];
     uint2 identity [[color(2)]];
-    float4 color [[color(4), function_constant(writes_color)]];
+    float4 color [[color(4), function_constant(colored)]];
 };
 
 struct Filled_planes {
     float4 position [[color(0)]];
     float4 normal [[color(1)]];
     uint2 identity [[color(2)]];
-    float4 color [[color(4), function_constant(writes_color)]];
+    float4 color [[color(4), function_constant(colored)]];
     float depth [[depth(any)]];
 };
 

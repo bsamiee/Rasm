@@ -304,7 +304,8 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         return float(drawn ? yarn_repeat(yarn_repeat(plain, pattern.repeat()[side]), uint(order_count(side == 0U ? figure_ends : figure_picks))) : plain);
     };
     const float2 units(unit(0U), unit(1U));
-    const Pattern_period period(edged ? float2(0.0F, held.period.length.y) : held.period.length, held.period.stretch);
+    const Pattern_period edges = held.period.on(held.stock);
+    const Pattern_period period(edged ? float2(0.0F, edges.length.y) : edges.length, edges.stretch);
     const Repeating_lattice frame = repeating(metal::float2x2(float2(units.x * pitch.x, 0.0F), float2(0.0F, units.y * pitch.y)), period, grain);
     const auto lapping = [&](const uint side) -> Thread_lap {
         const auto taken = [&](const int2 step) { return float2(side == 0U ? step.yx : step); };
@@ -315,7 +316,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     const metal::array<Thread_lap, 2> laps{{lapping(0U), lapping(1U)}};
     const float2 facing(back ? -1.0F : 1.0F, 1.0F);
     const metal::float2x2 taken(frame.stated[0] * facing, frame.stated[1] * facing);
-    const metal::float2x2 tile(taken[0] * held.period.length.x, taken[1] * held.period.length.y);
+    const metal::float2x2 tile(taken[0] * edges.length.x, taken[1] * edges.length.y);
     const Order_extent rim = edged && selvage.ends.runs.count > 0U ? order_extent(selvage.ends, spaced(0U)) : Order_extent{0.0F, 0.0F};
     const float inner_ends = metal::max(metal::round((selvage.width - 2.0F * rim.length) / pitch.x), 1.0F);
     const float every_end = 2.0F * rim.yarns + inner_ends;

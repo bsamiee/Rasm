@@ -59,18 +59,25 @@ struct Boolean_model {
 };
 
 struct Boolean_level {
-    float share;
+    float share MEANING("Elements over a point as the pixel holds them, which strays from their mean until it holds many");
     float size;
     float seen;
     float radius;
     float spread;
     float crossing MEANING("Elements of a staggered lattice that can hold one point, 0 for independent places") = 0.0F;
+    float strayed MEANING("Variance of that number over its mean") = 0.0F;
 
     auto hidden() const -> float { return 1.0F - seen * seen; }
 
-    auto covered() const -> Dual<2> {
-        const float area = crossing > 0.0F ? 1.0F - metal::powr(metal::fdim(1.0F, share / crossing), crossing) : -expm1(-share);
-        return {area * (1.0F - seen), float2(0.0F), metal::float2x2(0.0F), area * (1.0F - area) * hidden()};
+    MEANING("Number to work out cover from, the mean of which then holds, area being the part of its disc each element covers") auto laid(const float area = 1.0F) const -> float {
+        return area * share * (1.0F + 0.5F * area * strayed);
+    }
+
+    auto bare(const float area = 1.0F) const -> float { return crossing > 0.0F ? metal::powr(metal::fdim(1.0F, laid(area) / crossing), crossing) : metal::exp(-laid(area)); }
+
+    auto covered(const float part = 1.0F) const -> Dual<2> {
+        const float open = bare(part);
+        return {(1.0F - open) * (1.0F - seen), float2(0.0F), metal::float2x2(0.0F), (1.0F - open) * open * hidden()};
     }
 
     auto bowls(const float rise) const -> Dual<2> { return {0.5F * share * (1.0F - seen) * rise * radius, float2(0.0F), metal::float2x2(0.0F), 0.0F, 2.0F * share * hidden() * rise * rise * spread}; }
@@ -224,6 +231,8 @@ static inline auto boolean_fold(const Boolean_model law,
     const float filled = L > 2 ? Boolean_model::sphere * volume : Boolean_model::disc * area;
     const float2 finer = metal::log2(float2(law.ratio, law.falloff));
     const float widest = 0.5F * volume / area;
+    const float side_of_one = metal::sqrt(M_PI_4_F * area);
+    const float varied = metal::powr(volume * volume / (area * area * area), 1.5F);
     const float whole = law.falloff == 1.0F ? float(levels.count) : (1.0F - metal::powr(law.falloff, float(levels.count))) / (1.0F - law.falloff);
     const float pixel = noise_footprint(steps);
     const float widened = 1.0F + law.stray;
@@ -269,7 +278,15 @@ static inline auto boolean_fold(const Boolean_model law,
         const auto points = Poisson_points<L>::around(lattice, side, reach, count * (1.0F - 0x1p-20F), boolean_members, branch(field, level), aside);
         const uint most = Cell_window<L>{metal::vec<int, L>(0), metal::vec<uint, L>(metal::ceil(2.0F * reach / side + aside)) + 1U}.count() * points.slots + 2U;
         const bool drawn = seen > 0.0F && most + 2U * below <= above.left;
-        const Boolean_level sieve{share, size, drawn ? seen : 0.0F, radius, spread, crossing};
+        const float left = drawn ? 1.0F - seen : 1.0F;
+        const Shot_noise number = shot_noise(point,
+            steps,
+            metal::float2x2(sides[0].xy, sides[1].xy),
+            metal::vec<float, L>(size * side_of_one),
+            share,
+            (varied - float(law.staggered)) * safe_div((1.0F - seen) * (1.0F + seen), left * left),
+            branch(field, level + Boolean_model::most_levels));
+        const Boolean_level sieve{share * number.share, size, drawn ? seen : 0.0F, radius, spread, crossing, share * number.variance};
         return Opened{sieve, points, metal::saturate(safe_div(count, float(points.slots))), drawn ? points.count() + 1U : 1U, below, above.left - (drawn ? most : 2U)};
     };
     const auto visited = [&](const Opened open, const uint index, const Laid laid) {

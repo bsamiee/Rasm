@@ -5,8 +5,8 @@ using Rasm.Editing.Values;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
+using Rasm.Imaging.Film;
 using Rasm.Imaging.Filters;
-using Rasm.Imaging.Media;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -189,19 +189,19 @@ public closed class Picture : KernelResource {
                 PositionalOperation.Alpha { Convention: var held } => pass.Input.Content.WithAlpha(held),
             },
             Generated { Field: ProceduralField.Slice slice } => slice.Table.Content,
-            Generated { Field: DrawnVectors drawn } => drawn.Reading switch {
-                VectorReading.Ink => new PixelContent.Colors(AlphaConvention.Associated, Some(drawn.Page)),
+            Generated { Field: VectorView view } => view.Reading switch {
+                VectorReading.Ink => new PixelContent.Colors(AlphaConvention.Associated, Some(view.Page)),
                 VectorReading.Shape => new PixelContent.Values { Whole = true },
                 _ => s_values,
             },
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Stage { Wanted: Print.PrintStage.Proof } or Print.Printing.Overprints or Print.Printing.Captured))
                 or ProceduralField.NoiseMask or ProceduralField.DamagedSignal { Moves: true }
-                or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity or Depth.SurfacePicture { Counts: true } ? s_values : s_colors,
+                or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity or Depth.Reprojection.Joined or Depth.SurfacePicture { Counts: true } ? s_values : s_colors,
             Pattern pattern => pattern.Stated,
             Filtered { Filter: ImageFilter.ReliefMap { Measure: ReliefMeasure.Carried { Load: var load } } } => load.Content.WithAlpha(AlphaConvention.Associated),
-            Filtered { Filter: ImageFilter.ReliefMap or ImageFilter.Burned { Wanted: imaging_film_burn_role.heat } or ImageFilter.Defects or ImageFilter.Repair { Measures: true } or ImageFilter.Painted { Surface: true } } => s_values,
+            Filtered { Filter: ImageFilter.ReliefMap or ImageFilter.Burned { Heats: true } or ImageFilter.Defects or ImageFilter.Repair { Measures: true } or ImageFilter.Painted { Surface: true } or ImageFilter.Brushwork } => s_values,
             Masked => s_values,
-            Filtered { Filter: ImageFilter.Photographed { Wanted: film_role.transmitted or film_role.projected or film_role.picture, Working: var working } } =>
+            Filtered { Filter: ImageFilter.Photographed { Wanted: FilmRole.Transmitted or FilmRole.Projected or FilmRole.Picture, Working: var working } } =>
                 new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Linear(working))),
             Filtered { Filter: ImageFilter.Photographed } => s_values,
             InputPass pass when pass is Filtered or Warped or Convolved or Reconstructed => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
@@ -286,7 +286,16 @@ public sealed record PictureSequence(PixelExtent Extent, [property: Description(
     }
 
     [Description("Names a picture without reading it")]
-    internal UInt128 Key(int index) => Picture(index) is Rasm.Imaging.Picture.Image { Source: ImageSource.Deferred read } ? read.Key : (UInt128)(uint)index;
+    internal UInt128 Key(int index) {
+        return Named(Picture(index)).IfNone((UInt128)(uint)index);
+
+        static Option<UInt128> Named(Picture picture)
+            => picture switch {
+                Rasm.Imaging.Picture.Image { Source: ImageSource.Deferred read } => read.Key,
+                Rasm.Imaging.Picture.Point { Input: var input } => Named(input),
+                _ => None,
+            };
+    }
 
     internal static int At(NodaTime.Duration time, double rate) => int.CreateSaturating(double.Floor(time.TotalSeconds * rate + 1e-6d));
 }

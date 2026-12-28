@@ -5,7 +5,7 @@
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/materials/structure/tool_marks.h"
-#include "graphics/materials/weathering/leaks.h"
+#include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "log.h"
@@ -109,7 +109,7 @@ struct Tooled_wood {
 
 struct Grain_split {
     Fractured crack;
-    Fracture_slot slot{};
+    Fractured::Slot slot{};
     Dual<2> share MEANING("Share of the face the cracks open") = 0.0F;
 };
 

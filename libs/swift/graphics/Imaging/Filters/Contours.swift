@@ -56,14 +56,14 @@ extension imaging_edge_trace {
     }
 
     public func plan(of picture: any MTLTexture, into edges: any MTLTexture) -> Pass.Plan {
-        Pass.Plan(imaging_edge_trace_plan, self, reading: [imaging_edge_trace_role.scene: .texture(picture)], writing: [.edges: .texture(edges)], library: .imaging)
+        Pass.Plan(unsafe imaging_edge_trace_plan, self, reading: [imaging_edge_trace_role.scene: .texture(picture)], writing: [.edges: .texture(edges)], library: .imaging)
     }
 }
 
 extension imaging_coherent_lines {
     public func plan(of picture: any MTLTexture, along form: (any MTLTexture)? = nil, into drawing: any MTLTexture) -> Pass.Plan {
         let reading: [imaging_coherent_lines_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .form: form.map { .texture($0) }]
-        return Pass.Plan(imaging_coherent_lines_plan, self, reading: reading, writing: [.drawing: .texture(drawing)], library: .imaging)
+        return Pass.Plan(unsafe imaging_coherent_lines_plan, self, reading: reading, writing: [.drawing: .texture(drawing)], library: .imaging)
     }
 }
 
@@ -102,11 +102,11 @@ extension ImageContours {
                 let rows = unsafe lines.indices.map { index in
                     unsafe imaging_contour_stroke(line: lines[index], marks: counts[index], fields: places[index].map { start in unsafe bytes.baseAddress.unsafelyUnwrapped + start })
                 }
-                return unsafe rows.withUnsafeBufferPointer { rows in
-                    unsafe guides.withUnsafeBufferPointer { guides in
+                return rows.withUnsafeBufferPointer { rows in
+                    guides.withUnsafeBufferPointer { guides in
                         let contours = unsafe imaging_contours(
                             strokes: rows.baseAddress.unsafelyUnwrapped, stroke_count: rows.count, marks: guides.baseAddress.unsafelyUnwrapped, mark_count: guides.count, sheet: sheet)
-                        return unsafe withUnsafePointer(to: contours) { contours in unsafe imaging_contours_plan(contours, request, storage, size, refusal) }
+                        return withUnsafePointer(to: contours) { contours in unsafe imaging_contours_plan(contours, request, storage, size, refusal) }
                     }
                 }
             }

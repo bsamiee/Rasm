@@ -16,6 +16,7 @@ import msgspec
 from opentelemetry import context, propagate
 from opentelemetry.trace import get_current_span, Span
 
+from rasm.records.iterables import grouped
 from rasm.render_jobs.queues.jobs import RenderQueue, Task
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -62,7 +63,7 @@ class Failure(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class JobState(msgspec.Struct, frozen=True, kw_only=True):
-    """Where a job of a run stands, with the finished frames of its range and why machines gave up any of it."""
+    """Where a job of a run stands, with the finished frames of its range and which of the others each machine gave up and why."""
 
     status: Status
     frames: int
@@ -121,6 +122,7 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
         finished = sum(mark.tile is None and mark.frame in numbers for mark in self.finished.get(key, ()))
         frames = len(numbers) * finished if job.whole_output else finished
         failures = tuple(failure for failure in self.failures if failure.job == key)
+        given_up = grouped(((failure.machine, failure.reason), failure.task) for failure in failures)
         closed = {failure.machine for failure in failures if failure.task is None and failure.tiles}
         match frames >= len(numbers), any(task.job == key for tasks in self.machines.values() for task in tasks):
             case True, _:
@@ -131,7 +133,7 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
                 status = Status.FAILED
             case _:
                 status = Status.WAITING
-        return JobState(status=status, frames=frames, reasons=tuple(dict.fromkeys(f"{failure.machine}: {failure.reason}" for failure in failures)))
+        return JobState(status=status, frames=frames, reasons=tuple(f"{machine}{_named(tasks)}: {reason}" for (machine, reason), tasks in given_up.items()))
 
     @property
     def elapsed(self) -> datetime.timedelta:
@@ -291,6 +293,15 @@ class Heartbeats(msgspec.Struct, frozen=True, kw_only=True):
     def silent(self, limit: datetime.timedelta, now: float, /) -> frozenset[str]:
         """Returns the machines whose beat has not changed for at least `limit`."""
         return frozenset(name for name, (_, since) in self.beats.items() if now - since >= limit.total_seconds())
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _named(tasks: tuple[Task | None, ...], /) -> str:
+    """Names the frames of what a machine gave up for one reason, nothing where it was a whole job."""
+    frames = tuple(dict.fromkeys(str(task.frame) for task in tasks if task is not None))
+    return "" if None in tasks else f", frame{'s' if len(frames) > 1 else ''} {', '.join(frames)}"
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

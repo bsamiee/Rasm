@@ -38,19 +38,7 @@ list(SORT headers)
 set(manifest "")
 foreach(header IN LISTS headers)
     cmake_path(RELATIVE_PATH header BASE_DIRECTORY "${root}" OUTPUT_VARIABLE relative)
-    file(READ "${header}" declarations)
-    string(REPLACE "\r\n" "\n" declarations "${declarations}")
-    string(REPLACE "\r" "\n" declarations "${declarations}")
-    string(REPLACE "\\\n" "" declarations "${declarations}")
-    string(
-        REGEX REPLACE "(\"([^\"\\\n]|\\\\.)*\"|'([^'\\\n]|\\\\.)*')([ \t]|//[^\n]*|/\\*[^*]*\\*+([^/*][^*]*\\*+)*/)*|([ \t]|//[^\n]*|/\\*[^*]*\\*+([^/*][^*]*\\*+)*/)+"
-        "\\1 "
-        declarations
-        "${declarations}"
-    )
-    string(REGEX REPLACE "( ?\n ?)+" "\n" declarations "${declarations}")
-    string(STRIP "${declarations}" declarations)
-    string(SHA256 hash "${declarations}")
+    file(SHA256 "${header}" hash)
     string(APPEND manifest "${hash}  ${relative}\n")
 endforeach()
 string(SHA256 digest "${manifest}")

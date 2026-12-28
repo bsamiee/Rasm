@@ -25,12 +25,13 @@
     const uint2 position = grid_position() / group;
     const uint side = tiles.tile;
     const uint2 extent(tiles.width, tiles.height);
+    const int2 before = int2(imaging_motion_tiles(tiles).before());
     const auto reader = shading::Motion_reader::over(motion, field, float2(extent));
     const auto farthest = [&](const float2 from) {
         const float3 own = fold_share<most_texels>(side * side, Worker::active(), float3(from, 0.0F), [&](const uint index, const float3 held) {
-            const uint2 at = position * side + uint2(index % side, index / side);
-            const shading::Motion found = reader(shading::sample_position(at), 1.0F);
-            const float apart = metal::all(at < extent) && found.confidence > 0.0F ? metal::distance(found.offset, from) : 0.0F;
+            const int2 at = int2(position * side + uint2(index % side, index / side)) - before;
+            const shading::Motion found = reader(float2(at) + 0.5F, 1.0F);
+            const float apart = metal::all(at >= 0 && at < int2(extent)) && found.confidence > 0.0F ? metal::distance(found.offset, from) : 0.0F;
             return apart > held.z ? float3(found.offset, apart) : held;
         });
         return metal::simd_shuffle(own.xy, ushort(metal::simd_min(own.z == metal::simd_max(own.z) ? lane : UINT_MAX)));
@@ -107,22 +108,24 @@
     const constant auto* const poses = reinterpret_cast<const constant metal_packed_float4x4*>(&stated + 1U);
     const float2 extent = float2(texture_extent(output));
     const float2 at = shading::sample_position(position);
+    const uint2 origin(tiles.origin.x, tiles.origin.y);
+    const float2 shown = float2(origin) + at;
     const Moving_picture<Stored_depth> moving{source, shading::Motion_reader::over(motion, blur.motion, extent), choices, {depth, blur.depth}, tiles, blur.discontinuity};
     const uint last = metal::max(blur.poses, 1U) - 1U;
     const auto turned = [&](const float seconds) {
         const float along = float(last) * metal::saturate(safe_div(seconds - tiles.span.x, tiles.span.y - tiles.span.x));
         const uint first = uint(along);
-        const auto posed = [&](const uint pose) { return transform(poses[metal::min(pose, last)]) * float4(at, 0.0F, 1.0F); };
+        const auto posed = [&](const uint pose) { return transform(poses[metal::min(pose, last)]) * float4(shown, 0.0F, 1.0F); };
         const float4 place = metal::mix(posed(first), posed(first + 1U), along - float(first));
-        return place.xy / place.w;
+        return place.xy / place.w - float2(origin);
     };
     const float longest = last > 0U ? float(blur.taps) : moving.longest(at, moving.velocity(at).offset);
     const Steps<uint(imaging_motion_blur_tap_limit)> steps(metal::clamp(metal::ceil(longest), 1.0F, float(blur.taps)));
-    const float phase = steps.count > 1U ? sample_sequence(position, blur.seed.draw, seeded({blur.seed.seed, 0U, blur.seed.stream}))(0U).square.x : 0.5F;
+    const float phase = steps.count > 1U ? sample_sequence(origin + position, blur.seed.draw, seeded({blur.seed.seed, 0U, blur.seed.stream}))(0U).square.x : 0.5F;
     const bool layered = !metal::is_null_texture(behind);
     const Exposure sum = fold(steps, Exposure{float4(0.0F), 0.0F}, [&](const uint step, const Exposure held) {
         const float light = metal::mix(blur.light.x, blur.light.y, (float(step) + phase) / float(steps.count));
-        const float seconds = imaging_shutter_moment(blur.shutter, light, packed_float2(at / extent));
+        const float seconds = imaging_shutter_moment(blur.shutter, light, packed_float2(shown / float2(float(tiles.whole.x), float(tiles.whole.y))));
         const float2 place = turned(seconds);
         const float2 own = moving.velocity(place).offset;
         const Moved_light seen = moving.seen(place, own, seconds);

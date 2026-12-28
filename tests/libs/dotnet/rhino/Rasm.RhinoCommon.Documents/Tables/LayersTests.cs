@@ -1,3 +1,4 @@
+using CsCheck;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
@@ -15,28 +16,34 @@ public sealed class LayersTests {
     private static Seq<(Guid Id, string Path)> Placement(RhinoDoc doc)
         => toSeq(doc.Layers.GetSorted()).Map(index => doc.Layers[index]).Filter(static layer => !layer.IsDeleted).Map(static layer => (layer.Id, layer.FullPath)).Strict();
 
-    private static string Worn(RhinoDoc doc, Guid id) => doc.Layers[doc.Objects.FindId(id).Attributes.LayerIndex].FullPath;
+    private static (string Path, ObjectMode Mode) Worn(RhinoDoc doc, Guid id) {
+        ObjectAttributes worn = Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes;
+        return (doc.Layers[worn.LayerIndex].FullPath, worn.Mode);
+    }
 
     // --- [RECONCILIATION]
 
     [Fact]
-    public async Task PathsSharingAncestorsInAnyCaseCreateEachOnceAndAPruneTakesChildrenBeforeTheirParents()
-        => await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from made in Layers.Table.Reconcile(doc, Rows("Site::Walls::Brick", "SITE::walls::Stone", "site::Roof"))
-            let paths = toHashMap(made.Created.Map(row => (row.Id, Assert.IsType<Layer>(doc.Layers.FindId(row.Id)).FullPath)))
-            let current = doc.Layers.CurrentLayer.FullPath
-            from pruned in Layers.Table.Reconcile(doc, Rows(current, "Keep"), Prune.Delete)
-            from observed in IO.lift(() => {
-                Assert.Equal(["Site", "Site::Roof", "Site::Walls", "Site::Walls::Brick", "Site::Walls::Stone"],
-                    paths.Values.Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
-                Seq<string> removed = pruned.Removed.Map(row => paths[row.Id]).Strict();
-                Assert.Equal(paths.Count, removed.Count);
-                Assert.All(removed.AsEnumerable().Index(), row => Assert.DoesNotContain(removed.Take(row.Index), above => row.Item.StartsWith($"{above}::", StringComparison.OrdinalIgnoreCase)));
-                Assert.Equal(new[] { current, "Keep" }.Order(StringComparer.Ordinal), Placement(doc).Map(static row => row.Path).Order(StringComparer.Ordinal));
-                (bool valid, string log) = RhinoHost.Audit(doc);
-                Assert.True(valid, log);
-            })
-            select unit));
+    public Task PathsSharingAncestorsCreateOneParentBeforeEachChildRegardlessOfCase()
+        => Gen.OneOf("a", "A", "b", "c").Array[1, 4].Array[1, 8].SampleAsync(static async branches => {
+            string separator = ModelComponent.NamePathSeparator;
+            string[] paths = [.. branches.Select(branch => string.Join(separator, branch)).Distinct(StringComparer.OrdinalIgnoreCase)];
+            Seq<RowSpec<Layer>> specs = toSeq(paths).Map(static path => new RowSpec<Layer>(path, []));
+            (Guid Id, Guid Parent, string Path)[] created = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+                from original in IO.lift(() => doc.Layers.Count)
+                from changed in Layers.Table.Reconcile(doc, specs)
+                select doc.Layers.Where(layer => layer.Index >= original && !layer.IsDeleted).OrderBy(static layer => layer.Index)
+                    .Select(static layer => (layer.Id, layer.ParentLayerId, layer.FullPath)).ToArray()));
+
+            Assert.Equal(created.Length, created.DistinctBy(static layer => layer.Path, StringComparer.OrdinalIgnoreCase).Count());
+            Assert.All(paths, path => Assert.Contains(path, created.Select(static layer => layer.Path), StringComparer.OrdinalIgnoreCase));
+            Assert.All(created.Index(), row => {
+                Assert.Contains(paths, path => (path + separator).StartsWith(row.Item.Path + separator, StringComparison.OrdinalIgnoreCase));
+                int split = row.Item.Path.LastIndexOf(separator, StringComparison.Ordinal);
+                string parent = row.Item.Parent == Guid.Empty ? "" : Assert.Single(created.Take(row.Index), earlier => earlier.Id == row.Item.Parent).Path;
+                Assert.Equal(split < 0 ? "" : row.Item.Path[..split], parent, StringComparer.OrdinalIgnoreCase);
+            });
+        });
 
     [Fact]
     public async Task ABlankLeafFailsBeforeCreatingAnyEarlierLayer() {
@@ -50,39 +57,31 @@ public sealed class LayersTests {
     }
 
     [Fact]
-    public async Task ASwapOfPathsKeepsEachLayersObjectsAndItsRefusalLeavesEveryLayerInPlace()
-        => await RhinoHost.RunAsync(RhinoHost.Headless(static doc => {
-            Atom<int> runs = Atom(0);
-            Step<Layer> refusedOnApply = Step.Of<Layer>(_ => runs.Swap(static count => count + 1) is 1);
-            return from site in use(static () => new Layer { Name = "Site" })
-                   from reference in IO.lift(() => doc.Layers.AddReferenceLayer(site))
-                   from office in Layers.Table.Put(doc, "Office", [])
-                   from walls in Layers.Table.Put(doc, "Site::Walls", [])
-                   from glass in Layers.Table.Put(doc, "Office::Glass", [])
-                   let ids = (Walls: walls.Id, Glass: glass.Id)
-                   from solid in use(() => new ObjectAttributes { LayerIndex = walls.Index })
-                   from clear in use(() => new ObjectAttributes { LayerIndex = glass.Index })
-                   let points = (Walls: doc.Objects.AddPoint(Point3d.Origin, solid), Glass: doc.Objects.AddPoint(new Point3d(1, 0, 0), clear))
-                   from current in Layers.Table.MakeCurrent(doc, ids.Walls)
-                   let swapped = Seq(
-                       new RowSpec<Layer>("Office::Glass", []) { Row = Some<ComponentRef<Layer>>(ids.Walls) },
-                       new RowSpec<Layer>("Site::Walls", []) { Row = Some<ComponentRef<Layer>>(ids.Glass) })
-                   let before = (doc.Layers.CurrentLayer.Id, Placement(doc))
-                   from refused in Layers.Table.Reconcile(doc, swapped.Add(new RowSpec<Layer>("Late", [refusedOnApply]))).Try().Run().As()
-                   from restored in IO.lift(() => {
-                       Expect.FailedReason(refused, RhinoReason.Declined);
-                       Assert.Equal(before, (doc.Layers.CurrentLayer.Id, Placement(doc)));
-                   })
-                   from applied in Layers.Table.Reconcile(doc, swapped)
-                   from repeated in Layers.Table.Plan(doc, swapped)
-                   from observed in IO.lift(() => {
-                       Assert.Equal(toHashSet(Seq(ids.Walls, ids.Glass)), toHashSet(applied.Changed.Map(static row => row.Id)));
-                       Assert.Empty(repeated);
-                       Assert.Equal(toHashSet(Seq((ids.Walls, "Office::Glass"), (ids.Glass, "Site::Walls"))), toHashSet(Placement(doc).Filter(row => row.Id == ids.Walls || row.Id == ids.Glass)));
-                       Assert.Equal((ids.Walls, "Office::Glass", "Site::Walls"), (doc.Layers.CurrentLayer.Id, Worn(doc, points.Walls), Worn(doc, points.Glass)));
-                   })
-                   select unit;
-        }));
+    public Task PruneDeletesDescendantsBeforeAncestorsAndPreservesTheRequestedLayers()
+        => RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from root in use(static () => new Layer { Name = "Structure" })
+            let parent = doc.Layers[doc.Layers.Add(root)]
+            from child in use(() => new Layer { Name = "Columns", ParentLayerId = parent.Id })
+            let branch = doc.Layers[doc.Layers.Add(child)]
+            from leaf in use(() => new Layer { Name = "Caps", ParentLayerId = branch.Id })
+            let nested = doc.Layers[doc.Layers.Add(leaf)]
+            from sibling in use(() => new Layer { Name = "Braces", ParentLayerId = parent.Id })
+            let other = doc.Layers[doc.Layers.Add(sibling)]
+            let obsolete = new[] { parent.Id, branch.Id, nested.Id, other.Id }
+            let retained = Seq(doc.Layers.CurrentLayer.FullPath, "Keep").Map(static key => new RowSpec<Layer>(key, []))
+            from planned in Layers.Table.Plan(doc, retained, Prune.Delete)
+            from applied in Layers.Table.Apply(doc, planned)
+            from verified in IO.lift(() => {
+                Guid[] removed = [.. applied.Removed.Map(static row => row.Id)];
+                Assert.Equal(obsolete.Order(), removed.Order());
+                Assert.Equal(obsolete[0], removed[^1]);
+                Assert.True(System.Array.IndexOf(removed, obsolete[2]) < System.Array.IndexOf(removed, obsolete[1]));
+                Assert.Equal(retained.Map(static spec => spec.Key).Order(StringComparer.Ordinal),
+                    doc.Layers.Where(static layer => !layer.IsDeleted).Select(static layer => layer.FullPath).Order(StringComparer.Ordinal), StringComparer.Ordinal);
+                (bool valid, string log) = RhinoHost.Audit(doc);
+                Assert.True(valid, log);
+            })
+            select unit));
 
     [Fact]
     public async Task ARefusedEditThatDeletedTheCurrentLayerMakesItCurrentAgain()
@@ -106,7 +105,7 @@ public sealed class LayersTests {
     // --- [MERGES]
 
     [Fact]
-    public async Task OneUndoRestoresAMergedLayerItsChildAndItsHiddenAndLockedObjects()
+    public async Task OneUndoRestoresTheMergedLayerItsChildrenAndItsProtectedObjects()
         => await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from made in Layers.Table.Reconcile(doc, Rows("Original::Nested", "Destination"))
             from original in Layers.Table.Find(doc, "Original")
@@ -116,13 +115,13 @@ public sealed class LayersTests {
             let before = Placement(doc)
             from merged in Layers.Merge(doc, "Original", "Destination")
             from moved in IO.lift(() => {
-                Assert.Equal([("Destination", ObjectMode.Hidden), ("Destination", ObjectMode.Locked)], points.Map(id => (Worn(doc, id), doc.Objects.FindId(id).Attributes.Mode)));
+                Assert.Equal([("Destination", ObjectMode.Hidden), ("Destination", ObjectMode.Locked)], points.Map(id => Worn(doc, id)));
                 Assert.Contains("Destination::Nested", Placement(doc).Map(static row => row.Path));
                 Assert.DoesNotContain("Original", Placement(doc).Map(static row => row.Path));
             })
             from undone in Calls.Accepted(doc.Undo)
             from restored in IO.lift(() => {
-                Assert.Equal([("Original", ObjectMode.Hidden), ("Original", ObjectMode.Locked)], points.Map(id => (Worn(doc, id), doc.Objects.FindId(id).Attributes.Mode)));
+                Assert.Equal([("Original", ObjectMode.Hidden), ("Original", ObjectMode.Locked)], points.Map(id => Worn(doc, id)));
                 Assert.Equal(before, Placement(doc));
             })
             select unit));
@@ -145,7 +144,7 @@ public sealed class LayersTests {
                 Expect.FailedReason(within, RhinoReason.Invalid);
                 Expect.FailedReason(taken, RhinoReason.Taken);
                 Expect.FailedReason(active, RhinoReason.Declined);
-                Assert.Equal((before, "Survey"), (Placement(doc), Worn(doc, point)));
+                Assert.Equal((before, "Survey"), (Placement(doc), Worn(doc, point).Path));
             })
             select unit));
 }

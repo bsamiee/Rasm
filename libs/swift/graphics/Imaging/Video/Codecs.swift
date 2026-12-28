@@ -24,7 +24,7 @@ extension imaging_jpeg_copy {
 extension [imaging_jpeg_copy] {
     public func plan(of picture: any MTLTexture, into saved: any MTLTexture) -> Pass.Plan {
         Pass.Plan(reading: [imaging_jpeg_role.picture: .texture(picture)], writing: [.saved: .texture(saved)], library: .imaging) { request, storage, size, refusal in
-            unsafe withUnsafeBufferPointer { copies in
+            withUnsafeBufferPointer { copies in
                 unsafe withUnsafePointer(to: imaging_jpeg_history(copies: copies.baseAddress, copy_count: copies.count)) { history in unsafe imaging_jpeg_plan(history, request, storage, size, refusal) }
             }
         }

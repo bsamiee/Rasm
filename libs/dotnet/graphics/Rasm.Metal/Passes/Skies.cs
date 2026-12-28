@@ -48,7 +48,8 @@ internal static class Atmospheres {
             from size in IO.lift(destination.Dimensions)
             from curtains in held.Settings.Aurora.Traverse(aurora => scope.Record(nameof(Planners.effect_aurora_plan), pins => Curtained(aurora, held, pins), size,
                 [(effect_aurora_role.light, new PlannedSource(Option<IMTLTexture>.None))], [(effect_aurora_role.current, held.Electrons), (effect_aurora_role.energy, held.Energy)])).As()
-            from drawn in scope.Record(nameof(NativeMethods.effect_sky_plan), pins => Scene(held, pins, destination), (effect_sky_role.picture, destination), [
+            from interval in held.Drawing.HalfLife > NodaTime.Duration.Zero ? scope.Elapsed(nameof(effect_cloud_drawing), held.Time) : IO.pure(0d)
+            from drawn in scope.Record(nameof(NativeMethods.effect_sky_plan), pins => Scene(held, interval, pins, destination), (effect_sky_role.picture, destination), [
                 (effect_sky_role.scene, held.Scene), (effect_sky_role.depth, held.Depth), (effect_sky_role.galaxy, held.Galaxy),
                 .. curtains.Bind(static made => made.Find(effect_aurora_role.light)).Map(static light => (effect_sky_role.aurora, new PlannedSource(light))).ToSeq(),
                 .. held.Faces.Map(static (face, body) => (effect_sky_role.faces + (uint)body, new PlannedSource(face))),
@@ -70,12 +71,14 @@ internal static class Atmospheres {
 
     // --- [SKY]
 
-    private static unsafe effect_sky_scene Scene(ProceduralField.SkyView sky, PinnedMemory pins, MPSImage destination)
+    private static unsafe effect_sky_scene Scene(ProceduralField.SkyView sky, double interval, PinnedMemory pins, MPSImage destination)
         => Lit(sky.Settings, sky.Camera) with {
             most = Most(destination),
             time = (float)sky.Time,
             clouds = (effect_cloud_drawing*)Some(sky.Settings.Clouds).Filter(static decks => !decks.IsEmpty).Map(decks => (nint)pins.Of<effect_cloud_drawing>(new[] {
-                sky.Drawing.Parameters(count: (uint)decks.Count, frame: unchecked((uint)long.CreateTruncating(double.Round(240d * sky.Time)))) with {
+                sky.Drawing.Parameters(
+                    count: (uint)decks.Count, lamp_count: (uint)sky.Settings.Lamps.Count, frame: unchecked((uint)long.CreateTruncating(double.Round(240d * sky.Time))), interval: (float)interval) with {
+                    lamps = pins.Of<metal_light>(sky.Settings.Lamps.Map(LampRecords.Parameters).ToArray()),
                     decks = pins.Of<effect_cloud_deck>(decks.Map(deck => deck.Parameters(working: Gamut.StandardRgb, pins: pins, paint_look_colors: default, paint_look_glow: default)).ToArray()),
                 },
             })).IfNone(0),
@@ -115,8 +118,7 @@ internal static class Atmospheres {
 
     [Description("Camera of the larger picture this one is a part of, in a world with y up. One without a size where it is whole")]
     internal static shading_camera_view Whole(Camera camera, Option<(PixelExtent Extent, System.Drawing.Point Origin)> window)
-        => window.Map(held => ShadingTypes.shading_camera_part(
-            Upright(camera), new Vector4(-held.Origin.X, -held.Origin.Y, held.Extent.Width, held.Extent.Height), (uint)held.Extent.Width, (uint)held.Extent.Height)).IfNone(default(shading_camera_view));
+        => window.Whole(Upright(camera));
 
     [Description("The light around a scene for a plan with y up, which takes its map apart from it")]
     internal static metal_environment Around(Option<metal_environment> given)

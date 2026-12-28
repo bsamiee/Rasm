@@ -119,10 +119,10 @@ class Record(Struct, frozen=True, tag="node", omit_defaults=True):
     node: str
     socket: str | int
     shape: str
-    members: dict[str, Plain] = {}
-    inputs: dict[str, "Term"] = {}
-    content: dict[str, object] | None = None
-    ports: dict[str, str] = {}
+    members: Mapping[str, Plain] = msgspec.field(default_factory=dict)
+    inputs: Mapping[str, "Term"] = msgspec.field(default_factory=dict)
+    content: Mapping[str, object] | None = None
+    ports: Mapping[str, str] = msgspec.field(default_factory=dict)
 
 
 type Term = Record | Link | Plain

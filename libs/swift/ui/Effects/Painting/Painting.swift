@@ -19,10 +19,14 @@ internal import ShadingLayout
 
     public var drivers: EffectDriver { motion == nil ? [] : .clock }
 
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
+        painting.refusals + imaging_paint_work.refusals(of: depth, at: \.depth)
+    }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         try textures.destination.requireExtent(of: [source])
-        var painting = painting
+        var painting = painting.held
         painting.sheet.pixel = Float(width / Double(source.width))
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             [painting] input, output, graph throws(RenderingError) in

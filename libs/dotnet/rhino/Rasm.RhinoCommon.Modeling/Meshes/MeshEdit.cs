@@ -453,8 +453,8 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "RHC_RhinoUnWeldMeshVertexes")]
     private static extern bool UnweldTopologyVertices([UnsafeAccessorType("UnsafeNativeMethods, RhinoCommon")] object? owner, nint mesh, int count, int[] vertices, bool modifyNormals);
 
-    private static unsafe Fin<Mesh> Edited(Mesh mesh, rhino_mesh_edit_kind kind, rhino_mesh_edit_data data)
-        => Native.Geometry<Mesh>(kind, made => {
+    private unsafe Fin<Mesh> Edited(Mesh mesh, rhino_mesh_edit_kind kind, rhino_mesh_edit_data data)
+        => Native.Geometry<Mesh>(this, made => {
             rhino_mesh_edit edit = new() { kind = kind, data = data };
             return ModelingNative.rhino_mesh_edit_apply((ON_Geometry*)Interop.NativeGeometryConstPointer(mesh), &edit, (ON_Geometry**)made);
         }, mesh);

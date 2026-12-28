@@ -411,16 +411,12 @@ template <typename Below>
 
     const material_constituent front = face.solved();
     const float reach = thickness > 0.0F ? thickness : metal::max(reached * shading::channel_mean(float3(front.free_path)), FLT_EPSILON);
-    const uint count = reach > pixel ? slices : 1U;
     const float clouded = 1.0F - front.transmitted(reach).a;
-    const auto edge = [&](const uint slice) {
-        const float share = float(slice) / float(count);
-        return reach * share * metal::mix(1.0F, share, clouded);
-    };
+    const auto edge = [&](const float share) { return reach * share * metal::mix(1.0F, share, clouded); };
     const auto layered = [&] {
-        const Light light = fold(Steps<slices>(count), Light{}, [&](const uint index, const Light after) {
-            const uint slice = count - 1U - index;
-            const float2 span(edge(slice), edge(slice + 1U));
+        const Light light = fold(Steps<slices>(), Light{}, [&](const uint index, const Light after) {
+            const uint slice = slices - 1U - index;
+            const float2 span(edge(float(slice) / float(slices)), edge(float(slice + 1U) / float(slices)));
             const float middle = 0.5F * (span.x + span.y);
             const float width = span.y - span.x;
             const material_constituent found = slice > 0U || thickness > 0.0F ? below(inward * middle, middle, width).solved() : front;
@@ -431,7 +427,7 @@ template <typename Below>
         return with<&material_constituent::absorption, &material_constituent::scattering, &material_constituent::asymmetry>(front, mean.absorption, mean.scattering, mean.asymmetry)
             .matching(light.seen, thickness, float3(front.free_path));
     };
-    return count > 1U ? layered() : front;
+    return reach > pixel ? layered() : front;
 }
 
 // --- [SURFACES]

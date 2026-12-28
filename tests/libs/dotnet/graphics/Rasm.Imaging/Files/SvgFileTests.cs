@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text;
+using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
@@ -39,26 +40,25 @@ public sealed class SvgFileTests {
             """);
 
         Expect.Close(new Vector2(40f, 50f), Vector2.Transform(new Vector2(10f), placement), 1e-4d);
-        VectorInk.Fill fill = Assert.IsType<VectorInk.Fill>(Assert.Single(shape.Inks));
-        VectorPaint.Linear linear = Assert.IsType<VectorPaint.Linear>(fill.Paint);
-        Assert.Equal((VectorFillRule.EvenOdd, WrapMode.Mirror), (fill.Rule, linear.Wrap));
+        VectorPaint.Linear linear = Assert.IsType<VectorPaint.Linear>(Assert.Single(shape.Inks).Value);
+        Assert.Equal((vector_fill_rule.evenodd, WrapMode.Mirror), (shape.Rule, linear.Wrap));
         Assert.Equal((new Complex(1d, 0d), new Complex(9d, 0d)), (linear.Start, linear.End));
         Expect.Close([0f, 0.25f], [.. linear.Ramp.Stops.Map(static stop => (float)stop.At)], 1e-6f);
         Expect.Close([1f, 0.2f], [.. linear.Ramp.Stops.Map(static stop => (float)stop.Color.Alpha.A)], 1e-6f);
-        (Complex low, Complex high) = Assert.IsType<VectorDrawing.Shape>(Assert.Single(Assert.IsType<VectorDrawing.Group>(masks[^1].Drawing).Drawings)).Path.Bounds.IfNone(default((Complex, Complex)));
-        Expect.Close(new Complex(2d, 1d), low, 1e-5d);
-        Expect.Close(new Complex(8d, 7d), high, 1e-5d);
+        Bounds circle = Assert.Single(Assert.IsType<VectorDrawing.Shape>(Assert.Single(Assert.IsType<VectorDrawing.Group>(masks[^1].Drawing).Drawings)).Path.Bounds.ToSeq());
+        Expect.Close(new Complex(2d, 1d), circle.Min.Planar, 1e-5d);
+        Expect.Close(new Complex(8d, 7d), circle.Max.Planar, 1e-5d);
     }
 
     [Theory]
-    [InlineData("", VectorMeasure.Drawing)]
-    [InlineData("vector-effect=\"non-scaling-stroke\"", VectorMeasure.Sheet)]
-    public async Task AnOddDashListRunsTwiceAndKeepsItsMeasure(string effect, VectorMeasure measure) {
-        VectorInk.Stroke stroke = Assert.IsType<VectorInk.Stroke>(Assert.Single(
-            (await OnlyAsync($"""<path d="M0 0H50" fill="none" stroke="#000" stroke-width="2" stroke-dasharray="4 1 3" {effect}/>""")).Shape.Inks));
+    [InlineData("", false)]
+    [InlineData("vector-effect=\"non-scaling-stroke\"", true)]
+    public async Task AnOddDashListRunsTwiceAndKeepsItsMeasure(string effect, bool nonScaling) {
+        VectorStroke stroke = Assert.IsType<VectorStroke>(Assert.Single(
+            (await OnlyAsync($"""<path d="M0 0H50" fill="none" stroke="#000" stroke-width="2" stroke-dasharray="4 1 3" {effect}/>""")).Shape.Inks).Value);
 
-        Assert.Equal(measure, stroke.Measure);
-        Expect.Close([2f, 4f, -1f, 3f, -4f, 1f, -3f], [.. stroke.Width.Cons(stroke.Dashes).Map(static length => (float)(length / Pixels(1d)).ToDouble())], 1e-4f);
+        Assert.Equal(nonScaling, stroke.NonScaling);
+        Expect.Close([4f, 1f, 3f, 4f, 1f, 3f], [.. stroke.Dashed(static length => (length / Pixels(1d)).ToDouble()).Runs.Map(static run => (float)run)], 1e-4f);
     }
 
     [Fact]

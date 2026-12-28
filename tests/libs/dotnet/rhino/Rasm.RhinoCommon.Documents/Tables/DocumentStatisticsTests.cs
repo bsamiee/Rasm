@@ -28,7 +28,7 @@ public sealed class DocumentStatisticsTests {
             from reading in DocumentStatistics.Read(doc)
             select (reading, bracing.Id, doc.Layers.CurrentLayer.Id)));
 
-        Assert.Equal((7, 2, 1), (report.ObjectCount, report.Modes[ObjectMode.Locked], report.Modes[ObjectMode.Hidden]));
+        Assert.Equal((7, 3, 2, 1), (report.ObjectCount, report.Modes[ObjectMode.Normal], report.Modes[ObjectMode.Locked], report.Modes[ObjectMode.Hidden]));
         Assert.Equal(HashMap((bracing, 6), (current, 1)), report.LayerUsage);
     }
 }

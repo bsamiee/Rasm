@@ -1,4 +1,4 @@
-project(rasm-reconstruction VERSION 0.1.0 DESCRIPTION "Kernels and a C23 interface that enlarge, clean and interpolate a moving view from its frames and their history")
+project(rasm-reconstruction VERSION 0.1.0 DESCRIPTION "Enlarge, clean and interpolate a moving view from its frames and their history, with Metal kernels behind a C23 interface")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

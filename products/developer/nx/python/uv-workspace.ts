@@ -51,7 +51,12 @@ const ProjectTable = Schema.Struct({
     ...Struct.Record(['scripts', 'gui-scripts'] as const, Schema.optionalKey(StringMap)),
     'entry-points': Schema.Record(Schema.String, StringMap).pipe(Schema.optionalKey),
 });
-const UvTool = Schema.Struct({ environments: NxWorkspace.listOf(Schema.String), conflicts: Schema.optionalKey(Schema.Unknown), index: Schema.Struct({ name: Schema.optionalKey(Schema.String), 'publish-url': Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey) });
+const UvTool = Schema.Struct({
+    environments: NxWorkspace.listOf(Schema.String),
+    'cache-keys': NxWorkspace.listOf(Schema.Union([Schema.String, Schema.Struct(Struct.Record(['file', 'env'] as const, Schema.optionalKey(Schema.String)))])),
+    conflicts: Schema.optionalKey(Schema.Unknown),
+    index: Schema.Struct({ name: Schema.optionalKey(Schema.String), 'publish-url': Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
+});
 const Hooked = Schema.Struct({
     hooks: Schema.Struct({ custom: Schema.Struct({ ...Struct.Record(['projects', 'platforms'] as const, NxWorkspace.listOf(Schema.NonEmptyString)), configuration: Schema.Union([Schema.NonEmptyString, StringMap]).pipe(Schema.optionalKey) }).pipe(Schema.optionalKey) }).pipe(Schema.optionalKey),
 });

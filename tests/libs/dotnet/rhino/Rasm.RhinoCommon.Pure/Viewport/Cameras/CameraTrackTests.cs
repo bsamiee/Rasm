@@ -9,7 +9,7 @@ namespace Rasm.RhinoCommon.Pure.Tests.Viewport.Cameras;
 
 public sealed class CameraTrackTests {
     private static CameraView Standing(double depth)
-        => new(new CameraPose(Plane.WorldXY, new Point3d(0, 0, -depth), new CameraLens.Perspective(Math.PI / 4)), new FrustumWindow(-1, 1, -1, 1, 1, 50), new(4, 4), default);
+        => new(Plane.WorldXY, new Point3d(0, 0, -depth), new CameraLens.Perspective(Math.PI / 4), new FrustumWindow(-1, 1, -1, 1, 1, 50), new(4, 4), default);
 
     [Fact]
     public void AKeyOnAFrameCutsAtThatFrameAtEveryRate()

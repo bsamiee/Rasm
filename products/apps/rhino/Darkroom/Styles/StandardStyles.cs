@@ -9,17 +9,17 @@ namespace Darkroom.Styles;
 
 internal sealed record VisualStyle(string Name, Guid Basis, ViewportStyle Style) {
     public Option<Guid> Identity { get; init; }
-    public Option<DisplayModeBasis> Inheritance { get; init; }
+    public bool AsRegistered { get; init; }
     public bool LinkAmbient { get; init; }
 
-    internal DisplayModeDefinition Mode => new(Name, Basis) { Basis = Inheritance, Style = Style, Identity = Identity, InMenu = Identity.IsSome };
+    internal DisplayModeDefinition Mode => new(Name, Basis) { AsRegistered = AsRegistered, Style = Style, Identity = Identity, InMenu = Identity.IsSome };
 
     // --- [READING]
 
     internal IO<ViewportStyle> Whole => DisplayModes.Preview(Mode, ViewportStyle.Read);
 
     internal static IO<VisualStyle> Registered(Guid id, string name)
-        => DisplayModes.Style(id).Map(style => new VisualStyle(name, id, style) { Inheritance = Some(DisplayModeBasis.Registered) });
+        => DisplayModes.Style(id).Map(style => new VisualStyle(name, id, style) { AsRegistered = true });
 
     // --- [STYLING]
 
@@ -42,22 +42,23 @@ internal static class StandardStyles {
 
     private static readonly ViewportStyle s_presentation = new() {
         Grid = new() { UseDocumentGrid = false, DrawGrid = false, DrawAxes = false, DrawZAxis = false, DrawWorldAxes = false },
-        Scene = new() { ClippingPlanes = false, Lights = false, TangentEdges = false, TangentSeams = false },
+        Visibility = new() { ClippingPlanes = false, Lights = false, TangentEdges = false, TangentSeams = false },
         Points = new() { ShowMeshVertices = false },
-        Lines = s_noEdges,
-        Isocurves = new() { Visible = false },
-        Shadows = new() { ClippedGeometryCasts = false },
+        Lines = s_noEdges with { Isocurves = s_hidden },
+        Shadows = new() { IgnoreClippingPlanes = false },
     };
 
-    private static readonly ViewportStyle s_matchedBack = new() { Back = new() { Source = ViewportFaceSource.MatchFront } };
+    private static readonly ViewportStyle s_matchedBack = new() { Back = new() { Source = ViewportFaceSource.FrontFace } };
 
-    private static readonly ViewportStyle s_flatGamma = new() { Workflow = new() { Colors = false, Textures = false, FrameBuffer = false, OutputGamma = 1f } };
+    private static readonly ViewportStyle s_flatGamma = new() { LinearWorkflow = new() { InputColors = false, InputTextures = false, OutputImage = false, OutputGamma = 1f } };
 
     private static readonly ViewportStyle s_ghostedContext = new() {
-        Locked = new() { Source = DisplayPipelineAttributes.LockedObjectUse.UseObjectAttributes, Transparency = 65, Behind = true, IncludeLayers = true },
+        LockedObjects = new() { Source = DisplayPipelineAttributes.LockedObjectUse.UseObjectAttributes, Transparency = 65, Behind = true, IncludeLayers = true },
     };
 
-    private static readonly ViewportStyle s_honorOrder = Scene(new() { HonorDrawOrder = true });
+    private static readonly ViewportStyle s_transparent = new() { Shading = new() { Transparent = true } };
+
+    private static readonly ViewportStyle s_honorOrder = new() { Visibility = new() { HonorDrawOrder = true } };
 
     internal static IO<Seq<VisualStyle>> Read
         => (DisplayModes.Concept.Map(Some)
@@ -88,12 +89,12 @@ internal static class StandardStyles {
         Color blushInk = Rgb(0x3b2e2e);
         Color gumEdge = Rgb(0x3a383a);
         ViewportStyle unlit = Lighting(DisplayPipelineAttributes.LightingSchema.None);
-        ViewportStyle materials = new() { Front = new() { Source = ViewportFaceSource.Assigned } };
+        ViewportStyle materials = new() { Front = new() { Source = ViewportFaceSource.RenderMaterial } };
         Seq<ViewportStyle> shadowless = [Shadows(0, quality: 0, blur: 0d), ShadowGround(visible: false)];
         Seq<ViewportLight> ceramicLights = [
-            new(new(-0.53d, -0.58d, -0.62d), Rgb(0xfff0d6), Rgb(0xfff8ed)) { Intensity = 0.78d },
-            new(new(0.72d, 0.25d, -0.64d), Rgb(0x93afb3), Color.Black) { Intensity = 0.38d },
-            new(new(0.43d, -0.37d, 0.82d), Rgb(0x4f8c9e), Rgb(0xb2ebff)) { Intensity = 0.57d },
+            new(new(-0.53d, -0.58d, -0.62d), Rgb(0xfff0d6)) { Specular = Rgb(0xfff8ed), Intensity = 0.78d },
+            new(new(0.72d, 0.25d, -0.64d), Rgb(0x93afb3)) { Specular = Color.Black, Intensity = 0.38d },
+            new(new(0.43d, -0.37d, 0.82d), Rgb(0x4f8c9e)) { Specular = Rgb(0xb2ebff), Intensity = 0.57d },
         ];
         ViewportLines drafting = Linework(ink, fineInk, fineInk);
         VisualStyle solar = Shaded("Sun Shadows", Rgb(0xf3f5fb), SurfaceColor(Rgb(0xfffaf0)),
@@ -110,11 +111,10 @@ internal static class StandardStyles {
             })
             : Edges(Rgb(0x2b3038), width: 1, meshEdges: false);
         ViewportPainting watercolor = new() {
-            Enabled = true, Medium = PaintingMedium.Watercolor, Details = true, Outlines = true, Color = true, Paint = true,
-            Watercolor = new() {
-                SkyTop = Rgb(0xdce8f2), SkyBottom = Rgb(0xf7f3ec), Pigment = 0.9f, WashSteps = 0.75f, Bleed = 1.1f, Texture = 1f, PencilLines = 1f,
-                LineStrength = 0.85f, Paper = 0.55f, Splatter = 0.4f, Deckle = 0.6f, Background = 2f, Looseness = 0.45f,
-            },
+            Enabled = true, Medium = PaintingMedium.Watercolor, Details = true, Outlines = true, Coloring = true, Paint = true,
+            WatercolorSkyTop = Rgb(0xdce8f2), WatercolorSkyBottom = Rgb(0xf7f3ec), WatercolorPigment = 0.9f, WatercolorWashSteps = 0.75f, WatercolorBleed = 1.1f,
+            WatercolorTexture = 1f, WatercolorPencilLines = 1f, WatercolorLineStrength = 0.85f, WatercolorPaper = 0.55f, WatercolorSplatter = 0.4f, WatercolorDeckle = 0.6f,
+            WatercolorBackground = 2f, WatercolorLooseness = 0.45f,
         };
         return [
             Mode("Architectural Concept", concept.IfNone(DisplayModeDescription.ShadedId),
@@ -126,16 +126,16 @@ internal static class StandardStyles {
                 Shadows(new() { Intensity = 45, SkylightQuality = 3, SoftEdgeQuality = 6, Blur = 5d }),
                 ShadowGround(visible: false),
                 SectionStyles(),
-                new ViewportStyle { Workflow = new() { Colors = true, Textures = true, OutputGamma = 2.2f } },
+                new ViewportStyle { LinearWorkflow = new() { InputColors = true, InputTextures = true, OutputGamma = 2.2f } },
                 s_ghostedContext,
-                Scene(new() { HonorDrawOrder = true, Transparent = true })),
+                s_honorOrder + s_transparent),
             ShadedStudy("Pale Gum", DisplayModeDescription.RenderedId,
-                new ViewportMaterial {
+                new ViewportFace {
                     Diffuse = Rgb(0xffbfbf), Gloss = 0.05d, ShineIntensity = Some(5), Reflectivity = 0.05d, Transparency = 0.35d, IndexOfRefraction = 1.00d,
                 },
                 Color.White, None,
                 s_matchedBack,
-                Scene(new() { Transparent = true, HonorDrawOrder = true }),
+                s_honorOrder + s_transparent,
                 ShadowGround(visible: false),
                 Lighting(DisplayPipelineAttributes.LightingSchema.AmbientOcclusion, Some(gumEdge), perPixel: Some(value: true)),
                 Shadows(new() { Intensity = 100, SkylightQuality = 3, SoftEdgeQuality = 4, Blur = 7d, Bias = 22d, TransparencyTolerance = 44, Color = Color.Black }),
@@ -169,8 +169,8 @@ internal static class StandardStyles {
             Mode("Blush Plaster", DisplayModeDescription.RenderedId,
                 Background(Rgb(0xffe3dc)),
                 new ViewportStyle {
-                    Front = new() { Color = Rgb(0xf7dada), Material = new() { Gloss = 0d, ShineIntensity = 0, Transparency = 0d } },
-                    Back = new() { Color = Rgb(0xded1d1), Material = new() { Gloss = 0.20d, Transparency = 0d } },
+                    Front = new() { Color = Rgb(0xf7dada), Gloss = 0d, ShineIntensity = 0, Transparency = 0d },
+                    Back = new() { Color = Rgb(0xded1d1), Gloss = 0.20d, Transparency = 0d },
                 },
                 Lighting(DisplayPipelineAttributes.LightingSchema.DefaultLighting, ambient: Some(Rgb(0x1a1a1a)), perPixel: Some(value: true)),
                 Shadows(new() { Intensity = 100, SkylightQuality = 4, SoftEdgeQuality = 0, Blur = 2d, Bias = 15d, TransparencyTolerance = 90, ShadowMapSize = 8192, Color = Color.Black }),
@@ -186,13 +186,13 @@ internal static class StandardStyles {
                 new ViewportStyle { Painting = watercolor }),
             Mode("Shadow Matte", DisplayModeDescription.RenderedId,
                 Background(Color.Black),
-                new ViewportStyle { Front = new() { Color = Color.Black, Material = new() { Gloss = 0d, ShineIntensity = 0, Reflectivity = 0d } } } + s_matchedBack,
+                new ViewportStyle { Front = new() { Color = Color.Black, Gloss = 0d, ShineIntensity = 0, Reflectivity = 0d } } + s_matchedBack,
                 Lighting(DisplayPipelineAttributes.LightingSchema.SceneLighting, ambient: Some(Color.Black)),
                 s_flatGamma,
                 Shadows(new() { Intensity = 100, SkylightQuality = 0, SoftEdgeQuality = 0, Blur = 0d, ShadowMapSize = 8192, Color = Color.White }),
                 ShadowGround(visible: false)),
             ShadedStudy("Chalk Maquette", DisplayModeDescription.AmbientOcclusionId,
-                new ViewportMaterial { Diffuse = Rgb(0xfbf3df), ShineIntensity = Some(0) },
+                new ViewportFace { Diffuse = Rgb(0xfbf3df), ShineIntensity = Some(0) },
                 Rgb(0xd9d7ce), Some(paper),
                 Shadows(47, quality: 10, blur: 10d, color: Some(Rgb(0x555758))), ShadowGround(visible: true)),
             Shaded("Layer Diagram", paper, Curves(), Edges(ink), ObjectColors(), unlit, s_honorOrder),
@@ -209,7 +209,7 @@ internal static class StandardStyles {
             Mode("Etched Plate", DisplayModeDescription.MonochromeId, [Background(paper), .. shadowless])
                 .Styled(TechnicalDrawing(Rgb(0xefe4d0), drafting, Some((fineInk, 1)),
                     DisplayPipelineAttributes.LightingSchema.DefaultLighting)
-                    + new ViewportStyle { ParallelLines = new() { Pixels = 1, Separation = 5, RotationDegrees = 23 } }),
+                    + new ViewportStyle { Shading = new() { ParallelLinePixels = 1, ParallelLineSeparation = 5, ParallelLineRotation = 23 } }),
             PaperDrawing("Contour Drawing", DisplayModeDescription.PenId, paper, Some(paper), new() { Silhouettes = ViewportLineStyle.Of(ink, 3f) }).Styled(s_honorOrder),
             Mode("Shaded Ink", DisplayModeDescription.MonochromeId,
                 Background(Rgb(0xe7e9e6), Some(Rgb(0xc2c8c7))),
@@ -219,23 +219,23 @@ internal static class StandardStyles {
             Shaded("Silhouette", paper, SurfaceColor(ink), Section(fill: Some(ink)), unlit, s_honorOrder),
             Mode("Drawing Underlay", DisplayModeDescription.GhostedId,
                 Background(Rgb(0xf7faf9)),
-                Face(new ViewportMaterial { Diffuse = Rgb(0xaebfc2), Transparency = 0.78d }),
-                Scene(new() { Transparent = true, HonorDrawOrder = true }),
+                Face(new ViewportFace { Diffuse = Rgb(0xaebfc2), Transparency = 0.78d }),
+                s_honorOrder + s_transparent,
                 Curves(), unlit),
             Mode("Structure Through Cladding", DisplayModeDescription.XRayId, Background(coolPaper),
-                Face(new ViewportMaterial { Diffuse = Rgb(0xc0d4d8), Transparency = 0.64d }),
+                Face(new ViewportFace { Diffuse = Rgb(0xc0d4d8), Transparency = 0.64d }),
                 Edges(marine), Curves(Some((marine, 2))),
-                Scene(new() { Xray = true, Transparent = true })),
+                new ViewportStyle { Shading = new() { Xray = true, Transparent = true } }),
             Mode("Ghosted Assembly", DisplayModeDescription.GhostedId,
                 Background(Rgb(0xe4eaed), Some(Rgb(0xb4c3ce))),
                 Edges(fineInk, meshEdges: false), ObjectColors(transparent: true),
-                Face(new ViewportMaterial { Transparency = 0.52d, UseObjectColor = true }) + s_matchedBack),
+                Face(new ViewportFace { Transparency = 0.52d, UseObjectColor = true }) + s_matchedBack),
             Shaded("Dithered Massing", paper, SurfaceColor(Rgb(0x496c66)), Edges(marine, meshEdges: false),
-                Scene(new() { Transparent = true }) with { Effects = new() { Dither = 0.57f } }),
+                new ViewportStyle { Shading = new() { Transparent = true, Dither = 0.57f } }),
             Shaded("Faceted Card", Rgb(0xe3eaf0),
-                Face(new ViewportMaterial { Diffuse = Rgb(0xe9c79e), FlatShaded = true })),
+                Face(new ViewportFace { Diffuse = Rgb(0xe9c79e), FlatShaded = true })),
             ShadedStudy("Glazed Ceramic", DisplayModeDescription.ShadedId,
-                new ViewportMaterial {
+                new ViewportFace {
                     Diffuse = Rgb(0x477d79), Gloss = 0.44d, ShineIntensity = Some(62), Reflectivity = 0.16d,
                 }, Rgb(0xc9d6d7), Some(Rgb(0x7f9ca2)),
                 Lighting(DisplayPipelineAttributes.LightingSchema.CustomLighting,
@@ -243,10 +243,10 @@ internal static class StandardStyles {
                 .Styled(new ViewportStyle { Lighting = new() { Lights = ceramicLights } }),
             Mode("Glazing Study", DisplayModeDescription.ShadedId,
                 Background(Rgb(0xeef2f2), Some(Rgb(0xaac3ce))),
-                Face(new ViewportMaterial {
+                Face(new ViewportFace {
                     Diffuse = Rgb(0xb3d3dc), Gloss = 0.57d, ShineIntensity = 55, Transparency = 0.83d, IndexOfRefraction = 1.44d, Reflectivity = 0.13d,
                 }),
-                Scene(new() { Transparent = true }),
+                s_transparent,
                 Edges(Rgb(0x638f9d), meshEdges: false),
                 Shadows(new() { TransparencyTolerance = 0 })),
             Mode("Project Materials", DisplayModeDescription.RenderedId, materials),
@@ -265,7 +265,7 @@ internal static class StandardStyles {
             Shaded("Backface Review", coolPaper, SurfaceColor(Rgb(0xc0cdd0)), Edges(fineInk),
                 new ViewportStyle { Back = new() { Color = Rgb(0xbe4f47) } }),
             Shaded("Mesh Survey", coolPaper,
-                Scene(new() { VertexColors = true }),
+                new ViewportStyle { Shading = new() { VertexColors = true } },
                 Edges(new ViewportLines {
                     MeshEdges = ViewportLineStyle.Of(fineInk, 1f),
                     MeshWires = ViewportLineStyle.Of(topologyInk, 1f),
@@ -275,7 +275,7 @@ internal static class StandardStyles {
             Shaded("Surface Flow", coolPaper, SurfaceColor(Rgb(0xdde5e4)),
                 Edges(marine, meshEdges: false),
                 Isocurves(Rgb(0x59769a), Rgb(0xb66c47)),
-                Scene(new() { TangentSeams = true })),
+                new ViewportStyle { Visibility = new() { TangentSeams = true } }),
             Shaded("SubD Topology", coolPaper, SurfaceColor(Rgb(0xd5e0e2)),
                 Edges(new ViewportLines {
                     SubDEdges = ViewportLineStyle.Of(topologyInk, 1f),
@@ -286,9 +286,9 @@ internal static class StandardStyles {
             PaperDrawing("Assembly Ink", DisplayModeDescription.MonochromeId, paper, Some(paper),
                 drafting.Each(static line => line with { Pixels = 1f }), authoredCurves: true).Styled(s_honorOrder),
             (solar with { Name = "Daylight Section", LinkAmbient = true }).Styled(
-                SectionStyles(fills: false) + Shadows(new() { ClippedGeometryCasts = true }) + s_honorOrder),
+                SectionStyles(fills: false) + Shadows(new() { IgnoreClippingPlanes = true }) + s_honorOrder),
             ShadedStudy("Charcoal Relief", DisplayModeDescription.AmbientOcclusionId,
-                new ViewportMaterial { Diffuse = Rgb(0x62676a), ShineIntensity = Some(0) },
+                new ViewportFace { Diffuse = Rgb(0x62676a), ShineIntensity = Some(0) },
                 Rgb(0x1e2024), Some(Rgb(0x40434a)),
                 Shadows(43, quality: 9, blur: 9d, color: Some(Rgb(0x171920))), ShadowGround(visible: true),
                 Section(Some((Rgb(0xe5cdb1), 2)), Some(Rgb(0x996c53)))),
@@ -298,7 +298,7 @@ internal static class StandardStyles {
     private static VisualStyle Mode(string name, Guid basis, params Seq<ViewportStyle> layers)
         => new(name, basis, layers.Fold(s_presentation, static (style, layer) => style + layer));
 
-    private static VisualStyle ShadedStudy(string name, Guid basis, ViewportMaterial material, Color top, Option<Color> bottom, params Seq<ViewportStyle> layers)
+    private static VisualStyle ShadedStudy(string name, Guid basis, ViewportFace material, Color top, Option<Color> bottom, params Seq<ViewportStyle> layers)
         => Mode(name, basis, [Background(top, bottom), Face(material), .. layers]);
 
     private static VisualStyle PaperDrawing(string name, Guid basis, Color paper, Option<Color> face, ViewportLines lines,
@@ -311,7 +311,7 @@ internal static class StandardStyles {
             + s_matchedBack
             + Lighting(lighting)
             + (curves.IsSome || authoredCurves ? Curves(curves) : new ViewportStyle { Lines = new() { Curves = s_hidden } })
-            + Scene(new() { Xray = false, Transparent = false, VertexColors = false })
+            + new ViewportStyle { Shading = new() { Xray = false, Transparent = false, VertexColors = false } }
             + (lighting is DisplayPipelineAttributes.LightingSchema.None ? Shadows(0, 0, 0d) + ShadowGround(visible: false) : new ViewportStyle())
             + Lines(lines);
 
@@ -319,14 +319,12 @@ internal static class StandardStyles {
 
     private static ViewportStyle Background(Color top, Option<Color> bottom = default) => new() { Background = ViewportBackground.Of(top, bottom) };
 
-    private static ViewportStyle Face(ViewportMaterial material) => new() { Front = new() { Source = ViewportFaceSource.Material, Material = material } };
+    private static ViewportStyle Face(ViewportFace material) => new() { Front = material with { Source = ViewportFaceSource.CustomMaterial } };
 
     private static ViewportStyle SurfaceColor(Color color) => new() { Front = new() { Color = color } };
 
     private static ViewportStyle ObjectColors(bool transparent = false)
-        => s_matchedBack with { Front = new() { Source = ViewportFaceSource.Object }, Scene = new() { Transparent = transparent, VertexColors = false } };
-
-    private static ViewportStyle Scene(ViewportScene scene) => new() { Scene = scene };
+        => s_matchedBack with { Front = new() { Source = ViewportFaceSource.Object }, Shading = new() { Transparent = transparent, VertexColors = false } };
 
     private static ViewportStyle Shadows(ViewportShadows shadows) => new() { Shadows = shadows };
 
@@ -334,7 +332,7 @@ internal static class StandardStyles {
         => Shadows(new() { Intensity = intensity, SoftEdgeQuality = quality, Blur = blur, Color = color });
 
     private static ViewportStyle ShadowGround(bool visible)
-        => new() { Ground = new() { Visible = visible, ShadowOnly = true, AutomaticAltitude = true } };
+        => new() { GroundPlane = new() { Visible = visible, ShadowOnly = true, AutomaticAltitude = true } };
 
     private static ViewportStyle Lighting(DisplayPipelineAttributes.LightingSchema scheme, Option<Color> ambient = default,
         Option<bool> lightColors = default, Option<bool> perPixel = default)
@@ -358,16 +356,14 @@ internal static class StandardStyles {
         };
 
     private static ViewportStyle Isocurves(Color u, Color v)
-        => new() { Isocurves = new() { Visible = true, Planar = false, ColorU = u, ColorV = v, PixelsU = 1, PixelsV = 1 } };
+        => new() { Lines = new() { IsocurvesU = new() { Color = u, Pixels = 1f }, IsocurvesV = new() { Color = v, Pixels = 1f } }, Visibility = new() { FlatFaceIsocurves = false } };
 
     private static ViewportStyle Section(Option<(Color Color, int Pixels)> edge = default, Option<Color> fill = default)
         => new() {
-            Section = new() {
-                FromObjects = false, DrawEdges = edge.IsSome, DrawFill = fill.IsSome,
-                EdgeColor = edge.Map(static stroke => stroke.Color), EdgePixels = edge.Map(static stroke => stroke.Pixels), Fill = fill,
-            },
+            ClippingPlanes = new() { UseSectionStyles = false, ShowFills = fill.IsSome, Fill = fill },
+            Lines = new() { ClippingEdges = edge.Map(static stroke => ViewportLineStyle.Of(stroke.Color, stroke.Pixels)).IfNone(s_hidden) },
         };
 
     private static ViewportStyle SectionStyles(bool edges = true, bool fills = true)
-        => new() { Section = new() { FromObjects = true, DrawEdges = edges, DrawFill = fills } };
+        => new() { ClippingPlanes = new() { UseSectionStyles = true, ShowFills = fills }, Lines = new() { ClippingEdges = new() { Visible = edges } } };
 }

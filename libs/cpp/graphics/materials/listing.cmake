@@ -1,5 +1,3 @@
-file(GLOB_RECURSE listing_documents CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/*.json")
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 function(material_stages units)

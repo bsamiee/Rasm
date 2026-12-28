@@ -62,7 +62,7 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
         Effect last = first with { Id = Guid.NewGuid(), Where = new CoverageSource.Materials([Guid.NewGuid()]) };
         Workspace room = Studio.Room(doc) with {
             Stack = EffectChain.Validated([first, last]).ThrowIfFail(),
-            View = new WorkspaceView { Open = [first.Id, last.Id], Tool = Some<PictureTool>(new PictureTool.Part(first.Id, PartBy.Object)) },
+            View = new WorkspaceView { Open = [first.Id, last.Id], Tool = Some<PictureTool>(new PictureTool.Part(first.Id, new CoverageSource.Objects())) },
         };
 
         PictureKind.Isolated shown = Assert.IsType<PictureKind.Isolated>(room.Shown(
@@ -82,7 +82,7 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
         SessionView session = new(new Stage(SKRect.Create(size.Width, size.Height), 1f), PanelState.Docked, PanelInterface.Picture, Hidden: false);
 
         Seq<Seq<SKColor>> samples = await RhinoHost.RunAsync((
-            from camera in new CameraSource.Port(ViewportTarget.Active).Read(doc)
+            from camera in CameraView.Read(doc, ViewportTarget.Active)
             from tolerances in Tolerances.Read(doc)
             from frames in Seq(new Vector4(0.25f, 0f, 0f, 1f), new Vector4(0f, 0.25f, 0f, 1f)).MapM(color => IO.lift(FrameSource.Of(Painted(color)))
                 .Bind(source => use(GradedFrame.Open(new StackRun(Some(doc), EffectChain.Empty), new RenderedView(source, doc, camera)))))

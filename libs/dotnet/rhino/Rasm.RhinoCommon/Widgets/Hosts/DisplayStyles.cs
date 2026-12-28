@@ -45,7 +45,7 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
         WidgetStyle>();
     private readonly Dictionary<string, rhino_range> _strings = rows.Cache<string, rhino_range>(StringComparer.Ordinal);
     private readonly Dictionary<DashPattern, rhino_range> _patterns = rows.Cache<DashPattern, rhino_range>();
-    private readonly Dictionary<ReadoutFormat, uint> _formatted = rows.Cache<ReadoutFormat, uint>();
+    private readonly Dictionary<(ReadoutFormat Format, CultureInfo Language), uint> _formatted = rows.Cache<(ReadoutFormat, CultureInfo), uint>();
     private readonly Dictionary<(string Family, Font.FontWeight Weight, Font.FontStyle Slant, Font.FontStretch Stretch), uint> _fonted =
         rows.Cache<(string, Font.FontWeight, Font.FontStyle, Font.FontStretch), uint>();
     private DimensionStyle.AngleDisplayFormat _angles;
@@ -74,8 +74,8 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
 
     internal rhino_range Text(Limit limit) => limit.Refusal.Map(static reason => reason.Message).Map(Text).IfNone(default(rhino_range));
 
-    internal uint Format(ReadoutFormat format)
-        => DisplayRows.Intern(_formatted, format, key => _formats.Add(key switch {
+    internal uint Format(ReadoutFormat format, Option<CultureInfo> language = default)
+        => DisplayRows.Intern(_formatted, (Format: format, Language: language.IfNone(_culture)), key => _formats.Add((key.Format switch {
             ReadoutFormat.Measured { Notation: Notation.Number { Decimals: var places, Suffix: var suffix } }
                 => new rhino_format { kind = rhino_format_kind.number, factor = 1d, dimension = 1, digits = places, suffix = Text(suffix) },
             ReadoutFormat.Measured { Notation: Notation.Spatial { Power: var power, Places: var places } }
@@ -90,7 +90,7 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
                     _ => _angles,
                 },
             },
-            ReadoutFormat.Measured { Notation: Notation.Time } => Split(ReadoutFormat.Clock),
+            ReadoutFormat.Measured { Notation: Notation.Time } => _formats.Rows[(int)Format(ReadoutFormat.Clock, key.Language)],
             ReadoutFormat.Measured { Notation: Notation.Physical { Unit: var unit, Places: var places } } => new rhino_format {
                 kind = rhino_format_kind.number,
                 factor = UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit).ConversionFromBase switch {
@@ -99,16 +99,16 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
                 },
                 dimension = 1,
                 digits = places.IfNone(-1),
-                suffix = Text(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(unit, _culture)),
+                suffix = Text(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(unit, key.Language)),
             },
             ReadoutFormat.Split { Pieces: var pieces } => Split(pieces),
             ReadoutFormat.Named { Labels: var labels } => new rhino_format {
                 kind = rhino_format_kind.item,
                 dimension = 1, digits = -1, items = _texts.Add(labels, Text),
             },
-        }));
+        }) with { zero = key.Language.NumberFormat.NativeDigits[0] is [not '0' and var zero] ? zero : default(ushort) }));
 
-    private rhino_format Split(Seq<SplitPiece> pieces)
+    private rhino_format Split(Seq<(double Radix, string Separator, int Padding)> pieces)
         => new() {
             kind = rhino_format_kind.split,
             dimension = 1,
@@ -119,9 +119,9 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
     internal rhino_range Readout(Readout readout, WidgetStyle style, StyleEnvironment environment)
         => _readoutRuns.Add(readout.Runs, run => (run switch {
             ReadoutRun.Text { Content: var content } => new rhino_readout_run { kind = rhino_readout_kind.text, text = Text(content) },
-            ReadoutRun.Value { Of: var value, Format: var format } => new rhino_readout_run { kind = rhino_readout_kind.value, value = programs.Lowered(value), format = Format(format) },
+            ReadoutRun.Value { Of: var value, Format: var format } => new rhino_readout_run { kind = rhino_readout_kind.value, value = programs.Lowered(value), format = Format(format, run.Language) },
             ReadoutRun.Field field => new rhino_readout_run {
-                kind = rhino_readout_kind.value, value = programs.Lowered(field.Of.Number()), format = Format(field.Format),
+                kind = rhino_readout_kind.value, value = programs.Lowered(field.Of.Number()), format = Format(field.Format, run.Language),
                 field = new() { first = programs.First(field.Of), count = 1u }, accelerator = field.Accelerator.Map(char.ToUpperInvariant).IfNone(default(char)),
             },
             ReadoutRun.Displacement => new rhino_readout_run { kind = rhino_readout_kind.displacement },
@@ -278,10 +278,12 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
         => _stops.AddAlternates([.. stops.AsEnumerable().Select(stop => Stop(stop, environment, floor, opaque))]);
 
     private (rhino_stop Shown, rhino_stop Alternate) Stop(GradientStop stop, StyleEnvironment environment, double floor, bool opaque)
-        => stop.Color.Match(
-            Left: binding => Each(Colors(binding, environment, floor, opaque),
+        => stop.Color switch {
+            WidgetPaint.Fixed { Color: var binding } => Each(Colors(binding, environment, floor, opaque),
                 new rhino_stop { position = programs.Lowered(stop.Position) }, static (row, color) => row with { color = color }),
-            Right: hsv => Shared(new rhino_stop { position = programs.Lowered(stop.Position), color_components = Hued(hsv) }));
+            WidgetPaint.Hsv hsv => Shared(new rhino_stop { position = programs.Lowered(stop.Position), color_components = Hued(hsv) }),
+            WidgetPaint.Ramp or WidgetPaint.Shifted => rows.Failing(Fault.Of(RhinoReason.Unsupported, stop), default((rhino_stop Shown, rhino_stop Alternate))),
+        };
 
     private rhino_range Hued(WidgetPaint.Hsv paint) => programs.Lowered(Seq(paint.Hue, paint.Saturation, paint.Value, paint.Alpha));
 

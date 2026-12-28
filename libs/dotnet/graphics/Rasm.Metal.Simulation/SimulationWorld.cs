@@ -1,71 +1,102 @@
 using System.ComponentModel;
-using System.ComponentModel.DataAnnotations;
-using System.Numerics;
 using Metal;
+using ObjCRuntime;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Imaging.Skies;
 using Rasm.Imaging.Volumes;
 using Rasm.Metal.Textures;
-using UnitsNet;
 
 namespace Rasm.Metal.Simulation;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record SimulationClock([property: Description("Time from one state to the next")] NodaTime.Duration Frame) {
-    public static SimulationClock Film { get; } = new(NodaTime.Duration.FromSeconds(1d / 24d));
+// --- [WORLD]
 
-    [Description("Bytes kept for earlier states. 0 keeps the present and the one before it, for a world that only runs forward")]
-    public ulong History { get; init; } = 1UL << 30;
-
-    internal simulation_clock Record => new() { frame = Frame.TotalSeconds, history = History };
-}
-
-[Description("Solvers that share one clock, so waves meet the smoke of their own instant whichever way time runs")]
+[Description("Solvers that share one clock, so waves meet the smoke of their own instant whichever way time runs. Go to a moment, edit what changes there and advance again, and all of it goes on from that moment")]
 public sealed unsafe class SimulationWorld : IDisposable {
-    internal delegate scheduling_status Factory<TState>(simulation_world* world, TState** made, void** error) where TState : unmanaged;
+    private delegate scheduling_status CreateCall(simulation_world* world, void* scene, void** made, void** error);
 
     private readonly Lock _gate = new();
     private readonly NativeResource _world;
     private readonly SimulationLibrary _library;
+    private readonly MetalRenderer _renderer;
 
-    internal MetalRenderer Renderer { get; }
+    [Description("Time from one state to the next")]
+    public NodaTime.Duration Interval { get; }
 
-    public SimulationClock Clock { get; }
+    private SimulationWorld(MetalRenderer renderer, SimulationLibrary library, nint world, NodaTime.Duration interval)
+        => (_renderer, Interval, _library, _world) = (renderer, interval, library, library.Held(renderer, world, static address => NativeMethods.simulation_world_destroy((simulation_world*)address)));
 
-    private SimulationWorld(MetalRenderer renderer, SimulationLibrary library, nint world, SimulationClock clock)
-        => (Renderer, Clock, _library, _world) = (renderer, clock, library, library.Held(renderer, world, static address => NativeMethods.simulation_world_destroy((simulation_world*)address)));
-
-    internal static IO<SimulationWorld> Of(MetalRenderer renderer, SimulationClock clock, Option<SimulationSettings> settings)
-        => SimulationLibrary.Owned(renderer, settings, (own, library) => library.Made<simulation_world, SimulationWorld>(nameof(SimulationWorld), (native, world, error) => {
-            simulation_clock stated = clock.Record;
-            return NativeMethods.simulation_world_create(native, &stated, world, error);
-        }, world => new SimulationWorld(own, library, world, clock)));
+    internal static IO<SimulationWorld> Of(MetalRenderer renderer, NodaTime.Duration interval, ulong history, PipelineFiles pipelines, Seq<string> shaders)
+        => (from own in use(renderer.With())
+            from library in SimulationLibrary.Of(own, pipelines, shaders)
+            from made in IO.lift(() => library.Native.Retained(native => SimulationLibrary.Made((world, error) => {
+                simulation_clock clock = new() { frame = interval.TotalSeconds, history = history };
+                return NativeMethods.simulation_world_create((simulation_library*)native, &clock, (simulation_world**)world, error);
+            }, interval)))
+            select new SimulationWorld(own, library, made, interval)).BracketFail();
 
     // --- [SOLVERS]
 
     [Description("Smoke, fire, wind or ink in water")]
-    public IO<FluidSimulation> Fluid(SimulationDomain domain, FluidResolution resolution, FluidScene scene) => FluidSimulation.Of(this, _library, domain, resolution, scene);
+    public IO<Solver<FluidScene>> Fluid(SimulationDomain box, FluidResolution resolution, FluidScene scene)
+        => Made(scene, static (renderer, held) => held.Bound(renderer), (world, stated, made, error) => {
+            (simulation_domain domain, simulation_resolution cells) = (box.Record, resolution.Record);
+            return NativeMethods.simulation_fluid_create(world, &domain, &cells, (simulation_fluid_scene*)stated, (simulation_fluid**)made, error);
+        }, static (fluid, stated, error) => NativeMethods.simulation_fluid_edit((simulation_fluid*)fluid, (simulation_fluid_scene*)stated, error),
+            static fluid => NativeMethods.simulation_fluid_destroy((simulation_fluid*)fluid), box);
 
-    [Description("Waves over water, a drum or air, in a sheet or a volume")]
-    public IO<WaveSimulation> Waves(SimulationDomain domain, UnitsNet.Length cell, WaveScene scene) => WaveSimulation.Of(this, _library, domain, cell, scene);
+    [Description("Waves over water, a drum or air, in a sheet or a volume of cells of this side")]
+    public IO<Solver<WaveScene>> Waves(SimulationDomain box, UnitsNet.Length cell, WaveScene scene)
+        => Made(scene, static (renderer, held) => held.Bound(renderer), (world, stated, made, error) => {
+            simulation_domain domain = box.Record;
+            return NativeMethods.simulation_waves_create(world, &domain, (float)cell.Meters, (simulation_wave_scene*)stated, (simulation_waves**)made, error);
+        }, static (waves, stated, error) => NativeMethods.simulation_waves_edit((simulation_waves*)waves, (simulation_wave_scene*)stated, error),
+            static waves => NativeMethods.simulation_waves_destroy((simulation_waves*)waves));
 
-    [Description("Open sea under a wind, with this many waves along a side of each band, a power of 2 from 16 to 1024")]
-    public IO<OceanSimulation> Ocean(OceanSea sea, uint side = 256u) => OceanSimulation.Of(this, _library, sea, side);
+    [Description("A pattern that grows by reaction and diffusion, as the marks of a hide, a maze, frost or rings that travel. Marks that rest take about nine cells to a spacing and pulses forty")]
+    public IO<Solver<ReactionScene>> Growth(SimulationDomain box, UnitsNet.Length cell, ReactionScene scene)
+        => Made(scene, static (renderer, held) => held.Bound(renderer), (world, stated, made, error) => {
+            simulation_domain domain = box.Record;
+            return NativeMethods.simulation_reaction_create(world, &domain, (float)cell.Meters, (simulation_reaction_scene*)stated, (simulation_reaction**)made, error);
+        }, static (growth, stated, error) => NativeMethods.simulation_reaction_edit((simulation_reaction*)growth, (simulation_reaction_scene*)stated, error),
+            static growth => NativeMethods.simulation_reaction_destroy((simulation_reaction*)growth));
+
+    [Description("Open sea under a wind, with this many waves along a side of each band, a power of 2 from 16 to 1024. The same sea grows and turns as its wind is edited")]
+    public IO<Solver<OceanSea>> Ocean(OceanSea sea, uint side = 256u)
+        => Made(sea, static (_, held) => IO.pure(new BoundScene((_, pins) => (nint)pins.Of<simulation_ocean_sea>(new[] { held.Parameters() }))),
+            (world, stated, made, error) => NativeMethods.simulation_ocean_create(world, (simulation_ocean_sea*)stated, side, (simulation_ocean**)made, error),
+            static (ocean, stated, error) => NativeMethods.simulation_ocean_edit((simulation_ocean*)ocean, (simulation_ocean_sea*)stated, error),
+            static ocean => NativeMethods.simulation_ocean_destroy((simulation_ocean*)ocean));
 
     [Description("White water where the crests of a sea of this world break, kept on rings of this many cells a side")]
-    public IO<FoamSimulation> Foam(OceanSimulation sea, OceanFoam foam, uint side = 512u) => FoamSimulation.Of(this, _library, sea, foam, side);
+    public IO<Solver<OceanFoam>> Foam(OceanFoam foam, uint side = 512u)
+        => Made(foam, static (_, held) => IO.pure(held.Bound), (world, stated, made, error) => NativeMethods.simulation_foams_create(world, (simulation_foam_scene*)stated, side, (simulation_foams**)made, error),
+            static (foams, stated, error) => NativeMethods.simulation_foams_edit((simulation_foams*)foams, (simulation_foam_scene*)stated, error),
+            static foams => NativeMethods.simulation_foams_destroy((simulation_foams*)foams));
 
-    [Description("Sparks, dust, embers, confetti or a flock, at most so many at once, in a box of their own or in the air of a fluid of this world")]
-    public IO<ParticleSimulation> Particles(ParticleSpace space, uint capacity, ParticleDesign design) => ParticleSimulation.Of(this, _library, space, capacity, design);
+    [Description("Sparks, dust, embers, confetti or a flock, at most so many at once, in a box of their own")]
+    public IO<Solver<ParticleDesign>> Particles(SimulationDomain box, uint capacity, ParticleDesign design) => Particles(box, capacity, design, None);
 
-    internal IO<TSolver> Made<TState, TSolver>(string solver, Factory<TState> create, Func<MetalRenderer, nint, TSolver> own) where TState : unmanaged
-        => (from renderer in use(Renderer.With())
-            from made in _library.Made<TState, TSolver>(
-                solver, (_, state, error) => _world.Retained(world => create((simulation_world*)world, state, error)), state => own(renderer, state))
-            select made).BracketFail();
+    [Description("Particles carried by the air of a fluid of this world, whose bodies stop them and whose box they take")]
+    public IO<Solver<ParticleDesign>> Particles(Solver<FluidScene> air, uint capacity, ParticleDesign design) => Particles(air.Domain, capacity, design, Some(air));
+
+    private IO<Solver<ParticleDesign>> Particles(SimulationDomain box, uint capacity, ParticleDesign design, Option<Solver<FluidScene>> air)
+        => Made(design, (renderer, held) => held.Bound(renderer).Map(bound => air.Fold(bound, static (scene, fluid) => scene with { Followed = fluid.Read })), (world, stated, made, error) => {
+            simulation_domain domain = box.Record;
+            return NativeMethods.simulation_particles_create(world, &domain, capacity, (simulation_particle_design*)stated, (simulation_particles**)made, error);
+        }, static (particles, stated, error) => NativeMethods.simulation_particles_edit((simulation_particles*)particles, (simulation_particle_design*)stated, error),
+            static particles => NativeMethods.simulation_particles_destroy((simulation_particles*)particles), box, capacity);
+
+    private IO<Solver<TScene>> Made<TScene>(
+        TScene scene, Func<MetalRenderer, TScene, IO<BoundScene>> bind, CreateCall create, SimulationLibrary.EditCall edit, Action<nint> destroy, SimulationDomain? box = null, uint capacity = 0u)
+        => (from renderer in use(_renderer.With())
+            from bound in bind(renderer, scene)
+            from made in IO.lift(() => _world.Retained(world => bound.Taken(stated => SimulationLibrary.Made((state, error) => create((simulation_world*)world, (void*)stated, state, error), typeof(TScene)))))
+            select new Solver<TScene>(renderer, _library.Held(renderer, made, destroy), bind, edit) { Domain = box ?? new SimulationDomain(default), Capacity = capacity }).BracketFail();
 
     // --- [TIME]
 
@@ -86,78 +117,221 @@ public sealed unsafe class SimulationWorld : IDisposable {
     private Option<SimulationFrame> Reached(nint world)
         => (nint)NativeMethods.simulation_world_frame_read((simulation_world*)world) switch {
             0 => None,
-            var frame => new SimulationFrame(_library, frame),
+            var frame => new SimulationFrame(_library, frame, Interval),
         };
 
-    // --- [CLEANUP]
+    // --- [USAGE]
+
+    [Description("Longest command, total GPU time and most memory of every solver and picture of this renderer that opened with the same files and pace")]
+    public (NodaTime.Duration Longest, NodaTime.Duration Total, ulong PeakBytes) Usage {
+        get {
+            scheduling_usage usage = _library.Native.Retained(static library => NativeMethods.simulation_library_usage_read((simulation_library*)library));
+            return (NodaTime.Duration.FromSeconds(usage.longest), NodaTime.Duration.FromSeconds(usage.seconds), usage.peak);
+        }
+    }
 
     [Description("Frames taken from it stay whole until they are disposed themselves")]
     public void Dispose() => _world.Dispose();
 }
 
-[Description("Every solver at one time. Nothing in it changes while it is held. Dispose it once the GPU has drawn what reads it")]
+// --- [SOLVERS]
+
+[Description("One solver of a world, whose frames hold what it gives. Disposed, it goes on until no other solver follows it")]
+public sealed unsafe class Solver<TScene> : IDisposable {
+    private readonly Lock _gate = new();
+    private readonly NativeResource _state;
+    private readonly Func<MetalRenderer, TScene, IO<BoundScene>> _bind;
+    private readonly SimulationLibrary.EditCall _edit;
+
+    internal MetalRenderer Renderer { get; }
+
+    internal SimulationDomain Domain { get; init; } = new(default);
+
+    internal uint Capacity { get; init; }
+
+    internal Solver(MetalRenderer renderer, NativeResource state, Func<MetalRenderer, TScene, IO<BoundScene>> bind, SimulationLibrary.EditCall edit) => (Renderer, _state, _bind, _edit) = (renderer, state, bind, edit);
+
+    [Description("Goes on under this scene from the next frame the world solves, with all that has formed. Earlier frames keep the scenes they ran with")]
+    public IO<Unit> Edit(TScene scene)
+        => _bind(Renderer, scene).Bind(bound => IO.lift(() => Read(state => bound.Taken(stated => SimulationLibrary.Called(error => _edit((void*)state, (void*)stated, error), typeof(TScene)).Map(static _ => (nint)0)))
+            .Map(static _ => unit)));
+
+    internal TResult Read<TResult>(Func<nint, TResult> read)
+        => _state.Retained(state => {
+            lock (_gate)
+                return read(state);
+        });
+
+    public void Dispose() => _state.Dispose();
+}
+
+[Description("Writes a scene for one call from the address of the solver it follows, 0 without one, and keeps the textures it names until the call has taken them")]
+internal sealed record BoundScene(Func<nint, PinnedMemory, nint> Stated) {
+    internal Func<Func<nint, Fin<nint>>, Fin<nint>> Followed { get; init; } = static take => take(0);
+
+    internal Fin<nint> Taken(Func<nint, Fin<nint>> take)
+        => Followed(other => {
+            using PinnedMemory pins = new();
+            Fin<nint> taken = take(Stated(other, pins));
+            GC.KeepAlive(this);
+            return taken;
+        });
+}
+
+// --- [FRAMES]
+
+[Description("Living particles of one frame, with the time they stand at")]
+internal sealed record LivingParticles(KernelRows Particles, KernelRows Homes, KernelRows Order, KernelRows Store, KernelRows Count, double Time);
+
+[Description("Every solver at one time. What it gives stays whole for as long as it is held, so dispose it once the GPU has drawn what reads it")]
 public sealed unsafe class SimulationFrame : IDisposable {
+    private delegate scheduling_status ReadCall<TRecord>(void* solver, simulation_frame* frame, TRecord* found, void** error) where TRecord : unmanaged;
+
     private readonly NativeResource _frame;
+    private readonly NodaTime.Duration _interval;
 
-    internal SimulationFrame(SimulationLibrary library, nint frame)
-        => _frame = new NativeResource(frame, static address => NativeMethods.simulation_frame_destroy((simulation_frame*)address), library.Native);
+    internal SimulationFrame(SimulationLibrary library, nint frame, NodaTime.Duration interval)
+        => (_frame, _interval) = (new NativeResource(frame, static address => NativeMethods.simulation_frame_destroy((simulation_frame*)address), library.Native), interval);
 
-    public NodaTime.Duration Time => Read(static frame => NodaTime.Duration.FromSeconds(NativeMethods.simulation_frame_time_read((simulation_frame*)frame)));
+    public NodaTime.Duration Time => _frame.Retained(static frame => NodaTime.Duration.FromSeconds(NativeMethods.simulation_frame_time_read((simulation_frame*)frame)));
 
-    internal T Read<T>(Func<nint, T> read) => _frame.Retained(read);
+    // --- [VOLUMES]
+
+    [Description("A quantity of a flow with its unit and its place in the scene, for the volumes of an effect, a kernel of the caller's own or another solver")]
+    public IO<VolumeGrid> Volume(Solver<FluidScene> flow, FluidQuantity quantity)
+        => Grid(flow, quantity, (solver, frame, grid, error) => NativeMethods.simulation_fluid_field_read((simulation_fluid*)solver, frame, (simulation_quantity)quantity, grid, error));
+
+    public IO<VolumeGrid> Volume(Solver<WaveScene> waves, WaveQuantity quantity)
+        => Grid(waves, quantity, (solver, frame, grid, error) => NativeMethods.simulation_waves_field_read((simulation_waves*)solver, frame, (simulation_wave_quantity)quantity, grid, error));
+
+    public IO<VolumeGrid> Volume(Solver<ReactionScene> growth, ReactionQuantity quantity)
+        => Grid(growth, quantity, (solver, frame, grid, error) => NativeMethods.simulation_reaction_field_read((simulation_reaction*)solver, frame, (simulation_reaction_quantity)quantity, grid, error));
+
+    private IO<VolumeGrid> Grid<TScene>(Solver<TScene> solver, object quantity, ReadCall<field_picture> call)
+        => Of(solver, quantity, call, held => Lent(held.picture.texture, quantity).Map(cells => new VolumeGrid(cells, held) { Rewritten = true }));
+
+    // --- [PICTURES]
+
+    [Description("Motion of a flow one cell deep that tracks it, as a picture seen from the end of its thin axis, to carry another picture along")]
+    public IO<(Picture Vectors, motion_field Field)> Motion(Solver<FluidScene> flow)
+        => Of<FluidScene, (motion_field Field, nint Vectors), (Picture Vectors, motion_field Field)>(flow, FluidQuantity.Motion,
+            static (solver, frame, found, error) => NativeMethods.simulation_fluid_motion_read((simulation_fluid*)solver, frame, &found->Field, (void**)&found->Vectors, error),
+            static held => Held<IMTLTexture>(held.Vectors, FluidQuantity.Motion).Map(texture => (Vectors: Picture.Of(TextureLease.Lent(texture), new PixelContent.Values()), held.Field)));
+
+    [Description("A sea as water in a scene takes it, with the foam on it and heights that ride on its waves, none of which passes the highest")]
+    public IO<SeaRelief> Sea(Solver<OceanSea> sea, Option<Solver<OceanFoam>> foam = default, Option<(VolumeGrid Heights, UnitsNet.Length Highest)> ripples = default)
+        => from waves in Of<OceanSea, simulation_ocean_planes, SeaRelief>(sea, typeof(OceanSea),
+               static (solver, frame, found, error) => NativeMethods.simulation_ocean_planes_read((simulation_ocean*)solver, frame, found, error),
+               static held => (Lent(held.waves, typeof(OceanSea)), Lent(held.motion, typeof(OceanSea))).Apply((relief, motion) => new SeaRelief(relief, held.bands) { Motion = Some(motion) }).As())
+           from white in foam.Traverse(solver => Of<OceanFoam, simulation_foam_planes, (KernelVolume Ages, effect_water_window Region)>(solver, typeof(OceanFoam),
+               static (foams, frame, found, error) => NativeMethods.simulation_foams_planes_read((simulation_foams*)foams, frame, found, error),
+               static held => Lent(held.age, typeof(OceanFoam)).Map(ages => (Ages: ages, Region: held.window)))).As()
+           select waves with { Foam = white, Ripples = ripples };
+
+    // --- [PARTICLES]
+
+    [Description("Living particles for a kernel of the caller's own. Particles holds a simulation_particle at each place the order lists, and homes a simulation_particle_home with its color and where it was born. "
+        + "The order lists the living, those born first before those born later, and the count says how many they are, both in uints")]
+    public IO<(KernelRows Particles, KernelRows Homes, KernelRows Order, KernelRows Count)> Particles(Solver<ParticleDesign> particles)
+        => Living(particles).Map(static held => (held.Particles, held.Homes, held.Order, held.Count));
+
+    [Description("Particles as a camera sees them, to lay over a picture, hide behind its depth and draw")]
+    public IO<SpriteScene> Sprites(Solver<ParticleDesign> particles, ParticleView view) => Living(particles).Bind(living => view.Seen(particles, living, _interval));
+
+    private IO<LivingParticles> Living(Solver<ParticleDesign> particles) {
+        int capacity = (int)particles.Capacity;
+        return Of<ParticleDesign, simulation_particle_buffers, LivingParticles>(particles, typeof(ParticleDesign),
+            static (solver, frame, found, error) => NativeMethods.simulation_particles_buffers_read((simulation_particles*)solver, frame, found, error),
+            held => (Buffer(held.particles), Buffer(held.homes), Buffer(held.order), Buffer(held.store)).Apply((all, homes, order, store) => new LivingParticles(
+                Rows<simulation_particle>(all, capacity), Rows<simulation_particle_home>(homes, capacity), Rows<uint>(order, capacity), Rows<simulation_particle_store>(store, 1), Rows<uint>(store, 1), held.time)).As());
+
+        static Fin<IMTLBuffer> Buffer(void* held) => Held<IMTLBuffer>((nint)held, typeof(ParticleDesign));
+
+        static KernelRows Rows<T>(IMTLBuffer buffer, int count) where T : unmanaged => new KernelRows.Held(BufferLease.Lent(buffer), count, sizeof(T));
+    }
+
+    // --- [READS]
+
+    private IO<T> Of<TScene, TRecord, T>(Solver<TScene> solver, object subject, ReadCall<TRecord> call, Func<TRecord, Fin<T>> read) where TRecord : unmanaged
+        => IO.lift(() => _frame.Retained(frame => solver.Read(state => {
+            TRecord found = default;
+            TRecord* held = &found;
+            return SimulationLibrary.Called(error => call((void*)state, (simulation_frame*)frame, held, error), subject).Bind(_ => read(*held));
+        })));
+
+    private static Fin<KernelVolume> Lent(void* texture, object subject) => Held<IMTLTexture>((nint)texture, subject).Map(static held => (KernelVolume)new KernelVolume.Held(TextureLease.Lent(held)));
+
+    private static Fin<T> Held<T>(nint address, object subject) where T : class, INativeObject
+        => Optional(Runtime.GetINativeObject<T>(address, owns: false)).ToFin(Fault.Of(MetalReason.Missing, subject));
 
     public void Dispose() => _frame.Dispose();
 }
 
-[Description("One quantity of a solver in one frame, with its unit, its place in the scene and what lies past its box. Its texture is whole for as long as the frame is held")]
-public sealed record SolvedVolume(IMTLTexture Texture, field_picture Reading, SimulationFrame Frame) {
-    [Description("The quantity as a kernel of the caller's own reads it, to slice, grade or draw it as a picture. Hold the frame until that work has ended")]
-    public KernelVolume Volume => new KernelVolume.Held(TextureLease.Lent(Texture));
+// --- [LIBRARY]
 
-    [Description("The quantity as fog, smoke, fire and clouds take it, with its unit and its box")]
-    public VolumeGrid Grid => new(Volume, Reading);
-}
+internal sealed unsafe class SimulationLibrary : IDisposable {
+    internal delegate scheduling_status LibraryCall(void** error);
 
-[Description("The smoothest picture that bends as asked: heights from the slopes of a normal map, a dome under a mask, a patch without a seam")]
-public sealed record GradientPicture([property: Description("Texture that receives it")] IMTLTexture Result) {
-    [Description("Slopes across and down to rise from, in the first two channels")]
-    public Option<IMTLTexture> Slopes { get; init; }
+    internal delegate scheduling_status MakeCall(void** made, void** error);
 
-    [Description("Picture whose changes from pixel to pixel the result repeats")]
-    public Option<IMTLTexture> Guide { get; init; }
+    internal delegate scheduling_status EditCall(void* solver, void* scene, void** error);
 
-    [Description("Curvature asked of each channel, for each square meter")]
-    public Option<IMTLTexture> Curvature { get; init; }
+    internal NativeResource Native { get; }
 
-    [Description("Curvature asked of each channel everywhere, for each square meter. A negative one raises a dome")]
-    public Vector4 Load { get; init; }
+    internal scheduling_pace Pace { get; }
 
-    [Description("Coverage of what is solved, in its first channel. The rest keeps the held picture")]
-    public Option<IMTLTexture> Mask { get; init; }
+    private SimulationLibrary(simulation_library* library, scheduling_pace pace)
+        => (Native, Pace) = (new NativeResource((nint)library, static address => NativeMethods.simulation_library_destroy((simulation_library*)address)), pace);
 
-    [Description("Picture the result meets at the rim of the mask")]
-    public Option<IMTLTexture> Held { get; init; }
+    // --- [OPENING]
 
-    [Description("Side of a pixel. One meter states every length in pixels")]
-    public UnitsNet.Length Pixel { get; init; } = UnitsNet.Length.FromMeters(1);
+    [Description("Handle that closes its renderer once the last call on it has ended")]
+    internal NativeResource Held(MetalRenderer renderer, nint made, Action<nint> destroy)
+        => new(made, address => {
+            destroy(address);
+            renderer.Dispose();
+        }, Native);
 
-    [Description("Distance over which a change fades toward the held picture. Omit for one that never does")]
-    public Option<UnitsNet.Length> Fading { get; init; }
+    internal static IO<SimulationLibrary> Of(MetalRenderer renderer, PipelineFiles pipelines, Seq<string> shaders)
+        => IO.lift(() => renderer.Opened((renderer.Pace, pipelines, shaders), queue => Try.lift(() => Opened(queue, renderer, pipelines, shaders)).Run()
+            .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: error) : error)));
 
-    [Description("Closed lets nothing cross the border, open holds it at the held picture and periodic repeats")]
-    public DomainSide Edge { get; init; }
-
-    [Range(1, 4)] public uint Channels { get; init; } = 1u;
-
-    [Description("Multigrid cycles. 8 leave under a thousandth of the error, whatever the mask")]
-    [Range(1, 32)] public uint Cycles { get; init; } = 8u;
-
-    internal unsafe simulation_potential Record
-        => new() {
-            problem = new simulation_potential_problem {
-                load = Load, pitch = (float)Pixel.Meters, screening = Fading.Map(static reach => (float)reach.Meters).Map(static meters => 1f / (meters * meters)).IfNone(0f), edge = (simulation_side)Edge, channels = Channels, cycles = Cycles,
-            },
-            source = SimulationLibrary.Pointer(Curvature), slopes = SimulationLibrary.Pointer(Slopes), guide = SimulationLibrary.Pointer(Guide),
-            mask = SimulationLibrary.Pointer(Mask), held = SimulationLibrary.Pointer(Held), result = SimulationLibrary.Pointer(Result),
+    private static Fin<SimulationLibrary> Opened(IMTL4CommandQueue queue, MetalRenderer renderer, PipelineFiles pipelines, Seq<string> shaders) {
+        using UnmanagedMemoryStream own = NativeCall.Shaders(typeof(SimulationLibrary).Assembly);
+        using PinnedMemory pins = new();
+        scheduling_shaders[] sources = [new() { bytes = own.PositionPointer, size = (nuint)own.Length }, .. shaders.Map(path => new scheduling_shaders { path = pins.Text(path) })];
+        scheduling_shaders* first = pins.Of<scheduling_shaders>(sources);
+        (nint function, nint context) = renderer.Textures.NativeRoom;
+        scheduling_opening opening = new() {
+            archives = Named(pipelines.Folder), shipped = Named(pipelines.Shipped), script = Named(pipelines.Script),
+            memory = new scheduling_memory { room = (delegate* unmanaged[Cdecl]<void*, ulong, ulong>)function, context = (void*)context },
         };
+        scheduling_opening* stated = &opening;
+        return NativeMethods.simulation_interface_verify(NativeMethods.InterfaceDigest).Answered(null, typeof(NativeMethods))
+            .Bind(_ => Made((library, error) => NativeMethods.simulation_library_open(Pointer(queue), first, (nuint)sources.Length, stated, (simulation_library**)library, error), renderer.Device.Name))
+            .Map(library => new SimulationLibrary((simulation_library*)library, renderer.Pace.Parameters));
+
+        sbyte* Named(Option<string> path) => (sbyte*)path.Map(held => (nint)pins.Text(held)).IfNone(0);
+    }
+
+    // --- [CALLS]
+
+    internal static Fin<Unit> Called(LibraryCall call, object subject) {
+        void* error = null;
+        scheduling_status status = call(&error);
+        GC.KeepAlive(call);
+        return status.Answered(error, subject);
+    }
+
+    internal static Fin<nint> Made(MakeCall make, object subject) {
+        void* state = null;
+        void** made = &state;
+        return Called(error => make(made, error), subject).Map(_ => (nint)(*made));
+    }
+
+    internal static void* Pointer(INativeObject held) => (void*)(nint)held.Handle;
+
+    internal static void* Pointer<T>(Option<T> held) where T : INativeObject => (void*)held.Map(static value => (nint)value.Handle).IfNone(0);
+
+    public void Dispose() => Native.Dispose();
 }

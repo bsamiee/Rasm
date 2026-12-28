@@ -71,8 +71,7 @@ public static class TreeValues {
         }
 
         public Fin<Tree<TOut>> MapPears<TOut>(Func<Site, Pear<T>, Fin<Pear<TOut>>> map, CancellationToken cancellationToken = default) where TOut : notnull
-            => Mapped(tree.Paths, (path, index) => tree.Twigs[index].MapPears((item, pear) => map(new Site(path, item), pear), cancellationToken),
-                Garden.TreeFromTwigs, cancellationToken);
+            => ((ITree)tree).MapPears((site, pear) => map(site, (Pear<T>)pear), cancellationToken);
 
         public Fin<Tree<TOut>> MapItems<TOut>(Func<T, Fin<TOut>> map, CancellationToken cancellationToken = default) where TOut : notnull
             => tree.MapPears((_, pear) => map(pear.Item).Map(value => Garden.Pear(value, pear.Meta)), cancellationToken);
@@ -208,9 +207,6 @@ public static class TreeValues {
                ? Fault.Unless(row.Site.Item < System.Array.MaxLength, RhinoReason.OutOfRange, row.Site)
                : Fault.Of(tree.Paths.Exists(row.Site.Path) ? RhinoReason.OutOfRange : RhinoReason.Missing, row.Site)).As()
            let edits = rows.ToLookup(static row => row.Site.Path)
-           let growth = edits.Select(branch => (Last: branch.Max(static row => row.Site.Item), Branch: tree.Paths.Index(branch.Key)))
-           from capacity in Fault.Unless(!extend || growth.Sum(row => long.Max(0, 1L + row.Last - (row.Branch < 0 ? 0 : tree.Twigs[row.Branch].LeafCount)))
-               <= int.MaxValue - (long)tree.LeafCount, RhinoReason.OutOfRange, tree.LeafCount)
            let added = edits.Select(static branch => branch.Key).Where(path => extend && !tree.Paths.Exists(path)).ToArray()
            select edits.Count is 0 ? tree : Replaced(tree, added, edits);
 

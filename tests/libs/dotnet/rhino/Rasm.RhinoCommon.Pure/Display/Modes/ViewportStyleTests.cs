@@ -26,15 +26,15 @@ public sealed class ViewportStyleTests {
     [Fact]
     public void AStatedZeroOrFalseReplacesTheValueBelowWhereAnEmptyFieldKeepsIt() {
         ViewportStyle basis = new() {
-            Workflow = new() { Source = DisplayPipelineAttributes.LinearWorkflowUsages.Custom, Colors = true, OutputGamma = 2.2f },
+            LinearWorkflow = new() { Source = DisplayPipelineAttributes.LinearWorkflowUsages.Custom, InputColors = true, OutputGamma = 2.2f },
             Shadows = new() { Intensity = 60, Blur = 4d },
         };
 
         ViewportStyle laid = basis + new ViewportStyle {
-            Workflow = new() { Source = DisplayPipelineAttributes.LinearWorkflowUsages.ByDocument, Colors = false }, Shadows = new() { Blur = 0d },
+            LinearWorkflow = new() { Source = DisplayPipelineAttributes.LinearWorkflowUsages.ByDocument, InputColors = false }, Shadows = new() { Blur = 0d },
         };
 
-        Assert.Equal((Some(DisplayPipelineAttributes.LinearWorkflowUsages.ByDocument), Some(value: false), Some(2.2f)), (laid.Workflow.Source, laid.Workflow.Colors, laid.Workflow.OutputGamma));
+        Assert.Equal((Some(DisplayPipelineAttributes.LinearWorkflowUsages.ByDocument), Some(value: false), Some(2.2f)), (laid.LinearWorkflow.Source, laid.LinearWorkflow.InputColors, laid.LinearWorkflow.OutputGamma));
         Assert.Equal((Some(60), Some(0d)), (laid.Shadows.Intensity, laid.Shadows.Blur));
     }
 
@@ -52,7 +52,7 @@ public sealed class ViewportStyleTests {
         ViewportStyle night = s_pen with {
             Lighting = new() {
                 Scheme = DisplayPipelineAttributes.LightingSchema.CustomLighting,
-                Lights = Some(Seq(new ViewportLight(new Vector3d(-0.5d, -0.6d, -0.62d), Color.Orange, Color.Black) { Id = Guid.CreateVersion7(), Intensity = 0.4d })),
+                Lights = Some(Seq(new ViewportLight(new Vector3d(-0.5d, -0.6d, -0.62d), Color.Orange) { Specular = Color.Black, Intensity = 0.4d })),
             },
             Contours = new() { Enabled = false, Bands = Some(Seq(Color.Navy, Color.Teal)), Point = new Point3d(1d, 2d, 3d) },
         };
@@ -66,7 +66,7 @@ public sealed class ViewportStyleTests {
     public void ASettingIsIdleWhileWhatItChangesIsNotDrawn() {
         ViewportStyle shown = s_pen with {
             Shadows = new() { Visible = false, Blur = 4d },
-            Painting = new() { Enabled = true, Medium = PaintingMedium.Oil, Paint = true, Oil = new() { Brush = 1f }, Watercolor = new() { Bleed = 1f } },
+            Painting = new() { Enabled = true, Medium = PaintingMedium.Oil, Paint = true, OilBrush = 1f, WatercolorBleed = 1f },
         };
 
         Assert.Equal(toHashSet(Seq(
@@ -74,7 +74,7 @@ public sealed class ViewportStyleTests {
             Property.Keyed(static (ViewportStyle style) => style.Lines.HiddenLines.Color),
             Property.Keyed(static (ViewportStyle style) => style.Lines.HiddenLines.Pixels),
             Property.Keyed(static (ViewportStyle style) => style.Shadows.Blur),
-            Property.Keyed(static (ViewportStyle style) => style.Painting.Watercolor.Bleed))), shown.Idle());
+            Property.Keyed(static (ViewportStyle style) => style.Painting.WatercolorBleed))), shown.Idle());
     }
 
     [Fact]

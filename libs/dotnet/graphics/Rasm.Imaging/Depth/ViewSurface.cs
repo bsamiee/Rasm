@@ -29,6 +29,15 @@ public sealed record ViewSurface(Camera Camera, [property: Description("Meters t
     [Description("Light on it in that picture as a share of the full light, 1 where nothing shades it. An old lamp drawn over a white scene gives it")]
     public Option<Picture> Light { get; init; }
 
+    [Description("Share of the light from every side that other surfaces hide, in red. Without it a relit picture searches for them")]
+    public Option<Picture> Hidden { get; init; }
+
+    [Description("Unit direction that light from every side still arrives from on the whole, with its coverage in alpha")]
+    public Option<Picture> Open { get; init; }
+
+    [Description("Linear light that arrives from other surfaces, as a white one would show it")]
+    public Option<Picture> Bounced { get; init; }
+
     [Description("Color at each point that multiplies that of the material, as the corners of a scanned mesh carry")]
     public Option<Picture> Tint { get; init; }
 
@@ -46,8 +55,8 @@ public sealed record ViewSurface(Camera Camera, [property: Description("Meters t
     [Description("Primaries of its pictures, in which stated colors are drawn")]
     public Gamut Working { get; init; } = Gamut.StandardRgb;
 
-    [Description("Size of the whole picture, where this is a window of it")]
-    public Option<PixelExtent> Canvas { get; init; }
+    [Description("Size of the whole picture and the place in it where this window of it starts")]
+    public Option<(PixelExtent Extent, System.Drawing.Point Origin)> Window { get; init; }
 
     [Description("Width of the whole picture on paper. Without one a pixel is a point")]
     public Option<UnitsNet.Length> PrintWidth { get; init; }
@@ -62,6 +71,8 @@ public sealed record ViewSurface(Camera Camera, [property: Description("Meters t
     public uint Stream { get; init; }
 
     internal Picture Positions => Located ? Points : new Picture.Positional(Points, new PositionalOperation.WorldPosition(Camera, Matrix4x4.Identity));
+
+    internal Picture Distances => Located ? new ViewSurface(Camera, Points) { Located = true }.Read(new SurfaceReading.Distance()) : Points;
 
     // --- [DRAWING]
 
@@ -81,9 +92,9 @@ public sealed record ViewSurface(Camera Camera, [property: Description("Meters t
     [Description("One field alone, its samples gathered over the frames where the camera moves. Where it holds the color of the surfaces, that color stays sharp")]
     internal Picture Gathered(SurfaceWork work, Option<Picture> scene = default, Option<Picture> color = default)
         => Before.Fold(Field(work, scene), (layer, before) => new Picture.Reconstructed(layer, Camera.Lens.Extent, new ViewReconstruction.Accumulated(
-            Located ? Read(new SurfaceReading.Distance()) : Points, new CameraMotion(Camera, before.Camera), before.Interval) { Normal = Normals, DiffuseAlbedo = color }));
+            Distances, new CameraMotion(Camera, before.Camera), before.Interval) { Normal = Normals, DiffuseAlbedo = color }));
 
-    private Picture Field(SurfaceWork work, Option<Picture> scene = default, Option<Picture> table = default)
+    internal Picture Field(SurfaceWork work, Option<Picture> scene = default, Option<Picture> table = default)
         => new Picture.Generated(Camera.Lens.Extent, new SurfacePicture(this with { Before = None }, work) { Scene = scene, Table = table });
 }
 
@@ -138,6 +149,9 @@ public closed record SurfaceReading {
 
     [Description("Linear light that arrives from other surfaces in view, for the color of each surface to multiply, with its coverage in alpha")]
     public sealed record Bounce([property: Description("Linear light the surfaces send")] Picture Light, AmbientOcclusion Search) : SurfaceReading;
+
+    [Description("Light already on the surfaces in a picture of them, as a share of the full light, by the comparisons of a relit picture. Two paints of one hue read as light and shade")]
+    public sealed record Shade([property: Description("Linear picture of the surfaces")] Picture Scene, DepthRelight Compared) : SurfaceReading;
 
     [Description("Unit direction of the surface, fitted to the points around each pixel where it states none, as for a scan")]
     public sealed record Fitted(

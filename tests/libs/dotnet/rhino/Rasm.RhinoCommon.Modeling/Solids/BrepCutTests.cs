@@ -47,7 +47,7 @@ public sealed class BrepCutTests {
         using Brep source = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep();
         Assert.NotNull(source);
         using PolylineCurve boundary = new(new Rectangle3d(Plane.WorldXY, new Interval(2, 5), new Interval(1, 3)).ToPolyline());
-        using BrepPieces pieces = await RhinoHost.RunAsync(new BrepCut.ByWire(new WireCutter.Closed(IterableNE.create<Curve>(boundary)), Vector3d.ZAxis) { SplitKinkyFaces = true }
+        using BrepPieces pieces = await RhinoHost.RunAsync(new BrepCut.ByWire(IterableNE.create<Curve>(boundary), Vector3d.ZAxis) { SplitKinkyFaces = true }
             .Run(ModelGrid.Model, source));
         Brep remaining = Assert.Single(pieces.Values);
         Brep removed = Assert.Single(pieces.CutAway);

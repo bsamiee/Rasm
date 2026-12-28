@@ -21,9 +21,10 @@ internal sealed class StageLock(FilePath path, FileStream stream, bool unlink) :
               select new StageLock(path, held, unlinkOnDispose))));
 
     internal static IO<StageLock> WaitAcquire(FilePath path, bool unlinkOnDispose)
-        => +Monad.recur(5, delay => TryAcquire(path, unlinkOnDispose).Map(Next.Done<int, StageLock>)
-            | @catch(StorageReason.Contended.IsCauseOf, _ => IO.liftAsync(env => Task.Delay(delay, env.Token).ToUnit())
-                .Map(_ => Next.Loop<int, StageLock>(int.Min(delay * 2, 50)))));
+        => +Monad.recur(5, delay => NativeFiles.OffUi(IO.lift(() => Directory.CreateDirectory(path.Folder)))
+            .Bind(_ => TryAcquire(path, unlinkOnDispose).Map(Next.Done<int, StageLock>)
+                | @catch(static error => StorageReason.Contended.IsCauseOf(error) || NativeFiles.Missing(error),
+                    _ => IO.liftAsync(env => Task.Delay(delay, env.Token).ToUnit()).Map(_ => Next.Loop<int, StageLock>(int.Min(delay * 2, 50))))));
 
     public void Dispose() {
         if (Interlocked.Exchange(ref _disposed, 1) is not 0)
@@ -47,8 +48,7 @@ internal static class FolderLocks {
 
     internal static IO<T> Locked<T>(FolderPath folder, FolderAddress address, IO<T> body)
         => Serialized(folder.To(),
-            (from created in NativeFiles.OffUi(IO.lift(() => Directory.CreateDirectory(folder)))
-             from lockPath in IO.lift(FilePath.From(Path.Join(folder.To(), FolderAddress.Lock)))
+            (from lockPath in IO.lift(FilePath.From(Path.Join(folder.To(), FolderAddress.Lock)))
              from value in StageLock.WaitAcquire(lockPath, unlinkOnDispose: address.Owner is FolderOwner.Caller).Using(_ => body, static (lease, result) => Released(IO.lift(lease.Dispose), result))
              select value).Ensuring(Vacated(address, folder)));
 

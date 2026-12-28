@@ -8,6 +8,7 @@ using MetalPerformanceShaders;
 using ObjCRuntime;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Commands;
@@ -26,10 +27,15 @@ internal sealed record PlannedResource(uint Role, Option<IMTLResource> Object, b
     internal ulong Bit => 1UL << (int)Role;
 }
 
-internal sealed record PlannedWindow(Option<int> Across, Option<int> Down, int Step);
+internal sealed record PlannedWindow(Option<int> Across, Option<int> Down, int Step, [property: Description("Pictures of a stream that decide one, as scheduling_plan counts them")] uint Earlier,
+    [property: Description("Pairs a picture hands on as it got them")] ulong Carried);
 
 internal sealed record PlannedOperation(nint Planner, Func<PinnedMemory, nint> Record, PixelExtent Size, Seq<PlannedResource> Resources) {
     internal ulong Wanted { get; init; }
+
+    [Description("Pairs that hold the state of the frame before")]
+    internal ulong Kept { get; init; }
+
     internal Seq<IMTLResource> Reached { get; init; }
     internal Option<GraphicsStream> Stream { get; init; }
     internal Option<GraphicsShaders> Shaders { get; init; }
@@ -45,7 +51,7 @@ internal sealed record PlannedOperation(nint Planner, Func<PinnedMemory, nint> R
 
     internal scheduling_request Request
         => new() {
-            width = (uint)Size.Width, height = (uint)Size.Height, wanted = Wanted,
+            width = (uint)Size.Width, height = (uint)Size.Height, wanted = Wanted, kept = Kept,
             held = Resources.Filter(static resource => resource.Filled).Fold(0UL, static (held, resource) => held | resource.Bit),
         };
 
@@ -67,8 +73,13 @@ internal sealed record PlannedOperation(nint Planner, Func<PinnedMemory, nint> R
         }
     }
 
+    [Description("How far the operation reads around a pixel, refused where the whole picture decides")]
+    internal Fin<EffectReach> Reach(Type subject)
+        => Window().Bind(window => (window.Across, window.Down).Apply((across, down) => new EffectReach(int.Max(across, down), window.Step)).As()
+            .ToFin(Fault.Of(ImagingReason.Unsupported, subject)));
+
     private static unsafe PlannedWindow Stated(scheduling_plan* plan)
-        => new(SchedulingOutcome.Counted(plan->reach[0]), SchedulingOutcome.Counted(plan->reach[1]), (int)plan->step);
+        => new(SchedulingOutcome.Counted(plan->reach[0]), SchedulingOutcome.Counted(plan->reach[1]), (int)plan->step, plan->earlier, plan->carried);
 
     internal static unsafe Fault<MetalReason> Refused(scheduling_refusal refusal)
         => Optional(Marshal.PtrToStringUTF8((nint)refusal.control)).Match(

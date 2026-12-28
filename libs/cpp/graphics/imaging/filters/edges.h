@@ -98,10 +98,10 @@ typedef struct SUBJECT(pattern) imaging_coherent_lines {
     packed_float4 ink;
     packed_float4 paper;
     Light_weights light MEANING("Shares of the channels in the light a line stands out by");
-    float width MEANING("Width of a line in texels");
-    float threshold MEANING("Least difference in light between a line of that width and its surroundings, as a share of white");
-    float softness MEANING("Rise in that difference from paper to full ink");
-    float coherence MEANING("Reach of the smoothing each way along a line in line widths, 0 to keep every break");
+    float width PARAMETER(parameter_unit_pixel, 0x1p-126F, __FLT_MAX__, "Width of a line in texels") USUAL(0.5F, 16.0F);
+    float threshold PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Least difference in light between a line of that width and its surroundings, as a share of white") USUAL(0.0F, 0.1F);
+    float softness PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Rise in that difference from paper to full ink") USUAL(0.0F, 0.1F);
+    float coherence PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Reach of the smoothing each way along a line in line widths, 0 to keep every break") USUAL(0.0F, 2.0F);
     float fill PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light below which the paper fills with ink, 0 for lines alone") USUAL(0.0F, 0.5F);
     imaging_structure structure MEANING("How the directions along which lines join are gathered, where no form is supplied");
 } imaging_coherent_lines;

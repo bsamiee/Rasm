@@ -335,4 +335,4 @@ def capture_passes(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["StoredPasses"]
+__all__ = ["StoredPasses", "capture_passes"]

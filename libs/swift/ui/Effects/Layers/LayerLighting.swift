@@ -119,8 +119,8 @@ extension LayerLamp {
         case .near(let shape, let position, let height, let facing, let turn):
             Self(
                 placement: .near(
-                    shape.fixed(in: EffectFrame(size: size)), at: .at(position.point(in: size, following: interaction)), height: .points(EffectFrame(size: size).points(height)), facing: facing, turn: turn),
-                intensity: intensity, color: color, focus: focus)
+                    shape.fixed(in: EffectFrame(size: size)), at: .at(position.point(in: size, following: interaction)), height: .points(EffectFrame(size: size).points(height)), facing: facing,
+                    turn: turn), intensity: intensity, color: color, focus: focus)
         }
     }
 
@@ -131,8 +131,8 @@ extension LayerLamp {
         let packed = { (value: SIMD3<Float>) in packed_float3(x: value.x, y: value.y, z: value.z) }
         let none = metal_filtered_texture(handle: 0)
         return metal_light(
-            picture: none, profile: none, masks: 0, shape: source.shape, focus: max(focus, 0), center: packed(source.center), angular_radius: source.radius, across: packed(source.across),
-            mask_count: 0, up: packed(source.up), edge: 0, radiance: packed(source.covered > 0 ? arriving / source.covered : .zero), emitter: 0, fade: 0, reserved: 0)
+            picture: none, profile: none, masks: 0, shape: source.shape, focus: focus, center: packed(source.center), angular_radius: source.radius, across: packed(source.across), mask_count: 0,
+            up: packed(source.up), edge: 0, radiance: packed(source.covered > 0 ? arriving / source.covered : .zero), emitter: 0, fade: 0, reserved: 0)
     }
 
     private func source(in size: CGSize, context: EffectContext) -> Source {
@@ -141,8 +141,7 @@ extension LayerLamp {
         case .near(let shape, let position, let height, let facing, let turn):
             let frame = EffectFrame(size: size)
             let distance = max(Float(frame.points(height)), Float(context.pixelLength))
-            return .near(
-                shape.extent(in: frame, seenFrom: distance), above: position.point(in: size, following: context.interaction), distance: distance, axis: Self.upright(facing), turn: turn)
+            return .near(shape.extent(in: frame, seenFrom: distance), above: position.point(in: size, following: context.interaction), distance: distance, axis: Self.upright(facing), turn: turn)
         }
     }
 
@@ -233,7 +232,7 @@ extension LayerRoom {
             return packed_float3(x: light.x * gain, y: light.y * gain, z: light.z * gain)
         }
         var studio = metal_studio.photographic
-        (studio.sky, studio.horizon, studio.softbox, studio.ground) = (radiance(sky), radiance(horizon), radiance(strip), min(max(ground, 0), 1))
+        (studio.sky, studio.horizon, studio.softbox, studio.ground) = (radiance(sky), radiance(horizon), radiance(strip), ground)
         return studio
     }
 }

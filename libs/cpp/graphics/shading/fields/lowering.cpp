@@ -33,6 +33,7 @@
 #include "section.h"
 #include "shapes.h"
 #include "values.h"
+#include "visits.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -119,6 +120,24 @@ auto lanes_of(const packed_float4& value) -> std::array<float, 4> { return {valu
 
 auto packed(const std::array<float, 4>& lanes) -> packed_float4 { return {lanes[0], lanes[1], lanes[2], lanes[3]}; }
 
+// --- [CONSTANTS]
+
+auto routed(const std::array<float, 4>& levels, field_lane lane) -> std::array<float, 4> {
+    const auto alone = [](float level) static { return std::array{level, level, level, level}; };
+    switch (lane) {
+    case field_lane_x:
+    case field_lane_y:
+    case field_lane_z:
+    case field_lane_w:
+        return alone(levels[std::to_underlying(lane)]);
+    case field_lane_each:
+        return levels;
+    case field_lane_luminance:
+        return alone(0.2126F * levels[0] + 0.7152F * levels[1] + 0.0722F * levels[2]);
+    }
+    __builtin_verbose_trap("fields", "a control follows a lane no case names");
+}
+
 // --- [KINDS]
 
 constexpr auto member(field_member_kind kind, std::size_t offset, std::size_t size = 0UZ) -> field_member {
@@ -195,7 +214,7 @@ constexpr std::array kinds{
     field_type{
         .name = "field_value",
         .size = sizeof(field_value),
-        .constant = [](const void* record, packed_float4, packed_float4* value) -> std::uint32_t {
+        .constant = [](const void* record, const packed_float4*, packed_float4* value) -> std::uint32_t {
             *value = loaded<field_value>(record).value;
             return 1U;
         }
@@ -206,15 +225,42 @@ constexpr std::array kinds{
         .derived = 1U,
         .members = time_members.data(),
         .member_count = time_members.size(),
-        .constant = [](const void* record, packed_float4 clock, packed_float4* value) -> std::uint32_t {
-            const auto moved = field_time_moved(loaded<field_time>(record), clock.x, clock.z);
+        .constant = [](const void* record, const packed_float4* inputs, packed_float4* value) -> std::uint32_t {
+            const auto moved = field_time_moved(loaded<field_time>(record), inputs[0].x, inputs[0].z);
             *value = moved;
             return moved.z == 0.0F ? 1U : 0U;
         },
         .moving = [](const void* record) -> std::uint32_t { return loaded<field_time>(record).pace != 0.0F ? 1U : 0U; }
     },
-    field_type{.name = "field_ramp", .size = sizeof(field_ramp), .members = ramp_members.data(), .member_count = ramp_members.size()},
-    field_type{.name = "field_combination", .size = sizeof(field_combination), .derived = 1U, .members = combination_members.data(), .member_count = combination_members.size()},
+    field_type{
+        .name = "field_ramp",
+        .size = sizeof(field_ramp),
+        .members = ramp_members.data(),
+        .member_count = ramp_members.size(),
+        .constant = [](const void* record, const packed_float4* inputs, packed_float4* value) -> std::uint32_t {
+            const auto held = loaded<field_ramp>(record);
+            *value = field_ramp_measured(held, inputs[0].x);
+            return held.along != 0U ? 1U : 0U;
+        }
+    },
+    field_type{
+        .name = "field_combination",
+        .size = sizeof(field_combination),
+        .derived = 1U,
+        .members = combination_members.data(),
+        .member_count = combination_members.size(),
+        .constant = [](const void* record, const packed_float4* inputs, packed_float4* value) -> std::uint32_t {
+            const auto held = loaded<field_combination>(record);
+            const auto first = routed(lanes_of(inputs[0]), held.first_lane);
+            const auto second = held.second != 0U ? routed(lanes_of(inputs[1]), held.second_lane) : lanes_of(held.other);
+            const auto mask = held.mask != 0U ? routed(lanes_of(inputs[2]), held.mask_lane) : std::array{1.0F, 1.0F, 1.0F, 1.0F};
+            const auto lane = [&](std::size_t index) {
+                return std::lerp(first[index], field_combination_joined(held.operation, first[index], second[index], held.softness), held.share * mask[index]);
+            };
+            *value = {lane(0U), lane(1U), lane(2U), lane(3U)};
+            return 1U;
+        }
+    },
     field_type{
         .name = "field_picture",
         .size = sizeof(field_picture),
@@ -330,24 +376,11 @@ auto between(std::span<const field_knot> knots, field_blend blend, float at, std
 
 auto answer(const Followed& following, const std::array<float, 4>& levels) -> std::array<float, 4> {
     const field_control& control = following.control;
-    const auto level = [&](std::size_t lane) -> float {
-        switch (control.lane) {
-        case field_lane_x:
-        case field_lane_y:
-        case field_lane_z:
-        case field_lane_w:
-            return levels[std::to_underlying(control.lane)];
-        case field_lane_each:
-            return levels[lane];
-        case field_lane_luminance:
-            return 0.2126F * levels[0] + 0.7152F * levels[1] + 0.0722F * levels[2];
-        }
-        __builtin_verbose_trap("fields", "a control follows a lane no case names");
-    };
+    const auto level = routed(levels, control.lane);
     constexpr float middle = 0.5F;
     const auto lane = [&](std::size_t index) {
-        const float at = control.response.measure == field_measure_value ? level(index) : middle;
-        return following.knots.empty() ? level(index) : between(following.knots, control.response.blend, at, index);
+        const float at = control.response.measure == field_measure_value ? level[index] : middle;
+        return following.knots.empty() ? level[index] : between(following.knots, control.response.blend, at, index);
     };
     return {lane(0U), lane(1U), lane(2U), lane(3U)};
 }
@@ -448,6 +481,16 @@ auto earliest(auto faults) -> std::optional<Refused> {
     return std::ranges::fold_left(faults, std::optional<Refused>{}, [](const std::optional<Refused>& held, const std::optional<Refused>& next) { return held ? held : next; });
 }
 
+auto overflows(const Planned& plan) -> bool {
+    const auto scatter = [&] { return loaded<field_scatter>(plan.record.data()).elements; };
+    const auto wider = [](const metal_scatter_parameters& elements) static {
+        return graphics::shading::least_spacing(elements, [](const graphics::shading::Element_seen& element) static { return graphics::shading::Element_reach{.radius = element.size, .swept = 0.0F}; })
+               > double{elements.spacing};
+    };
+    const bool stated = std::ranges::none_of(plan.own, [](const Followed& found) static { return found.control.offset == offsetof(field_scatter, elements.spacing); });
+    return plan.type == field_kind_scatter && stated && wider(scatter());
+}
+
 auto planned(const field_graph& graph, const std::vector<Planned>& before, std::size_t index) -> Planned {
     const field_node& node = borrowed(graph.fields, graph.field_count)[index];
     const field_type& type = type_of(graph, node.type);
@@ -497,13 +540,16 @@ auto planned(const field_graph& graph, const std::vector<Planned>& before, std::
     const auto varying = plan.reads | std::views::filter([&](std::size_t field) { return !before[field].constant.has_value(); }) | std::views::transform([&](std::size_t field) {
         return before[field].source;
     }) | std::ranges::to<std::vector>();
-    const std::array now{graph.time, 0.0F, graph.shutter, 0.0F};
-    const auto clock = plan.inputs.empty() ? now : before[plan.inputs.front().field].constant.value_or(now);
+    const packed_float4 now{graph.time, 0.0F, graph.shutter, 0.0F};
+    const auto given = members_of(type, field_member_kind_field)
+                       | std::views::transform([&](const field_member& held) { return number(held) != 0U && before[number(held) - 1UZ].constant ? packed(*before[number(held) - 1UZ].constant) : now; })
+                       | std::ranges::to<std::vector>();
     packed_float4 value{};
-    const bool even = varying.empty() && plan.own.empty() && type.constant != nullptr && type.constant(plan.record.data(), packed(clock), &value) != 0U;
+    const bool even = varying.empty() && plan.own.empty() && type.constant != nullptr && type.constant(plan.record.data(), given.data(), &value) != 0U;
     const bool surfaced = std::ranges::contains(borrowed(type.members, type.member_count), field_member_kind_surface, &field_member::kind);
     plan.constant = even ? std::optional{lanes_of(value)} : std::nullopt;
-    plan.fault = earliest(plan.own | std::views::transform(fault_of));
+    plan.fault =
+        earliest(plan.own | std::views::transform(fault_of)).or_else([&] { return overflows(plan) ? std::optional{Refused{.cause = field_refusal_visits, .field = index + 1UZ}} : std::nullopt; });
     plan.source = type.derived != 0U && !varying.empty() && std::ranges::all_of(varying, std::bind_front(std::equal_to{}, varying.front())) ? varying.front() : index;
     plan.pieces = !even && (in_piece || surfaced || std::ranges::any_of(plan.reads, [&](std::size_t field) { return before[field].pieces; }));
     return plan;

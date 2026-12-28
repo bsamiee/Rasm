@@ -45,11 +45,12 @@ from rasm.rasters.files.images import ImageFile, read_file
 from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.files import remove_file
 from rasm.records.hashes import content_hash, ContentHash
+from rasm.render.dependencies import content_fingerprint
 from rasm.render.execution.render import private
 from rasm.render.node_previews.targets import Editor, NODE_PREVIEWS, node_views, NodePreviews, NodeView, PreviewTarget, RenderKind, targets
 from rasm.render.previews.compositor import Staging
 from rasm.render.previews.feeds import PreviewPriority
-from rasm.render.previews.fingerprints import content_fingerprint, REVISIONS
+from rasm.render.previews.fingerprints import REVISIONS
 from rasm.render.previews.scene import PreviewScene, Readback
 from rasm.render.previews.studio import PreviewLighting
 from rasm.render.view_layers.overrides import Clay

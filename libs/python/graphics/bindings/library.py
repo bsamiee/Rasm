@@ -33,15 +33,10 @@ class Handle(Buffer, Protocol):
 
 
 class Progress(msgspec.Struct, frozen=True, eq=False):
-    """How far one long call has come, read and stopped from any thread while it runs."""
+    """How far one long call has come, read as `done.value` from 0 to 1 and stopped from any thread while it runs."""
 
     done: ctypes.c_double = msgspec.field(default_factory=ctypes.c_double)
     stopped: ctypes.c_uint32 = msgspec.field(default_factory=ctypes.c_uint32)
-
-    @property
-    def share(self) -> float:
-        """Share of the work done, from 0 to 1."""
-        return self.done.value
 
     @property
     def members(self) -> Mapping[str, object]:
@@ -119,7 +114,7 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
                 return Error(Fault.of(Reason.FAILED, files[0], error))
             if not functions:
                 return Error(Fault.of(Reason.INVALID, files[0], "It was built from other declarations than the listing it is opened with"))
-            reader = failure or ((lambda _: {}) if queue is None else queue.failure)
+            reader = failure or (queue.failure if isinstance(queue, Queue) else lambda _: {})
             return Ok(cls(files=files, records=records, functions=MappingProxyType(functions), queue=queue, failure=reader))
 
         def opened(records: Records, /) -> Outcome[Self]:
@@ -132,7 +127,7 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
                 "archives": None if archives is None else bytes(archives),
                 "shipped": bytes(compiled) if compiled.is_file() else None,
                 "kept": options.get("kept", 0),
-                "memory": {"room": None if queue is None else queue.room},
+                "memory": {"room": queue.room if isinstance(queue, Queue) else None},
             }
             stated = {"interface_digest": int(records.listing.interface.digest, 16), "queue": queue, "shaders": [{"path": bytes(file)} for file in sources], "count": len(sources), "opening": opening}
             library = accumulated(map(present, (_file(path), *sources))).bind(lambda files: loaded(records, files))
@@ -151,7 +146,7 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
     @property
     def pool(self) -> Callable[[], AbstractContextManager[object]]:
         """Scope of each call, which drains what it leaves to the object runtime of its host."""
-        return nullcontext if self.queue is None else self.queue.pool
+        return self.queue.pool if isinstance(self.queue, Queue) else nullcontext
 
     def call(self, name: str, subject: object, /, *arguments: object, **given: object) -> Outcome[None]:
         """Calls a function that answers with a status, whose last argument is added here where it is an error.
@@ -207,10 +202,11 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
             if answer == cases["done"]:
                 return Ok(None)
             status = next((case for case, code in cases.items() if code == answer), str(answer))
+            left = error is not None and bool(error)
             message = f"It answered {status.replace('_', ' ')}" if described is None else msgspec.convert(described(answer), bytes).decode()
-            stated = {"function": name, "status": status, "message": message, **(self.failure(error) if error else {})}
+            stated = {"function": name, "status": status, "message": message, **(self.failure(error) if left else {})}
             failure = msgspec.convert(stated, NativeFailure, strict=False)
-            if error and (release := self._release(last.type)) is not None:
+            if left and (release := self._release(last.type)) is not None:
                 release(error)
         reasons: Mapping[str, StrEnum] = {**Reason.__members__, **NativeReason.__members__}
         return Error(Fault.of(reasons.get(failure.status.upper(), Reason.FAILED), subject, failure, member=failure.control))
@@ -229,7 +225,7 @@ def _file(path: Path, /) -> Path:
     return path.with_name({"darwin": "lib{}.dylib", "win32": "{}.dll"}.get(sys.platform, "lib{}.so").format(path.name))
 
 
-def _bound(image: ctypes.CDLL, records: Records, /) -> dict[str, Callable[..., object]]:
+def _bound(image: ctypes.CDLL, records: Records, /) -> Mapping[str, Callable[..., object]]:
     """Finds the functions of a library, none where it was built from other declarations."""
     interface = records.listing.interface
     functions = {name: records.types.function(signature)((name, image)) for name, signature in interface.functions.items()}

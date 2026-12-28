@@ -20,11 +20,9 @@
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="Egami" />
         <PackageReference Include="LanguageExt.Core" />
-        <PackageReference Include="LanguageExt.Json" />
         <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="NodaTime" />
-        <PackageReference Include="NodaTime.Serialization.SystemTextJson" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="Sep" />
         <PackageReference Include="ShimSkiaSharp" />
@@ -63,7 +61,7 @@
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'ReliefTypes'))" Access="Public" Layout="true" Namespace="$(RootNamespace).Relief" Using="$(RootNamespace).Shading" Presets="false" Plans="exclude" />
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'ProceduralTypes'))" Access="Public" Layout="true" Namespace="$(RootNamespace).Patterns" Using="$(RootNamespace).Shading" Plans="exclude" />
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'MediaTypes'))" Access="Public" Layout="true" Namespace="$(RootNamespace).Media" Using="$(RootNamespace).Shading;static $(RootNamespace).Shading.ShadingTypes" Plans="exclude" />
-        <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'FilmTypes'))" Access="Public" Layout="true" Bodies="true" Namespace="$(RootNamespace).Media" Using="$(RootNamespace).Shading;static $(RootNamespace).Shading.ShadingTypes" Presets="false" Plans="exclude" />
+        <BindingHeader Include="$(NativeSources)imaging/film/emulsions.h;$(NativeSources)imaging/film/frame.h;$(NativeSources)imaging/film/stocks.h" MethodClassName="FilmTypes" Bodies="true" Namespace="$(RootNamespace).Film" Using="$(RootNamespace).Shading;static $(RootNamespace).Shading.ShadingTypes" Presets="false" />
         <BindingHeader Include="$(NativeSources)imaging/print/halftones.h" MethodClassName="ScreenTypes" Bodies="true" Namespace="$(RootNamespace).Media" Using="$(RootNamespace).Shading;static $(RootNamespace).Media.MediaTypes" Presets="false" />
         <BindingHeader Include="$(NativeSources)imaging/print/inks.h;$(NativeSources)imaging/print/paper.h;$(NativeSources)imaging/print/sheet_light.h;$(NativeSources)imaging/print/variation.h" MethodClassName="PrintTypes" Namespace="$(RootNamespace).Media" Using="$(RootNamespace).Shading;static $(RootNamespace).Shading.ShadingTypes" Presets="false" />
         <BindingHeader Include="$(NativeSources)imaging/print/processes.h" MethodClassName="PlateTypes" Bodies="true" Namespace="$(RootNamespace).Media" Using="$(RootNamespace).Shading" />

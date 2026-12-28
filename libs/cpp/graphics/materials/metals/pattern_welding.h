@@ -66,7 +66,7 @@ inline auto material_forging::undone(const Surface_location at, const Pattern_pe
     constexpr float slices = 64.0F;
     const float2 pitch(pieces);
     const auto worked = [&]() -> Billet_place {
-        const Repeating_lattice lattice = repeating(steps(), period);
+        const Repeating_lattice lattice = repeating(steps(), period.on(at));
         const auto face = lattice.stated * in_plane(at);
         const Dual<2> depth = at.along(float3(0.0F, 0.0F, 1.0F));
         const float2 nearest = metal::rint(safe_div(face.value(), pitch));
@@ -115,11 +115,8 @@ inline auto material_forging::undone(const Surface_location at, const Pattern_pe
     const auto dark = with<&metal_surface_properties::conductor, &metal_surface_properties::roughness>(
         held.surface, float4(held.metal_bands().color() * float3(darkened), held.surface.conductor.a), metal::max(roughness, held.surface.roughness));
     const Dual<2> sunk = seen.share * -etch;
-    const Worked_relief met = Worked_relief::found(held);
-    return met.marked(met.height + sunk, 0.0F, 0.0F, etch, laminated ? billet.laminae.thickness : billet.beds.thickness)
-        .left(held)
+    return Worked_relief::sunk(held, sunk, etch, laminated ? billet.laminae.thickness : billet.beds.thickness)
         .replaced(dark, seen.share, held.constituent + 1U)
-        .raised(sunk)
         .with<&Surface_state::element, &Surface_state::taken>(seen.key, held.taken.field() - sunk);
 }
 

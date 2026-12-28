@@ -125,7 +125,7 @@ public closed record LightShape {
             Width = rotation * rectangle.Width,
         };
 
-    public Step<Light> Written() => Step.Write<Light>(light => IO.lift(() => Write(light))) with { Holds = Some(Matches) };
+    public Step<Light> Written() => Step.Write<Light>(light => IO.lift(() => Write(light))) with { Holds = Matches };
 
     internal bool Matches(Light light) => Of(light).Exists(found => found.Exists(shape => shape == this));
 
@@ -200,9 +200,7 @@ public readonly union LightPower(Power, LuminousFlux, LuminousIntensity) {
             _ => None,
         };
 
-    public static Step<Light> Written(Option<LightPower> power) => Step.Write<Light>(light => IO.lift(() => Write(light, power))) with {
-        Holds = Some<Func<Light, bool>>(light => Of(light) == power),
-    };
+    public static Step<Light> Written(Option<LightPower> power) => Step.Write<Light>(light => IO.lift(() => Write(light, power))) with { Holds = light => Of(light) == power };
 
     internal static Fin<Unit> Write(Light light, Option<LightPower> power) {
         Option<(string Key, Action<Light> Apply)> setting = power.Map(static held => held.Setting);
@@ -244,12 +242,12 @@ public sealed record LightSpec(
             SpotExponent.Iter(value => light.SpotExponent = value);
             return LightPower.Write(light, Power).Map(_ => light);
         })) with {
-            Holds = Some<Func<Light, bool>>(light =>
+            Holds = light =>
                 light.IsEnabled == Enabled && light.Intensity == intensity && light.ShadowIntensity == ShadowIntensity &&
                 light.AttenuationVector == AttenuationVector && Conversions.Present(light.Name) == Name &&
                 Conversions.Same(light.Diffuse, diffuse) && Ambient.ForAll(value => Conversions.Same(light.Ambient, value)) &&
                 Specular.ForAll(value => Conversions.Same(light.Specular, value)) && SpotExponent.ForAll(value => light.SpotExponent == value) &&
-                LightPower.Of(light) == Power && Shape.Matches(light)),
+                LightPower.Of(light) == Power && Shape.Matches(light),
         };
     }
 }
@@ -363,7 +361,7 @@ public static class Lights {
         => Step.Write<Light>(light => IO.lift(() => Fault.Unless(exponent is >= 0d and <= 128d, RhinoReason.OutOfRange, exponent).Map(_ => {
             light.SpotExponent = exponent;
             return unit;
-        }))) with { Holds = Some<Func<Light, bool>>(light => light.SpotExponent == exponent) };
+        }))) with { Holds = light => light.SpotExponent == exponent };
 
     public static IO<Unit> Solo(RhinoDoc doc, Guid id, bool enabled)
         => (from row in Editable(doc, id)

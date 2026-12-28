@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <ranges>
 #include <vector>
 
@@ -115,8 +116,17 @@ auto planned(const imaging_defects& settings, const scheduling_request& request)
                 });
             };
             const bool framed = plan.holds(imaging_defects_role_before) && plan.holds(imaging_defects_role_after);
-            const auto before = framed ? plan.required(imaging_defects_role_before, any) : unspotted();
-            const auto after = framed ? plan.required(imaging_defects_role_after, any) : before;
+            const bool moving = plan.holds(imaging_defects_role_before_motion) || plan.holds(imaging_defects_role_after_motion);
+            const auto still = !framed || moving ? unspotted() : Resource::none;
+            const auto beside = [&](imaging_defects_role frame, imaging_defects_role motion) {
+                constexpr auto farthest = std::numeric_limits<std::uint16_t>::max();
+                const auto shown = plan.required(frame, any);
+                const auto way = plan.supplied(motion, plane(scheduling_format_any, 0U, 0U));
+                const std::vector reach{Reach{.across = farthest, .down = farthest}, Reach{.across = 1U, .down = 1U}, Reach{}};
+                return way == Resource::none ? shown : plan.run({.function = "imaging_defects_moved"}, light, {.resources = {shown, way, still}, .reach = reach});
+            };
+            const auto before = framed ? beside(imaging_defects_role_before, imaging_defects_role_before_motion) : still;
+            const auto after = framed ? beside(imaging_defects_role_after, imaging_defects_role_after_motion) : still;
             const Reach around{.across = texels(search.reach), .down = texels(search.reach)};
             const auto found = plan.run({.function = "imaging_defects_found", .weight = 96.0F},
                 settings.growth > 0.0F ? marks : as_role(imaging_defects_role_marks, marks),

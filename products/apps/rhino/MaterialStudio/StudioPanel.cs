@@ -33,14 +33,19 @@ internal static class StudioTools {
     internal static Key Find { get; } = new Key.Named(nameof(Find));
     internal static Key Edit { get; } = new Key.Named(nameof(Edit));
     internal static Key Paint { get; } = new Key.Named(nameof(Paint));
+    internal static Key Compare { get; } = new Key.Named(nameof(Compare));
     internal static Key Place { get; } = new Key.Named(nameof(Place));
+
+    extension(Option<SessionView> session) {
+        internal bool Shows(Key tool) => session.Exists(held => !held.Hidden && held.Panel != PanelState.Closed && held.Tool == tool);
+    }
 
     internal static StateScope<StudioState, MaterialFinish> Finished { get; } = new(static state => state.Finish) {
         Write = Some<Func<StudioState, MaterialFinish, Fin<StudioState>>>(static (state, finish) => state.With(finish)),
     };
 
     private static readonly Group<StudioState> s_material = new(
-        Row.Of<StudioState, string>("Name", static state => Some(state.Title), static (state, name) => state with { Name = Conversions.Present(name.Trim()) }),
+        Row.Of<StudioState, string>("Name", static state => Some(state.Title), static (state, name) => state with { Edited = state.Edited with { Name = Conversions.Present(name.Trim()) } }),
         Row.Run<StudioState>("Refresh Images", static state => state.Refresh) with {
             Shown = static state => state.Finish.Exists(static finish => !finish.Design.Images.IsEmpty),
         },
@@ -63,14 +68,14 @@ internal static class StudioTools {
 
     internal static Seq<Tool<StudioState>> All { get; } = [
         new Tool<StudioState>(nameof(Find), MaterialGallery.Groups) {
-            Key = Find, Help = "Name, trade word or control", Actions = MaterialFiles.Sources, Focus = Some(new Key.Named(nameof(Search)).Under(Find)),
+            Help = "Name, trade word or control", Actions = MaterialFiles.Sources, Focus = Some(new Key.Named(nameof(Search)).Under(Find)),
         },
         new Tool<StudioState>(nameof(Edit), [s_material, StateEditor.Library, StateEditor.States, .. PhysicalEditor.Groups, MixEditor.Mix, Laying.Again, Inlay.Drawing, BondEditor.Bond, JointEditor.Joints, HistoryEditor.Age, Building.Guide, Controls]) {
-            Key = Edit, Help = "Find a control", Shown = static state => state.Appearance.IsSome,
+            Help = "Find a control", Shown = static state => state.Appearance.IsSome,
         },
-        new Tool<StudioState>(nameof(Paint), RepairBrush.Groups) { Key = Paint, Shown = static state => state.Stored.IsSome && state.Finish.IsSome },
-        new Tool<StudioState>("Compare", Comparison.Groups) { Shown = static state => state.Appearance.IsSome },
-        new Tool<StudioState>(nameof(Place), Placement.Groups) { Key = Place, Shown = static state => state.Appearance.IsSome },
+        new Tool<StudioState>(nameof(Paint), RepairBrush.Groups) { Shown = static state => state.Stored.IsSome && state.Finish.IsSome },
+        new Tool<StudioState>(nameof(Compare), Comparison.Groups) { Shown = static state => state.Appearance.IsSome },
+        new Tool<StudioState>(nameof(Place), Placement.Groups) { Shown = static state => state.Appearance.IsSome },
         new Tool<StudioState>("Send", MaterialFiles.Groups.Add(BrickSolids.Rows)),
     ];
 }
@@ -97,7 +102,7 @@ internal static class StudioPanel {
         Search = Some<Shortcut>(new Shortcut.Pressed('f')),
         SearchArrangement = Some<Arrangement>(MaterialGallery.Tiles),
         Dropped = Some(MaterialGallery.Dropped),
-        Cancel = static (state, session, _) => (session.Hidden, session.Panel == PanelState.Undocked, state.Bench.Rival.IsSome || state.Bench.Tried.IsSome || state.Bench.SettingOut.IsSome) switch {
+        Cancel = static (state, session, _) => (session.Hidden, session.Panel == PanelState.Undocked, state.Bench.Compared.IsSome || state.Bench.Tried.IsSome || state.Bench.SettingOut.IsSome) switch {
             (false, _, _) when state.Bench.Laying.Picks => Some(state.Bring(static bench => bench with { Laying = bench.Laying.Rested() })),
             (false, true, _) => Some(Close(state.Document)),
             (false, false, true) => Some(state.Bring(static bench => bench.With(bench.Subject) with { SettingOut = None })),
@@ -110,7 +115,7 @@ internal static class StudioPanel {
         Clock = TimeProvider.System,
         Placement = new DockPlacement.Beside(Rhino.UI.PanelIds.Materials),
         Model = static state => Placement.Model(state) + MixEditor.Model(state) + BondEditor.Model(state) + Laying.Model(state) + RepairBrush.Outlined(state) + Reach.Outlined(state),
-        InViewport = Some(Comparison.Divided),
+        InViewport = Some(Comparison.Divider),
         Subjects = static state => state.Selected.Map(static row => row.Bounds),
         Drafted = StudioState.Drafted,
         Observe = StudioState.Observe,

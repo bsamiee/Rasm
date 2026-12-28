@@ -14,6 +14,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/scatter.h"
+#include "graphics/shading/fields/visits.hpp"
 #include "sprites.h"
 #include "visits.hpp"
 
@@ -40,15 +41,19 @@ auto strata(const metal_scatter_parameters& elements) -> std::uint32_t {
 }
 
 auto walked(const metal_population_parameters& population, float contact, float margin) {
-    return [contact, margin, ends = largest_elements(population.elements)](const metal_population_parameters& asked) {
-        return visited(asked, ends, [&](const Element_seen& element) { return Element_reach{.radius = (contact * element.size) + margin, .swept = 0.0F}; }, std::numeric_limits<float>::infinity());
+    return [contact, margin, ends = shading::largest_elements(population.elements)](const metal_population_parameters& asked) {
+        return visited(
+            asked,
+            ends,
+            [&](const shading::Element_seen& element) { return shading::Element_reach{.radius = (contact * element.size) + margin, .swept = 0.0F}; },
+            std::numeric_limits<float>::infinity());
     };
 }
 
 auto across(const population_emission& emission, float tile) -> Visits { return walked(emission.population, 0.0F, 0.5F * std::numbers::sqrt2_v<float> * tile)(emission.population); }
 
 auto beside(const population_emission& emission) {
-    return walked(emission.population, emission.contact, emission.clearance + (emission.contact * largest_elements(emission.population.elements).widest()));
+    return walked(emission.population, emission.contact, emission.clearance + (emission.contact * shading::largest_elements(emission.population.elements).widest()));
 }
 
 auto parted(const population_emission& emission) -> bool { return emission.clearance > 0.0F || emission.contact > 0.0F; }
@@ -124,8 +129,8 @@ auto drawable(const effect_population_layer& layer, std::uint32_t width, std::ui
     const auto pixel = 1.0F / static_cast<float>(std::min(width, height));
     const auto& sprite = layer.sprite;
     const auto crowd = sprite.crowding > 0.0F && sprite.style.inverted == 0U ? 2.0F * sprite.crowding / (pixel * pixel) : std::numeric_limits<float>::infinity();
-    const auto ends = largest_elements(layer.population.elements);
-    const auto reach = [&](const Element_seen& element) { return Element_reach{.radius = population_sprite_reach(sprite, element.size, element.scale, pixel), .swept = 0.0F}; };
+    const auto ends = shading::largest_elements(layer.population.elements);
+    const auto reach = [&](const shading::Element_seen& element) { return shading::Element_reach{.radius = population_sprite_reach(sprite, element.size, element.scale, pixel), .swept = 0.0F}; };
     constexpr Population_controls controls{.elements = "population.elements.spacing", .clusters = "population.clusters.spacing", .members = "population.clusters.gain"};
     return within_visits(layer.population, float{population_most_painted}, controls, [&](const metal_population_parameters& asked) { return visited(asked, ends, reach, crowd); });
 }
@@ -160,7 +165,7 @@ extern "C" auto effect_population_plan(const effect_population* population, cons
 }
 
 extern "C" auto effect_population_layer_fits(const effect_population_layer* layer, std::uint32_t width, std::uint32_t height, scheduling_refusal* refusal) noexcept -> bool {
-    return answered(every(within("width", width, 1.0, greatest_finite), within("height", height, 1.0, greatest_finite)).and_then([&] { return drawable(*layer, width, height); }), refusal);
+    return scheduling::answered(scheduling::sized({.width = width, .height = height}).and_then([&] { return drawable(*layer, width, height); }), refusal);
 }
 
 extern "C" auto effect_population_sprites_plan(const effect_population_sprites* sprites, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept

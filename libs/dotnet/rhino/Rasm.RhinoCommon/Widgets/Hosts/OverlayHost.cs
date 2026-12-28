@@ -1,7 +1,6 @@
 using System.Drawing;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
-using Eto.Forms;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.RhinoCommon.Display.Drawing;
@@ -19,7 +18,6 @@ using Rasm.Skia.Input;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.ApplicationSettings;
-using Rhino.Commands;
 using Rhino.Display;
 using Rhino.UI;
 using Wacton.Unicolour;
@@ -34,7 +32,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         internal bool Same(Contact other) => Site == other.Site && DisplayIdentity.Same(Part, other.Part);
     }
 
-    private sealed record Capture(Contact Contact, bool Modal, object Request, Option<Key> Mark);
+    private sealed record Capture(Contact Contact, PartHold Hold, object Request, Option<Key> Mark);
 
     private enum Activation { Gesture, Click, Alternate }
 
@@ -47,7 +45,6 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private readonly EditSamples _edits;
     private readonly Ref<Option<Contact>> _hovered = Ref(Option<Contact>.None);
     private readonly Ref<Option<Capture>> _pressed = Ref(Option<Capture>.None);
-    private readonly Ref<Option<Owned<Unit>>> _grips = Ref(Option<Owned<Unit>>.None);
     private readonly Ref<HashSet<ViewportIdentity>> _ports = Ref(HashSet<ViewportIdentity>());
     private readonly Ref<KeyModifiers> _modifiers = Ref(KeyModifiers.None);
     private readonly Paintings _paintings;
@@ -68,7 +65,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         _control = new(() => new PartControl(this) { BoundToActiveView = ActiveView, DisplayOrder = 1 });
         Scope = edits.Scoped(ScalarScope.Resting((part, state) => Stated(None, part, state), () => _modifiers.Value, 1d) with {
             Control = (pane, control, at) => source.Controls.Find((pane, control)).Map(box =>
-                new Point3d(box.Left + box.Width * (float)at.X, box.Top + box.Height * (float)at.Y, 0d)).IfNone(Point3d.Unset),
+                new Point2d(box.Left + box.Width * (float)at.X, box.Top + box.Height * (float)at.Y)).IfNone(Point2d.Unset),
         });
         _current = Atom(Frame(first, state, palette, new object()));
     }
@@ -138,7 +135,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                Defined = IO.lift(() => host.Shown),
                IsAdopting = () => host.Shown.AwaitingSamples,
                Painted = pipeline => IO.lift(() => Volatile.Read(ref host._closed) ? unit : host._current.Value.Paint(pipeline)),
-               Edits = Some(edits),
+               Edits = edits,
                Pressed = (doc, viewport, at) => ViewportIdentity.Of(viewport.ParentView, viewport.Id)
                    .Bind(site => host.Hit(site, viewport, new Point2d(at.X, at.Y), viewport.ParentView?.DisplayPipeline?.DpiScale ?? 1d, capture: true))
                    .Match(Some: hit => host.Run(doc, hit, Activation.Click), None: static () => unitIO),
@@ -173,7 +170,6 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                    .Map(static dismissed => dismissed.IsSome),
                IO.lift(_focus.Release).Map(static _ => true)).ExistsM(identity).Map(unit).OnMainThread)
            from pointed in Register(_control.Value)
-           from grips in Regripped
            from drawn in overlay.Document.Match(Some: Drawn, None: () => DocumentEvents.Each(Drawn))
            select unit;
 
@@ -218,19 +214,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private IO<Unit> Register(UserInterfaceObjectBase item)
         => Scopes.Acquired(Calls.Accepted(() => _source.Host is WidgetHost.Overlay { Document.IsNone: true }
             ? item.RegisterForAllDocuments()
-            : _document.ViewUserInterface.Add(item)), _ => IO.lift(item.Unregister)
-                .Ensuring(IO.lift(() => Optional(item as GripUserInterfaceObject).Iter(static grip => grip.Constrain(curve: null))))
-                .OnMainThread).OnMainThread;
-
-    private IO<Unit> Regripped => (_source.Host, Presence, _pressed.Value.IsSome) switch {
-        (WidgetHost.Overlay { Accepts.IsNone: true } overlay, { Visible: true, Enabled: true }, false) when !overlay.Restricted || ActiveView =>
-            Scopes.Replace(_grips, Shown.Parts.Filter(part => part.Viewport.IsNone && _current.Value.Live(part)).Choose(Gripped).IterM(grip => {
-                grip.BoundToActiveView = ActiveView;
-                return Register(grip);
-            })),
-        (WidgetHost.Overlay, { Visible: true, Enabled: true }, true) => unitIO,
-        (WidgetHost.Overlay or WidgetHost.DocumentObject or WidgetHost.Unselectable or WidgetHost.Grips or WidgetHost.Drawn, _, _) => Scopes.Clear(_grips),
-    };
+            : _document.ViewUserInterface.Add(item)), _ => IO.lift(item.Unregister).OnMainThread).OnMainThread;
 
     private IO<Unit> Refreshed(Func<object> request)
         => (from token in IO.lift(request)
@@ -241,94 +225,35 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             from installed in _current.SwapIO(_ => frame)
             from accepted in IO.lift(() => _adopted(defined.Widget, defined.State))
             from published in _cameras.Unserved(painted.Pictures)
-            let images = toHashSet(painted.Widget.Parts.Bind(static part => part.Primitives.Choose(static primitive => primitive switch {
-                Primitive.Image { Of: var image } => Some(image),
-                Primitive.Inset.Pixels { Picture: var image } => Some<DisplayImage>(image),
-                Primitive.Geometry or Primitive.Built or Primitive.Sector or Primitive.Path or Primitive.Samples or Primitive.Ruler
-                    or Primitive.Shape or Primitive.Label or Primitive.Field or Primitive.Burst or Primitive.Inset.Model
-                    or Primitive.Inset.Texture or Primitive.Painting or Primitive.Object or Primitive.Grip or CameraPicture => None,
-            })))
+            let images = toHashSet(painted.Widget.Parts.Bind(static part => part.Primitives.Bind(static primitive => primitive.Images)))
             from retired in IO.lift(() => toSeq(_bitmaps.Keys).Filter(asset => asset.Asset.Source is { } image && !images.Contains(image))
                 .Strict().Iter(asset => ignore(_bitmaps.TryRemove(asset))))
             from reconciled in Reconciled
-            from placed in when(_source.Host is WidgetHost.Overlay, Regripped >> Repainted).As()
+            from repainted in when(_source.Host is WidgetHost.Overlay, Repainted).As()
             select unit).OnMainThread;
-
-    // --- [GRIPS]
-
-    private Option<GripUserInterfaceObject> Gripped(WidgetPart part)
-        => (part.Input switch {
-            PartInput.Hold { Drag.Motions: [PartMotion.Translate { Axes: { Single: true } axes } translate] }
-                => translate.Framed(Scope).ToOption().Map<GripUserInterfaceObject>(frame => new AxisGrip(this, part, axes.Along(frame)[0])),
-            PartInput.Hold { Drag.Motions: [PartMotion.Rotate { Axes.Single: true } rotate] }
-                => from circle in rotate.Turning(Scope, part.Anchor(Scope))
-                   from view in Optional(_document.Views.ActiveView)
-                   select (GripUserInterfaceObject)new TurnGrip(this, part, circle.Plane,
-                       view.ActiveViewport.WorldToClient(circle.Center).DistanceTo(view.ActiveViewport.WorldToClient(circle.PointAt(0d))) / view.DisplayPipeline.DpiScale),
-            PartInput.Hold { Drag: { Motions: [PartMotion.Along or PartMotion.Translate or PartMotion.Rotate] } drag } => Some<GripUserInterfaceObject>(new PointGrip(this, part, drag)),
-            PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Hold or PartInput.Enclose or PartInput.Carry => None,
-        }).Map(grip => part.Primitives.Choose(static primitive => Optional(primitive as Primitive.Grip)).Head.Fold(grip, Dressed));
-
-    private static GripUserInterfaceObject Dressed(GripUserInterfaceObject grip, Primitive.Grip spec) {
-        spec.Marker.Iter(shape => grip.GripShape = shape);
-        spec.Radius.Iter(radius => grip.GripRadius = radius);
-        spec.Stroke.Iter(stroke => grip.GripStrokeWidth = stroke);
-        grip.GripShapeRotationRadians = (float)spec.Rotation;
-        _ = (grip, spec.Direction) switch {
-            (DirectionGripUserInterfaceObject direction, { IsSome: true } marked) => marked.Iter(mark => {
-                mark.Length.Iter(length => direction.DirectionLineLength = length);
-                mark.Arrow.Iter(arrow => direction.ArrowShape = arrow);
-                mark.ArrowRadius.Iter(radius => direction.ArrowRadius = radius);
-                direction.OneWay = mark.OneWay;
-                direction.GripPointVisible = mark.PointShown;
-            }),
-            _ => unit,
-        };
-        return grip;
-    }
-
-    private IO<Unit> Begun(WidgetPart part, MouseState mouse)
-        => IO.lift(() => mouse.At((site, viewport, client) => {
-            ScalarScope scope = _current.Value.Captured(viewport, client, mouse.DpiScale, part);
-            return Some(new Contact(site, part, part.Anchor(scope), None, client, mouse.DpiScale, scope, None));
-        }).Filter(contact => _pressed.Value.IsNone && Accepted(contact))).Bind(contact => contact.Traverse(at =>
-            Pressed(at, modal: false).Bind(held => Written(held, at.Anchor, EditPhase.Begin)
-                .Ensuring(result => result.IsFail ? Finish(held, cancel: true) : unitIO))).As().Map(unit)).OnMainThread;
-
-    private IO<Unit> Moved(WidgetPart part, Func<Point3d> resolve, EditPhase phase, MouseState mouse)
-        => IO.lift(() => _pressed.Value.Filter(held => !held.Modal && DisplayIdentity.Same(held.Contact.Part, part))).Bind(held =>
-            held.Traverse(capture => mouse.At((site, _, _) => Conversions.Present(capture.Contact.Site == site, unit)).IsSome
-                ? IO.lift(resolve).Bind(to => phase == EditPhase.Commit ? Commit(capture, () => Written(capture, to, phase))
-                    : Written(capture, to, phase).Ensuring(outcome => outcome.IsFail ? Finish(capture, cancel: true) : unitIO))
-                : phase == EditPhase.Commit ? Finish(capture, cancel: true) : unitIO).As().Map(unit)).OnMainThread;
 
     // --- [CAPTURES]
 
-    private IO<Unit> Written(Capture capture, Point3d to, EditPhase phase)
-        => capture.Contact is { Part.Input: PartInput.Hold { Drag: var drag } } contact
-            ? _source.Together(drag.Moved(contact.Scope, contact.Anchor, to, phase, feedback: _edits.Feedback(capture), carriers: contact.Part.Motions))
-            : unitIO;
-
-    private IO<Capture> Pressed(Contact contact, bool modal)
-        => from held in IO.lift(() => new Capture(contact, modal, _current.Value.Request, contact.Part.Input is PartInput.Hold
-               ? contact.Part.HoverKey.Map(static key => key with { }) : None))
+    private IO<Capture> Pressed(Contact contact)
+        => from held in IO.lift(() => new Capture(contact, new PartHold(contact.Part, contact.Scope, contact.Anchor, _edits, new object()) {
+            Contact = Some((contact.Site.Id, contact.Client, contact.Dpi, contact.Surface)), Theme = _source.Theme,
+        }, _current.Value.Request, contact.Part.Input is PartInput.Hold ? contact.Part.HoverKey.Map(static key => key with { }) : None))
            from current in _pressed.Exchange(active => active.IsNone ? Some(held) : active)
            from acquired in IO.lift(Fault.Unless(current.IsNone, RhinoReason.Declined, contact.Site.Id))
            from holding in when(Holds.Follows(contact.Part.Input), Holds.Began(this, contact.Site.Document)).As()
            from focused in IO.lift(() => contact.Part.StableTarget.Filter(_ => _current.Value.Live(contact.Part))
                .Match(Some: key => _focus.Claim(contact.Site.Id, key), None: _focus.Release))
-           from sampled in (_edits.Started([contact.Part], held) >> _source.Captured.SwapIO(_ => held.Mark).Map(unit))
+           from sampled in (held.Hold.Started >> _source.Captured.SwapIO(_ => held.Mark).Map(unit))
                .Ensuring(outcome => outcome.IsFail ? Finish(held, cancel: true) : unitIO)
            select held;
 
     private IO<Unit> Finish(Capture capture, bool cancel)
-        => Released(capture).Bind(released => released ? when(cancel, Written(capture, capture.Contact.Anchor, EditPhase.Cancel)).As()
-            .Ensuring(_edits.Release(capture).Map(unit)) : unitIO);
+        => Released(capture).Bind(released => !released ? unitIO : cancel ? capture.Hold.Cancelled : capture.Hold.Released);
 
     private IO<Unit> Commit(Capture capture, Func<IO<Unit>> publish)
         => IO.lift(() => Fault.Unless(Accepted(capture.Contact), RhinoReason.Declined, capture.Contact.Site.Id)).Bind(_ => Released(capture))
-            .Bind(released => released ? publish().Ensuring(outcome => outcome.IsFail && _pressed.Value.IsNone
-                    ? Written(capture, capture.Contact.Anchor, EditPhase.Cancel) : unitIO).Ensuring(_edits.Release(capture).Map(unit))
+            .Bind(released => released
+                ? publish().Ensuring(outcome => outcome.IsFail && _pressed.Value.IsNone ? capture.Hold.Cancelled : capture.Hold.Released)
                 : IO.fail<Unit>(Fault.Of(RhinoReason.Declined, capture.Contact.Site.Id)));
 
     private IO<bool> Released(Capture capture)
@@ -398,32 +323,34 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         WidgetPart part = contact.Part;
         string prompt = (part.Tooltip | part.Input.Held.Map(static bound => bound.Name)).IfNone(typeof(TState).Name);
         Point3d at = (contact.Image || contact.Surface).IfNone(contact.Anchor);
+        IO<Unit> Asked(Capture capture, Prompt<Unit> asking) => (asking with {
+            Accepts = asking.Accepts with {
+                Changed = Some(new ChangedEntry<Unit>(HostEvent.Of(_pressed).Choose(held => Conversions.Present(
+                    !held.Exists(active => ReferenceEquals(active, capture)), unit)), IO.fail<Unit>(Errors.Cancelled))),
+            },
+        }).Ask(doc);
+
         IO<Unit> Perform(Capture capture) => (activation switch { Activation.Alternate => part.Secondary, Activation.Click => part.Click, Activation.Gesture => None }).Match(
             Some: edit => Commit(capture, () => edit.Invoke([], at, Some(contact.Site.Id))),
             None: () => activation is Activation.Alternate ? unitIO : part.Input switch {
                 PartInput.Press { Run: var edit } => Commit(capture, () => edit.Invoke([], at, Some(contact.Site.Id))),
                 PartInput.Choose { Of: var bound, Value: var value } => Commit(capture, () => _source.Together(IO.lift(BoundComponents.For(bound)
                     .Bind(codec => codec.Written([value], EditPhase.Commit))).Bind(static write => write))),
-                PartInput.Hold => part.Held(doc, contact.Scope, PickMoment.Release, _source.Together, _source.Theme,
-                        feedback: _edits.Feedback(capture), contact: Some((contact.Site.Id, contact.Client, contact.Dpi, contact.Surface)),
-                        anchor: Some(contact.Anchor)).Bind(held => held.Match(
-                            Some: request => Prompt.Of(prompt, request.Request, pick => Commit(capture, () => request.Commit(pick))).Ask(doc),
-                            None: static () => unitIO)).Bracket(),
-                PartInput.Enclose { Members: var members } => Prompt.Of(prompt, new WindowRequest(WindowShape.Rectangle), IO<Unit> (WindowPick pick) =>
+                PartInput.Hold => capture.Hold.Requested(doc, PickMoment.Release).Bind(asked => Asked(capture, capture.Hold.Typed(
+                    Prompt.Of(prompt, asked.Request, pick => Commit(capture, () => asked.Commit(pick))), edit => Commit(capture, () => edit)))).Bracket(),
+                PartInput.Enclose { Members: var members } => Asked(capture, Prompt.Of(prompt, new WindowRequest(WindowShape.Rectangle), IO<Unit> (WindowPick pick) =>
                     Commit(capture, () => pick.At.Match(
                         Left: static IO<Unit> (System.Drawing.Point _) => unitIO,
                         Right: IO<Unit> (Rectangle area) => pick.View.Filter(view => view.ParentView == Some(contact.Site.View))
                         .Map(_ => Viewports.With(doc, contact.Site.Id, held => _source.Together(members
                             .Map(member => (Member: member, Client: held.Viewport.WorldToClient(member.At.Value(contact.Scope))))
                             .Filter(row => area.Contains(System.Drawing.Point.Round(new PointF((float)row.Client.X, (float)row.Client.Y))))
-                            .IterM(row => row.Member.Flag.Write(EditPhase.Commit, value: true))))).IfNone(unitIO)))).Ask(doc),
-                PartInput.Carry { Drop: var drop, Onto: var onto } => Prompt.Of(prompt, new ObjectRequest(onto) { End = new SelectionEnd.OnEnter() }, picked =>
-                    Commit(capture, () => picked.Head.Map(target => drop.Invoke(picked, target.SelectionPoint(), Some(contact.Site.Id))).IfNone(unitIO))).Ask(doc),
+                            .IterM(row => row.Member.Flag.Write(EditPhase.Commit, value: true))))).IfNone(unitIO))))),
+                PartInput.Carry { Drop: var drop, Onto: var onto } => Asked(capture, Prompt.Of(prompt, new ObjectRequest(onto) { End = new SelectionEnd.OnEnter() }, picked =>
+                    Commit(capture, () => picked.Head.Map(target => drop.Invoke(picked, target.SelectionPoint(), Some(contact.Site.Id))).IfNone(unitIO)))),
                 PartInput.Passive => unitIO,
             });
-        return Pressed(contact, activation is not Activation.Alternate && (activation is not Activation.Click || part.Click.IsNone)
-            && (part.Input is PartInput.Hold or PartInput.Enclose or PartInput.Carry))
-            .Bind(held => Perform(held).Ensuring(outcome => Finish(held, cancel: outcome.IsFail)));
+        return Pressed(contact).Bind(held => Perform(held).Ensuring(outcome => Finish(held, cancel: outcome.IsFail)));
     }
 
     // --- [DRAWING]
@@ -469,10 +396,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     // --- [OBJECTS]
 
-    private sealed class PartControl(OverlayHost<TState> host)
-        : UserInterfaceControl(System.Drawing.Point.Empty, new Size((int)Screen.DisplayBounds.Width, (int)Screen.DisplayBounds.Height)) {
+    private sealed class PartControl(OverlayHost<TState> host) : ViewControl<(Contact Contact, Activation Activation)> {
         private Option<(Contact Contact, Activation Activation)> _armed;
-        private Option<(Contact Contact, Activation Activation)> _submitted;
         private Option<(uint View, PointF At)> _sampled;
 
         private static bool Takes(WidgetPart part, MouseButton button) => button switch {
@@ -493,8 +418,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         }
 
         internal bool Disarm(Func<Contact, bool> matches) {
-            (bool armed, bool submitted) = (_armed.Exists(press => matches(press.Contact)), _submitted.Exists(press => matches(press.Contact)));
-            (_armed, _submitted) = (armed ? None : _armed, submitted ? None : _submitted);
+            (bool armed, bool submitted) = (_armed.Exists(press => matches(press.Contact)), Submitted.Exists(press => matches(press.Contact)));
+            (_armed, Submitted) = (armed ? None : _armed, submitted ? None : Submitted);
             return armed || submitted;
         }
 
@@ -539,75 +464,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             down.Bind(press => Over(mouse, press)).Iter(press => Submit(mouse, press));
         }
 
-        private Unit Submit(MouseState mouse, (Contact Contact, Activation Activation) ticket) {
-            _submitted = Some(ticket);
-            RunCommand(mouse);
-            return unit;
-        }
-
-        protected override Result OnRunCommand(RhinoDoc doc, RunMode mode, MouseState mouse) {
-            Option<(Contact Contact, Activation Activation)> submitted = _submitted;
-            _submitted = None;
-            return submitted.Filter(ticket => host.Eligible(doc, ticket.Contact)).Match(
-                Some: ticket => Session.Run(host.RunAccepted(doc, ticket.Contact, ticket.Activation)).Match(Succ: static _ => Result.Success,
-                    Fail: static error => error.Only(RhinoReason.Declined) ? Result.Cancel : Result.Failure),
-                None: static () => Result.Nothing);
-        }
-    }
-
-    private sealed class AxisGrip(OverlayHost<TState> host, WidgetPart part, Vector3d axis) : DirectionGripUserInterfaceObject(part.Anchor(host.Scope), axis) {
-        protected override void OnMouseDown(MouseState mouse)
-            => ignore(Session.Run(host.Begun(part, mouse) >> IO.lift(() => base.OnMouseDown(mouse))));
-
-        protected override void OnDrag(Point3d newLocation, MouseState mouse)
-            => ignore(Session.Run(host.Moved(part, () => {
-                base.OnDrag(newLocation, mouse);
-                return GripLocation;
-            }, EditPhase.Preview, mouse)));
-
-        protected override void OnMouseUp(MouseState mouse) => ignore(Session.Run(host.Moved(part, () => GripLocation, EditPhase.Commit, mouse)));
-    }
-
-    private sealed class TurnGrip(OverlayHost<TState> host, WidgetPart part, Plane pivot, double pixels) : RotationGripUserInterfaceObject(pivot, pixels) {
-        private Point3d _turned = part.Anchor(host.Scope);
-        private readonly (Vector3d Axis, Point3d Origin) _pivot = (pivot.ZAxis, pivot.Origin);
-
-        protected override void OnMouseDown(MouseState mouse)
-            => ignore(Session.Run(host.Begun(part, mouse) >> IO.lift(() => {
-                _turned = host._pressed.Value.Map(static capture => capture.Contact.Anchor).IfNone(() => part.Anchor(host.Scope));
-                base.OnMouseDown(mouse);
-            })));
-
-        protected override void OnRotationDrag(double angle, MouseState mouse)
-            => ignore(Session.Run(host.Moved(part, () => {
-                base.OnRotationDrag(angle, mouse);
-                return _turned = Transform.Rotation(angle, _pivot.Axis, _pivot.Origin) * _turned;
-            }, EditPhase.Preview, mouse)));
-
-        protected override void OnMouseUp(MouseState mouse) => ignore(Session.Run(host.Moved(part, () => _turned, EditPhase.Commit, mouse)));
-    }
-
-    private sealed class PointGrip : GripUserInterfaceObject {
-        private readonly OverlayHost<TState> _host;
-        private readonly WidgetPart _part;
-
-        public PointGrip(OverlayHost<TState> host, WidgetPart part, Drag drag) : base(part.Anchor(host.Scope)) {
-            (_host, _part) = (host, part);
-            ObjectSnapPermitted = drag.Guide.Permits.HasFlag(GuidePermits.ObjectSnap);
-            SetSnapPoints(drag.SnapPoints);
-            drag.Motions.Choose(static motion => Optional(motion as PartMotion.Along)).Head
-                .Iter(along => ignore(along.Track.OnCurve(host.Scope, curve => Fin.Succ(fun(() => Constrain(curve))()))));
-        }
-
-        protected override void OnMouseDown(MouseState mouse)
-            => ignore(Session.Run(_host.Begun(_part, mouse) >> IO.lift(() => base.OnMouseDown(mouse))));
-
-        protected override void OnDrag(Point3d newLocation, MouseState mouse)
-            => ignore(Session.Run(_host.Moved(_part, () => {
-                base.OnDrag(newLocation, mouse);
-                return GripLocation;
-            }, EditPhase.Preview, mouse)));
-
-        protected override void OnMouseUp(MouseState mouse) => ignore(Session.Run(_host.Moved(_part, () => GripLocation, EditPhase.Commit, mouse)));
+        protected override IO<Unit> Ran(RhinoDoc doc, (Contact Contact, Activation Activation) work)
+            => IO.lift(() => Fault.Unless(host.Eligible(doc, work.Contact), RhinoReason.Declined, work.Contact.Site.Id))
+                .Bind(_ => host.RunAccepted(doc, work.Contact, work.Activation));
     }
 }

@@ -287,13 +287,7 @@
                 { "stage": "material_log", "base": "rosewood" },
                 {
                     "stage": "material_mixture",
-                    "share": {
-                        "field": "leaves",
-                        "knots": [
-                            [0.0, 1.0],
-                            [0.0, 0.0]
-                        ]
-                    },
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0 }, "second": "leaves", "share": 1.0 } },
                     "with": [
                         {
                             "stage": "material_sawing",
@@ -326,13 +320,7 @@
                 },
                 {
                     "stage": "material_mixture",
-                    "share": {
-                        "field": "petals",
-                        "knots": [
-                            [0.0, 1.0],
-                            [0.0, 0.0]
-                        ]
-                    },
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0 }, "second": "petals", "share": 1.0 } },
                     "with": [
                         {
                             "stage": "material_sawing",
@@ -376,29 +364,13 @@
                 },
                 {
                     "stage": "material_mixture",
-                    "share": {
-                        "field": "eye",
-                        "knots": [
-                            [0.006, 1.0],
-                            [0.006, 0.0]
-                        ]
-                    },
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.006 }, "second": "eye", "share": 1.0 } },
                     "with": [
                         { "stage": "material_sawing", "base": "end" },
                         { "stage": "material_log", "base": "purpleheart" }
                     ]
                 },
-                {
-                    "stage": "material_adjustment",
-                    "base": "hide_glue",
-                    "share": {
-                        "field": "joints",
-                        "knots": [
-                            [0.0001, 1.0],
-                            [0.0001, 0.0]
-                        ]
-                    }
-                },
+                { "stage": "material_adjustment", "base": "hide_glue", "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0001 }, "second": "joints", "share": 1.0 } } },
                 { "stage": "material_tooling", "base": "sanded" },
                 { "stage": "material_engraving", "base": "flower_veins" },
                 { "stage": "material_filling", "base": "mastic" },
@@ -419,13 +391,7 @@
                 { "stage": "material_log", "base": "mahogany" },
                 {
                     "stage": "material_mixture",
-                    "share": {
-                        "field": "string",
-                        "knots": [
-                            [0.0015, 1.0],
-                            [0.0015, 0.0]
-                        ]
-                    },
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0015 }, "second": "string", "share": 1.0 } },
                     "with": [
                         {
                             "stage": "material_sawing",
@@ -440,17 +406,7 @@
                             "name": "strung"
                         },
                         { "stage": "material_log", "base": "maple" },
-                        {
-                            "stage": "material_mixture",
-                            "share": {
-                                "field": "string",
-                                "knots": [
-                                    [0.0005, 1.0],
-                                    [0.0005, 0.0]
-                                ]
-                            },
-                            "with": [{ "stage": "material_log", "base": "ebony", "on": "strung" }]
-                        }
+                        { "stage": "material_mixture", "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0005 }, "second": "string", "share": 1.0 } }, "with": [{ "stage": "material_log", "base": "ebony", "on": "strung" }] }
                     ]
                 },
                 {
@@ -487,40 +443,11 @@
                 { "stage": "material_units", "base": "khatam_strips" },
                 { "stage": "material_sawing", "base": "end", "name": "cut" },
                 { "stage": "material_matrix", "body": { "color": [0.7, 0.61, 0.45], "free_path": [0.00044, 0.0004, 0.00036], "roughness": 0.4, "ior": 1.55, "hardness": 0.3 }, "porosity": 0.03 },
+                { "stage": "material_mixture", "share": { "field": { "stage": "field_combination", "operation": "above", "first": "beads", "first_lane": "y", "other": 0.5, "share": 1.0 } }, "with": [{ "stage": "material_log", "base": "ebony", "on": "cut" }] },
+                { "stage": "material_mixture", "share": { "field": { "stage": "field_combination", "operation": "above", "first": "beads", "first_lane": "y", "other": 1.5, "share": 1.0 } }, "with": [{ "stage": "material_log", "base": "mahogany", "on": "cut" }] },
                 {
                     "stage": "material_mixture",
-                    "share": {
-                        "field": "beads",
-                        "lane": "y",
-                        "knots": [
-                            [0.5, 0.0],
-                            [0.5, 1.0]
-                        ]
-                    },
-                    "with": [{ "stage": "material_log", "base": "ebony", "on": "cut" }]
-                },
-                {
-                    "stage": "material_mixture",
-                    "share": {
-                        "field": "beads",
-                        "lane": "y",
-                        "knots": [
-                            [1.5, 0.0],
-                            [1.5, 1.0]
-                        ]
-                    },
-                    "with": [{ "stage": "material_log", "base": "mahogany", "on": "cut" }]
-                },
-                {
-                    "stage": "material_mixture",
-                    "share": {
-                        "field": "beads",
-                        "lane": "y",
-                        "knots": [
-                            [2.5, 0.0],
-                            [2.5, 1.0]
-                        ]
-                    },
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": "beads", "first_lane": "y", "other": 2.5, "share": 1.0 } },
                     "with": [
                         { "stage": "material_alloy", "base": "brass" },
                         { "stage": "material_metal_finish", "base": "polish" }
@@ -541,37 +468,19 @@
                         ]
                     }
                 },
-                {
-                    "stage": "material_adjustment",
-                    "base": "hide_glue",
-                    "share": {
-                        "field": "beads",
-                        "knots": [
-                            [0.0, 1.0],
-                            [0.0, 0.0]
-                        ]
-                    }
-                },
-                {
-                    "stage": "material_mixture",
-                    "share": {
-                        "field": { "stage": "material_edge" },
-                        "knots": [
-                            [-3e-5, 0.0],
-                            [-3e-5, 1.0]
-                        ]
-                    },
-                    "with": [{ "stage": "material_alloy", "base": "brass" }]
-                },
+                { "stage": "material_adjustment", "base": "hide_glue", "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0 }, "second": "beads", "share": 1.0 } } },
+                { "stage": "material_mixture", "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "material_edge" }, "other": -3e-5, "share": 1.0 } }, "with": [{ "stage": "material_alloy", "base": "brass" }] },
                 {
                     "stage": "material_mixture",
                     "name": "sheet",
                     "share": {
-                        "field": { "stage": "field_combination", "operation": "least", "first": { "stage": "material_piece_side", "base": "upper" }, "second": { "stage": "material_piece_side", "base": "lower" }, "share": 1.0 },
-                        "knots": [
-                            [0.00025, 1.0],
-                            [0.00025, 0.0]
-                        ]
+                        "field": {
+                            "stage": "field_combination",
+                            "operation": "above",
+                            "first": { "stage": "field_value", "value": 0.00025 },
+                            "second": { "stage": "field_combination", "operation": "least", "first": { "stage": "material_piece_side", "base": "upper" }, "second": { "stage": "material_piece_side", "base": "lower" }, "share": 1.0 },
+                            "share": 1.0
+                        }
                     },
                     "with": [
                         { "stage": "material_sawing", "base": "quarter" },

@@ -6,9 +6,10 @@ import pytest
 
 
 def test_telemetry_isolates_every_case_and_restores_the_session(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> None:
-    """An extension registers its telemetry for the session. A case starts without any of it, and one whose setup fails leaves nothing to the next."""
+    """An extension registers its telemetry for the session. A case starts without any of it, one whose setup fails leaves nothing to the next, and the session's providers still refuse others at its end."""
     monkeypatch.setenv("OTEL_SERVICE_NAME", "inherited")
     monkeypatch.setenv("TRACEPARENT", "inherited-trace")
+    monkeypatch.setenv("BAGGAGE", "tenant=inherited")
     pytester.makeconftest("""
         import logging
         import os
@@ -26,9 +27,12 @@ def test_telemetry_isolates_every_case_and_restores_the_session(pytester: pytest
             (logs.get_logger_provider, logs.set_logger_provider, opentelemetry.sdk.logs.LoggerProvider),
         )
 
+        def install():
+            for _, take, provider in SIGNALS:
+                take(provider(shutdown_on_exit=False))
+
         def start(tenant):
-            for _, install, provider in SIGNALS:
-                install(provider(shutdown_on_exit=False))
+            install()
             os.environ["OTEL_TENANT"] = tenant
             logging.getLogger().addHandler(logging.NullHandler())
             logging.getLogger().setLevel(logging.CRITICAL)
@@ -37,7 +41,7 @@ def test_telemetry_isolates_every_case_and_restores_the_session(pytester: pytest
             context.attach(baggage.set_baggage("tenant", tenant))
 
         def state():
-            variables = {name: value for name, value in os.environ.items() if name.startswith("OTEL_") or name == "TRACEPARENT"}
+            variables = {name: value for name, value in os.environ.items() if name.startswith("OTEL_") or name in {"TRACEPARENT", "BAGGAGE"}}
             root = logging.getLogger()
             held = structlog.get_config() if structlog.is_configured() else None
             return [read() for read, _, _ in SIGNALS], variables, root.level, frozenset(root.handlers), held, get_contextvars(), baggage.get_all()
@@ -47,6 +51,7 @@ def test_telemetry_isolates_every_case_and_restores_the_session(pytester: pytest
             session.config.held = state()
 
         def pytest_sessionfinish(session):
+            install()
             assert state() == session.config.held
     """)
     pytester.makepyfile("""
@@ -71,5 +76,8 @@ def test_telemetry_isolates_every_case_and_restores_the_session(pytester: pytest
             assert isolated()
             logging.getLogger().critical("first record after a failed setup")
             assert "first record after a failed setup" in caplog.messages
+
+        def test_quiet(quiet_telemetry):
+            assert state()[1]["OTEL_TRACES_EXPORTER"] == "none"
     """)
-    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.plugin", "-p", "no:randomly").assert_outcomes(passed=1, errors=1)
+    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.plugin", "-p", "no:randomly").assert_outcomes(passed=2, errors=1)

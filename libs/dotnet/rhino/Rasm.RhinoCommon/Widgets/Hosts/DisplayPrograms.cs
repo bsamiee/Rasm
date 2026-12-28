@@ -148,6 +148,9 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
             Scalar.ViewportPoint point => new() {
                 kind = rhino_operation_kind.viewport_point, axis = (uint)point.Axis, constant = (float)(point.Axis is 0 ? point.At.X : point.At.Y),
             },
+            Scalar.ViewportPlace place => new() {
+                kind = rhino_operation_kind.viewport_place, axis = (uint)place.Axis, constant = (float)place.At.X, ordinate = (float)place.At.Y,
+            },
             Scalar.Placed { Of: var part, Axis: var axis } => new() { kind = rhino_operation_kind.placed, component = Index(part), axis = (uint)axis },
             Scalar.Projected { Of: var part, Axis: var axis } => new() { kind = rhino_operation_kind.projected, component = Index(part), axis = (uint)axis },
             Scalar.Proximity { Of: var part, At: var at } => new() {
@@ -156,7 +159,7 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
             },
             Scalar.PointAt { Of: var part } => new() { kind = rhino_operation_kind.point_at, component = Index(part) },
             Scalar.State { Of: var part, Test: var test } => new() {
-                kind = rhino_operation_kind.state, component = Index(part), second = test.Map(static state => 1u + (uint)state.Lowered).IfNone(0u),
+                kind = rhino_operation_kind.state, component = Index(part), second = 1u + (uint)test.Lowered,
             },
             Scalar.StateWeight { Of: var part, States: var states } => new() {
                 kind = rhino_operation_kind.state_weight, component = Index(part), second = states.Fold(0u, static (mask, state) => mask | (1u << (int)state.Lowered)),

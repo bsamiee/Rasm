@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Content;
+using Rasm.Storage.Digests;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
@@ -66,6 +67,13 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
     public static Option<Transform> Frame(Seq<TexturePlacement> held)
         => held.Find(static row => row.Channel == ObjectAttributes.OCSMappingChannelId).Bind(static row => Conversions.Present(row.Moved.TryGetInverse(out Transform back),
             Transform.Translation(0.5d, 0.5d, 0.5d) * Transform.Diagonal(0.5d, 0.5d, 0.5d) * row.Mapping.PrimitiveTransform * back));
+
+    [Description("Changes when a material would lie elsewhere. It holds what the model stores, to 9 digits, so every machine that opens the model has the same number")]
+    public IO<UInt128> Digest
+        => (from sheet in Scopes.Acquired(Calls.Maybe(() => Mapping.TryGetMappingMesh(out Mesh? held) ? held : null))
+            select ContentKeys.Of(nameof(TexturePlacement), hash => Seq(Mapping.PrimitiveTransform, Mapping.UvwTransform, Moved).Bind(static motion => toSeq(motion.ToDoubleArray(rowDominant: true)))
+                .Fold(hash.Integer((int)Mapping.MappingType).Integer((int)Mapping.Projection).Flag(Mapping.Capped), static (rows, entry) => rows.Number(double.Round(entry, 9)))
+                .Optional(sheet, static (rows, mesh) => rows.Integer(mesh.DataCRC(0u))))).Bracket().OnMainThread;
 
     public static IO<Unit> Framed(RhinoObject owner, Plane frame)
         => Scopes.Acquired(Calls.Of(() => TextureMapping.CreateOcsMapping(frame)))

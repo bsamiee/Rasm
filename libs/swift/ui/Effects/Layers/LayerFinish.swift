@@ -52,17 +52,16 @@ public import SwiftUI
     public var sweepsPerSecond: Double = 0.45
     public var pause: Double = 0
 
-    public var drivers: EffectDriver { progress == nil && sweepsPerSecond.isFinite && sweepsPerSecond != 0 ? .clock : [] }
+    public var drivers: EffectDriver { progress == nil && sweepsPerSecond != 0 ? .clock : [] }
     public var authoredColors: [EffectColor] { [tint] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let duty = 1 / (1 + abs(sweepsPerSecond) * max(0, pause))
-        let phase = sweepsPerSecond.isFinite && duty > 0 ? min(1, frame.context.cycle(abs(sweepsPerSecond) * duty) / duty) : 0
-        let travelled = progress.map { value in min(max(value, 0), 1) } ?? CGFloat(sweepsPerSecond >= 0 ? phase : 1 - phase)
+        let phase = duty > 0 ? min(1, frame.context.cycle(abs(sweepsPerSecond) * duty) / duty) : 0
+        let travelled = progress ?? CGFloat(sweepsPerSecond >= 0 ? phase : 1 - phase)
         let light = tint.sRGB(in: frame.context)
         let gain = light.w * Float(max(0, intensity))
-        let record = effect_layer_sweep(
-            color: packed_float3(x: light.x * gain, y: light.y * gain, z: light.z * gain), progress: Float(travelled), heading: angle.direction, width: Float(max(0.02, width)))
+        let record = effect_layer_sweep(color: packed_float3(x: light.x * gain, y: light.y * gain, z: light.z * gain), progress: Float(travelled), heading: angle.direction, width: Float(width))
         return EffectDraw(record)
     }
 }
@@ -102,8 +101,8 @@ extension LayerFoil {
     internal func record(in frame: EffectFrame) -> effect_layer_foil {
         let middle = center.point(in: frame.bounds.size, following: frame.context.interaction)
         return effect_layer_foil(
-            relief: relief.deepened(depth.isFinite ? depth : 0), grating: grating, hues: SIMD2(hues.lowerBound, hues.upperBound), center: SIMD2(Float(middle.x), Float(middle.y)),
-            span: Float(max(frame.points(span), Double(frame.context.pixelLength))), strength: max(strength, 0), roughness: min(max(roughness, 0), 1), crossing: min(max(crossing, 0), 1),
+            relief: relief.deepened(depth), grating: grating, hues: SIMD2(hues.lowerBound, hues.upperBound), center: SIMD2(Float(middle.x), Float(middle.y)),
+            span: Float(max(frame.points(span), Double(frame.context.pixelLength))), strength: strength, roughness: roughness, crossing: crossing,
             turn: Float(frame.context.cycle(turnsPerSecond, offset: turn.degrees / 360)), seed: seed)
     }
 }
@@ -114,8 +113,7 @@ extension LayerFlakes {
     internal func record(in frame: EffectFrame) -> effect_layer_flake {
         let color = color.sRGB(in: frame.context)
         return effect_layer_flake(
-            color: packed_float3(x: color.x * color.w, y: color.y * color.w, z: color.z * color.w), strength: max(strength, 0), glint: min(max(glint, 0), 1),
-            tilt: Float(min(max(tilt.radians, 0), .pi / 2)), roughness: min(max(roughness, 0.02), 1), softness: min(max(softness, 0), 1), spike: max(spike, 0), spike_reach: max(spikeReach, 0),
-            spike_angle: Float(spikeAngle.radians))
+            color: packed_float3(x: color.x * color.w, y: color.y * color.w, z: color.z * color.w), strength: strength, glint: glint, tilt: Float(tilt.radians), roughness: roughness,
+            softness: softness, spike: spike, spike_reach: spikeReach, spike_angle: Float(spikeAngle.radians))
     }
 }

@@ -54,7 +54,7 @@ extension EffectTextures {
 
     internal func streamed<each Key: Hashable & Sendable>(
         _ owner: Any.Type, for key: (repeat each Key), like picture: any MTLTexture, by clock: SimulationClock, showing role: imaging_codec_role? = nil, reading fields: [Field] = [],
-        decidedBy pictures: (@Sendable (SimulationStep) -> Int?)? = nil, in frame: EffectFrame, into graph: inout PassGraph,
+        decidedBy past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)? = nil, in frame: EffectFrame, into graph: inout PassGraph,
         _ plan: (SimulationStep, any MTLTexture, Pass.Plan.Stream, [any MTLTexture], (any PictureSource) throws(RenderingError) -> any MTLTexture) throws(RenderingError) -> Pass.Plan
     ) throws(RenderingError) -> (picture: any MTLTexture, last: SimulationStep) {
         func stated(_ step: SimulationStep, into shown: [any MTLTexture], on stream: Pass.Plan.Stream, in graph: inout PassGraph) throws(RenderingError) -> Pass.Plan {
@@ -63,7 +63,7 @@ extension EffectTextures {
             return try plan(step, step.states(in: shown).after, stream, read) { source throws(RenderingError) in try graph.standing(for: source, in: self, of: moment) }
         }
         let (state, last, share) = try session.evolve(
-            owner, for: key, over: [picture.width, picture.height], clock: clock, to: frame.context.time, retakes: true, decidedBy: pictures, into: &graph,
+            owner, for: key, over: [picture.width, picture.height], clock: clock, to: frame.context.time, retakes: true, decidedBy: past, into: &graph,
             make: { allocator throws(RenderingError) in
                 let stream = Pass.Plan.Stream()
                 let made = try (0..<(role == nil ? 2 : 0)).map { _ throws(RenderingError) in

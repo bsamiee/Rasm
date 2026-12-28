@@ -33,7 +33,7 @@ typedef struct metal_distribution_parameters {
         INFINITY,
         "Deviation of a normal law, of the logarithm of a log-normal, exponent of N(>x) of a power, shape of a gamma or Weibull, draw units in a meter of a Marshall-Palmer");
     float least PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Smallest draw");
-    float most PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Largest draw. A law without an end stops at the rarest rank a draw can have");
+    float most PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Largest draw, the last value for a table. A law without an end stops at the rarest rank a draw can have");
     uint32_t reserved;
 } metal_distribution_parameters;
 

@@ -127,6 +127,14 @@ struct Queue::State {
     std::atomic<bool> revoked{};
     mutable std::mutex lock{};
 
+    State(id<MTL4CommandQueue> owner, std::unique_ptr<Pipelines> available, scheduling_memory host)
+        : queue{owner},
+          fence{[owner.device newFence]},
+          pipelines{std::move(available)},
+          clock{scheduling_clock_of(owner), [owner](scheduling_clock*) { static_cast<void>(owner); }},
+          memory{host},
+          stopwatch{owner.device} {}
+
     auto works(const auto& steps) const -> std::expected<std::vector<Work>, Failure> {
         return data::outcomes::traverse(steps, [this](const auto& step) { return work_of(*pipelines, transfers, step); });
     }
@@ -470,23 +478,13 @@ auto Queue::open(id<MTL4CommandQueue> queue, const Opening& opening) -> std::exp
             return library_of(device, shaders).and_then(add);
         }).and_then([&] {
               return each(opening.libraries, add);
-          }).transform([&] {
-            return std::make_shared<Queue>(std::shared_ptr<State>{new State{
-                                               .queue = queue,
-                                               .fence = [device newFence],
-                                               .pipelines = std::move(pipelines),
-                                               .clock = {scheduling_clock_of(queue), [queue](scheduling_clock*) { static_cast<void>(queue); }},
-                                               .memory = opening.memory,
-                                               .stopwatch = Stopwatch{device}
-                                           }},
-                opening.kept);
-        });
+          }).transform([&] { return std::make_shared<Queue>(std::make_shared<State>(queue, std::move(pipelines), opening.memory), opening.kept); });
     });
 }
 
 auto Queue::device() const -> id<MTLDevice> { return state_->queue.device; }
 
-auto Queue::memory() const -> Memory { return {device(), state_->memory}; }
+auto Queue::memory() const -> Memory { return {.device = device(), .host = state_->memory}; }
 
 auto Queue::usage() const -> scheduling_usage {
     const std::unique_lock held{state_->lock};
@@ -629,7 +627,13 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
             })
             .and_then([&] { return send(works.size()); });
     };
-    const auto compiled = [&](const std::vector<Kernel>& kernels) { return drawn_into ? state_->pipelines->ready(kernels) : (state_->pipelines->begin(kernels), std::expected<void, Failure>{}); };
+    const auto compiled = [&](const std::vector<Kernel>& kernels) {
+        const auto begin = [&] {
+            state_->pipelines->begin(kernels);
+            return std::expected<void, Failure>{};
+        };
+        return drawn_into ? state_->pipelines->ready(kernels) : begin();
+    };
     const auto outcome = contain([&] {
         const auto refit = commands.attachments != nullptr ? fitted(steps, *commands.attachments, earlier_pass) : std::vector<Step>{};
         const std::span<const Step> stated = commands.attachments != nullptr ? std::span<const Step>{refit} : steps;

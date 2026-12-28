@@ -22,6 +22,7 @@ using data::outcomes::borrowed;
 using graphics::scheduling::as_role;
 using graphics::scheduling::constant;
 using graphics::scheduling::every;
+using graphics::scheduling::listed;
 using graphics::scheduling::Plan;
 using graphics::scheduling::Record;
 using graphics::scheduling::Resource;
@@ -66,7 +67,7 @@ auto brushed(const Warp_brushing& brushing, const scheduling_request& request) -
         return plan.run({.function = "imaging_warp_strokes", .group = {8U, 8U, 1U}, .weight = static_cast<float>(std::max(strokes.size(), 1UZ))},
             output,
             {.resources = {freezing ? Resource::none : before.offsets, before.frozen},
-                .records = {Record{work}, strokes.empty() ? Record{Warp_stroke{}} : Record{strokes}},
+                .records = {Record{work}, listed(strokes, Warp_stroke{})},
                 .constants = {constant(warp_constant_freezing, freezing)}});
     };
     const auto strokes = strokes_of(brushing);

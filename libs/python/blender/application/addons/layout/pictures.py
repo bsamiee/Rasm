@@ -43,7 +43,7 @@ class Picture[S](msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def _regions(self) -> Resource[tuple[set[AreaRef], Callable[[AreaRef, Hashable], None]]]:
         """Regions showing the picture, and what paints it for one of them on the next pass of the main loop."""
 
-        def painted(addon: Addon, ref: AreaRef, sizes: Hashable) -> Outcome[Option[str]]:
+        def painted(addon: Addon, ref: AreaRef, sizes: Hashable, /) -> Outcome[Option[str]]:
             previews = PREVIEWS[addon]
 
             def paint(area: EditorArea) -> Outcome[Option[str]]:

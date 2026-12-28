@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "arguments.hpp"
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/requirements.hpp"
 #include "errors.hpp"
 #include "identities.h"
@@ -75,6 +76,8 @@ inline auto identity_of(const CRhinoObject& object) -> rhino_object { return {.d
 inline auto objects_in(CRhinoObjectIterator& source [[clang::lifetimebound]]) -> std::ranges::subrange<Object_cursor, std::default_sentinel_t> {
     return {Object_cursor{source}, std::default_sentinel};
 }
+
+inline constexpr auto present_objects = std::views::transform([](const CRhinoObject* _Nullable object) static { return data::outcomes::borrowed(object); }) | std::views::join;
 
 template <auto Count, typename Table, typename Row = std::remove_cvref_t<decltype(std::declval<const Table&>()[0])>>
     requires std::is_invocable_r_v<int, decltype(Count), const Table&> && requires(const Row& row) {

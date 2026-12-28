@@ -28,6 +28,11 @@ public sealed record VaryingNumber(float Value, float Least = 0f, Option<Picture
     public Option<(Field Field, FieldAnswer Answer)> Followed
         => Coverage.Filter(_ => IsVarying).Map(picture => (Field.Of(Some(picture)), FieldAnswer.Straight((0f, Value * Least), (1f, Value))));
 
+    [Description("Share of that magnitude at each place, from 0 to 1. None where it is the same everywhere")]
+    internal Option<Picture> Shares
+        => Coverage.Filter(_ => IsVarying).Map(Picture (coverage) => new Picture.Point(coverage.Opaque, new ColorTransform.Range(Some((0f, Least * Value / Magnitude)), Some((1f, Value / Magnitude)))));
+
+    [Description("Farthest it goes from 0")]
     public float Magnitude => float.Abs(IsVarying ? float.MaxMagnitude(Value, Value * Least) : Value);
 }
 

@@ -198,8 +198,8 @@ inline auto given(const simulation_shape& shape, simulation_matter matter, float
     return {.shape = shape, .matter = matter, .rates = {.temperature = paced(matter.temperature), .fuel = paced(matter.fuel), .smoke = paced(matter.smoke)}, .supply = supply, .active = active};
 }
 
-inline auto plume(simulation_solver solver, bool blocked) -> Setting {
-    auto setting = Setting::cube(32U, 0.02F, simulation_side_open);
+inline auto plume(simulation_solver solver, bool blocked, std::uint32_t cells = 32U) -> Setting {
+    auto setting = Setting::cube(cells, 0.64F / static_cast<float>(cells), simulation_side_open);
     setting.clock.history = 1ULL << 30U;
     setting.domain.lower[1] = simulation_side_closed;
     setting.resolution.solver = solver;

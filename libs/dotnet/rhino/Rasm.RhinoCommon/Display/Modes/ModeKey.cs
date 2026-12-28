@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
@@ -15,6 +16,7 @@ namespace Rasm.RhinoCommon.Display.Modes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("Place of one value in the file Rhino exports a display mode to. Without a section it stands in the mode's own")]
 public sealed record ModeKey(Option<string> Section, string Entry) {
     internal static ModeKey Name { get; } = new(None, nameof(Name));
     internal static ModeKey Order { get; } = new(None, nameof(Order));
@@ -27,10 +29,10 @@ public sealed record ModeKey(Option<string> Section, string Entry) {
     internal bool IsRegistration => this == Name || this == Order || this == DerivedFrom || this == AddToMenu;
 }
 
-public readonly union ModeValue(bool, int, float, Color, Guid, Vector3d, string, ModeValue.Bits, ModeValue.Packaged) {
-    public sealed record Bits(int Set, int Mask);
+internal readonly union ModeValue(bool, int, float, Color, Guid, string, ModeValue.Bits, ModeValue.Packaged) {
+    internal sealed record Bits(int Set, int Mask);
 
-    public sealed record Packaged(string Path);
+    internal sealed record Packaged(string Path);
 
     private const string Yes = "y";
     private const string No = "n";
@@ -42,11 +44,10 @@ public readonly union ModeValue(bool, int, float, Color, Guid, Vector3d, string,
             int whole => whole.ToString(CultureInfo.InvariantCulture),
             Bits bits => bits.Set.ToString(CultureInfo.InvariantCulture),
             float real when float.IsFinite(real) => real.ToString(CultureInfo.InvariantCulture),
+            float real => Fault.Of(RhinoReason.Invalid, real),
             Color { IsEmpty: true } => NoColor,
             Color color => $"{color.R},{color.G},{color.B}",
             Guid id => id.ToString("D"),
-            Vector3d { IsValid: true } vector => string.Create(CultureInfo.InvariantCulture, $"{vector.X},{vector.Y},{vector.Z}"),
-            float or Vector3d => Fault.Of(RhinoReason.Invalid, this),
             string text => text,
             Packaged asset => package.Match(
                 Some: folder => Try.lift(() => Path.GetFullPath(asset.Path, folder.To())).Run()
@@ -70,9 +71,8 @@ public readonly union ModeValue(bool, int, float, Color, Guid, Vector3d, string,
             Color { IsEmpty: true } => host is NoColor,
             Color color => ReadColor(host) == Some(Color.FromArgb(color.R, color.G, color.B)),
             Guid id => parseGuid(host) == Some(id),
-            Vector3d vector => Triple<double, Vector3d>(host, static (x, y, z) => new Vector3d(x, y, z))
-                .Exists(held => held.EpsilonEquals(vector, Rhino.RhinoMath.ZeroTolerance)),
-            string or Packaged => string.Equals(host, formatted, StringComparison.Ordinal),
+            string => string.Equals(host, formatted, StringComparison.Ordinal) || Number<float>(formatted).Exists(stated => Number<float>(host) == Some(stated)),
+            Packaged => string.Equals(host, formatted, StringComparison.Ordinal),
         };
 
     internal ModeValue Over(Option<ModeValue> earlier)
@@ -87,6 +87,8 @@ public readonly union ModeValue(bool, int, float, Color, Guid, Vector3d, string,
     internal static HashMap<ModeKey, ModeValue> Overlaid(HashMap<ModeKey, ModeValue> earlier, HashMap<ModeKey, ModeValue> later)
         => later.AsIterable().Fold(earlier, static (rows, row) => rows.AddOrUpdate(row.Key, row.Value.Over(rows.Find(row.Key))));
 
+    internal static HashMap<ModeKey, ModeValue> Stated(HashMap<ModeKey, string> rows) => rows.Map(static text => (ModeValue)text);
+
     internal static Option<bool> ReadFlag(string text) => text switch { Yes => Some(value: true), No => Some(value: false), _ => None };
 
     internal static Option<T> Choice<T>(string text) where T : struct, Enum
@@ -96,15 +98,12 @@ public readonly union ModeValue(bool, int, float, Color, Guid, Vector3d, string,
         => T.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out T value) && T.IsFinite(value) ? value : None;
 
     internal static Option<Color> ReadColor(string text)
-        => text is NoColor ? Some(Color.Empty) : Triple<byte, Color>(text, static (r, g, b) => Color.FromArgb(r, g, b));
-
-    private static Option<TResult> Triple<T, TResult>(string text, Func<T, T, T, TResult> make) where T : struct, INumber<T>
-        => text.Split(',') is [var first, var second, var third]
-            ? from x in Number<T>(first) from y in Number<T>(second) from z in Number<T>(third) select make(x, y, z)
+        => text is NoColor ? Some(Color.Empty)
+            : text.Split(',') is [var red, var green, var blue] ? from r in Number<byte>(red) from g in Number<byte>(green) from b in Number<byte>(blue) select Color.FromArgb(r, g, b)
             : None;
 }
 
-public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
+internal sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
     private static readonly IniParserConfiguration s_configuration = new() {
         AllowDuplicateKeys = true,
         AllowDuplicateSections = true,
@@ -153,6 +152,8 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
     internal static ModeTable Of(IEnumerable<ModeRow> rows)
         => new(toHashMap(rows.Select(static row => (new ModeKey(Optional(row.Section), row.Name), row.Value))));
 
+    internal Option<Guid> Id(ModeKey key) => Rows.Find(key).Bind(parseGuid).Filter(static id => id != Guid.Empty);
+
     // --- [MERGES]
 
     internal static ModeTable Unconfigured { get; } = new(HashMap<ModeKey, string>());
@@ -170,10 +171,6 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
     internal ModeTable Rebasing(ModeTable previous, ModeTable next)
         => new ModeTable(next.Rows.Filter((key, _) => Rows.ContainsKey(key) || !previous.Rows.ContainsKey(key)))
             .With(new ModeTable(Rows.Filter((key, value) => previous.Rows.Find(key) != Some(value))));
-}
-
-internal sealed record ModeProfile(Seq<ModeRow> Rows, Option<ViewportStyle> Native = default) {
-    internal ModeTable Table => ModeTable.Of(Rows);
 }
 
 internal sealed record ModePatch(ModeTable Table, HashMap<ModeKey, ModeValue> Keys) {

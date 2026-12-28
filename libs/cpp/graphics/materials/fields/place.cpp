@@ -95,7 +95,7 @@ auto material_setting_made(const void* const setting, void* _Nullable const byte
     return {.bytes = places.size() * sizeof(material_standing)};
 }
 
-auto material_setting_constant(const void* const setting, packed_float4, packed_float4* const value) noexcept -> std::uint32_t {
+auto material_setting_constant(const void* const setting, const packed_float4* _Nullable, packed_float4* const value) noexcept -> std::uint32_t {
     const auto held = stated(setting);
     const auto places = places_of(held);
     const auto years = std::ranges::fold_left(places, 0.0F, [&](float sum, const material_place& place) { return sum + material_place_years(place, held.span); });

@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "graphics/imaging/color/dither.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/motion.h"
@@ -73,7 +74,8 @@ typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
 
 typedef struct Print_head {
     Print_raster marks;
-    Plate_diffusion diffusion;
+    imaging_error_diffusion errors MEANING("How the head passes the error of one dot on to those after it");
+    uint32_t sizes PARAMETER(parameter_unit_one, 1U, 15U, "Sizes of dot the head lays down");
 } Print_head;
 
 ROWS(Print_plate);

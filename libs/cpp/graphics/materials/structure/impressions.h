@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fractures.h"
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
@@ -7,7 +8,6 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "lanes.h"
-#include "shrinkage.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/filtered.h"

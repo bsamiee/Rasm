@@ -29,7 +29,7 @@ MATERIAL_STAGE(material_spacer);
 
 // --- [BREAKAGE]
 
-MATERIAL_LOSS(material_impact);
+MATERIAL_LOSS(material_impact, &material_impact::hairs);
 
 // --- [ICE]
 
@@ -39,4 +39,4 @@ MATERIAL_STAGE(material_ice_tubes);
 
 // --- [SOLAR_MODULES]
 
-MATERIAL_STAGE(material_photovoltaic);
+MATERIAL_STAGE(material_photovoltaic, &material_photovoltaic::wear);

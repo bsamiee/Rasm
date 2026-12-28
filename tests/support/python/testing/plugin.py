@@ -10,9 +10,10 @@ import pytest
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_EXTRAS = {"bench": "pytest-benchmark", "ocio": "opencolorio", "telemetry": "opentelemetry-test-utils"}
 pytest_plugins = tuple(
-    f"{__name__.rpartition('.')[0]}.{module}" for module in ("hosting", *(extra for extra, package in _EXTRAS.items() if catch(distribution, exception=PackageNotFoundError)(package).is_ok()))
+    f"{__name__.rpartition('.')[0]}.{module}"
+    for module, package in (("hosting", None), ("bench", "pytest-benchmark"), ("ocio", "opencolorio"), ("telemetry", "opentelemetry-test-utils"))
+    if package is None or catch(distribution, exception=PackageNotFoundError)(package).is_ok()
 )
 settings.register_profile("default", settings.get_profile("default"), max_examples=40, deadline=None, database=None)
 settings.register_profile("thorough", settings.get_profile("default"), max_examples=250)

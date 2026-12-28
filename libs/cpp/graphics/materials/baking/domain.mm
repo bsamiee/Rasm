@@ -4,10 +4,13 @@
 
 #include <bit>
 #include <cmath>
+#include <format>
 #include <functional>
 #include <map>
 #include <ranges>
 #include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
@@ -97,32 +100,42 @@ auto heights_from(Recorder& recorder, id<MTLTexture> normals, const Relief_relax
 
 // --- [SUPPLIES]
 
-#define KNOWN_ROW(name, ...) property == material_property_##name ||
-#define UNKNOWN_ROW(...)
-
-auto can_start(material_property property) -> bool {
-    constexpr std::array measured{material_property_sky, material_property_visibility, material_property_convexity, material_property_coat_height};
-    return MATERIAL_SURFACE(KNOWN_ROW) MATERIAL_PROPERTIES(KNOWN_ROW, KNOWN_ROW, UNKNOWN_ROW) std::ranges::contains(measured, property);
-}
-
 auto holds(const material_supply& supply, material_property property) -> bool { return std::ranges::contains(lanes_of(supply.lanes, supply.lane_count, 1U), property, &material_lane::property); }
 
-auto is_whole(const material_supply& supply) -> bool { return holds(supply, material_property_region) || holds(supply, material_property_geometry_normal); }
+auto is_measured(std::uint32_t property) -> bool { return property == material_property_sky || property == material_property_visibility || property == material_property_convexity; }
 
-auto rows_of(const material_supply& supply) -> std::vector<Material_supply> {
+auto lay_lane(Material_supply& row, std::uint32_t place, std::uint32_t channel, const material_lane& lane) -> void {
+    const bool ranged = std::is_neq(lane.least <=> lane.most);
+    std::span{row.scale}[place] = ranged ? lane.most - lane.least : 1.0F;
+    std::span{row.bias}[place] = ranged ? lane.least : 0.0F;
+    row.channels |= channel << (4U * place);
+}
+
+auto rows_of(const material_supply& supply, id<MTLTexture> _Nullable relief) -> std::vector<Material_supply> {
     const auto unformed = std::bit_cast<std::array<float, material_texel_lanes>>(material_texel_unformed());
-    const auto handle = std::bit_cast<std::uint64_t>(borrowed(supply.texture).gpuResourceID);
+    const auto first = std::span{supply.lanes}.front().property;
+    const bool normals = first == material_property_geometry_normal;
+    const auto stated = normals ? std::vector{material_lane{.property = material_property_height}}
+                                : lanes_of(supply.lanes, supply.lane_count, material_property_is_identity(first) ? 1U : material_property_lanes(first));
+    const id<MTLTexture> map = normals ? relief : borrowed(supply.texture);
+    const Material_supply bare{
+        .map = {.handle = map != nil ? std::bit_cast<std::uint64_t>(map.gpuResourceID) : 0U}, .finished = supply.basis == material_supply_basis_finished ? 1U : 0U, .radius = supply.radius
+    };
+    const auto lanes = std::views::enumerate(stated);
+    const auto covers = [](const auto& entry) static { return std::get<1>(entry).property == material_property_coverage; };
     std::map<material_property, Material_supply> rows{};
-    std::ranges::for_each(std::views::enumerate(lanes_of(supply.lanes, supply.lane_count, material_property_lanes(std::span{supply.lanes}.front().property))), [&](const auto& entry) {
+    std::ranges::for_each(lanes | std::views::filter(std::not_fn(covers)), [&](const auto& entry) {
         const auto& [channel, lane] = entry;
-        const auto [place, fresh] = rows.try_emplace(
-            lane.property, Material_supply{.map = {.handle = handle}, .property = lane.property, .finished = supply.basis == material_supply_basis_finished ? 1U : 0U, .radius = supply.radius});
+        const auto [place, fresh] = rows.try_emplace(lane.property, bare);
         auto& row = place->second;
+        row.property = lane.property;
         std::ranges::copy(std::span{unformed}.subspan(lane.property, fresh ? material_property_lanes(lane.property) : 0U), std::span{row.bias}.begin());
-        const bool ranged = std::is_neq(lane.least <=> lane.most);
-        std::span{row.scale}[lane.lane] = ranged ? lane.most - lane.least : 1.0F;
-        std::span{row.bias}[lane.lane] = ranged ? lane.least : 0.0F;
-        row.channels |= static_cast<std::uint32_t>(channel) << (8U * lane.lane);
+        std::span{row.bias}.back() = 1.0F;
+        lay_lane(row, lane.lane, static_cast<std::uint32_t>(channel), lane);
+    });
+    std::ranges::for_each(lanes | std::views::filter(covers), [&](const auto& entry) {
+        const auto& [channel, lane] = entry;
+        std::ranges::for_each(rows | std::views::values, [&](Material_supply& row) { lay_lane(row, material_supply_lanes - 1U, static_cast<std::uint32_t>(channel), lane); });
     });
     return rows | std::views::values | std::ranges::to<std::vector>();
 }
@@ -225,16 +238,37 @@ auto lanes_of(std::span<const material_lane> lanes, std::uint32_t count, std::ui
     }) | std::ranges::to<std::vector>();
 }
 
-auto states_supply(const Library& library, const material_supply& supply) -> bool {
+auto states_supply(const Library& library, std::size_t index, const material_supply& supply) -> std::expected<void, scheduling::Failure> {
     const auto held = supply.lane_count <= material_plane_lanes ? lanes_of(supply.lanes, supply.lane_count, 1U) : std::vector<material_lane>{};
-    const auto states = [&](const material_lane& lane) { return can_start(lane.property) && states_lane(library, lane); };
-    const auto as_stored = [&](const auto& entry) {
-        const auto& [channel, lane] = entry;
-        return lane.property == held.front().property && std::cmp_equal(lane.lane, channel) && std::is_eq(lane.least <=> lane.most);
+    const auto name_of = [&](const material_lane& lane) -> std::string {
+        const auto& channels = library.catalog->channels;
+        const auto found = std::ranges::find(channels, lane.property, &material_channel::property);
+        return found != channels.end() ? std::string{found->name} : std::format("property {}", std::to_underlying(lane.property));
     };
-    return !held.empty() && std::isfinite(supply.radius) && supply.radius >= 0.0F
-           && library.accepts(borrowed(supply.texture), MTLTextureUsageShaderRead, holds(supply, material_property_region) ? MTLDataTypeUInt : MTLDataTypeFloat)
-           && (is_whole(supply) ? std::ranges::all_of(std::views::enumerate(held), as_stored) : std::ranges::all_of(held, states));
+    const auto names = held | std::views::transform(name_of) | std::views::join_with(std::string_view{", "}) | std::ranges::to<std::string>();
+    const auto control = std::format("supplies[{}] ({})", index, names);
+    const bool named = std::ranges::any_of(held, material_property_is_identity, &material_lane::property);
+    const bool normals = std::ranges::contains(held, material_property_geometry_normal, &material_lane::property);
+    const auto stated = [](const material_lane& lane) static {
+        return material_property_is_stated(lane.property) || lane.property == material_property_coverage || lane.property == material_property_geometry_normal;
+    };
+    const auto stored = [&](const auto& entry) {
+        const auto& [channel, lane] = entry;
+        return std::is_eq(lane.least <=> lane.most)
+               && (named ? material_property_is_identity(lane.property) && lane.lane == 0U : lane.property == material_property_geometry_normal && std::cmp_equal(lane.lane, channel));
+    };
+    const auto says = [](const material_lane& lane) static { return lane.property != material_property_coverage; };
+    return scheduling::valid(
+        {{.holds = std::ranges::any_of(held, says), .reason = "states up to four channels, one of them more than its coverage", .control = control},
+            {.holds = std::ranges::all_of(held, stated), .reason = "holds what a surface works out of its other properties", .control = control},
+            {.holds = std::ranges::all_of(held, std::bind_front(states_lane, std::cref(library))), .reason = "names a lane its property does not have, or a range without an end", .control = control},
+            {.holds = std::isfinite(supply.radius) && supply.radius >= 0.0F, .reason = "was measured within a radius that is no length", .control = control},
+            {.holds = !(named || normals) || std::ranges::all_of(std::views::enumerate(held), stored),
+                .reason = "takes a whole normal alone, and names beside other names, as they are stored",
+                .control = control},
+            {.holds = library.accepts(borrowed(supply.texture), MTLTextureUsageShaderRead, named ? MTLDataTypeUInt : MTLDataTypeFloat),
+                .reason = named ? "needs a texture of unsigned numbers this device can read" : "needs a texture of numbers this device can read",
+                .control = control}});
 }
 
 Environment::Environment(const material_environment& stated)
@@ -245,10 +279,6 @@ Environment::Environment(const material_environment& stated)
       wash{data::outcomes::borrowed(stated.passes.wash)},
       grouping{data::outcomes::borrowed(stated.passes.grouping)},
       outline{data::outcomes::borrowed(stated.passes.outline)},
-      ground{borrowed(stated.passes.ground)},
-      runoff{borrowed(stated.passes.runoff)},
-      rainfall{borrowed(stated.passes.rainfall)},
-      hardness{borrowed(stated.passes.hardness)},
       finest{stated.passes.finest} {
     std::ranges::stable_sort(supplies, {}, &material_supply::radius);
 }
@@ -259,24 +289,44 @@ auto Environment::supplied(material_property property) const -> id<MTLTexture> _
 }
 
 auto Environment::finishes(material_property property) const -> bool {
-    return std::ranges::any_of(supplies, [=](const material_supply& supply) { return supply.basis == material_supply_basis_finished && holds(supply, property); });
+    return std::ranges::any_of(
+        supplies, [=](const material_supply& supply) { return supply.basis == material_supply_basis_finished && holds(supply, property) && !holds(supply, material_property_coverage); });
 }
 
 auto Environment::maps() const -> std::vector<id<MTLTexture>> {
-    auto held = supplies | std::views::transform([](const material_supply& supply) static { return borrowed(supply.texture); }) | std::ranges::to<std::vector<id<MTLTexture>>>();
-    held.append_range(std::array{ground, runoff, rainfall, hardness} | std::views::filter([](id<MTLTexture> _Nullable map) static { return map != nil; }));
-    return held;
+    return supplies | std::views::transform([](const material_supply& supply) static { return borrowed(supply.texture); }) | std::ranges::to<std::vector<id<MTLTexture>>>();
 }
 
-auto Environment::supply(scheduling::Pass pass) const -> scheduling::Pass {
-    auto rows = supplies | std::views::filter(std::not_fn(is_whole)) | std::views::transform(rows_of) | std::views::join | std::ranges::to<std::vector>();
+auto Environment::known(id<MTLTexture> _Nullable relief) const -> std::vector<Material_supply> {
+    const bool raises = supplied(material_property_height) != nil;
+    auto rows = supplies
+                | std::views::filter([=](const material_supply& supply) { return !raises || !holds(supply, material_property_geometry_normal); })
+                | std::views::transform([=](const material_supply& supply) { return rows_of(supply, relief); })
+                | std::views::join
+                | std::ranges::to<std::vector>();
     std::ranges::stable_sort(rows, {}, &Material_supply::property);
-    std::ranges::for_each(data::outcomes::borrowed(rows.empty() ? nullptr : &rows), [&](const std::vector<Material_supply>& known) {
-        pass.kernel.constants.push_back({.index = material_supplies_constant, .value = static_cast<std::uint32_t>(known.size()), .type = scheduling_constant_type_uint});
-        pass.arguments.push_back({.slot = material_supplies_buffer, .value = std::as_bytes(std::span{known}) | std::ranges::to<std::vector>()});
+    return rows;
+}
+
+auto Environment::supply(scheduling::Kernel kernel) const -> scheduling::Kernel {
+    const auto count = known(nil).size();
+    kernel.constants.insert(kernel.constants.end(), count > 0U ? 1U : 0U, {.index = material_supplies_constant, .value = static_cast<std::uint32_t>(count), .type = scheduling_constant_type_uint});
+    return kernel;
+}
+
+auto Environment::supply(scheduling::Pass pass, id<MTLTexture> _Nullable relief) const -> scheduling::Pass {
+    const auto rows = known(relief);
+    pass.kernel = supply(std::move(pass.kernel));
+    std::ranges::for_each(data::outcomes::borrowed(rows.empty() ? nullptr : &rows), [&](const std::vector<Material_supply>& held) {
+        pass.arguments.push_back({.slot = material_supplies_buffer, .value = std::as_bytes(std::span{held}) | std::ranges::to<std::vector>()});
         pass.reached.append_range(maps());
+        pass.reached.insert(pass.reached.end(), relief != nil ? 1U : 0U, relief);
     });
     return pass;
+}
+
+auto Environment::restates() const -> bool {
+    return std::ranges::any_of(known(nil), [](const Material_supply& row) static { return row.finished != 0U && !is_measured(row.property); });
 }
 
 auto Environment::hold(scheduling::Storing& storing) -> void {

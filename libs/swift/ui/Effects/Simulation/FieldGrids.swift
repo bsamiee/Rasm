@@ -151,7 +151,7 @@ extension FieldGrids.Grid {
     fileprivate init(_ texture: any MTLTexture) {
         let row = texture.width * MemoryLayout<SIMD4<Float>>.stride
         var texels = Data(count: row * texture.height)
-        texels.withUnsafeMutableBytes { bytes in
+        unsafe texels.withUnsafeMutableBytes { bytes in
             unsafe bytes.baseAddress.map { first in unsafe texture.getBytes(first, bytesPerRow: row, from: MTLRegionMake2D(0, 0, texture.width, texture.height), mipmapLevel: 0) }
         }
         self.init(texels: texels, width: texture.width, height: texture.height)

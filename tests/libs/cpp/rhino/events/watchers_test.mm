@@ -20,7 +20,6 @@
 #include <vector>
 
 #include "rhino/errors.h"
-#include "rhino/event_kinds.h"
 #include "rhino/events/watchers.h"
 #include "rhino/events/watchers.hpp"
 #include "rhino/identities.h"
@@ -157,14 +156,18 @@ TEST_CASE_METHOD(test::Headless_document, "A callback still running on another t
     Counter opened;
     test::Library_session library;
     REQUIRE(library.opened == rhino_status_done);
-    auto closing = watch_for(rhino_event_flags_document_closing);
-    closing.delivery = rhino_event_delivery_any_thread;
-    subscribe(library, gate, closing);
+    auto deleting = watch_for(rhino_event_flags_delete_layer_check);
+    deleting.delivery = rhino_event_delivery_any_thread;
+    subscribe(library, gate, deleting);
     subscribe(library, posted, watch_for(rhino_event_flags_object_replaced));
     const auto watcher = rhino::events::Watchers::application();
     REQUIRE(watcher != nullptr);
     {
-        const std::jthread worker{[&watcher, &doc = *document()] { watcher->OnCloseDocument(doc); }};
+        const std::jthread worker{[&watcher, &doc = *document()] {
+            ON_SimpleArray<int> layers;
+            layers.Append(0);
+            watcher->DeleteLayerCheck(doc, layers, true);
+        }};
         const auto finish = boost::scope::make_scope_exit([&gate] noexcept { gate.finish.release(); });
         REQUIRE(gate.entered.try_acquire_for(std::chrono::seconds{5}));
         subscribe(library, opened, watch_for(rhino_event_flags_display_mode_written));
@@ -195,10 +198,12 @@ TEST_CASE_METHOD(test::Headless_document, "A first watch opened inside an event 
     test::Library_session library;
     REQUIRE(library.opened == rhino_status_done);
     Opening opening{.library = library, .opened = opened};
-    subscribe(library, opening, watch_for(rhino_event_flags_document_closing));
+    subscribe(library, opening, watch_for(rhino_event_flags_delete_layer_check));
     auto watcher = rhino::events::Watchers::application();
     REQUIRE(watcher != nullptr);
-    watcher->OnCloseDocument(*document());
+    ON_SimpleArray<int> layers;
+    layers.Append(0);
+    watcher->DeleteLayerCheck(*document(), layers, true);
     const auto* const point = document()->AddPointObject(ON_3dPoint::Origin);
     REQUIRE(point != nullptr);
     ON_SimpleArray<const CRhinoObject*> selected;

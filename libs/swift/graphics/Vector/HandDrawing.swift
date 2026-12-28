@@ -58,7 +58,7 @@ extension VectorContours {
     private func plan(in field: any MTLTexture, along slopes: (any MTLTexture)?, room: (curves: UInt32, paths: UInt32)) -> Pass.Plan {
         let reading: [vector_contours_role: Pass.Plan.Resource?] = [.field: .texture(field), .slopes: slopes.map { slopes in .texture(slopes) }]
         return Pass.Plan(reading: reading, making: [.paths, .verbs, .points, .levels, .counts], library: .bundle(VectorScene.shaders)) { request, storage, size, refusal in
-            unsafe levels.withUnsafeBufferPointer { levels in
+            levels.withUnsafeBufferPointer { levels in
                 var contours = unsafe vector_contours()
                 unsafe (contours.levels, contours.level_count) = (levels.baseAddress.unsafelyUnwrapped, UInt32(levels.count))
                 unsafe (contours.frame, contours.channels, contours.period) = (frame, channels, period)

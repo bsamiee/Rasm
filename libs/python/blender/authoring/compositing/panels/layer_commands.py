@@ -170,7 +170,8 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def _added[F: bpy.types.PropertyGroup](self, call: Call[F], name: str, source: Source, /) -> Outcome[OperatorResult]:
         def added(stack: PlacedStack) -> Outcome[None]:
             def grown(held: LayerStack, wanted: LayerStack) -> Outcome[None]:
-                made = next(layer.key for layer in wanted.layers if layer.key not in {before.key for before in held.layers})
+                known = frozenset(layer.key for layer in held.layers)
+                made = next(layer.key for layer in wanted.layers if layer.key not in known)
                 return stack.write(wanted).bind(lambda _: select_layer(stack, made))
 
             return stack.read().bind(lambda held: held.added(selected_place(stack), StackLayer(name=name, source=source)).bind(partial(grown, held)))

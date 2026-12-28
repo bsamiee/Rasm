@@ -15,7 +15,7 @@ extension imaging_stipple {
         var record = self
         (record.motion, record.interval) = (motion?.field ?? motion_field(), interval)
         return Pass.Plan(
-            imaging_stipple_plan, record, size: SIMD2(picture.width, picture.height), reading: fields.mapValues { field in field.map { .texture($0) } },
+            unsafe imaging_stipple_plan, record, size: SIMD2(picture.width, picture.height), reading: fields.mapValues { field in field.map { .texture($0) } },
             writing: written.compactMapValues { texture in texture.map { .texture($0) } }, stream: stream, step: step, library: .imaging)
     }
 }

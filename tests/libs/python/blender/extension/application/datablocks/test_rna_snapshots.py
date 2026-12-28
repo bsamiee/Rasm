@@ -14,7 +14,7 @@ import pytest
 from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import BlendFile
-from rasm.datablocks.animation.curves import animate, Animation, Driver, Keyframes
+from rasm.datablocks.animation import animate, Animation, Driver, Keyframes
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor

@@ -52,7 +52,7 @@ internal static class ArchPreview {
     };
 
     internal static WireframePreview Relief { get; } = new() {
-        Edges = new WireframeEdges.None(),
+        Edges = WireframeEdges.None,
         Silhouette = s_beds with { Stroke = Some<WidgetPaint>(GuideDrawing.Ink), HaloWidth = 0d },
         Material = Some(WidgetMaterial.Shaded),
         Pattern = Some(new GrasshopperDisplayMaterial(System.Drawing.Color.FromArgb(51, 151, 161, 171))),
@@ -355,7 +355,7 @@ internal static class ArchPreview {
         Point2d endScreen = viewport.WorldToClient(end);
         Point3d label = centerScreen.IsValid && endScreen.IsValid && centerScreen.DistanceTo(endScreen) > 18d ? end : moved.Top;
         return GuideDrawing.Trace(new Primitive.Ruler(sweep, graduation) {
-            Facing = new RulerFacing.In(plane), Side = RulerSide.Right, Major = 7d, Medium = 7d, Minor = 3d, Ends = false,
+            Facing = RulerFacing.In(plane), Side = RulerSide.Right, Major = 7d, Medium = 7d, Minor = 3d, Ends = false,
         }, s_ink.Faded(0.65d))
             + GuideDrawing.Trace(new Primitive.Sector(plane, 0d, radius, low, high), s_active with { Width = Some<Scalar>(0d), Fill = WidgetStyleSheet.Tint(GuideDrawing.Active, 0.075d) })
             + GuideDrawing.Trace(new Primitive.Sector(plane, radius, low, high), s_active with { Width = Some<Scalar>(2d) })

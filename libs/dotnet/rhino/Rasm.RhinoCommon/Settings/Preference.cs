@@ -56,7 +56,7 @@ public sealed class Preference<T> where T : notnull {
         Option<Func<T, T, bool>> same = default, Option<IO<Seq<(Key Setting, Error Reason)>>> refused = default) {
         (Read, Store, Signal, _same) = (read, write, signal, same.IfNone(static () => Preference.Same));
         Refused = refused.IfNone(static () => IO.pure(Seq<(Key Setting, Error Reason)>()));
-        _reset = reset || fallback.Map(value => Write(value));
+        _reset = reset || fallback.Map(write);
     }
 
     public IO<T> Read { get; }
@@ -265,7 +265,10 @@ public static class Preference {
                select new Member<TState>(
                    typed.Key,
                    state => stored.Read.Bind(value => IO.lift(write(state, value))),
-                   state => typed.Read(state).Match(Some: stored.Swap, None: static () => IO.pure(unitIO)),
+                   state => typed.Read(state).Match(
+                       Some: value => (stored.Read.Map(static _ => true) | @catch(static error => !error.IsCancellation, static _ => IO.pure(false)))
+                           .Bind(readable => readable ? stored.Swap(value) : Exchange(stored.Store(value), unitIO)),
+                       None: static () => IO.pure(unitIO)),
                    stored.Signal);
     }
 }

@@ -177,6 +177,7 @@ auto check(const Rows& rows, const rhino_format& format) -> std::expected<void, 
         within(rows.pieces.size(), format.pieces),
         values::enumerator_of(format.kind),
         from_unsigned<&ON_DimStyle::AngleFormatFromUnsigned>(format.angle),
+        require(ON_IsValidUnicodeCodePoint(format.zero) != 0 && ON_IsValidUnicodeCodePoint(format.zero + 9U) != 0, values::Rhino_error::invalid),
         require(format.dimension >= 0 && std::cmp_less_equal(format.dimension, coordinates), values::Rhino_error::invalid),
         require(format.kind != rhino_format_kind_number || std::isnormal(format.factor), values::Rhino_error::invalid));
 }
@@ -442,9 +443,16 @@ auto check(const Rows& rows, const rhino_inset& inset) -> std::expected<void, va
                 values::Rhino_error::invalid);
         });
     };
+    const auto scale = [&] {
+        return within(rows.formats.size(), inset.format).and_then([&] {
+            const rhino_format& format = rows.formats[inset.format];
+            return require(format.dimension <= 1 && format.kind != rhino_format_kind_angle && format.kind != rhino_format_kind_item, values::Rhino_error::mismatched);
+        });
+    };
     return all(within(rows.label_places.size(), inset.places),
         either(rows.scalars.size(), inset.anchor, coordinates),
         inset.clip == 0U ? all<values::Rhino_error>() : outline(),
+        inset.source == rhino_inset_source_model ? scale() : all<values::Rhino_error>(),
         values::enumerator_of(inset.filter),
         values::enumerator_of(inset.source))
         .and_then([&] { return visit_source(inset, [&rows](const auto& source) { return check(rows, source); }); });
@@ -713,6 +721,7 @@ auto reads_in(const Rows& rows, const Programs& programs, const auto&... nodes) 
                     reads.components.insert_range(std::sorted_unique, source.components);
                     reads.sights = reads.sights || source.sights;
                     reads.measures = reads.measures || source.measures;
+                    reads.pins = reads.pins || source.pins;
                     reads.varies = reads.varies || source.varies;
                 }}(nodes...);
     return reads;
@@ -1015,6 +1024,10 @@ auto order_parts(Rows rows, const Programs& programs) -> std::expected<Rows, Ref
                 rows.facts[row.group].members.push_back(part);
                 menu = menu_backdrop(row) ? std::optional{part} : magic_enum::enum_flags_test(row.flags, rhino_part_flags_menu) ? menu : std::nullopt;
                 rows.facts[part].menu = menu;
+            });
+            std::ranges::for_each(order, [&](std::uint32_t part) {
+                const Program_reads& frame = parts[part].frame;
+                rows.facts[part].pinned = frame.pins || std::ranges::any_of(frame.parts, [&rows](std::uint32_t source) { return rows.facts[source].pinned; });
             });
             return with_refreshes(std::move(rows), programs, parts, primitives, std::move(order));
         });

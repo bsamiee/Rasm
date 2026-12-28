@@ -75,7 +75,7 @@ internal static class EffectRows {
 
     internal static Option<(int Count, Func<Effect, Option<ItemPicture>> Picture)> Samples(Workspace workspace, Effect effect, Key setting)
         => Some<(int, Func<Effect, Option<ItemPicture>>)>((ProofSteps, stepped =>
-            EffectVariation.Of(stepped, setting).Filter(static varied => varied.Applies).Map(static varied => varied.Flattened()).IfNone(stepped)
+            EffectVariation.Of(stepped, setting).Filter(static varied => varied.Applies).Map(static varied => varied.Along(None)).IfNone(stepped)
                 .Bind(flat => workspace.Stack.Applied(new EffectEdit.Replace(flat with { On = true })))
                 .ToOption().Bind(stack => Patch(workspace, stack, effect.Kind.Fine, Spot(workspace, effect)))))
             .Filter(_ => workspace.Picture.Frame.IsSome && MissingGuides(workspace, effect).IsEmpty);

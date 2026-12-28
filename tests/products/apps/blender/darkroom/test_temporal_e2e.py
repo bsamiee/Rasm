@@ -19,7 +19,7 @@ from rasm.blender_host.pixels import assert_pixels_close, read_exr
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import add_file_output, use_cycles
 from rasm.render.queues.plans import RenderScope
-from rasm.render.queues.progress import RunCommand
+from rasm.render.queues.sent import RunCommand
 from rasm.render_jobs.queues.jobs import RenderQueue
 from rasm.render_jobs.queues.progress import Progress
 from rasm.render_jobs.workers.processes import terminate_child

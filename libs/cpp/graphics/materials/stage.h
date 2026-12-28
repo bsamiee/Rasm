@@ -163,7 +163,8 @@ struct Surface_surroundings {
     float3 sky;
     Differential visibility;
     metal::array<Surface_shape, material_shape_scales> shapes;
-    float finest;
+    float finest MEANING("Radius of the first of those shapes where their slopes were measured on the relief, 0 where they were not");
+    float narrowest MEANING("Radius their convexity is held at from the first, each after it 4 times as wide") = 0.0F;
     metal::array<Differential, 2> runoff;
     Dual<2> worn MEANING("Depth later events take below the top of the stage that reads it, as the mean over a texel");
     float marked MEANING("Of that depth, what marks narrower than the texel took") = 0.0F;
@@ -184,15 +185,6 @@ struct Surface_surroundings {
         return with<&Surface_surroundings::worn, &Surface_surroundings::marked, &Surface_surroundings::struck>(*this, later.depth, later.marked, later.struck);
     }
 
-    auto toward(const float lean, const float heading) const -> float3 {
-        const float3 up = facing * float3(-1.0F, -1.0F, 1.0F);
-        const float3 across = metal::abs(up.x) < 1.0F ? float3(1.0F, 0.0F, 0.0F) : float3(0.0F, 0.0F, 1.0F);
-        const float3 right = safe_normalize(across - up * metal::dot(across, up));
-        const float2 turned = bearing(heading);
-        const float2 tilted = bearing(lean);
-        return up * tilted.x + (right * (rightward * turned.x) + metal::cross(up, right) * turned.y) * tilted.y;
-    }
-
     MEANING("A way right and down for someone who faces the surface upright, along the right and the down of the raster, shorter the flatter it lies") auto along_gravity(const float2 way) const
         -> float2 {
         return float2(facing.y, -facing.x) * (rightward * way.x) + facing.xy * way.y;
@@ -204,7 +196,7 @@ struct Surface_surroundings {
     }
 
     auto shape(const float reach) const -> Surface_shape {
-        const float scale = metal::clamp(metal::log2(safe_div(reach, finest)) / float(material_shape_octaves), 0.0F, float(material_shape_scales - 1));
+        const float scale = metal::clamp(metal::log2(safe_div(reach, narrowest)) / float(material_shape_octaves), 0.0F, float(material_shape_scales - 1));
         const uint below = metal::min(uint(scale), uint(material_shape_scales - 2));
         const auto between = [&](const auto part) { return metal::mix(shapes[below].*part, shapes[below + 1U].*part, scale - float(below)); };
         return {between(&Surface_shape::slope), between(&Surface_shape::convexity)};
@@ -219,7 +211,13 @@ struct Surface_wall {
     float share MEANING("Part of it that stands open and mirrors, 1 for a free face and less where a crack closed again") = 1.0F;
     float from MEANING("Meters below the face it begins at, as a crack in the second ply of a laminate") = 0.0F;
 
-    auto nearer(const Surface_wall other) const -> Surface_wall { return other.distance.value < distance.value ? other : *this; }
+    MEANING("Meters to it, and farther where a view from 45 degrees passes above or below the depths it stands at") auto away() const -> float {
+        constexpr float aside = 0.5F;
+        constexpr float hiding = 8.0F;
+        return distance.value + hiding * metal::max3(aside * from - distance.value, distance.value - aside * metal::min(depth, FLT_MAX), 0.0F);
+    }
+
+    auto nearer(const Surface_wall other) const -> Surface_wall { return other.away() < away() ? other : *this; }
 
     MEANING("The same wall once the face stands that much higher, as under a pane laid in front, or lower below 0. Its plane meets the new face at another place where it leans") auto raised(
         const float rise) const -> Surface_wall {
@@ -281,6 +279,16 @@ struct Surface_pieces {
     }
 };
 
+struct Surface_fold {
+    Differential away MEANING("Meters to the nearest fold or crushed ridge across the face, below 0 to its left, infinite where none is near") = Dual<2>(INFINITY);
+    float tilt MEANING("Radians each side leans from level beside it, above 0 for a ridge and below 0 for a valley") = 0.0F;
+    float reach MEANING("Meters over which the sheet turns back to level") = 0.0F;
+
+    auto stated() const -> bool { return metal::isfinite(away.value); }
+
+    auto nearer(const Surface_fold other) const -> Surface_fold { return metal::abs(other.away.value) < metal::abs(away.value) ? other : *this; }
+};
+
 struct Surface_object {
     uint object;
     uint instance;
@@ -329,7 +337,7 @@ struct Surface_state {
     Surface_surroundings surroundings;
     Surface_location site;
     Surface_location stock;
-    Pattern_period period;
+    Pattern_period period MEANING("Repeat of the wall, which no layout changes. A pattern closes on what of it its own place lies on, by on(at)");
     Dual<2> bed MEANING("Height of the ground under the last layer, the lowest where none lies") = -INFINITY;
     MATERIAL_PROPERTIES(HELD_MEMBER, NOTHING, NOTHING)
     float4 spread MEANING("Variance over the texel of oxide, deposit, wear and heat, where a mixture averaged them") = 0.0F;
@@ -344,6 +352,7 @@ struct Surface_state {
     uint constituent;
     Band_spectrum conductor MEANING("Reflectance of the metal in 8 bands, 0 where only its color is known"){};
     Differential strain{};
+    Surface_fold fold MEANING("Nearest fold of the sheet, which pile, hairs and broken threads part along"){};
     Surface_corner corner{};
     float body_hardness MEANING("Mohs over 10, mean over the face the grain in view lies in, 0 where it is all one matter") = 0.0F;
     uint lot MEANING("Name of the lot the piece came from") = 0U;
@@ -357,6 +366,17 @@ struct Surface_state {
     }
 
     auto shape(float reach) const -> Surface_shape;
+
+    MEANING("The level way to the right, up, and the level way ahead, along the right, the down and the out of the raster. Right is that of someone who faces a drawn wall upright, that of the "
+            "picture "
+            "on a drawn floor, and the x of an object, alike from every chart of it") auto
+    upright() const -> metal::float3x3;
+
+    MEANING("A way that leans from up, and heads from the right round by ahead, clockwise as seen from above") auto toward(const float lean, const float heading) const -> float3 {
+        const float2 tilted = bearing(lean);
+        const float2 turned = bearing(heading);
+        return upright() * float3(tilted.y * turned.x, tilted.x, tilted.y * turned.y);
+    }
 
     auto spreading() const -> float4 { return {oxide, deposit, wear, heat}; }
 
@@ -390,13 +410,21 @@ struct Surface_state {
         return safe_div(seen, soaked(film.over(ground), left(index, open)), float3(1.0F));
     }
 
+    MEANING("Tint of a place that shows this face and another, each weighed by the light its dry body sends back") [[gnu::always_inline]] auto tinted_beside(
+        const metal_surface_properties other, const float3 tint, const float share) const -> float3 {
+        const auto matte = [](const auto& at) { return at.base.rgb * ((1.0F - at.conductor.a) * (1.0F - at.transmission.a) * at.base.a * at.opacity); };
+        const float3 own = matte(surface) * (1.0F - share);
+        const float3 beside = matte(other) * share;
+        return safe_div(own * soaked_tint + beside * tint, own + beside, float3(1.0F));
+    }
+
     [[gnu::always_inline]] auto dominated_by(const metal_surface_properties other, const float share) const -> bool { return other.opacity * share > surface.opacity * (1.0F - share); }
 
     [[gnu::always_inline]] auto replaced(const metal_surface_properties other, const Dual<2> share, const uint kind, const Dual<2> open = 0.0F) const -> Surface_state {
         const Dual<2> left = mix(pores, open, share);
         const float kept = safe_div(metal::min(left.value, pores.value), pores.value, 1.0F);
         return with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::cells, &Surface_state::soaked_tint>(
-            phase_mixed(surface, other, share.value), dominated_by(other, share.value) ? kind : constituent, left, cells.field() * kept, metal::mix(soaked_tint, float3(1.0F), share.value));
+            phase_mixed(surface, other, share.value), dominated_by(other, share.value) ? kind : constituent, left, cells.field() * kept, tinted_beside(other, float3(1.0F), share.value));
     }
 
     [[gnu::always_inline]] auto raised(const Dual<2> rise) const -> Surface_state { return with<&Surface_state::height, &Surface_state::coat>(height + rise, coat + rise); }
@@ -449,7 +477,23 @@ static inline auto metric_relief(const Surface_location at, const Dual<2> relief
 }
 
 inline auto Surface_state::shape(const float reach) const -> Surface_shape {
-    return surroundings.finest > 0.0F ? surroundings.shape(reach) : Surface_shape{metric_relief(site, height).slope, surroundings.shapes[0].convexity};
+    const Surface_shape held = surroundings.shape(reach);
+    return {surroundings.finest > 0.0F ? held.slope : metric_relief(site, height).slope, held.convexity};
+}
+
+inline auto Surface_state::upright() const -> metal::float3x3 {
+    const float side = surroundings.rightward;
+    const float3 down = surroundings.facing;
+    const float3 up = down * float3(-1.0F, -1.0F, 1.0F);
+    const bool stands = metal::length_squared(down.xy) > 0.5F;
+    const auto held = [&] {
+        const metal::float3x3 axes = surface_axes(site);
+        const float3 x = float3(1.0F, 0.0F, 0.0F) * axes;
+        return metal::abs(metal::dot(x, up)) < 0.9F ? x : float3(0.0F, 0.0F, 1.0F) * axes;
+    };
+    const float3 along = side * site.outward < 0.0F ? held() : stands ? float3(down.y, -down.x, 0.0F) : float3(1.0F, 0.0F, 0.0F);
+    const float3 right = safe_normalize(along - up * metal::dot(along, up));
+    return {right, up, metal::cross(up, right) * side};
 }
 
 template <typename Stage>

@@ -13,8 +13,8 @@ from numpy.typing import NDArray
 
 from rasm.compositing.effects.declaration import DerivedInputs, stated
 from rasm.compositing.operations.coordinates import dimensions
-from rasm.datablocks.animation import curves
-from rasm.datablocks.animation.curves import Keyframes
+from rasm.datablocks import animation
+from rasm.datablocks.animation import Keyframes
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.conditions import menu_switches, switch
@@ -147,12 +147,12 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
             moments = tuple((numpy.asarray(frames) + (opening + side) * lengths).tolist() for side in range(2))
 
             def sampled(socket: Socket, side: int) -> Outcome[tuple[Identifier, Keyframes]]:
-                values = placed.input(socket.key).bind(lambda source: curves.sample(source, "value", moments[side]))
+                values = placed.input(socket.key).bind(lambda source: animation.sample(source, "value", moments[side]))
                 return values.map(lambda held: (self.key(side, socket.key), Keyframes(frames=frames, values=held)))
 
             return accumulated(sampled(socket, side) for socket in self.sockets for side in range(2)).map(dict[Identifier, Keyframes])
 
-        return curves.sample(scene.render, "motion_blur_shutter", frames).bind(baked) if self.sockets else Ok({})
+        return animation.sample(scene.render, "motion_blur_shutter", frames).bind(baked) if self.sockets else Ok({})
 
 
 class WaveForm(Enum):

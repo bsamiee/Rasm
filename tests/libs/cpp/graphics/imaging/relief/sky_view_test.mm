@@ -1,14 +1,17 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 #include "metal/image.hpp"
 #include "metal/operation.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/relief/heights.h"
@@ -39,6 +42,20 @@ TEST_CASE("A spherical pit sees the sky through its opening alone, equally from 
             CHECK(((at > 0.7 * rim && at < 1.7 * rim) || std::abs(double{observed[3]} - (at < rim ? 1.0 - (depth / (2.0 * radius)) : 1.0)) < 0.045));
             CHECK((at > 2.0 || observed[2] > 0.999F));
             CHECK((at < 0.4 * rim || at > 0.7 * rim || inward > 0.95 * double{std::hypot(observed[0], observed[1])}));
+        });
+    });
+}
+
+TEST_CASE("Sheets with nothing to hide the sky, no size or no height at a texel see all of it", "[gpu][relief]") {
+    const auto [texel, radius, slices] = GENERATE(table<float, float, std::uint32_t>({{1.0F, 8.0F, 4U}, {1.0F, 0.0F, 4U}, {0.0F, 8.0F, 4U}, {1.0F, 8.0F, 0U}}));
+    with_image(8U, 8U, [&](const Image& image) {
+        const auto sheet = image.plane(8U, 8U, [](std::size_t x, std::size_t y) static { return std::array{x == 3U && y == 4U ? std::numeric_limits<float>::quiet_NaN() : 0.25F, 0.0F, 0.0F, 1.0F}; });
+        const Relief_domain domain{.texel_size = {texel, texel}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_periodic};
+        const Relief_sky_view settings{.radius = radius, .slices = slices, .steps = 8U};
+        const auto sky = image.pass("relief_sky_view", {sheet}, {image.uniform(settings), image.uniform(domain)});
+        image.each_pixel(sky, [&](std::size_t x, std::size_t y, const auto& observed) {
+            CAPTURE(texel, radius, slices, x, y);
+            CHECK_THAT(observed, Catch::Matchers::RangeEquals(std::array{0.0, 0.0, 1.0, 1.0}, test::Tolerance{1e-5}));
         });
     });
 }

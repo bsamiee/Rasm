@@ -14,6 +14,14 @@ public import ShadingLayout
         case scan(Imaging_scan, moved: [Scan_key] = [], printing: Photocopier? = nil, times: Int = 1, onto: ImagePrint? = nil)
         case photograph(Imaging_page_photograph)
 
+        fileprivate var refusals: [RenderingError.Refusal] {
+            switch self {
+            case .print(let print, _): print.refusals
+            case .scan(let scan, let keys, let copier, _, let sheet): scan.refusals + keys.refusals + copier.refusals + sheet.refusals
+            case .photograph(let photograph): photograph.refusals
+            }
+        }
+
         fileprivate var isSheet: Bool {
             switch self {
             case .print: true
@@ -50,11 +58,14 @@ public import ShadingLayout
 
     public var drivers: EffectDriver { sheetsPerSecond > 0 ? .clock : [] }
 
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { steps.flatMap(\.refusals) }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (picture, encoding) = try textures.working(in: shading_color_encoding(primaries: .rec709, transfer: .linear), of: frame, into: &graph)
         let texel = Float(width / Double(picture.width))
         let run = Run(
-            texel: texel, size: texel * SIMD2(Float(picture.width), Float(picture.height)), draw: frame.context.period(sheetsPerSecond), interval: frame.context.frameTiming.map { timing in Float(timing.elapsed) })
+            texel: texel, size: texel * SIMD2(Float(picture.width), Float(picture.height)), draw: frame.context.period(sheetsPerSecond),
+            interval: frame.context.frameTiming.map { timing in Float(timing.elapsed) })
         let streams = try textures.session.resources(of: Self.self, for: steps.count, in: graph) { _ in steps.map { _ in Pass.Plan.Stream() } }
         let pages = try steps.indices.map { index throws(RenderingError) in
             let planes = try reads(after: index).keys.map { role throws(RenderingError) in (role, try graph.effectTexture(like: picture, format: .rgba32Float, label: "Effects.Page.Plane")) }
@@ -81,15 +92,15 @@ public import ShadingLayout
             (scan.texel_size, scan.size, scan.seed.draw) = (run.texel, run.size, scan.seed.draw &+ run.draw &* UInt32(clamping: times))
             let copy = try sheet.map { _ throws(RenderingError) in try graph.effectTexture(like: page.picture, format: .rgba16Float, label: "Effects.Copy") } ?? next.picture
             let printed = sheet.map { [Pass.plan(dealt($0, in: run).plan(reading: [.toner: copy], writing: planes))] } ?? []
-            return [.plan(scan.plan(of: page.picture, relief: page.planes[.imaging_scan_role_relief], moved: keys, printing: copier, copies: times, into: copy))] + printed
+            return [.plan(scan.held.plan(of: page.picture, relief: page.planes[.imaging_scan_role_relief], moved: keys.map(\.held), printing: copier?.held, copies: times, into: copy))] + printed
         case .photograph(var photograph):
             photograph.size = run.size
-            return [.plan(photograph.plan(of: page.picture, planes: page.planes, into: next.picture))]
+            return [.plan(photograph.held.plan(of: page.picture, planes: page.planes, into: next.picture))]
         }
     }
 
     private func dealt(_ print: ImagePrint, in run: Run) -> ImagePrint {
-        var print = print
+        var print = print.held
         (print.process.texel_size, print.process.size, print.interval) = (run.texel, print.process.size == .zero ? run.size : print.process.size, run.interval ?? print.interval)
         print.impression &+= redrawn == nil ? Int(run.draw) : 0
         redrawn?.forEach { part in print[keyPath: part].draw &+= run.draw }

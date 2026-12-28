@@ -160,7 +160,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
         """Removes the items the last write found no declaration for, which a rollback could not bring back."""
         stored = self.stored or ()
         self._remove(binding.identifier for binding in stored if binding.address is None)
-        remembered(self.node, self.namespace, tuple(binding for binding in stored if binding.address is not None), None, slot=self.slot)
+        unwrap(remembered(self.node, self.namespace, tuple(binding for binding in stored if binding.address is not None), None, slot=self.slot))
 
     def _remove(self, dropped: Iterable[str], /) -> None:
         seq.iter(lambda held: self.items.remove(self.live[held]))(dropped)

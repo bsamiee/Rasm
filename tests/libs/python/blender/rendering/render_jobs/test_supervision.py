@@ -7,9 +7,8 @@ from functools import partial
 import os
 from pathlib import Path
 import sys
-from textwrap import indent
+from textwrap import dedent, indent
 from threading import Event
-from typing import Final
 
 from anyio import to_thread
 from anyio.from_thread import start_blocking_portal
@@ -30,29 +29,6 @@ from rasm.testing.outcomes import refused, settled
 
 type Join = Callable[..., Callable[[], Outcome[Progress]]]
 type Saved = Callable[..., QueueFile]
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-WORKER: Final = """
-import os
-from pathlib import Path
-import sys
-import time
-
-from expression import Ok
-
-from rasm.render_jobs.workers.batches import receive_batch
-
-def opened(batch):
-    def render(task):
-        with open("tried", "a") as tried:
-            print(batch.job.scene, task.frame, task.tile, file=tried)
-BODY
-        return Ok(())
-    return Ok(render)
-
-receive_batch(opened)
-"""
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -95,6 +71,26 @@ def saved(host: HostCommands, make_queue: Callable[..., RenderQueue]) -> Saved:
 @pytest.fixture
 def join(host: HostCommands) -> Iterator[Join]:
     """Has a machine take part in a run beside the case, looking often, and returns what waits for its answer. `body` is what its worker does for a `task` of its `batch`."""
+    worker = dedent("""\
+        import os
+        from pathlib import Path
+        import sys
+        import time
+
+        from expression import Ok
+
+        from rasm.render_jobs.workers.batches import receive_batch
+
+        def opened(batch):
+            def render(task):
+                with open("tried", "a") as tried:
+                    print(batch.job.scene, task.frame, task.tile, file=tried)
+        BODY
+                return Ok(())
+            return Ok(render)
+
+        receive_batch(opened)
+    """)
     with start_blocking_portal() as portal:
 
         def joined(
@@ -108,7 +104,7 @@ def join(host: HostCommands) -> Iterator[Join]:
             **settings: object,
         ) -> Callable[[], Outcome[Progress]]:
             run = Run(queue=str(file.path), settings=msgspec.convert({"interval": timedelta(seconds=0.1), "machine_timeout": timedelta(seconds=1), "retries": 0, **settings}, RunSettings))
-            there = msgspec.structs.replace(host, machine=machine, arguments=("-u", "-c", WORKER.replace("BODY", indent(body, " " * 8))))
+            there = msgspec.structs.replace(host, machine=machine, arguments=("-u", "-c", worker.replace("BODY", indent(body, " " * 8))))
             return partial(portal.start_task_soon(partial(to_thread.run_sync, partial(supervise, run, there, changed=changed, power_off=power_off))).result, timeout=30)
 
         yield joined

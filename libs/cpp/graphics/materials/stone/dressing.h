@@ -105,7 +105,7 @@ inline auto material_margin::inside(const Surface_state held) const -> Dual<2> {
         };
         return min(beyond(0, bands.x, bands.y), beyond(1, bands.z, bands.w));
     };
-    return metal::all(bands == bands.x) || !present(half_extent) ? -held.edge - bands.x : parted();
+    return metal::all(bands == bands.x) || !present(half_extent) ? -held.edge - bands[highest_lane(bands)] : parted();
 }
 
 // --- [DRESSING]

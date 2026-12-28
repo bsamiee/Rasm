@@ -13,7 +13,6 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constant bool objects_stated [[function_constant(frame_motion_constant_objects)]];
-constant bool objects_move = is_function_constant_defined(objects_stated) && objects_stated;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,7 +35,7 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
 
 [[kernel]] void frame_motion(metal::texture2d<float, metal::access::write> motion [[texture(0)]],
     metal::texture2d<float, metal::access::read> depth [[texture(1)]],
-    metal::texture2d<uint, metal::access::read> identifiers [[texture(2), function_constant(objects_move)]],
+    metal::texture2d<uint, metal::access::read> identifiers [[texture(2), function_constant(objects_stated)]],
     metal::texture2d<float, metal::access::write> reactive [[texture(3)]],
     metal::texture2d<float, metal::access::read> normal [[texture(4)]],
     metal::texture2d<float, metal::access::read> roughness [[texture(5)]],
@@ -45,7 +44,7 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
     metal::texture2d<float, metal::access::read> diffuse [[texture(8)]],
     metal::texture2d<float, metal::access::read> specular [[texture(9)]],
     const constant Frame_motion& record [[buffer(0)]],
-    const device Object_motion* const objects [[buffer(1), function_constant(objects_move)]]) {
+    const device Object_motion* const objects [[buffer(1), function_constant(objects_stated)]]) {
     const uint2 id = grid_position();
     const shading_camera_pose camera = record.current.camera;
     const shading_camera_pose earlier = record.previous;
@@ -61,6 +60,7 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
 
     // --- [OBJECT]
 
+    const bool objects_move = is_function_constant_defined(objects_stated) && objects_stated;
     const uint number = objects_move ? identifiers.read(id).r : 0U;
     const uint object = (objects_move ? partition_point(0U, record.objects, [&](const uint row) { return objects[row].first <= number; }) : 0U) - 1U;
     const bool moves = objects_move && object < record.objects && number - objects[object].first < objects[object].count;
@@ -247,8 +247,9 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
     metal::texture2d<uint, metal::access::read> before [[texture(4)]],
     constant reconstruction_refinement& settings [[buffer(0)]]) {
     constexpr float most_samples = 65535.0F;
-    const uint2 id = grid_position();
-    const float2 extent = float2(texture_extent(picture));
+    const uint2 at = grid_position();
+    const uint2 id = at - uint2(settings.part.x, settings.part.y);
+    const float2 extent(float(settings.part.width), float(settings.part.height));
     const float4 cleaned = moving.sample(edge_linear, shading::sample_position(id) * float2(texture_extent(moving)) / extent);
     const auto own = [&] {
         const float2 drawn = float2(texture_extent(light));
@@ -265,7 +266,7 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
         gathered.write(uint4(as_type<uint3>(float3(next.rgb)), (uint(metal::rint(metal::saturate(next.a) * most_samples)) << 16U) | uint(total)), id);
         return metal::mix(cleaned, next, metal::saturate(total / settings.settled));
     };
-    picture.write(metal::is_null_texture(light) ? cleaned : own(), id);
+    picture.write(metal::is_null_texture(light) ? cleaned : own(), at);
 }
 
 [[kernel]] void froxels_accumulate(metal::texture3d<float, metal::access::write> output [[texture(0)]],

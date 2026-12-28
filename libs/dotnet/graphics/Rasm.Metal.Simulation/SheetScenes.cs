@@ -1,0 +1,128 @@
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.Numerics;
+using Metal;
+using Rasm.Imaging.Skies;
+using Rasm.Traversals;
+using UnitsNet;
+
+namespace Rasm.Metal.Simulation;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [WAVES]
+
+public sealed record WaveScene(
+    [property: Description("How fast a wave travels: the root of gravity times depth on shallow water, and of tension over the mass of each square meter on a drum")] Speed Speed) {
+    [Description("How quickly motion dies")]
+    public Frequency Damping { get; init; }
+
+    [Description("Width of the band before an open side that takes in waves")]
+    public UnitsNet.Length Shore { get; init; }
+
+    [Description("What stands in the waves and reflects them")]
+    public Seq<SimulationBody> Bodies { get; init; }
+
+    [Description("Push on the surface across the box in meters a second squared, in the first channel")]
+    public Option<SimulationField> Forcing { get; init; }
+
+    [Description("Share of the speed across the box, from 0 to 1 in the first channel. The root of the depth over the deepest")]
+    public Option<SimulationField> Speeds { get; init; }
+
+    [Description("Heights in meters the surface takes, at rest, as this scene begins. Omit to go on from where it is")]
+    public Option<SimulationField> Raised { get; init; }
+
+    internal unsafe IO<BoundScene> Bound(MetalRenderer renderer)
+        => BoundSheet.Of<simulation_wave_scene>(renderer, nameof(simulation_wave_scene.bodies), Bodies, Forcing, Speeds, Raised).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_wave_scene>(new[] {
+            new simulation_wave_scene {
+                speed = (float)Speed.MetersPerSecond, damping = (float)Damping.PerSecond, absorption = (float)Shore.Meters, passing = sheet.Passing,
+                bodies = pins.Of<simulation_body>(sheet.Bodies), body_count = (nuint)sheet.Bodies.Length, follows = sheet.Fields.Stated(pins),
+                forcing = SimulationLibrary.Pointer(sheet.Textures[0]), speeds = SimulationLibrary.Pointer(sheet.Textures[1]), raised = SimulationLibrary.Pointer(sheet.Textures[2]),
+            },
+        })));
+}
+
+public enum WaveQuantity {
+    [Description("Meters")] Height = (int)simulation_wave_quantity.height,
+    [Description("Meters a second at which the height grows")] Rate = (int)simulation_wave_quantity.rate,
+    [Description("Slope along each axis")] Slope = (int)simulation_wave_quantity.slope,
+    [Description("Share of each cell no body fills, for waves with something standing in them")] Openness = (int)simulation_wave_quantity.openness,
+}
+
+// --- [FOAM]
+
+[Description("White water left where crests break, kept on square rings around one middle, each twice as wide as the one inside it")]
+public sealed record OceanFoam([property: Description("Sea it lies on, made in the same world before it")] Solver<OceanSea> Sea) {
+    [Description("Side of the first ring. A sea that repeats over a tile keeps its foam on that tile")]
+    public UnitsNet.Length Size { get; init; } = UnitsNet.Length.FromMeters(120);
+
+    [Description("Middle of the rings along the two axes of the water in meters, which can follow an eye")]
+    public Vector2 Center { get; init; }
+
+    [Range(1, 8)] public uint Rings { get; init; } = 4u;
+
+    [Description("Squeeze of the surface at which foam starts and is full. 1 is a fold")]
+    public Vector2 Breaking { get; init; } = new(0.35f, 0.9f);
+
+    [Description("Travel of the foam over the water in meters a second")]
+    public Vector2 Drift { get; init; } = new(0.15f, 0.05f);
+
+    [Description("Time in which half of it is gone. Zero keeps it on breaking crests alone")]
+    public NodaTime.Duration HalfLife { get; init; } = NodaTime.Duration.FromSeconds(4);
+
+    internal unsafe BoundScene Bound
+        => new((ocean, pins) => (nint)pins.Of<simulation_foam_scene>(new[] {
+            new simulation_foam_scene {
+                ocean = (simulation_ocean*)ocean, foam = new simulation_foam {
+                    window = new effect_water_window { center = Center, size = (float)Size.Meters, rings = Rings }, breaking = Breaking, drift = Drift, half_life = (float)HalfLife.TotalSeconds,
+                },
+            },
+        })) { Followed = Sea.Read };
+}
+
+// --- [GROWTH]
+
+[Description("Marks that form by themselves on a sheet or through a volume. Its heights are a relief, its amount a mask, and its arrival the order in which a picture comes or goes")]
+public sealed record ReactionScene([property: Description("Kind, spacing and speed of the marks")] Reaction Pattern) {
+    [Description("What the pattern cannot enter")]
+    public Seq<SimulationBody> Bodies { get; init; }
+
+    [Description("Where it starts, from 0 to 1 in the first channel, and in the second the ground a pulse cannot enter yet. It adds to what has grown")]
+    public Option<SimulationField> Raised { get; init; }
+
+    [Description("The two rates of the pattern from place to place in the first two channels, in place of its own")]
+    public Option<SimulationField> Rates { get; init; }
+
+    [Description("Share of the speed at each place, from 0 to 1 in the first channel")]
+    public Option<SimulationField> Pace { get; init; }
+
+    [Description("Direction stripes run along from place to place in the first two channels, in place of that of the pattern")]
+    public Option<SimulationField> Grain { get; init; }
+
+    internal unsafe IO<BoundScene> Bound(MetalRenderer renderer)
+        => BoundSheet.Of<simulation_reaction_scene>(renderer, nameof(simulation_reaction_scene.bodies), Bodies, Raised, Rates, Pace, Grain).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_reaction_scene>(new[] {
+            new simulation_reaction_scene {
+                parameters = Pattern.Parameters(), passing = sheet.Passing, bodies = pins.Of<simulation_body>(sheet.Bodies), body_count = (nuint)sheet.Bodies.Length, follows = sheet.Fields.Stated(pins),
+                raised = SimulationLibrary.Pointer(sheet.Textures[0]), rates = SimulationLibrary.Pointer(sheet.Textures[1]), pace = SimulationLibrary.Pointer(sheet.Textures[2]), grain = SimulationLibrary.Pointer(sheet.Textures[3]),
+            },
+        })));
+}
+
+public enum ReactionQuantity {
+    [Description("What forms the marks, from 0 to 1")] Amount = (int)simulation_reaction_quantity.amount,
+    [Description("What the marks live on, or what quiets a pulse")] Second = (int)simulation_reaction_quantity.second,
+    [Description("Height of the marks in meters")] Height = (int)simulation_reaction_quantity.height,
+    [Description("Seconds at which the front came, and the present time where it has not")] Arrival = (int)simulation_reaction_quantity.arrival,
+    [Description("Seconds since the front came, and 0 where it has not")] Age = (int)simulation_reaction_quantity.age,
+    [Description("Meters the front had traveled from its start, and negative where it has not come")] Distance = (int)simulation_reaction_quantity.distance,
+}
+
+// --- [BINDING]
+
+[Description("Bodies of a scene, the fields they follow and pictures that cover the whole box, in the order they were given")]
+internal sealed record BoundSheet(simulation_body[] Bodies, BoundFields Fields, Seq<Option<IMTLTexture>> Textures, uint Passing) {
+    internal static IO<BoundSheet> Of<TScene>(MetalRenderer renderer, string list, Seq<SimulationBody> bodies, params Seq<Option<SimulationField>> covering) where TScene : unmanaged
+        => from fields in BoundFields.Of(renderer, bodies.Map(static body => body.Shape), FollowedRow.Of<TScene, SimulationBody>(list, bodies, static body => body.Follows))
+           from textures in covering.MapM(field => field.Traverse(held => held.Deepened(renderer)).As())
+           select new BoundSheet([.. bodies.Map(body => body.Record(fields))], fields, textures.Strict(), covering.Somes().Exists(static field => field.Rewritten) ? 1u : fields.Passing);
+}

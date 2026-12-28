@@ -15,11 +15,14 @@
 #include <vector>
 
 #include "domain.h"
+#include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/primitives.h"
 #include "sky_view.h"
 
+using graphics::imaging::region_extent;
+using graphics::imaging::region_of;
 using graphics::scheduling::as_role;
 using graphics::scheduling::every;
 using graphics::scheduling::greatest_finite;
@@ -42,16 +45,16 @@ namespace {
 // --- [REFUSALS]
 
 auto accepted(const imaging_relief& asked, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    const auto& part = asked.part;
+    const auto [left, top, right, bottom] = region_of(asked.region, request.width, request.height);
     const bool carries = request.wanted >> std::uint32_t{imaging_relief_role_carried} != 0U;
     return every(sized(request, relief_side),
         within("domain.texel_size.x", double{asked.domain.texel_size.x}, least_normal, greatest_finite),
         within("domain.texel_size.y", double{asked.domain.texel_size.y}, least_normal, greatest_finite),
         within_limits(asked, asked.relaxation.passes, asked.channel, asked.sky_view.slices, asked.sky_view.steps),
-        within("part.x", part.x, 0.0, request.width - 1.0),
-        within("part.y", part.y, 0.0, request.height - 1.0),
-        within("part.width", part.width, 0.0, double{request.width} - part.x),
-        within("part.height", part.height, 0.0, double{request.height} - part.y),
+        within("region.left", left, 0.0, right - 1.0),
+        within("region.top", top, 0.0, bottom - 1.0),
+        within("region.right", right, 1.0, request.width),
+        within("region.bottom", bottom, 1.0, request.height),
         within("transport.steps", asked.transport.steps, carries ? 1.0 : 0.0, relief_steps));
 }
 
@@ -146,14 +149,14 @@ auto horizon_reads(const imaging_relief& asked) -> double {
 
 auto measured(const imaging_relief& asked, const scheduling_request& request) -> Plan {
     Plan plan{request, imaging_relief_role_sky};
-    const auto& part = asked.part;
-    const std::array across{part.width > 0U ? part.width : request.width - part.x, part.height > 0U ? part.height : request.height - part.y};
+    const auto region = region_of(asked.region, request.width, request.height);
+    const auto across = region_extent(region);
     const bool entire = across == std::array{request.width, request.height};
     const auto over = [&](const char* function, bool whole = false, double weight = 1.0) {
         return scheduling_pass{
             .function = function,
             .grid = {whole ? request.width : across[0], whole ? request.height : across[1], 1U},
-            .origin = {whole ? 0U : part.x, whole ? 0U : part.y, 0U},
+            .origin = {whole ? 0U : static_cast<std::uint32_t>(region.left), whole ? 0U : static_cast<std::uint32_t>(region.top), 0U},
             .cut = scheduling_axis_flags_all,
             .weight = static_cast<float>(weight)
         };

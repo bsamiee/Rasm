@@ -46,9 +46,9 @@ extension SurfaceTerrain {
         let reading = stored.merging(given.mapValues { texture in .texture(texture) }) { heights, _ in heights }
         return Pass.Plan(size: SIMD2(target.width, target.height), reading: reading, writing: results.mapValues { texture in .texture(texture) }, library: SurfacePicture.library) {
             request, storage, size, refusal in
-            unsafe suns.withUnsafeBufferPointer { suns in
+            suns.withUnsafeBufferPointer { suns in
                 let stated = unsafe viewport_terrain_view(suns: suns.baseAddress, terrain: ground, exposure: light, columns: columns, rows: rows, mapped: mapped)
-                return unsafe withUnsafePointer(to: stated) { stated in unsafe viewport_terrain_plan(stated, request, storage, size, refusal) }
+                return withUnsafePointer(to: stated) { stated in unsafe viewport_terrain_plan(stated, request, storage, size, refusal) }
             }
         }
     }

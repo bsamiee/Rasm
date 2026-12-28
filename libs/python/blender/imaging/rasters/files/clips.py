@@ -18,6 +18,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
+from rasm.rasters.analysis.registration import magnified
 from rasm.rasters.color.colorimetry import srgb_eotf, srgb_oetf
 from rasm.rasters.files.buffers import applied, reduced
 from rasm.rasters.files.exif import Camera
@@ -85,6 +86,12 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
 
         return _decoded(path, measured)
 
+    @property
+    def profile(self) -> str:
+        """Its color encoding by the H.273 codes it states, as `Photograph.profile` names one, empty where it states none."""
+        primaries, transfer, matrix, _ = self.cicp
+        return "" if {primaries, transfer} == {2} else f"color tags {primaries}-{transfer}-{matrix}"
+
     def frames[T](self, numbers: Iterable[int], use: Callable[[int, NDArray[numpy.uint8]], Outcome[T]], /) -> Outcome[tuple[T, ...]]:
         """Passes each numbered picture to `use` as eight-bit RGB codes for an sRGB display, holding one at a time and stopping at the first fault.
 
@@ -110,6 +117,22 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
     def hashes(self) -> Outcome[tuple[ContentHash, ...]]:
         """Hashes every picture as `frames` shows it."""
         return self.frames(range(len(self.times)), lambda _, codes: Ok(content_hash(type(self), codes.shape, memoryview(codes))))
+
+    def spans(self, first: float, last: float, /) -> Outcome[tuple[float, ...]]:
+        """Finds the length each picture spans while the camera comes nearer, from those the first and the last one span.
+
+        Returns:
+            Lengths at the pace 48 of its pictures show, or by even steps of scale where those tell a distance over a third away from the stated one.
+        """
+        numbers = tuple(dict.fromkeys(round(float(at)) for at in numpy.linspace(0, len(self.times) - 1, min(48, len(self.times)))))
+        whole, step = math.log(last / first), max(1, min(self.size) // 512)
+
+        def paced(nearer: tuple[float, ...], /) -> tuple[float, ...]:
+            scales = -numpy.log(nearer)
+            shares = scales / scales[-1] if whole and math.isclose(scales[-1], whole, rel_tol=0.35) else numpy.linspace(0.0, 1.0, len(numbers))
+            return tuple((first * numpy.exp(whole * numpy.interp(numpy.arange(len(self.times)), numbers, shares))).tolist())
+
+        return self.frames(numbers, lambda _, codes: Ok(codes[::step, ::step].mean(-1))).map(magnified).map(paced)
 
 
 class Part(msgspec.Struct, frozen=True, kw_only=True):

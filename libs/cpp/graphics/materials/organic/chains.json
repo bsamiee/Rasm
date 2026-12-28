@@ -88,14 +88,7 @@
                 {
                     "stage": "material_layer",
                     "name": "slice",
-                    "share": {
-                        "field": "loaf",
-                        "knots": [
-                            [-5e-5, 1.0],
-                            [5e-5, 0.0]
-                        ],
-                        "blend": "linear"
-                    },
+                    "share": { "field": "loaf", "lane": "w" },
                     "thickness": 0.015,
                     "leveling": 1.0,
                     "with": [

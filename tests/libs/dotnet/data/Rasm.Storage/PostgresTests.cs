@@ -16,7 +16,7 @@ file static class Databases {
     extension(InMemoryPostgres server) {
         internal async ValueTask<StoreAddress> ReconciledAsync(Option<StoreSchema> schema = default, params Seq<Type> events) {
             CancellationToken token = TestContext.Current.CancellationToken;
-            PostgresAddress address = new(new PostgresConnections(await server.CreateDatabaseAsync(token))) { Schema = schema, EventTypes = events };
+            PostgresAddress address = new(new PostgresConnections(await server.CreateDatabaseAsync(token))) { Schema = schema, EventTypes = events, ServerClock = false };
             _ = await address.Use(IO.pure(Instant.FromUnixTimeSeconds(1)), static store => store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe))).RunAsync(token);
             return address;
         }

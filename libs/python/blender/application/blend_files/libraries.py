@@ -85,11 +85,11 @@ class LibraryFile(msgspec.Struct, frozen=True):
 
     def link[T: bpy.types.ID](self, selection: Mapping[type[T], Iterable[str]], /, *, data: bpy.types.BlendData | None = None, **options: Unpack[_Linking]) -> Outcome[tuple[T, ...]]:
         """Links data-blocks, which follow the file from then on."""
-        return self._loaded(selection, data, link=True, **options)
+        return self._loaded(selection, data, lambda libraries, path: _library(libraries.load, path, link=True, **options))
 
     def append[T: bpy.types.ID](self, selection: Mapping[type[T], Iterable[str]], /, *, data: bpy.types.BlendData | None = None, **options: Unpack[_Appending]) -> Outcome[tuple[T, ...]]:
         """Copies data-blocks into the open file."""
-        return self._loaded(selection, data, link=False, **options)
+        return self._loaded(selection, data, lambda libraries, path: _library(libraries.load, path, link=False, **options))
 
     @contextmanager
     def opened(self) -> Generator[Outcome[bpy.types.BlendData]]:
@@ -102,14 +102,16 @@ class LibraryFile(msgspec.Struct, frozen=True):
     def _resolved(self, data: bpy.types.BlendData, /) -> Path:
         return Path(bpy.path.abspath(str(self.path), start=str(Path(data.filepath).parent))).absolute()
 
-    def _loaded[T: bpy.types.ID](self, selection: Mapping[type[T], Iterable[str]], database: bpy.types.BlendData | None, /, **options: bool) -> Outcome[tuple[T, ...]]:
+    def _loaded[T: bpy.types.ID](
+        self, selection: Mapping[type[T], Iterable[str]], database: bpy.types.BlendData | None, load: Callable[[bpy.types.BlendDataLibraries, str], AbstractContextManager[tuple[_Source, object]]], /
+    ) -> Outcome[tuple[T, ...]]:
         data = bpy.data if database is None else database
         path = self._resolved(data)
         absent = partial(Fault.of, Reason.ABSENT, path)
         wanted = tuple((kind, collection_name(kind), name) for kind, names in selection.items() for name in names)
         requests = {store: tuple(dict.fromkeys(names)) for store, names in grouped((store, name) for _, store, name in wanted).items()}
         try:
-            with _library(data.libraries.load, str(path), **options) as (source, target):
+            with load(data.libraries, str(path)) as (source, target):
                 offered = {store: frozenset(getattr(source, store, ())) for store in requests}
                 missing = tuple(name for store, names in requests.items() for name in names if name not in offered[store])
                 if missing:
@@ -157,17 +159,17 @@ def _is_library_context(value: object, /) -> TypeIs[AbstractContextManager[tuple
 
 def create_override[T: bpy.types.ID](block: T, /, *, remap_local_usages: bool = False) -> Outcome[T]:
     """Overrides one linked data-block. `remap_local_usages` points local users of the linked one at the override."""
-    return _created(block, bpy_call(block, block.override_create, remap_local_usages=remap_local_usages))
+    return _created(block, lambda linked: linked.override_create(remap_local_usages=remap_local_usages))
 
 
 def create_override_hierarchy[T: bpy.types.ID](block: T, view_layer: bpy.types.ViewLayer, /, *, reference: bpy.types.ID | None = None, do_fully_editable: bool = False) -> Outcome[T]:
     """Overrides a linked object or collection with what it depends on and places it in a view layer, beside `reference` when given."""
     scene = present(view_layer, "scene", owning_id(view_layer, bpy.types.Scene))
-    return scene.bind(lambda held: _created(block, bpy_call(block, block.override_hierarchy_create, held, view_layer, reference=reference, do_fully_editable=do_fully_editable)))
+    return scene.bind(lambda held: _created(block, lambda linked: linked.override_hierarchy_create(held, view_layer, reference=reference, do_fully_editable=do_fully_editable)))
 
 
-def _created[T: bpy.types.ID](block: T, override: Outcome[bpy.types.ID | None], /) -> Outcome[T]:
-    return override.bind(lambda made: Ok(made) if isinstance(made, type(block)) else Error(Fault.of(Reason.ABSENT, block, member="library override")))
+def _created[T: bpy.types.ID](block: T, override: Callable[[bpy.types.ID], bpy.types.ID | None], /) -> Outcome[T]:
+    return bpy_call(block, override, block).bind(lambda made: Ok(made) if isinstance(made, type(block)) else Error(Fault.of(Reason.ABSENT, block, member="library override")))
 
 
 def overridden_properties(block: bpy.types.ID, /) -> Outcome[tuple[Descriptor[bpy.types.Property], ...]]:

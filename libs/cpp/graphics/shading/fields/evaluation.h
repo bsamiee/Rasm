@@ -177,9 +177,9 @@ struct Field_reading {
 
     auto surface(const uint number) const { return host.surface(number); }
 
-    template <typename Map>
-    auto measured(const Map map, const float4 otherwise) const -> Field_sample {
-        return host.measured(map, otherwise);
+    template <typename Map, typename... Of>
+    auto measured(const Map map, const Of... of) const -> Field_sample {
+        return host.measured(map, of...);
     }
 
     // --- [EVALUATION]

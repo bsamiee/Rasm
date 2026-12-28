@@ -57,6 +57,8 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
             Open = Open, Path = Path.Add((owner, identifier)), Vacant = Vacant,
         };
 
+    internal Slot Under(StateShape.Cases cases, int index) => Under(cases.Type, cases.Variants[index].Identifier);
+
     internal Slot Under(StateMember member, Option<(double Low, double High)> range = default)
         => Under(member.Owner, member.Key.Identifier) with {
             Title = Some(member.Name),
@@ -110,15 +112,10 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
             index => Conversions.Within(index, presets.Count).Map(_ => presets[index].Value),
             value => DerivedConversions.Placed(presets, value)) with { Presets = presets };
     }
-}
 
-internal sealed class Alternatives(StateShape.Cases cases) {
-    private readonly HashMap<int, object> _instances = toHashMap(cases.Instances.Choose(instance => cases.Unmarshal(instance).Map(row => (row.Index, instance))));
+    internal static Wire<int> Chooser(StateShape.Cases cases) => Wire.Choices(cases.Variants.Map(static variant => (variant.Identifier, variant.Name)));
 
-    internal Wire<int> Chooser => Wire.Choices(cases.Variants.Map(static variant => (variant.Identifier, variant.Name)));
-
-    internal Slot Under(Slot slot, int index) => slot.Under(cases.Type, cases.Variants[index].Identifier);
-
-    internal Option<object> Instance(int index)
-        => cases.Variants[index].Shape is StateShape.Record { Members.IsEmpty: true } or StateShape.Value ? _instances.Find(index) : None;
+    internal static Option<object> Instance(StateShape.Cases cases, int index)
+        => Conversions.Present(cases.Variants[index].Shape is StateShape.Record { Members.IsEmpty: true } or StateShape.Value, cases.Instances)
+            .Bind(instances => instances.Find(instance => cases.Unmarshal(instance).Exists(row => row.Index == index)));
 }

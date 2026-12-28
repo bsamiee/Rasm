@@ -17,14 +17,14 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
 
     // --- [SUBMISSION]
 
-    internal Fin<Execution<WriteOutcome<WorkId>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
+    internal Fin<Execution<WriteOutcome<Guid>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
         Option<NodaTime.Duration> delay, Option<Dedupe> dedupe)
         => Exclusive(queue, (folder, at) =>
             dedupe.Match(
                 Some: stated => Rows(folder).Map(rows => rows.Find(row => Reserves(row, partition, stated.Key))),
                 None: static () => IO.pure(Option<WorkRow>.None))
             .Bind(holder => holder.Filter(row => row.Holds(at)).Match(
-                Some: static row => IO.pure<WriteOutcome<WorkId>>(new WriteOutcome<WorkId>.Deduplicated(row.Id)),
+                Some: static row => IO.pure<WriteOutcome<Guid>>(new WriteOutcome<Guid>.Deduplicated(row.Id)),
                 None: () => Created(folder, holder, id => new WorkRow(queue, id, partition, WorkStatus.Ready, priority, at + delay.IfNone(NodaTime.Duration.Zero), at,
                     data.Kind, data.Bytes.ToArray(), maxAttempts) {
                     DedupeKey = dedupe.Map(static stated => stated.Key).ValueUnsafe(),
@@ -32,11 +32,11 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
                     HeldKey = dedupe.Map(static stated => stated.Key).ValueUnsafe(),
                 }, at))));
 
-    private IO<WriteOutcome<WorkId>> Created(FolderPath folder, Option<WorkRow> spent, Func<WorkId, WorkRow> stated, Instant at)
-        => from id in IO.lift(() => WorkId.From(Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset())))
+    private IO<WriteOutcome<Guid>> Created(FolderPath folder, Option<WorkRow> spent, Func<Guid, WorkRow> stated, Instant at)
+        => from id in IO.lift(Guid () => Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset()))
            from released in spent.Traverse(row => Written(folder, row with { HeldKey = null })).As()
            from written in Written(folder, stated(id))
-           select (WriteOutcome<WorkId>)new WriteOutcome<WorkId>.Created(id);
+           select (WriteOutcome<Guid>)new WriteOutcome<Guid>.Created(id);
 
     // --- [LEASES]
 
@@ -65,11 +65,11 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
             }).Rows;
     }
 
-    internal Fin<Execution<LeaseTransition>> Apply(string queue, WorkId id, DeliveryToken token, LeaseAction action)
+    internal Fin<Execution<LeaseTransition>> Apply(string queue, Guid id, DeliveryToken token, LeaseUpdate update)
         => Exclusive(queue, (folder, at) => Row(Located(folder, id)).Bind(found => found.Filter(row => row.Fence == token.Fence && row.Token == token.Token).Match(
             Some: row => row switch {
-                { Status: WorkStatus.Leased } when row.VisibleAt > at => Advanced(folder, row.Advanced(action, at),
-                    action is LeaseAction.Renew ? Durability.Atomic : address.Durability),
+                { Status: WorkStatus.Leased } when row.VisibleAt > at => Advanced(folder, row.Updated(update, at),
+                    update is { Checkpoint.IsNone: true, Outcome.IsNone: true } ? Durability.Atomic : address.Durability),
                 { Status: WorkStatus.Cancelled } => IO.pure(new LeaseTransition(LeaseOutcome.Cancelled, None)),
                 _ => IO.pure(new LeaseTransition(LeaseOutcome.Lost, None)),
             },
@@ -80,7 +80,7 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
             row.CancelRequested ? LeaseOutcome.Cancelled : LeaseOutcome.Applied,
             row.Status is WorkStatus.Leased ? Some(row.VisibleAt) : None));
 
-    internal Fin<Execution<bool>> Release(string queue, WorkId id, ReleaseAction action)
+    internal Fin<Execution<bool>> Release(string queue, Guid id, ReleaseAction action)
         => Exclusive(queue, (folder, at) =>
             from found in Row(Located(folder, id))
             let released = found.Bind(row => row.Released(action, at))
@@ -101,9 +101,8 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
             select filter.Limit.Fold(ordered, static (kept, limit) => kept.Take(limit)).Map(static row => row.Described()).Strict())));
 
     private static bool Admitted(WorkRow row, WorkFilter filter, Instant at)
-        => (filter.Statuses.IsEmpty || filter.Statuses.Exists(status => status == row.Status))
+        => (filter.Status.IsEmpty || filter.Status.Exists(status => status == row.Status))
             && filter.Partition.ForAll(partition => string.Equals(row.Partition, partition, StringComparison.Ordinal))
-            && filter.Status.ForAll(status => row.Status == status)
             && filter.StaleAfter.ForAll(span => row.HeartbeatAt <= at - span)
             && filter.After.ForAll(cursor => row.Id > cursor)
             && filter.UpdatedSince.ForAll(since => row.UpdatedAt >= since);
@@ -134,7 +133,7 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
 
     // --- [FILES]
 
-    private static FilePath Located(FolderPath folder, WorkId id) => folder[NamePart.Create(id.To().ToString("N")), s_work];
+    private static FilePath Located(FolderPath folder, Guid id) => folder[NamePart.Create(id.ToString("N")), s_work];
 
     private static bool Reserves(WorkRow row, string partition, string key)
         => string.Equals(row.Partition, partition, StringComparison.Ordinal) && string.Equals(row.HeldKey, key, StringComparison.Ordinal);
@@ -146,7 +145,7 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
 
     private IO<Unit> Written(FolderPath folder, WorkRow row, Option<Durability> durability = default)
         => FilePublication.Write(Located(folder, row.Id), row, s_codec, durability: durability.IfNone(address.Durability))
-            .MapFail(error => error is not StorageFailure && StorageReason.Contended.IsCauseOf(error) ? new StorageFailure(WriteDisposition.NotStarted, row.Id, error) : error);
+            .MapFail(error => !error.IsType<StorageFailure>() && StorageReason.Contended.IsCauseOf(error) ? new StorageFailure(WriteDisposition.NotStarted, row.Id, error) : error);
 
     private Fin<Execution<T>> Exclusive<T>(string queue, Func<FolderPath, Instant, IO<T>> body)
         => address.ResolvedFolder(queue).Map(folder => Execution.Direct(NativeFiles.Answered(queue,

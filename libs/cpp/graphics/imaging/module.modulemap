@@ -10,10 +10,12 @@ module ImagingLayout {
     exclude header "analysis/structure_tensor.hpp"
     exclude header "camera/lens.hpp"
     exclude header "camera/motion_blur.hpp"
+    exclude header "color/dither.hpp"
     exclude header "filters/blur.hpp"
     exclude header "filters/distance_transform.hpp"
     exclude header "filters/downsampling.hpp"
     exclude header "filters/morphology.hpp"
+    exclude header "filters/resizing.hpp"
     exclude header "painting/sites.hpp"
     exclude header "print/paper.hpp"
     export *

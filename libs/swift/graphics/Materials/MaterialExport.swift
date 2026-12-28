@@ -7,6 +7,7 @@ public import MaterialsLayout
 internal import OrderedCollections
 public import Rendering
 internal import ShadingLayout
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,44 +15,6 @@ struct PropertyBand {
     let lines: Range<Int>
     let width: Int
     let values: [material_property: [SIMD4<Float>]]
-}
-
-private struct PackedPicture: Sendable {
-    private struct Source {
-        let property: material_property
-        let index: Int
-        let gain: Float
-        let offset: Float
-    }
-
-    let file: PictureFile
-    private let sources: [Source]
-    private let white: Float?
-
-    init(_ stated: TextureProfile.File, named name: String, reading properties: [material_property], in ranges: [ClosedRange<Float>], white: Float?, stating text: [(String, String)]) {
-        sources = (Array(stated.lanes.indices) + (stated.lanes.count == 2 ? [1] : [])).map { index in
-            let (lane, range) = (stated.lanes[index], ranges[index])
-            let span = range.upperBound - range.lowerBound
-            let gain = span > 0 ? (lane.isInverted ? -1 : 1) / span : 0
-            return Source(property: properties[index], index: lane.index, gain: gain, offset: (lane.isInverted ? 1 : 0) - range.lowerBound * gain)
-        }
-        self.white = white
-        file = PictureFile(name: name, lanes: sources.count, isDeep: stated.depth == .sixteen, isColor: stated.isColor, text: OrderedDictionary(text) { first, _ in first })
-    }
-
-    func samples(of band: PropertyBand) -> [UInt16] {
-        let planes = sources.map { source in band.values[source.property] ?? [] }
-        return file.samples(
-            (0..<band.lines.count * band.width).map { texel in
-                var value = SIMD4<Float>.zero
-                sources.indices.forEach { place in
-                    let (source, held) = (sources[place], planes[place][texel])
-                    let light = source.property == .emission && source.index < 3 ? white.map { white in white > 0 ? held.w / white : 0 } ?? 1 : 1
-                    value[place] = held[source.index] * light * source.gain + source.offset
-                }
-                return value
-            })
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -65,19 +28,33 @@ extension MaterialBake {
         let found = try await findings()
         let isRaised = profile.holds(.height, lane: 0) && !profile.holds(.coat_height, lane: 0)
         let white = profile.holds(.emission, lane: 0) && !profile.holds(.emission, lane: 3) ? found.range(.emission, lane: 3).upperBound : nil
-        func read(_ property: material_property) -> material_property { isRaised && property == .height ? .coat_height : property }
+        @Sendable func read(_ property: material_property) -> material_property { isRaised && property == .height ? .coat_height : property }
         let constants = found.fields(over: domain, white: white)
+        let endless = try await bounds(of: Set(profile.properties.map(read).filter(found.isEndless)))
         let pictures = profile.files.map { file in
-            let ranges = file.lanes.enumerated().map { place, lane in found.limits(of: lane, isColor: file.isColor && place < 3) ?? found.range(read(lane.property), lane: lane.index) }
-            return PackedPicture(
-                file, named: "\(stem)_\(file.suffix).png", reading: file.lanes.map { lane in read(lane.property) }, in: ranges, white: white, stating: constants + found.fields(of: file, in: ranges))
+            let ranges = file.packing.enumerated().map { place, lane in
+                found.limits(of: lane, isColor: file.isColor && place < 3) ?? endless[read(lane.property)].map { bounds in bounds.least[lane.index]...max(bounds.least[lane.index], bounds.most[lane.index]) }
+                    ?? found.range(read(lane.property), lane: lane.index)
+            }
+            return (file: file.stored(as: "\(stem)_\(file.suffix).png", in: ranges, stating: constants + found.fields(of: file, in: ranges)), lanes: file.packing)
         }
         return try await deliver(to: folder) { staging async throws(RenderingError) in
             let writers = try pictures.map { picture throws(RenderingError) in try picture.file.opened(in: staging, over: domain) }
             try await bands(of: profile.properties.map(read), progress: progress) { band async throws(RenderingError) in
-                _ = try await pictures.indices.concurrentMap { index async throws(RenderingError) in try await writers[index].append(pictures[index].samples(of: band)) }
+                _ = try await pictures.indices.concurrentMap { index async throws(RenderingError) in
+                    let (file, lanes) = pictures[index]
+                    let planes = lanes.map { lane in band.values[read(lane.property)] ?? [] }
+                    let samples = file.samples(band.lines.count * band.width) { texel in
+                        lanes.indices.reduce(into: .zero) { value, place in
+                            let (lane, held) = (lanes[place], planes[place][texel])
+                            let light = lane.property == .emission && lane.index < 3 ? white.map { white in white > 0 ? held.w / white : 0 } ?? 1 : 1
+                            value[place] = held[lane.index] * light
+                        }
+                    }
+                    try await writers[index].append(samples)
+                }
             }
-            return pictures.map(\.file.name)
+            return pictures.map { picture in picture.file.name }
         }
     }
 
@@ -100,6 +77,17 @@ extension MaterialBake {
     }
 
     // --- [READING]
+
+    private func bounds(of endless: Set<material_property>) async throws(RenderingError) -> [material_property: MeasuredPicture.Bounds] {
+        var bounds: [material_property: MeasuredPicture.Bounds] = [:]
+        try await bands(over: 0..<(endless.isEmpty ? 0 : domain.height), progress: nil) { lines async throws(RenderingError) in
+            let band = try await band(lines, of: endless)
+            bounds = band.values.mapValues { values in
+                values.lazy.filter { value in simd_reduce_max(simd_abs(value)) < .greatestFiniteMagnitude }.reduce(into: MeasuredPicture.Bounds()) { held, value in held.take(value) }
+            }.merging(bounds) { one, other in one.joined(other) }
+        }
+        return bounds.filter { _, bounds in bounds.count > 0 }
+    }
 
     func findings() async throws(RenderingError) -> MaterialFindings {
         let measure = try await measure()
@@ -177,7 +165,7 @@ extension MaterialFindings {
         init(_ channel: MaterialLibrary.Channel) { (name, exchange, meaning, code, lanes) = (channel.name, channel.exchange, channel.meaning, channel.code, channel.lanes) }
     }
 
-    fileprivate func limits(of lane: TextureProfile.Lane, isColor: Bool) -> ClosedRange<Float>? {
+    func limits(of lane: TextureProfile.Lane, isColor: Bool) -> ClosedRange<Float>? {
         channels[lane.property].flatMap { channel in
             let isBounded = channel.limits.lowerBound > -.greatestFiniteMagnitude && channel.limits.upperBound < .greatestFiniteMagnitude
             return switch (channel.isColor, isBounded) {

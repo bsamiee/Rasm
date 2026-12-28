@@ -428,7 +428,9 @@ struct Drawn_stroke {
 // --- [FIELD]
 
 typedef struct SUBJECT(form) field_stroke {
-    field_waypoint_rows waypoints MEANING("Places along every stroke, in meters");
+    field_waypoint_rows waypoints
+        MEANING("Places along every stroke, in meters, or one text of SVG path data. Its curves become places no more than 0.6 radians of their turn apart, which keeps within a thousandth of their "
+                "size. They lie on a page, drawn with full pressure and without a width, so a stroke that swells is written as rows");
     float width PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on the width of every waypoint. 0 hides strokes that have a width, and bare lines keep the distance to them") USUAL(0.25F, 4.0F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance past the edge at which a stroke is no longer felt") USUAL(0.0F, 0.5F);
     float corner PARAMETER(parameter_unit_radian, 0.0F, 3.14159265F, "Least turn that counts as a corner") USUAL(0.1F, 1.0F);
@@ -520,6 +522,212 @@ static_assert(sizeof(field_stroke) == 48U && alignof(field_stroke) == 8U && __bu
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
+
+#if __STDC_HOSTED__
+#pragma clang assume_nonnull begin
+#pragma clang unsafe_buffer_usage begin
+
+// --- [PATH_DATA]
+
+typedef struct field_path_reading {
+    uint32_t count MEANING("Rows a text of SVG path data takes");
+    uint32_t stopped MEANING("Place of the first letter that could not be read, counted from 1, 0 where all of it was");
+} field_path_reading;
+
+typedef struct field_curve {
+    simd_double2 points MEANING("Ends and control points of a cubic, or the middle of an ellipse and its two half axes")[4];
+    double from MEANING("Angle an ellipse is entered at");
+    double sweep MEANING("Angle it is followed over, 0 for a cubic");
+} field_curve;
+
+typedef struct field_pen {
+    const char* at;
+    const char* end;
+    field_waypoint* _Nullable rows;
+    uint32_t capacity;
+    uint32_t count;
+    uint32_t begun MEANING("Row the subpath in hand starts at");
+    simd_double2 place;
+    simd_double2 start;
+    simd_double2 control MEANING("Last control point, which a smooth command mirrors");
+    simd_double2 leaving MEANING("Direction the subpath starts in");
+    simd_double2 arriving;
+} field_pen;
+
+static inline simd_double2 field_curve_place(const field_curve curve, const double share) {
+    const double rest = 1.0 - share;
+    const double angle = curve.from + curve.sweep * share;
+    const simd_double2 round = curve.points[0] + curve.points[1] * cos(angle) + curve.points[2] * sin(angle);
+    const simd_double2 bent =
+        curve.points[0] * (rest * rest * rest) + curve.points[1] * (3.0 * share * rest * rest) + curve.points[2] * (3.0 * share * share * rest) + curve.points[3] * (share * share * share);
+    return fabs(curve.sweep) > 0.0 ? round : bent;
+}
+
+static inline double field_curve_apart(const simd_double2 from, const simd_double2 to) { return fabs(to.x - from.x) + fabs(to.y - from.y); }
+
+static inline double field_curve_turned(const simd_double2 from, const simd_double2 to) { return fabs(atan2(from.x * to.y - from.y * to.x, from.x * to.x + from.y * to.y)); }
+
+static inline field_curve field_curve_arc(const simd_double2 from, const simd_double2 to, const simd_double2 radii, const double tilt, const bool large, const bool onward) {
+    const simd_double2 across = simd_make_double2(cos(tilt), sin(tilt));
+    const simd_double2 down = simd_make_double2(-across.y, across.x);
+    const simd_double2 half_way = (from - to) * 0.5;
+    const double x = (half_way.x * across.x + half_way.y * across.y) / radii.x;
+    const double y = (half_way.x * down.x + half_way.y * down.y) / radii.y;
+    const double grown = fmax(sqrt(x * x + y * y), 1.0);
+    const double apart = (x * x + y * y) / (grown * grown);
+    const double aside = (large == onward ? -1.0 : 1.0) * sqrt(fmax(1.0 - apart, 0.0) / apart) / grown;
+    const double start = atan2(y / grown + aside * x, x / grown - aside * y);
+    const double turn = atan2(-y / grown + aside * x, -x / grown - aside * y) - start;
+    const double whole = 2.0 * acos(-1.0);
+    const field_curve arc = {
+        {(from + to) * 0.5 + across * (aside * y * grown * radii.x) - down * (aside * x * grown * radii.y), across * (grown * radii.x), down * (grown * radii.y)},
+        start,
+        onward ? (turn < 0.0 ? turn + whole : turn) : (turn > 0.0 ? turn - whole : turn)
+    };
+    return arc;
+}
+
+static inline void field_pen_put(field_pen* const pen, const simd_double2 place, const float smoothness) {
+    const field_waypoint row = {{STATIC_CAST(float, place.x), STATIC_CAST(float, place.y), 0.0F}, 0.0F, {0.0F, 0.0F, 1.0F}, 1.0F, pen->count > pen->begun ? pen->count - 1U : field_none, smoothness};
+    if (pen->count < pen->capacity) {
+        pen->rows[pen->count] = row;
+    }
+    pen->count++;
+}
+
+static inline void field_pen_join(field_pen* const pen, const uint32_t row, const simd_double2 from, const simd_double2 to) {
+    if (row < pen->capacity) {
+        pen->rows[row].smoothness = field_curve_turned(from, to) < 0.03125 ? 1.0F : 0.0F;
+    }
+}
+
+static inline void field_pen_draw(field_pen* const pen, const field_curve curve, const simd_double2 to) {
+    const double step = 0x1p-6;
+    const double least = 0x1p-12;
+    const simd_double2 leaving = field_curve_place(curve, least) - field_curve_place(curve, 0.0);
+    double turns[64] = {0.0};
+    for (uint32_t at = 1U; at < 64U; at++) {
+        const simd_double2 middle = field_curve_place(curve, at * step);
+        turns[at] = turns[at - 1U] + field_curve_turned(middle - field_curve_place(curve, (at - 1U) * step), field_curve_place(curve, (at + 1U) * step) - middle);
+    }
+    const bool drawn = field_curve_apart(pen->place, to) + field_curve_apart(pen->place, field_curve_place(curve, 0.5)) > 0x1p-40 * (fabs(to.x) + fabs(to.y));
+    const bool bent = turns[63] > 0.001;
+    const double spacing = turns[63] / ceil(turns[63] / 0.6);
+    const bool home = field_curve_apart(to, pen->start) <= 1.0e-6 * field_curve_apart(to, pen->place);
+    if (drawn) {
+        if (pen->count == pen->begun) {
+            field_pen_put(pen, pen->place, 0.0F);
+            pen->leaving = leaving;
+        } else {
+            field_pen_join(pen, pen->count - 1U, pen->arriving, leaving);
+        }
+        for (uint32_t at = 1U; at < 64U && bent; at++) {
+            if (at == 1U || at == 63U || floor(turns[at] / spacing) > floor(turns[at - 1U] / spacing)) {
+                field_pen_put(pen, field_curve_place(curve, at * step), 1.0F);
+            }
+        }
+        field_pen_put(pen, home ? pen->start : to, 0.0F);
+        pen->arriving = field_curve_place(curve, 1.0) - field_curve_place(curve, 1.0 - least);
+    }
+    pen->place = home ? pen->start : to;
+}
+
+static inline void field_pen_lift(field_pen* const pen) {
+    if (pen->count > pen->begun + 2U && field_curve_apart(pen->place, pen->start) <= 0.0) {
+        field_pen_join(pen, pen->begun, pen->arriving, pen->leaving);
+        field_pen_join(pen, pen->count - 1U, pen->arriving, pen->leaving);
+    }
+    pen->begun = pen->count;
+}
+
+static inline bool field_pen_waits(field_pen* const pen) {
+    while (pen->at < pen->end && (*pen->at == ' ' || *pen->at == ',' || (*pen->at >= '\t' && *pen->at <= '\r'))) {
+        pen->at++;
+    }
+    return pen->at < pen->end;
+}
+
+static inline double field_pen_digits(field_pen* const pen, const uint32_t most) {
+    double read = 0.0;
+    for (uint32_t digit = 0U; digit < most && pen->at < pen->end && *pen->at >= '0' && *pen->at <= '9'; digit++) {
+        read = 10.0 * read + (*pen->at++ - '0');
+    }
+    return read;
+}
+
+static inline bool field_pen_number(field_pen* const pen, const bool flag, double* const number) {
+    const bool waits = field_pen_waits(pen);
+    const double sign = waits && *pen->at == '-' ? -1.0 : 1.0;
+    pen->at += waits && !flag && (*pen->at == '-' || *pen->at == '+') ? 1 : 0;
+    const char* const first = pen->at;
+    const double whole = field_pen_digits(pen, flag ? 1U : ~0U);
+    const bool pointed = !flag && pen->at < pen->end && *pen->at == '.';
+    pen->at += pointed ? 1 : 0;
+    const char* const point = pen->at;
+    const double part = pointed ? field_pen_digits(pen, ~0U) : 0.0;
+    const double places = STATIC_CAST(double, pen->at - point);
+    const bool read = pen->at - first > (pointed ? 1 : 0);
+    const bool raised = read && !flag && pen->at < pen->end && (*pen->at == 'e' || *pen->at == 'E');
+    pen->at += raised ? 1 : 0;
+    const bool signs = raised && pen->at < pen->end && (*pen->at == '-' || *pen->at == '+');
+    const double way = signs && *pen->at == '-' ? -1.0 : 1.0;
+    pen->at += signs ? 1 : 0;
+    *number = sign * (whole + part * pow(10.0, -places)) * (raised ? pow(10.0, way * field_pen_digits(pen, ~0U)) : 1.0);
+    pen->at = read ? pen->at : first;
+    return read;
+}
+
+MEANING("Writes the places along SVG path data, as the d attribute of a path holds it, as many as capacity holds") static inline field_path_reading field_path_read(
+    const char* const text, const size_t length, field_waypoint* _Nullable const rows, const uint32_t capacity) {
+    field_pen pen = {text, text + length, rows, capacity, 0U, 0U, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}};
+    char command = 0;
+    char before = 0;
+    bool read = true;
+    while (read && field_pen_waits(&pen)) {
+        const char letter = STATIC_CAST(char, *pen.at | 32);
+        const bool named = letter >= 'a' && letter <= 'z';
+        const char asked = named ? *pen.at : command == 'm' ? 'l' : command == 'M' ? 'L' : command;
+        const char kind = STATIC_CAST(char, asked | 32);
+        const uint32_t wanted = kind == 'h' || kind == 'v' ? 1U : kind == 'm' || kind == 'l' || kind == 't' ? 2U : kind == 's' || kind == 'q' ? 4U : kind == 'c' ? 6U : kind == 'a' ? 7U : 0U;
+        read = (wanted > 0U || (kind == 'z' && named)) && (before != 0 || kind == 'm');
+        pen.at += read && named ? 1 : 0;
+        double held[7] = {0.0};
+        for (uint32_t index = 0U; index < wanted && read; index++) {
+            read = field_pen_number(&pen, kind == 'a' && (index == 3U || index == 4U), &held[index]);
+        }
+        const simd_double2 from = pen.place;
+        const simd_double2 base = from * (asked >= 'a' ? 1.0 : 0.0);
+        const simd_double2 last = base + simd_make_double2(held[wanted > 1U ? wanted - 2U : 0U], held[wanted > 0U ? wanted - 1U : 0U]);
+        const simd_double2 to = kind == 'z' ? pen.start : simd_make_double2(kind == 'v' ? from.x : last.x, kind == 'h' ? from.y : last.y);
+        const bool square = kind == 'q' || kind == 't';
+        const bool mirrors = kind == 's' ? before == 'c' || before == 's' : kind == 't' && (before == 'q' || before == 't');
+        const simd_double2 first = kind == 'c' || kind == 'q' ? base + simd_make_double2(held[0], held[1]) : mirrors ? from * 2.0 - pen.control : from;
+        const simd_double2 second = square ? first : kind == 'c' || kind == 's' ? base + simd_make_double2(held[wanted - 4U], held[wanted - 3U]) : to;
+        const field_curve bent = {{from, square ? from + (first - from) * (2.0 / 3.0) : first, square ? to + (second - to) * (2.0 / 3.0) : second, to}, 0.0, 0.0};
+        const simd_double2 radii = simd_make_double2(fabs(held[0]), fabs(held[1]));
+        const bool round = kind == 'a' && radii.x * radii.y > 0.0 && field_curve_apart(from, to) > 0.0;
+        if (read && kind != 'm') {
+            field_pen_draw(&pen, round ? field_curve_arc(from, to, radii, held[2] * acos(-1.0) / 180.0, held[3] > 0.0, held[4] > 0.0) : bent, to);
+        }
+        if (read && (kind == 'm' || kind == 'z')) {
+            field_pen_lift(&pen);
+            pen.place = to;
+            pen.start = to;
+        }
+        pen.control = square ? first : second;
+        command = asked;
+        before = kind;
+    }
+    field_pen_lift(&pen);
+    const field_path_reading reading = {pen.count, read ? 0U : STATIC_CAST(uint32_t, pen.at - text) + 1U};
+    return reading;
+}
+
+#pragma clang unsafe_buffer_usage end
+#pragma clang assume_nonnull end
+#endif
+
+// --- [BRANCHES]
 
 static inline field_waypoint field_branch_waypoint(const field_branch_station station) {
     const field_waypoint waypoint = {station.position, station.radius, {0.0F, 0.0F, 0.0F}, 1.0F, station.parent > 0U ? station.parent - 1U : field_none, 0.0F};

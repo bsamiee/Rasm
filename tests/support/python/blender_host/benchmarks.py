@@ -32,9 +32,11 @@ def _resident_peak_bytes() -> int:
 
 def _session_counters() -> dict[str, float | None]:
     """Return what Darwin counted for the session, with the share of its cycles performance cores ran, or nothing elsewhere."""
-    counters = darwin_counters()
-    kept = {name: counters[name] for name in ("phys_footprint_bytes", "instructions", "energy_nj") if name in counters}
-    return {**kept, "pcore_ratio": counters["pcycles"] / counters["cycles"] if counters["cycles"] else None} if counters else {}
+    match darwin_counters():
+        case {"lifetime_max_phys_footprint": footprint, "instructions": instructions, "energy_nj": energy, "cycles": cycles, "pcycles": performance}:
+            return {"phys_footprint_bytes": footprint, "instructions": instructions, "energy_nj": energy, "pcore_ratio": performance / cycles if cycles else None}
+        case _:
+            return {}
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------

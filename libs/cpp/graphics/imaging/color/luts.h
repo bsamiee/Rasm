@@ -31,8 +31,8 @@ typedef struct Cube_parameters {
     packed_float3 domain_maximum;
     metal_table_texture lattice MEANING("Entries in rows of any width, red first, then green, then blue. None reads them behind the record");
     metal_table_texture_3d volume MEANING("Entries as a volume, in place of the rows");
-    float kept_tone MEANING("Share of the picture's own light and dark kept, 0 takes the table's");
-    float kept_color MEANING("Share of the picture's own color kept, 0 takes the table's");
+    float kept_tone PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture's own light and dark kept, 0 takes the table's");
+    float kept_color PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture's own color kept, 0 takes the table's");
     uint32_t extended MEANING("1 carries light on beyond the table, past its last entries by the same factor and below its first ones at the same distance. 0 stops at both");
     uint32_t reserved;
 } Cube_parameters;
@@ -63,31 +63,31 @@ static_assert(sizeof(Channel_curve_parameters) == 80U && alignof(Channel_curve_p
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-template <typename Read>
-[[gnu::always_inline, gnu::flatten]] inline auto lattice_sampled(const float3 color, const Cube_parameters parameters, const Read read) -> float3 {
-    const auto interpolated = [&] {
-        const float3 position = linearstep(float3(parameters.domain_minimum), float3(parameters.domain_maximum), color) * float(parameters.size - 1U);
-        const uint3 node = metal::min(uint3(position), parameters.size - 2U);
-        const float3 fraction = position - float3(node);
-        const auto between = [&](const uint axis, const auto sample) {
-            const float share = fraction[axis];
-            return share <= 0.0F ? sample(0U) : share >= 1.0F ? sample(1U) : metal::mix(sample(0U), sample(1U), share);
+[[gnu::always_inline, gnu::flatten]] inline auto cube_applied(const float3 color, const Cube_parameters parameters, const Step_payload payload) -> float3 {
+    const Step_texels lattice = payload.texels(parameters.lattice);
+    const bool solid = !metal::is_null_texture(parameters.volume);
+    const auto read = [&](const uint3 at) { return (solid ? parameters.volume.read(at, 0U) : table_entry(lattice, at.x + parameters.size * (at.y + parameters.size * at.z))).rgb; };
+    const auto sampled = [&](const float3 place) __attribute__((always_inline)) {
+        const auto interpolated = [&] {
+            const float3 position = linearstep(float3(parameters.domain_minimum), float3(parameters.domain_maximum), place) * float(parameters.size - 1U);
+            const uint3 node = metal::min(uint3(position), parameters.size - 2U);
+            const float3 fraction = position - float3(node);
+            const auto between = [&](const uint axis, const auto sample) {
+                const float share = fraction[axis];
+                return share <= 0.0F ? sample(0U) : share >= 1.0F ? sample(1U) : metal::mix(sample(0U), sample(1U), share);
+            };
+            const auto trilinear = [&] {
+                return between(2U, [&](const uint z) { return between(1U, [&](const uint y) { return between(0U, [&](const uint x) { return read(node + uint3(x, y, z)); }); }); });
+            };
+            return parameters.interpolation == lut_interpolation_code_tetrahedral ? tetrahedral(fraction, [&](const uint3 offset) { return read(node + offset); }) : trilinear();
         };
-        const auto trilinear = [&] {
-            return between(2U, [&](const uint z) { return between(1U, [&](const uint y) { return between(0U, [&](const uint x) { return read(node + uint3(x, y, z)); }); }); });
-        };
-        return parameters.interpolation == lut_interpolation_code_tetrahedral ? tetrahedral(fraction, [&](const uint3 offset) { return read(node + offset); }) : trilinear();
+        return parameters.size == 0U ? place : parameters.size == 1U ? read(uint3(0U)) : interpolated();
     };
-    return parameters.size == 0U ? color : parameters.size == 1U ? read(uint3(0U)) : interpolated();
-}
-
-template <typename Read>
-[[gnu::always_inline, gnu::flatten]] inline auto cube_looked(const float3 color, const Cube_parameters parameters, const Read read) -> float3 {
     const float3 ratio = color / metal::max(float3(parameters.domain_maximum), FLT_MIN);
     const float excess = parameters.extended != 0U ? metal::max(metal::max3(ratio.r, ratio.g, ratio.b), 1.0F) : 1.0F;
     const float3 held = excess > 1.0F ? color / excess : color;
     const float3 beneath = parameters.extended != 0U && parameters.size > 0U ? metal::min(held - float3(parameters.domain_minimum), 0.0F) : float3(0.0F);
-    const float3 looked = excess * (lattice_sampled(held, parameters, read) + beneath);
+    const float3 looked = excess * (sampled(held) + beneath);
     const auto parted = [&] {
         const float2 light(metal::dot(color, luminance_weights()), metal::dot(looked, luminance_weights()));
         const float level = metal::mix(light.y, light.x, parameters.kept_tone);
@@ -95,13 +95,6 @@ template <typename Read>
         return light.x > 0.0F && light.y > 0.0F ? level * tint : metal::mix(looked, color, metal::max(parameters.kept_tone, parameters.kept_color));
     };
     return parameters.kept_tone != 0.0F || parameters.kept_color != 0.0F ? parted() : looked;
-}
-
-[[gnu::always_inline, gnu::flatten]] inline auto cube_applied(const float3 color, const Cube_parameters parameters, const Step_payload payload) -> float3 {
-    const Step_texels lattice = payload.texels(parameters.lattice);
-    const bool solid = !metal::is_null_texture(parameters.volume);
-    return cube_looked(
-        color, parameters, [&](const uint3 at) { return (solid ? parameters.volume.read(at, 0U) : table_entry(lattice, at.x + parameters.size * (at.y + parameters.size * at.z))).rgb; });
 }
 
 [[gnu::always_inline, gnu::flatten]] inline auto channel_curve_applied(const float3 color, const Channel_curve_parameters parameters, const Step_payload payload) -> float3 {

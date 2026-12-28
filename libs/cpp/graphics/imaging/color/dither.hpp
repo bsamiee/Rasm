@@ -1,0 +1,73 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cstdint>
+#include <iterator>
+#include <ranges>
+#include <vector>
+
+#include "dither.h"
+#include "graphics/imaging/analysis/pyramids.hpp"
+#include "graphics/scheduling/plan.hpp"
+
+#pragma clang assume_nonnull begin
+
+namespace graphics::imaging {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Dither_source {
+    scheduling::Resource scene;
+    scheduling::Resource palette{};
+    std::uint32_t plane{};
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto diffuse(scheduling::Plan& plan, const imaging_dither& dither, const Dither_source& from, scheduling::Resource picture, const scheduling_resource& content) -> void {
+    using scheduling::Resource;
+    constexpr std::uint32_t front = diffusion_front_rows;
+    const auto& spread = dither.errors;
+    const auto rows = std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(palette_limit_weights)), 1U, [&](std::uint32_t held, std::uint32_t tap) {
+        return spread.weights[tap] > 0.0F ? tap / spread.columns + 1U : held;
+    });
+    const std::array reach{front * (diffusion_front_run / 2U + spread.columns) + 2U * diffusion_front_line, front + rows};
+    const auto sized = [&](scheduling_format format) { return scheduling::plane(format, content.extent[0], content.extent[1]); };
+    const auto carried = sized(from.plane != 0U ? scheduling_format_rgba8_unorm : scheduling_format_rgba16_float);
+    const auto errors = plan.scratch(carried);
+    const auto laid = spread.clustering > 0.0F ? plan.scratch(carried) : Resource::none;
+    const auto run = [&](std::uint32_t number, Resource output, Resource standing) {
+        std::vector arguments{plan.bound({}, output, scheduling_access_updated)};
+        const auto reads = [&](Resource resource, std::uint32_t texel, std::uint32_t plane) {
+            auto argument = plan.bound(arguments, resource, scheduling_access_read);
+            std::ranges::transform(reach, std::ranges::begin(argument.reach), [&](std::uint32_t pixels) { return static_cast<std::uint16_t>(from.plane == 0U ? pixels / texel + 2U : 0U); });
+            argument.plane = plane;
+            arguments.push_back(argument);
+        };
+        arguments.push_back(plan.bound(arguments, errors, scheduling_access_updated));
+        reads(from.scene, 1U, from.plane);
+        reads(from.palette, 1U, 0U);
+        reads(standing, front, 0U);
+        arguments.push_back(plan.bound(arguments, laid, scheduling_access_updated));
+        std::ranges::for_each(std::views::indices(front + 1U), [&](std::uint32_t distance) {
+            const bool on_line = distance % front == 0U;
+            const std::uint32_t length = on_line ? diffusion_front_line : diffusion_front_run;
+            const auto lines = content.extent[1] / (2U * front) + 3U;
+            plan.add({.function = "imaging_diffused",
+                         .grid = {content.extent[0] / length + 2U, on_line ? lines : 2U * lines, 1U},
+                         .cut = scheduling_axis_flags_all,
+                         .weight = static_cast<float>(length * spread.columns * rows)},
+                arguments,
+                {.records = {scheduling::Record{dither}, scheduling::Record{Diffusion_pass{.distance = distance, .run = number, .rows = rows}}},
+                    .constants = {scheduling::constant(imaging_dither_constant_plates, from.plane != 0U)}});
+        });
+    };
+    run(0U, Resource::none, Resource::none);
+    run(1U, picture, reduced(plan, errors, sized(scheduling_format_rgba16_float), static_cast<std::uint32_t>(std::countr_zero(front)), {}));
+}
+
+}
+
+#pragma clang assume_nonnull end

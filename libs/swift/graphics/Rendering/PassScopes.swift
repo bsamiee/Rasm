@@ -164,7 +164,9 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
         perform(.buffer(source, from: sourceOffset, to: target, at: destinationOffset, size: size))
     }
 
-    public mutating func copy(from source: any MTLTexture, to target: any MTLTexture, at origin: MTLOrigin? = nil) { perform(.texture(source, to: target, at: origin)) }
+    public mutating func copy(from source: any MTLTexture, region: MTLRegion? = nil, to target: any MTLTexture, at origin: MTLOrigin? = nil) {
+        perform(.texture(source, region: region, to: target, at: origin))
+    }
 
     public mutating func copy(from source: TensorSlice, to target: TensorSlice) { perform(.tensor(source, to: target)) }
 

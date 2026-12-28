@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
+from dataclasses import dataclass, field
 from enum import Enum
 from functools import cached_property, partial
 import inspect
@@ -189,7 +190,8 @@ class Body[**P](Protocol):
         """Builds the group outputs over its input expressions."""
 
 
-class GroupFunction[**P](msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
+@dataclass(frozen=True, kw_only=True, eq=False)
+class GroupFunction[**P]:
     """Node group `node_group` declares from a function, placed by calling it like the function.
 
     A parameter given a record, or a tuple of records, is a panel holding a socket for each
@@ -203,7 +205,7 @@ class GroupFunction[**P](msgspec.Struct, frozen=True, kw_only=True, eq=False, di
     name: str
     members: Mapping[str, Value]
     __signature__: inspect.Signature
-    definitions: dict[str, NodeGroup] = msgspec.field(default_factory=dict[str, NodeGroup])
+    definitions: dict[str, NodeGroup] = field(default_factory=dict, init=False, repr=False)
     """Definitions lowered so far, one under an empty name and one for every hash of values that build another graph."""
 
     @property

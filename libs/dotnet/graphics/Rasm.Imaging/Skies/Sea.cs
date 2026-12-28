@@ -6,6 +6,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Imaging.Volumes;
 
 namespace Rasm.Imaging.Skies;
 
@@ -15,7 +16,8 @@ namespace Rasm.Imaging.Skies;
 public sealed record SeaRelief(
     [property: Description("Two layers for each band: displacement in meters and shear, then slope and stretch along both axes of the water")] KernelVolume Waves, effect_water_bands Bands) {
     [Description("Age of the foam, a layer for each ring of its region")] public Option<(KernelVolume Ages, effect_water_window Region)> Foam { get; init; }
-    [Description("Heights in meters that ride on the waves, one cell deep, as rings from a hull, an oar or a finger")] public Option<(KernelVolume Heights, effect_water_ripples Region)> Ripples { get; init; }
+    [Description("Heights in meters that ride on the waves, one cell deep in a level box of the world, as rings from a hull, a wall or a finger, and the greatest of them, up or down")] public Option<(VolumeGrid Heights, UnitsNet.Length Highest)> Ripples { get; init; }
+    [Description("A layer for each band, for what floats on the sea: velocity of the surface in meters a second, then its upward acceleration")] public Option<KernelVolume> Motion { get; init; }
 }
 
 [Description("Sea, lake or harbor in a scene in meters, level or raised by a solved sea. It mirrors the scene and its sky, shows the ground through clear water and carries foam. The water lies along x and z of the ground, where x is that of the world and z runs against its second axis")]

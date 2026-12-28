@@ -19,18 +19,18 @@ internal readonly record struct PictureKey(string Path, bool Color, DateTime Wri
     };
 }
 
-internal sealed class MaterialPictures(Seq<PictureKey> order, HashMap<PictureKey, SurfaceTexture> textures) : IDisposable {
+internal sealed class DesignTextures(Seq<PictureKey> order, HashMap<PictureKey, SurfaceTexture> textures) : IDisposable {
     [Description("One for each picture of the design, in its order")]
     internal Seq<SurfaceTexture> Textures => order.Map(key => textures[key]);
 
-    internal static IO<MaterialPictures> Of(MaterialDesign design, MaterialLibrary library, Func<MaterialImage, IO<PixelFrame>> opened, params Seq<MaterialPictures> known)
+    internal static IO<DesignTextures> Of(MaterialDesign design, MaterialLibrary library, Func<MaterialImage, IO<PixelFrame>> opened, params Seq<DesignTextures> known)
         => (from shown in IO.lift(() => design.Images.Map(static image => (Key: PictureKey.Of(image), Image: image)).Strict())
             from textures in shown.DistinctBy(static row => row.Key).MapM(row => use(known.Choose(held => held.Texture(row.Key)).Head.Match(
                 Some: IO.pure,
                 None: () => row.Image.Picture.Match(Some: IO.pure, None: () => opened(row.Image)).Bind(frame =>
                     library.Texture(row.Image.Color || frame.Content is PixelContent.Values ? frame : frame.As(new PixelContent.Values())))))
                 .Map(texture => (row.Key, texture)))
-            select new MaterialPictures(shown.Map(static row => row.Key).Strict(), toHashMap(textures))).BracketFail();
+            select new DesignTextures(shown.Map(static row => row.Key).Strict(), toHashMap(textures))).BracketFail();
 
     internal bool Shows(MaterialDesign design) => design.Images.Map(PictureKey.Of) == order;
 
@@ -48,7 +48,7 @@ public sealed unsafe class MaterialProgram : IDisposable {
     private readonly Func<MaterialImage, IO<PixelFrame>> _opened;
 
     internal NativeResource Native { get; }
-    internal MaterialPictures Pictures { get; }
+    internal DesignTextures Pictures { get; }
 
     public MaterialLibrary Library { get; }
 
@@ -58,7 +58,7 @@ public sealed unsafe class MaterialProgram : IDisposable {
     [Description("Width at which the material shows itself")]
     public UnitsNet.Length Width { get; }
 
-    private MaterialProgram(nint program, MaterialLibrary library, MaterialDesign design, MaterialPictures pictures, Func<MaterialImage, IO<PixelFrame>> opened) {
+    private MaterialProgram(nint program, MaterialLibrary library, MaterialDesign design, DesignTextures pictures, Func<MaterialImage, IO<PixelFrame>> opened) {
         (Library, Design, Pictures, _opened) = (library, design, pictures, opened);
         Native = new NativeResource(program, address => {
             library.Table->program_destroy((material_program*)address);
@@ -71,10 +71,10 @@ public sealed unsafe class MaterialProgram : IDisposable {
 
     // --- [COMPILATION]
 
-    internal static IO<MaterialProgram> Compiled(MaterialLibrary library, MaterialDesign design, Func<MaterialImage, IO<PixelFrame>> opened, params Seq<MaterialPictures> known)
+    internal static IO<MaterialProgram> Compiled(MaterialLibrary library, MaterialDesign design, Func<MaterialImage, IO<PixelFrame>> opened, params Seq<DesignTextures> known)
         => (from own in IO.lift(design.Under(library))
             from held in IO.lift(own.Bound)
-            from pictures in use(MaterialPictures.Of(own, library, opened, known))
+            from pictures in use(DesignTextures.Of(own, library, opened, known))
             from program in MaterialLibrary.Apart(_ => held.Retained(() => library.Created((_, error) => {
                 using PinnedMemory pins = new();
                 nint[] textures = [.. pictures.Textures.Map(texture => (nint)library.Address(texture, pins))];

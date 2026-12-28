@@ -623,7 +623,7 @@
             "width": 1.2,
             "stages": [
                 { "stage": "material_units", "base": "slabs" },
-                { "stage": "material_panel", "base": "veneered_chipboard", "damp": { "reach": 0.018, "swelling": 0.13, "parting": 1.8, "blister": 0.0008, "places": { "share": 0.12, "size": 0.3, "finest": 0.1, "hurst": 0.9, "border": 0.03, "seed": 22 } } },
+                { "stage": "material_panel", "base": "veneered_chipboard", "damp": { "base": "leak", "blister": 0.0008 } },
                 { "stage": "material_oiling", "base": "hardwax" }
             ]
         },

@@ -6,11 +6,13 @@ import bpy
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+import pytest
 
 from rasm.blender_host.scenes import use_cycles
 from rasm.image_data.images import image_colorspace, load_image, read_image, use_original, use_proxy
-from rasm.image_data.pixels import read_pixels, write_pixels
+from rasm.image_data.pixels import decode_pixels, display_aspect, read_pixels, write_pixels
 from rasm.image_data.settings import ImageSettings
+from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
@@ -36,8 +38,21 @@ def test_rows_run_top_first_on_the_way_in_and_out() -> None:
     numpy.testing.assert_array_equal(read, gray[..., (0, 0, 0, 1)])
 
 
+def test_a_data_image_takes_an_alpha_mode_and_no_unknown_color_space() -> None:
+    """State the shape of an image as shown, refuse a color space no configuration names, and keep data as data under other settings."""
+    image = bpy.data.images.new("Data plane", width=3, height=2, alpha=True, float_buffer=True, is_data=True)
+    image.display_aspect = (2.0, 1.0)
+    assert settled(display_aspect(image)) == pytest.approx(3.0)
+
+    refused(ImageSettings(colorspace="NoSuchColorSpace").apply(image), RasterReason.INVALID_SPACE)
+    settled(ImageSettings(alpha_mode="PREMUL", use_view_as_render=True).apply(image))
+    space = settled(image_colorspace(image, PyOpenColorIO.GetCurrentConfig()))
+    assert (space.getName(), space.isData(), image.alpha_mode, image.use_view_as_render) == ("Non-Color", True, "PREMUL", True)
+
+
 def test_a_multilayer_file_is_no_single_picture(tmp_path: Path, camera_scene: bpy.types.Scene) -> None:
-    """Recognize a multilayer render at the first look, before Blender has read more than its name."""
+    """Recognize a multilayer render at the first look, before Blender has read more than its name, and refuse a path that depends on where Blender started."""
+    refused(decode_pixels(Path("relative.exr")), Reason.INVALID)
     render = camera_scene.render
     use_cycles(camera_scene, resolution=(8, 8))
     camera_scene.view_layers[0].use_pass_z = True
@@ -46,6 +61,7 @@ def test_a_multilayer_file_is_no_single_picture(tmp_path: Path, camera_scene: bp
     assert bpy.ops.render.render(write_still=True) == {"FINISHED"}
     image = bpy.data.images.load(render.filepath)
     refused(image_colorspace(image, PyOpenColorIO.GetCurrentConfig()), Reason.UNMET)
+    assert image.type == "MULTILAYER"
     refused(read_pixels(image), Reason.UNMET)
 
 
@@ -61,15 +77,17 @@ def test_a_broken_file_has_no_color_space_until_it_is_mended(tmp_path: Path) -> 
     source.save()
     image.reload()
 
+    assert tuple(image.size) == (2, 3)
     assert settled(image_colorspace(image, config)).getName() == image.colorspace_settings.name
 
 
 def test_a_proxy_holds_every_frame_of_a_sequence(tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
-    """Show the second frame from copies of half the size, and from the plates again once the artist goes back."""
+    """Show the second frame from copies at most 5 pixels a side, rounded up, and from the plates again once the artist goes back. Plates within the size are read as they are."""
+    first = tmp_path / "plate_0001.png"
     for frame, shade in enumerate((0.25, 0.75), 1):
-        plate = ImageFile(pixels=numpy.full((8, 12, 4), (shade, shade, shade, 1.0), dtype=numpy.float32), colorspace="sRGB")
-        settled(plate.written(tmp_path / f"plate_{frame:04}.png", Storage(depth=Depth.UINT8), {}, ocio_config))
-    image = settled(load_image(tmp_path / "plate_0001.png", ImageSettings(source="SEQUENCE")))
+        plate = ImageFile(pixels=numpy.full((5, 10, 4), (shade, shade, shade, 1.0), dtype=numpy.float32), colorspace="sRGB")
+        settled(plate.written(first.with_stem(f"plate_{frame:04}"), Storage(depth=Depth.UINT8), {}, ocio_config))
+    image = settled(load_image(first, ImageSettings(source="SEQUENCE")))
     tree = bpy.data.materials.new("Screen").node_tree
     assert tree is not None
     node = tree.nodes.new(bpy.types.ShaderNodeTexImage.__name__)
@@ -79,12 +97,18 @@ def test_a_proxy_holds_every_frame_of_a_sequence(tmp_path: Path, ocio_config: Py
     def shown() -> NDArray[numpy.float32]:
         return settled(read_image(image, ocio_config, working="sRGB", image_user=node.image_user)).pixels
 
-    settled(use_proxy(image, 6, ocio_config))
+    assert settled(use_proxy(image, 16, ocio_config)) is None
+    assert Path(image.filepath) == first
+    proxy = settled(use_proxy(image, 5, ocio_config))
+    assert proxy is not None
+    assert Path(image.filepath) == proxy != first
     copied = shown()
-    settled(use_original(image))
-
-    assert (copied.shape[:2], shown().shape[:2]) == ((4, 6), (8, 12))
+    assert copied.shape[:2] == (3, 5)
     numpy.testing.assert_allclose(copied[..., :3], 0.75, atol=0.01)
+
+    settled(use_original(image))
+    assert Path(image.filepath) == first
+    assert shown().shape[:2] == (5, 10)
 
 
 def test_a_sequence_loads_before_its_first_frame_is_there(tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:

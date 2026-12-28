@@ -1,6 +1,5 @@
 """Blender data path text: its steps, and paths built from an owner and a member."""
 
-from collections.abc import Iterable
 from functools import lru_cache, partial
 import re
 from typing import Final
@@ -46,14 +45,12 @@ def steps(path: str, /) -> Outcome[tuple[Step, ...]]:
 
 
 @lru_cache(maxsize=4096)
-def split(path: str, /) -> Option[tuple[str, str, tuple[int, ...]]]:
-    """Splits a property path into owner path, identifier, and array coordinates, Nothing for a path naming no property."""
+def split(path: str, /) -> Option[tuple[str, str | tuple[str], tuple[int, ...]]]:
+    """Splits the path of a member into the path of its struct, its identifier or the key of a custom property, and array coordinates, Nothing for a path that names none."""
     held = steps(path).default_value(())
-    at = next((index for index in reversed(range(len(held))) if not isinstance(held[index], int)), -1)
-    coordinates = tuple(step for step in held[at + 1 :] if isinstance(step, int))
-    match held[at] if at >= 0 else None:
-        case str(identifier):
-            return Some((path.removesuffix(element(identifier, coordinates)).removesuffix("."), identifier, coordinates))
+    match next(((at, step) for at, step in reversed(tuple(enumerate(held))) if not isinstance(step, int)), None):
+        case (at, name):
+            return Some((path[: tuple(TOKEN.finditer(path))[at].start()], name, tuple(step for step in held[at + 1 :] if isinstance(step, int))))
         case _:
             return NOTHING
 
@@ -66,29 +63,14 @@ def joined(owner: str, path: str, /) -> str:
     return f"{owner}.{path}" if owner and path and not path.startswith("[") else f"{owner}{path}"
 
 
-def element(identifier: str, coordinates: tuple[int, ...], /) -> str:
-    """Returns the path of an array element, or of the whole property without coordinates."""
-    return f"{identifier}{''.join(f'[{coordinate}]' for coordinate in coordinates)}"
+def element(member: str, coordinates: tuple[int, ...], /) -> str:
+    """Returns the path of an array element, or of the whole member without coordinates."""
+    return "".join((member, *map(item, coordinates)))
 
 
 def item(key: str | int, /) -> str:
-    """Returns the path of a collection item from its collection."""
+    """Returns the path of a collection item from its collection, or of a custom property from its struct."""
     return f"[{key}]" if isinstance(key, int) else f'["{bpy.utils.escape_identifier(key)}"]'
-
-
-@lru_cache(maxsize=4096)
-def custom_key(path: str, /) -> Option[tuple[str, str]]:
-    """Splits the path of a custom property into the path of its owner and its key, Nothing for a path that ends otherwise."""
-    match steps(path).default_value(())[-1:]:
-        case ((str(key),),):
-            return Some((path[: [found.start() for found in TOKEN.finditer(path)][-1]], key))
-        case _:
-            return NOTHING
-
-
-def item_paths(path: str, paths: Iterable[str], /) -> tuple[str, ...]:
-    """Returns the path of each item of a collection that paths reach through, in the order they first do."""
-    return tuple(dict.fromkeys(f"{path}{found[0]}" for held in paths if held.startswith(f"{path}[") for found in (TOKEN.match(held, len(path)),) if found is not None))
 
 
 def prefixes(path: str, /) -> tuple[str, ...]:

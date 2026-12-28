@@ -22,20 +22,20 @@ internal sealed record StyleEdits(string Name) {
 internal sealed record StyleLook(ViewportStyle Settled, ViewportStyle Shown, HashSet<Key> Idle, HashSet<Key> Stated);
 
 internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Edits) {
-    private sealed record Stored(Guid Id, string Source, Guid Basis, Option<DisplayModeBasis> Inheritance, StyleEdits Edits) {
+    private sealed record Stored(Guid Id, string Source, Guid Basis, bool AsRegistered, StyleEdits Edits) {
         internal IO<StyleVariation> Open(Seq<VisualStyle> presets)
             => presets.Find(style => string.Equals(style.Name, Source, StringComparison.Ordinal) && style.Basis == Basis).Match(
                 Some: IO.pure,
                 None: () => VisualStyle.Registered(Basis, Source)
                     | @catch(static error => error.IsExpected && !error.IsCancellation,
-                        _ => IO.pure(new VisualStyle(Source, Basis, new ViewportStyle()) { Inheritance = Inheritance })))
+                        _ => IO.pure(new VisualStyle(Source, Basis, new ViewportStyle()) { AsRegistered = AsRegistered })))
                 .Map(source => new StyleVariation(Id, source, Edits));
     }
 
     private static readonly ViewportStyle s_none = new();
     private static readonly ConditionalWeakTable<StyleVariation, StyleLook> s_looks = [];
     private static readonly Key s_softness = Property.Keyed(static (ViewportStyle style) => style.Shadows.Blur);
-    private static readonly Key s_ruled = Property.Keyed(static (ViewportStyle style) => style.ParallelLines.Enabled);
+    private static readonly Key s_ruled = Property.Keyed(static (ViewportStyle style) => style.Shading.ParallelLines);
     private static readonly Key s_painted = Property.Keyed(static (ViewportStyle style) => style.Painting.Enabled);
 
     internal long Revision { get; private init; }
@@ -101,10 +101,10 @@ internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Ed
         ViewportStyle followed = next with {
             Shadows = next.Shadows.Blur.Filter(blur => shown.Shadows.Blur != Some(blur))
                 .Map(blur => next.Shadows with { SoftEdgeQuality = shown.Shadows.Softened(blur).SoftEdgeQuality }).IfNone(next.Shadows),
-            ParallelLines = (On(shown.ParallelLines.Enabled), On(next.ParallelLines.Enabled), On(settled.ParallelLines.Enabled)) switch {
-                (false, true, true) => settled.ParallelLines,
-                (false, true, false) => new() { Enabled = true, Pixels = 1, Separation = 5, RotationDegrees = 23 },
-                _ => next.ParallelLines,
+            Shading = (On(shown.Shading.ParallelLines), On(next.Shading.ParallelLines), On(settled.Shading.ParallelLines)) switch {
+                (false, true, true) => Ruled(next.Shading, settled.Shading),
+                (false, true, false) => Ruled(next.Shading, new() { ParallelLines = true, ParallelLinePixels = 1, ParallelLineSeparation = 5, ParallelLineRotation = 23 }),
+                _ => next.Shading,
             },
             Painting = (On(shown.Painting.Enabled), On(next.Painting.Enabled), On(settled.Painting.Enabled)) switch {
                 (false, true, true) => settled.Painting,
@@ -115,7 +115,7 @@ internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Ed
         ViewportStyle stated = (followed - shown).Rebased(s_none, Edits.Settings);
         return Revise(edits => edits with {
             Settings = stated with {
-                ParallelLines = stated.ParallelLines.Enabled == Some(value: false) ? new() { Enabled = Overruled(settled.ParallelLines.Enabled) } : stated.ParallelLines,
+                Shading = stated.Shading.ParallelLines == Some(value: false) ? Ruled(stated.Shading, new() { ParallelLines = Overruled(settled.Shading.ParallelLines) }) : stated.Shading,
                 Painting = stated.Painting.Enabled == Some(value: false) ? new() { Enabled = Overruled(settled.Painting.Enabled) } : stated.Painting,
             },
         });
@@ -125,11 +125,19 @@ internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Ed
         static Option<bool> Overruled(Option<bool> settled) => On(settled) ? Some(value: false) : None;
     }
 
+    private static ViewportShading Ruled(ViewportShading shading, ViewportShading lines)
+        => shading with {
+            ParallelLines = lines.ParallelLines,
+            ParallelLinePixels = lines.ParallelLinePixels,
+            ParallelLineSeparation = lines.ParallelLineSeparation,
+            ParallelLineRotation = lines.ParallelLineRotation,
+        };
+
     internal StyleVariation Cleared(Key setting)
         => Revise(edits => edits with {
             Settings = setting switch {
                 _ when setting == s_softness => edits.Settings with { Shadows = edits.Settings.Shadows with { Blur = None, SoftEdgeQuality = None } },
-                _ when setting == s_ruled => edits.Settings with { ParallelLines = new() },
+                _ when setting == s_ruled => edits.Settings with { Shading = Ruled(edits.Settings.Shading, new()) },
                 _ when setting == s_painted => edits.Settings with { Painting = new() },
                 _ => edits.Settings.Without(setting),
             },
@@ -141,7 +149,7 @@ internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Ed
         => Source.Whole.Map(whole => this with { Whole = whole }) | @catch(static error => error.IsExpected && !error.IsCancellation, _ => IO.pure(this));
 
     internal StyleVariation Renewed(VisualStyle source)
-        => Source.Basis == source.Basis && Source.Inheritance == source.Inheritance ? this with { Source = source, Whole = s_none, Revision = Revision + 1L } : this;
+        => Source.Basis == source.Basis && Source.AsRegistered == source.AsRegistered ? this with { Source = source, Whole = s_none, Revision = Revision + 1L } : this;
 
     // --- [STORAGE]
 
@@ -150,7 +158,7 @@ internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Ed
 
     internal IO<Unit> Save(Guid owner) {
         StyleVariation clean = Named();
-        return Kept(owner, held => held.Add(new Stored(clean.Id, clean.Source.Name, clean.Source.Basis, clean.Source.Inheritance, clean.Edits)), clean.Id);
+        return Kept(owner, held => held.Add(new Stored(clean.Id, clean.Source.Name, clean.Source.Basis, clean.Source.AsRegistered, clean.Edits)), clean.Id);
     }
 
     internal static IO<Unit> Forget(Guid owner, Guid id) => Kept(owner, identity, id);

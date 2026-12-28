@@ -4,24 +4,49 @@
 #include "graphics/materials/forming.h"
 #include "graphics/materials/layouts/drawn.h"
 #include "graphics/materials/layouts/unit_list.h"
+#include "graphics/materials/loss.h"
 #include "graphics/materials/sampling/pages.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/texel.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
 #include "region.h"
 
+namespace {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("What is given of a surface, over what it holds. Once it is formed, what is given of the finished one is stated again") [[gnu::always_inline]] inline auto stated_on(
+    const Surface_state bare, const Supplies known, const bool formed) -> Surface_state {
+    return fold(Steps<material_supplies_most>(material_supply_count), bare, [&](const uint index, const Surface_state held) __attribute__((always_inline)) {
+        const uint property = known.rows[index].property;
+        const bool measured = property == uint(material_property_sky) || property == uint(material_property_visibility) || property == uint(material_property_convexity);
+        const auto given = [&]() __attribute__((always_inline)) {
+            const bool named = material_property_is_identity(property);
+            const bool rises = property == uint(material_property_height);
+            const uint name = named ? known.name(index) : 0U;
+            const Supplied own = named ? Supplied{{}, float(name != 0U)} : known.lanes(index);
+            const Field_sample value{own.lanes[0], own.lanes[1], own.lanes[2], own.lanes[3]};
+            return formed && rises ? lowered(held, (held.coat.without_unresolved_variance() - own.lanes[0]) * own.share)
+                                   : adjusted(held, material_property(property), rises ? field_operation_sum : field_operation_over, value, name, own.share);
+        };
+        return measured || (formed && known.rows[index].finished == 0U) ? held : given();
+    });
+}
+
+}
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void material_placed(metal::texture2d<float, metal::access::read> positions [[texture(0)]],
     metal::texture2d<uint, metal::access::read> charts [[texture(1)]],
-    metal::texture2d<float, metal::access::read> relief [[texture(2)]],
-    metal::texture2d<float, metal::access::read> distances [[texture(3)]],
-    metal::texture2d<uint, metal::access::read> units [[texture(4)]],
-    metal::texture2d<uint, metal::access::read> regions [[texture(5)]],
+    metal::texture2d<float, metal::access::read> distances [[texture(2)]],
+    metal::texture2d<uint, metal::access::read> units [[texture(3)]],
     constant Material_region& region [[buffer(2)]],
     constant Region_stock* stock [[buffer(3)]],
     device Surface_state* after [[buffer(4)]],
@@ -39,12 +64,14 @@
     const Surface_location place = spread(tiled(places != nullptr ? places[texel.index] : shown(), region), region);
     const Raster_place seat = raster_place(texel.pixel % extent_of(region), place, region);
     const uint2 raster = seat.texel(region.domain, extent_of(region));
-    const auto rise = [&] { return spanning_duals(relief, seat, region)[0]; };
-    const auto named = [&] { return regions.read(Raster_place{seat.at * float2(texture_extent(regions)) / float2(extent_of(region))}.texel(region.domain, texture_extent(regions))).x; };
+    const Supplies known{supplies, seat, region};
+    const auto sky = known.opened(held_lanes(float4(0.0F, 0.0F, 1.0F, 1.0F)));
     const Surface_surroundings around{
-        .sky = float3(0.0F, 0.0F, 1.0F),
-        .visibility = Dual<2>(1.0F),
-        .region = metal::is_null_texture(regions) ? 0U : named(),
+        .sky = values_of(sky).xyz,
+        .visibility = sky[3],
+        .shapes = collected<material_shape_scales>(
+            [&](const uint scale) { return Surface_shape{float2(0.0F), known.convexity(float2(0.0F), metal::ldexp(region.finest, int(material_shape_octaves * scale)))}; }),
+        .narrowest = region.finest,
         .rightward = !metal::is_null_texture(positions) && chart_mirrored(read_or(charts, texel.pixel, uint4(0U)).x) ? -1.0F : 1.0F
     };
     const Pattern_period period = period_of(region);
@@ -53,10 +80,7 @@
         return Surface_object{own.object, own.instance, own.face};
     };
     const Surface_state bare = unformed(place, around, period).with<&Surface_state::object>(material_has_points ? owner() : Surface_object{region.object, region.instance, region.face});
-    const auto known = supplied_over(supplies, seat, region);
-    const Surface_state risen = fold(Steps<material_supplies_most>(material_supply_count),
-        metal::is_null_texture(relief) ? bare : bare.raised(rise()),
-        [&](const uint index, const Surface_state held) { return known.opens(index) ? supplied(held, supplies[index].property, known.lanes(index)) : held; });
+    const Surface_state risen = stated_on(bare, known, false);
     const auto drawn = [&] {
         const bool pictured = outlines == nullptr;
         const uint4 entry = pictured ? units.read(raster) : uint4(0U);
@@ -92,6 +116,18 @@
         return (edge.unit != field_none ? laid() : risen).with<&Surface_state::edge>(edge.distance);
     };
     after[texel.index] = stock == nullptr ? risen : drawn();
+}
+
+[[kernel]] void material_finished(constant Material_region& region [[buffer(2)]],
+    device Surface_state* state [[buffer(4)]],
+    constant Material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]],
+    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_has_supplies)]]) {
+    const Bake_pixel texel{region};
+    const Surface_state held = state[texel.index];
+    const Surface_state given = stated_on(held, Supplies{supplies, raster_place(texel.pixel, held.site, region), region}, true);
+    const bool kept = material_has_losses ? history.kept != nullptr : false;
+    state[texel.index] = given;
+    kept ? void(history.kept[texel.index] = Differential(given.coat)) : void();
 }
 
 [[kernel]] void material_region_units(const device Region* found [[buffer(0)]], device material_set_unit* units [[buffer(3)]]) {

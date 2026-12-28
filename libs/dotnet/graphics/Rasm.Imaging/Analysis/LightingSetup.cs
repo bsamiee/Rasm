@@ -76,25 +76,49 @@ file static class Lamplight {
 // --- [DAYS]
 
 public sealed partial record StudioDay {
-    private const double ClearHaze = 0.084d;
-    private const double WhiteAirMass = 1.74d;
+    [Description("Light in lux of linear Rec.709: of the sun on a card that faces it, and of the sky alone on a level card")]
+    public (Vector3 Sun, Vector3 Sky) Light {
+        get {
+            StudioDaylight measured = StudioDaylight.Measured;
+            double[] heights = [.. measured.Rows.Map(static row => (double)row.Elevation.Radians).Distinct()];
+            double[] depths = [.. measured.Rows.Take(measured.Rows.Count / heights.Length).Map(static row => (double)row.Depth)];
+            (int Low, int High, float Share) height = Between(heights, (double)Elevation.Radians);
+            (int Low, int High, float Share) depth = Between(depths, measured.Clear + Haze - (double)measured.Thinning.InverseMeters * (double)Altitude.Meters);
+            return (
+                Read(static row => new((float)row.SunRed.Lux, (float)row.SunGreen.Lux, (float)row.SunBlue.Lux)),
+                Read(static row => new((float)row.SkyRed.Lux, (float)row.SkyGreen.Lux, (float)row.SkyBlue.Lux)));
 
-    [Description("The sun and its sky around a subject, exposed for a card that faces the sun. Through more air the sun loses blue and gains red")]
+            Vector3 Read(Func<StudioSunlight, Vector3> light) {
+                return Vector3.Exp(Vector3.Lerp(Through(height.Low), Through(height.High), height.Share));
+
+                Vector3 Through(int row) => Vector3.Lerp(Stated(row, depth.Low), Stated(row, depth.High), depth.Share);
+
+                Vector3 Stated(int row, int column) => Vector3.Log(light(measured.Rows[row * depths.Length + column]));
+            }
+        }
+    }
+
+    [Description("The sun and its sky around a subject, exposed for a card that faces the sun, or for a level one where the sky gives more light than a low sun")]
     public StudioRig Rig {
         get {
-            double height = double.Sin((double)Elevation.Radians);
-            double air = 1d / (height + 0.50572d * double.Pow((double)Elevation.Degrees + 6.07995d, -1.6364d));
-            double clear = 127_500d * double.Exp(-0.21d * air);
-            double sun = clear * double.Exp((ClearHaze - Haze) * air);
-            double sky = 800d + 15_500d * double.Sqrt(height) + 0.78d * (clear - sun) * height;
-            float path = (float)double.Max(air - WhiteAirMass, 0d);
+            (Vector3 sun, Vector3 sky) = Light;
+            float direct = Vector3.Dot(Gamut.StandardRgb.Luminance, sun);
+            float diffuse = Vector3.Dot(Gamut.StandardRgb.Luminance, sky);
+            float exposed = float.Max(direct, diffuse);
             return new() {
-                Illuminance = Illuminance.FromLux(sun),
-                Sky = StudioSky.Even with { Level = (float)(sky / sun), Gel = Gel.Of(new(0.625f, 1f, 1.61f)) },
-                Lamps = [StudioLamp.Sun with { Azimuth = Azimuth, Elevation = Elevation, Gel = Gel.Of(new(float.Exp(0.0495f * path), 1f, float.Exp(-0.15f * path))) }],
+                Illuminance = Illuminance.FromLux(exposed),
+                Sky = StudioSky.Even with { Level = diffuse / exposed, Gel = Gel.Parted(sky).Gel },
+                Lamps = [StudioLamp.Sun with { Azimuth = Azimuth, Elevation = Elevation, Stops = float.Log2(direct / exposed), Gel = Gel.Parted(sun).Gel }],
                 Cards = [],
             };
         }
+    }
+
+    [Description("Places a number stands between in an ascending list, with its share of the way. Past an end it is the end")]
+    private static (int Low, int High, float Share) Between(double[] stops, double at) {
+        int above = stops.AsSpan().BinarySearch(at) switch { >= 0 and var found => found, var next => ~next };
+        (int low, int high) = (int.Max(above - 1, 0), int.Min(above, stops.Length - 1));
+        return (low, high, low == high ? 0f : (float)((at - stops[low]) / (stops[high] - stops[low])));
     }
 }
 

@@ -12,6 +12,6 @@ extension imaging_difference {
 
     public func plan(from first: any MTLTexture, to second: any MTLTexture, into picture: any MTLTexture) -> Pass.Plan {
         Pass.Plan(
-            imaging_difference_plan, self, reading: [imaging_difference_role.first: .texture(first), .second: .texture(second)], writing: [.picture: .texture(picture)], library: .imaging)
+            unsafe imaging_difference_plan, self, reading: [imaging_difference_role.first: .texture(first), .second: .texture(second)], writing: [.picture: .texture(picture)], library: .imaging)
     }
 }

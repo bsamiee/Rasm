@@ -32,6 +32,7 @@ get_property(type TARGET ${imported} PROPERTY TYPE)
 # --- [HEADERS] --------------------------------------------------------------------------
 
 set(headers "")
+get_property(linked TARGET ${imported} PROPERTY HEADER_SET_linked_headers)
 get_property(sets TARGET ${imported} PROPERTY INTERFACE_HEADER_SETS)
 foreach(set IN LISTS sets)
     get_property(files TARGET ${imported} PROPERTY HEADER_SET_${set})
@@ -39,6 +40,7 @@ foreach(set IN LISTS sets)
 endforeach()
 set(interface ${headers})
 list(FILTER interface INCLUDE REGEX "[.]h$")
+list(REMOVE_ITEM interface ${linked})
 
 set(extensions c cpp)
 set(patterns "[.]h$" "[.]hpp$")

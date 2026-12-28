@@ -3,7 +3,8 @@ set -euo pipefail
 
 # --- [INPUTS] ---------------------------------------------------------------------------
 
-[[ ${OSTYPE} != msys* ]] || PATH=/usr/bin:${PATH}
+math=(-lm)
+[[ ${OSTYPE} != msys* ]] || { PATH=/usr/bin:${PATH} && math=(); }
 resolved() { realpath -- "$@" | { cygpath -mf - 2>/dev/null || cat; }; }
 output=$1
 include=$(resolved "$2")
@@ -12,7 +13,7 @@ shift 3
 folder=$(resolved "$(dirname "$0")")
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
-compiler=(clang -x c -std=c2y -w "-Dstatic_assert(...)=" "-I${include}")
+compiler=(clang -x c -std=c2y -w -ferror-limit=0 "-Dstatic_assert(...)=" "-I${include}")
 cd -- "${include}"
 resolved "${own[@]}" >"${work}/own"
 resolved "${own[@]}" "$@" >"${work}/packages"
@@ -46,7 +47,6 @@ find "${own[@]}" -type f -name '*.metal' -exec cat {} + | tr -s '[:space:]' ' ' 
 # --- [OUTPUT] ---------------------------------------------------------------------------
 
 case ${output} in
-    *.schema.json) kind=schema ;;
     *.h) kind=constants ;;
     *.swift) kind=swift ;;
     *.cpp) kind=limits ;;
@@ -58,7 +58,7 @@ case ${kind} in
     facts)
         jq -br --rawfile source "${folder}/measurements.c.in" '
             .state as $state | ($source | sub("@STATE@"; $state // "") | split("@MEASUREMENTS@")) as [$head, $tail] | $head, (.. | objects | .measured | strings | "\(.),"), $tail
-        ' "${work}/stated" | "${compiler[@]}" -include "${work}/headers.h" - -o "${work}/measurements"
+        ' "${work}/stated" | "${compiler[@]}" -include "${work}/headers.h" - -o "${work}/measurements" "${math[@]}"
         "${work}/measurements" | "${filter[@]}" --arg output measured "${work}/stated" - >"${output}"
         ;;
     *) cat -- "${work}/stated" >"${output}" ;;

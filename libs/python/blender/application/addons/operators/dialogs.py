@@ -16,9 +16,9 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.ids.scopes import Scope
 from rasm.datablocks.rna.enums import enum_items
-from rasm.datablocks.rna.structs import addon_preferences, context_member, rna_definition
+from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import combined, converted_value, Outcome
+from rasm.records.faults import combined, converted_value, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.records.structs import Case
 
@@ -42,7 +42,7 @@ class Popup[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct
     A suppressible one adds a box that turns it off in the extension's preferences, after which the operator runs at once.
     """
 
-    opening: Callable[[Call[T], bpy.types.Operator, bpy.types.Event], Outcome[set["rna_enums.OperatorReturnItems"] | None]]
+    opening: Callable[[Call[T], bpy.types.Operator, bpy.types.Event], Outcome[set["rna_enums.OperatorReturnItems"]]]
     message: str | Callable[[Call[T]], Outcome[str]] = ""
     fields: tuple[str, ...] | None = None
     icon: "rna_enums.IconItems" = "NONE"
@@ -94,7 +94,7 @@ class Popup[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct
     ) -> Self:
         """Ask before the operator runs, with a message that may be read from the call."""
 
-        def confirmed(call: Call[T], operator: bpy.types.Operator, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"] | None]:
+        def confirmed(call: Call[T], operator: bpy.types.Operator, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             return stated(message, call).map(
                 lambda text: bpy.types.WindowManager.invoke_confirm(operator, event, title=title, message=text, confirm_text=confirm_text, icon=icon, text_ctxt=text_ctxt, translate=translate)
             )
@@ -107,13 +107,13 @@ class Popup[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct
     ) -> Self:
         """Open a popup menu, pie or popover drawn over the settings."""
 
-        def opened(call: Call[T], _operator: bpy.types.Operator, event: bpy.types.Event) -> Outcome[None]:
+        def opened(call: Call[T], _operator: bpy.types.Operator, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             def drawn(menu: M, context: bpy.types.Context) -> None:
                 if menu.layout is not None:
                     draw(menu.layout, context, call.properties, call.addon)
 
             present(call.context, event, drawn)
-            return Ok(None)
+            return Ok({"INTERFACE"})
 
         return cls(opening=opened)
 
@@ -130,7 +130,7 @@ class Popup[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct
         def draw(operator: bpy.types.Operator, context: bpy.types.Context) -> None:
             seq.iter(lambda layout: self._drawn(body, layout, operator, context))(option.of_optional(operator.layout).to_list())
 
-        def opened(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"] | None]:
+        def opened(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             return self.opening(self._call(body.addon, operator, context), operator, event)
 
         options = (base.bl_options - {"UNDO_GROUPED"}) | {"UNDO"} if self.undo else base.bl_options
@@ -144,7 +144,7 @@ class Popup[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct
             def kept(preferences: bpy.types.Preferences, _written: object) -> None:
                 preferences.is_dirty = True
 
-            cleared = addon_preferences(context, body.addon.package, bpy.types.AddonPreferences).bind(lambda held: write(held, {flag: False}))
+            cleared = present(body.addon.package, flag, _declared(body.addon, flag)).bind(lambda held: write(held, {flag: False}))
             return combined(context_member(context, bpy.types.Preferences), cleared).map(kept)
 
         def answered(operator: _Suppressing, context: bpy.types.Context, result: OperatorResult) -> OperatorResult:
@@ -157,7 +157,7 @@ class Popup[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct
         def execute(operator: _Suppressing, context: bpy.types.Context) -> set["rna_enums.OperatorReturnItems"]:
             return body.finished(operator, body.performed(operator, context).map(partial(answered, operator, context)))
 
-        def asked(operator: _Suppressing, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"] | None]:
+        def asked(operator: _Suppressing, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             asking = _declared(body.addon, flag).map(lambda held: bool(getattr(held, flag))).default_value(value=True)
             return opened(operator, context, event) if asking else Ok(execute(operator, context))
 

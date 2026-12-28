@@ -78,7 +78,8 @@ typedef enum rhino_operation_kind : uint32_t {
     rhino_operation_kind_taken,
     rhino_operation_kind_projected,
     rhino_operation_kind_viewport_point,
-    rhino_operation_kind_state_weight
+    rhino_operation_kind_state_weight,
+    rhino_operation_kind_viewport_place
 } rhino_operation_kind;
 
 typedef struct rhino_operation {
@@ -170,7 +171,8 @@ typedef struct rhino_format {
     int32_t dimension;
     rhino_format_kind kind;
     rhino_angle_format angle;
-    uint8_t reserved[3];
+    uint8_t reserved;
+    uint16_t zero;
 } rhino_format;
 
 // --- [MOTIONS]
@@ -653,7 +655,7 @@ typedef struct rhino_inset {
     uint32_t clip;
     rhino_inset_filter filter;
     rhino_inset_source source;
-    uint32_t reserved;
+    uint32_t format;
 } rhino_inset;
 
 typedef enum rhino_picture_projection : uint32_t {

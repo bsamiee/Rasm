@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using MathNet.Numerics.Interpolation;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
@@ -9,6 +10,7 @@ namespace Rasm.RhinoCommon.Viewport.Cameras;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("A line through the model with a point for each share of its length, or of its time")]
 public sealed class CameraRail {
     private readonly Func<double, Fin<Point3d>> _at;
 

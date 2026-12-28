@@ -56,6 +56,14 @@ inline auto named(std::span<void* const> textures, std::string_view member) -> s
     return textures | std::views::transform([member](void* texture) { return Named{.allocation = (__bridge id<MTLTexture>)texture, .member = member}; }) | std::ranges::to<std::vector>();
 }
 
+inline auto bound_after(std::size_t roles, std::span<const field_picture_slot> pictures) -> std::vector<scheduling::Bound> {
+    std::vector<scheduling::Bound> resources(roles + pictures.size());
+    std::ranges::transform(pictures, std::next(resources.begin(), static_cast<std::ptrdiff_t>(roles)), [](const field_picture_slot& slot) static {
+        return scheduling::Bound{.resource = (__bridge id<MTLTexture>)slot.texture};
+    });
+    return resources;
+}
+
 struct Bodies {
     std::vector<simulation_body> held{};
     std::shared_ptr<const Kept_fields> follows{};
@@ -75,7 +83,11 @@ struct Bodies {
         });
     }
 
-    auto rows(Field_moment moment) const -> std::expected<Rows, scheduling::Failure> { return followed(Rows{}, follows->stated(), list, std::span{held}, moment).transform_error(refusal_of); }
+    auto rows(Field_moment moment) const -> std::expected<Rows, scheduling::Failure> {
+        return followed(Rows{}, follows->stated(), list, std::span{held}, moment).transform_error([](const field_lowered& lowered) static {
+            return scheduling::refused(refusal_of("follows.fields", lowered)).error();
+        });
+    }
 
     auto needs(std::initializer_list<Named> pictures, bool passing) const -> Needs {
         Needs made{.named = named(follows->textures(), "follows"), .passing = passing};
@@ -92,9 +104,7 @@ inline auto stood(
     const Field_moment moment{.time = step.moment.start(), .interval = step.moment.interval};
     const auto placed = [&](Rows rows) {
         const Body_cells standing{.domain = domain, .cells = cells, .moment = moment, .bodies = std::move(rows)};
-        const auto pictures = pictures_in(standing.bodies);
-        std::vector<scheduling::Bound> resources(pictures.size() + 1U);
-        std::ranges::transform(pictures, std::next(resources.begin()), [](const field_picture_slot& slot) static { return scheduling::Bound{.resource = (__bridge id<MTLTexture>)slot.texture}; });
+        auto resources = bound_after(1UZ, pictures_in(standing.bodies));
         return step.run(Planner<Body_cells, faces_plan>::operation(standing, resources, 1U)).transform([&](const std::shared_ptr<const Lease>& lease) {
             leases.push_back(lease);
             return Standing{.faces = static_cast<id<MTLTexture>>(resources.front().resource), .lease = lease};

@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Encoding
 public import Foundation
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
@@ -55,6 +56,12 @@ public struct FieldPicture: Hashable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PictureSource { public var isMoving: Bool { false } }
+
+extension FieldPicture: Codable {
+    public init(from decoder: any Decoder) throws(any Error) { self = try DesignParts.of(decoder.userInfo).picture(JSONValue(from: decoder)) }
+
+    public func encode(to encoder: any Encoder) throws(any Error) { try DesignParts.of(encoder.userInfo).stated(self).encode(to: encoder) }
+}
 
 extension FieldPicture {
     public static let content = Self(.content, holds: .color)

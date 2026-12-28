@@ -36,9 +36,13 @@ internal import ViewportLayout
 
     var subject: Subject { Subject(objects: objects, keepsSurfaces: keepsSurfaces, castsShade: castsShade) }
 
-    func record(focusing parts: Range<UInt32>, colors: UInt32) -> viewport_layers {
+    func record(focusing parts: Range<UInt32>, colors: UInt32) -> viewport_layers { stated(focusing: parts, colors: colors).held }
+
+    var refusals: [RenderingError.Refusal] { stated(focusing: 0..<0, colors: 0).refusals }
+
+    private func stated(focusing parts: Range<UInt32>, colors: UInt32) -> viewport_layers {
         viewport_layers(
             tint: tint, facing: facing, rim: rim, focus: parts.lowerBound, focused: UInt32(parts.count), others: others, hidden: hidden, fade: fade, bias: bias, stain: stain,
-            ordered: UInt32(min(max(0, ordered), Int(viewport_most_layers))), falloff: falloff, rest: rest, colors: colors)
+            ordered: UInt32(clamping: ordered), falloff: falloff, rest: rest, colors: colors)
     }
 }

@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using Microsoft.VisualStudio.Threading;
-using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -78,7 +77,7 @@ public closed record RenderStart {
             Full => render(new RenderSource(doc, this, camera, None)),
             Region region => region.Framed(doc, doc, (port, area) =>
                 from crop in IO.lift(area)
-                from opening in camera.Match(Some: IO.pure, None: () => CameraSource.Read(doc, port))
+                from opening in camera.Match(Some: IO.pure, None: () => CameraView.Read(doc, port))
                 from framed in IO.lift(crop.Placed(opening))
                 from result in render(new RenderSource(doc, this, Some(framed), Some(crop)))
                 select result),
@@ -98,7 +97,7 @@ internal sealed record RenderSource(RhinoDoc Document, RenderStart Start, Option
             None: () => IO.env.Bind(scope =>
                 (from source in use(() => new RenderSourceView(Document))
                  from view in use(Calls.Of(source.GetViewInfo))
-                 from camera in IO.lift(() => CameraSource.Viewed(view, Document))
+                 from camera in IO.lift(() => CameraView.Of(view, Document))
                  from value in body(camera).Scoped(Some(scope))
                  select value).Bracket().OnMainThread));
 }
@@ -118,7 +117,7 @@ public sealed record MaterialOverride(Action<Material> Shade, Guid Provider) {
             from shaded in IO.lift(() => Shade(encoded))
             from colored in IO.lift(() => encoded.IsPhysicallyBased switch {
                 true => ignore(encoded.PhysicallyBased.BaseColor = Color4f.ApplyGamma(encoded.PhysicallyBased.BaseColor, 1f / gamma)),
-                false => ignore(encoded.DiffuseColor = RhinoTheme.ToColor(Color4f.ApplyGamma(new Color4f(encoded.DiffuseColor), 1f / gamma).ToUnicolour())),
+                false => ignore(encoded.DiffuseColor = RhinoTheme.ToColor(RhinoTheme.ToUnicolour(Color4f.ApplyGamma(new Color4f(encoded.DiffuseColor), 1f / gamma)))),
             })
             from render in use(() => RenderMaterial.FromMaterial(encoded, doc))
             from prepared in Contents.Ready(doc, Some(render))
@@ -172,10 +171,10 @@ public sealed unsafe record RenderJob {
         internal Option<Size> Pixels { get; init; }
 
         internal IO<Unit> Listen(RhinoDoc doc)
-            => from ends in RenderingEvent.Events.Of<RenderingEvent.Finished>().In(doc).Within(ended =>
+            => from ends in RenderEvents.Finished.In(doc).Within(ended =>
                    _changes.SwapIO(held => (ended.Succeeded ? held.Failed.Remove(ended.Session) : held.Failed.TryAdd(ended.Session), held.Clones, held.Closed)).Bind(_ => Changed))
-               from clones in RenderingEvent.Events.Of<RenderingEvent.Cloned>().WithHeadless().Within(clone =>
-                   _changes.SwapIO(held => Traced(held.Clones, clone.To) == clone.From ? held : (held.Failed, held.Clones.AddOrUpdate(clone.From, clone.To), held.Closed)).Bind(_ => Changed))
+               from clones in RenderEvents.WindowCloned.Within(clone =>
+                   _changes.SwapIO(held => Traced(held.Clones, clone.NewSessionId) == clone.OldSessionId ? held : (held.Failed, held.Clones.AddOrUpdate(clone.OldSessionId, clone.NewSessionId), held.Closed)).Bind(_ => Changed))
                from closing in DocumentEvents.Closing.In(doc).Signal().Within(_ => _changes.SwapIO(held => (held.Failed, held.Clones, true)).Bind(_ => Changed))
                select unit;
 
@@ -208,7 +207,7 @@ public sealed unsafe record RenderJob {
                 .Bind(found => IO.lift(Conversions.Required(found, subject: Started)));
 
         private IO<Option<RenderSession>> Observe(RenderSession current)
-            => current.Events.Of<RenderWindowEvent.SessionStateChanged>().WithHeadless().Within(_ => Changed)
+            => current.Changed(RenderWindowChange.State).Within(_ => Changed)
                 .Bind(_ => (from state in current.State
                             from held in _changes.ValueIO
                             from done in state.Status switch {
@@ -280,7 +279,7 @@ public sealed unsafe record RenderJob {
             RhinoReason.Unsupported, (view, Camera, Overscan, Tiles)).Map(_ => view));
 
     private IO<Placement> Placing(RhinoDoc doc, RenderView view, IO<Size> extent)
-        => Camera.Match(Some: camera => IO.lift(() => camera.In(doc.ModelUnits)).OnMainThread, None: () => view.Camera.Read(doc))
+        => Camera.Match(Some: camera => IO.lift(() => camera.In(doc.ModelUnits)).OnMainThread, None: () => view.Camera(doc))
             .Bind(opening => Start is RenderStart.Region ? IO.pure(new Placement(Fin.Succ) { Camera = Some(opening) }) :
                 from size in extent
                 from framed in IO.lift(opening.Sized(size).Bind(camera => camera.Overscanned(Overscan)))
@@ -426,7 +425,7 @@ public sealed unsafe record RenderJob {
             _ => Fault.Of(RhinoReason.Unsupported, settings.BackgroundStyle),
         };
 
-        Color Between(int row) => RhinoTheme.ToColor(Color4f.ApplyGamma(top.BlendTo((float)row / picture.Height, bottom), 1f / gamma).ToUnicolour());
+        Color Between(int row) => RhinoTheme.ToColor(RhinoTheme.ToUnicolour(Color4f.ApplyGamma(top.BlendTo((float)row / picture.Height, bottom), 1f / gamma)));
     }
 
     // --- [SESSIONS]

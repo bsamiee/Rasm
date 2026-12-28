@@ -195,24 +195,40 @@ public closed record Healing : IEffect<Healing> {
     [Description("A look that states a way to fill leaves the place a person chose")]
     public Healing Over(Healing held) => Holes == s_spot ? this with { Holes = held.Holes, Widest = held.Widest } : this;
 
-    public Option<EffectReach> Reach(EffectContext context)
+    Option<EffectReach> IEffect<Healing>.Reach(EffectContext context)
         => from reads in context.Reads.Filter(_ => this is not Recorded)
            from holes in Holes.Reach(context)
            from source in Patches.Reach(context)
-           from filled in reads(Filled(new Picture.Frame(), new Picture.Frame(), Patches.Layers.IsEmpty ? None : Some<Picture>(new Picture.Frame()), context)).ToOption()
+           from repair in Filled(new Picture.Frame(), new Picture.Frame(), Patches.Layers.IsEmpty ? None : Some<Picture>(new Picture.Frame()), context).ToOption()
+           from filled in reads(repair).ToOption()
            select (holes | source) + filled;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from place in Holes.Plane(input, context)
            from allowed in Patches.Plane(input, context)
-           select place.Map(EffectResult (plane) => new Picture.Filtered(input, Filled(input, plane, allowed, context)));
+           from filled in place.Traverse(plane => Filled(input, plane, allowed, context)).As()
+           select filled.Map(EffectResult (repair) => new Picture.Filtered(input, repair));
 
     private Coverage Patches => this is Matched { Source: var source } ? source : Coverage.Whole;
 
-    private ImageFilter.Repair Filled(Picture input, Picture place, Option<Picture> allowed, EffectContext context) {
-        ImageFilter.Repair around = new(new Picture.Positional(place, new PositionalOperation.Channels(place, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.InputRed))) {
-            Stage = Stage, Widest = Widest.Map(Pixels) || Holes.Across(context).Map(static across => (float)across), Origin = context.Origin,
+    private ImageFilter.Repair Around(Picture place, EffectContext context)
+        => new(new Picture.Positional(place, new PositionalOperation.Channels(place, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.InputRed))) {
+            Stage = Stage, Widest = (Widest.Map(across => across.Pixels(context.Canvas)) || Holes.Across(context)).Map(static across => (float)across), Origin = context.Origin,
         };
+
+    [Description("The frame that is healed, with all it is to lose cut away, so another frame never takes that from it, and with the light around in its place, so motion is followed across it")]
+    private Fin<(Picture Open, Picture Closed)> Lent(Picture light, EffectContext context)
+        => Holes.Plane(light, context).Map(place => (
+            Open: place.Fold(light, static (whole, plane) => new Picture.Positional(whole, new PositionalOperation.Channels(
+                new Picture.Masked(whole, [
+                    new Mask(MaskOperation.Multiply, MaskKey.Rising(imaging_measure.red, 0f, 1f / byte.MaxValue), Some(plane), Inverted: true),
+                    new Mask(MaskOperation.Multiply, MaskKey.Alpha, None, Inverted: false),
+                ]),
+                ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceRed))),
+            Closed: place.Fold(light, (whole, plane) => new Picture.Filtered(whole, Around(plane, context)))));
+
+    private Fin<ImageFilter.Repair> Filled(Picture input, Picture place, Option<Picture> allowed, EffectContext context) {
+        ImageFilter.Repair around = Around(place, context);
         return this switch {
             Matched matched => around with {
                 Patches = new PatchSearch(Pixels(matched.Reach)) {
@@ -221,11 +237,11 @@ public closed record Healing : IEffect<Healing> {
                 },
             },
             Cloned cloned => around with { Donors = [new RepairDonor(input, Recorded: false) { Offset = Vector2.Round(cloned.Offset * context.Canvas.ShortSide) }] },
-            Recorded => around with {
-                Donors = context.Beside(new Picture.Filtered(input, around)).Map(static held => new RepairDonor(held.Frame, Recorded: true) {
-                    Motion = Some((held.Motion, ShadingTypes.motion_field_displacement(1f), 1f)),
-                }),
-            },
+            Recorded => context.Beside.Traverse(static held => ((Healing)held.State).Lent(held.Light, held.Context)).As().Map(frames => around with {
+                Donors = frames.Map(frame => new RepairDonor(frame.Open, Recorded: true) {
+                    Motion = Some((context.Motion(new Picture.Filtered(input, around), frame.Closed), ShadingTypes.motion_field_displacement(1f), 1f)),
+                }).Strict(),
+            }),
             Smoothed => around,
         };
 

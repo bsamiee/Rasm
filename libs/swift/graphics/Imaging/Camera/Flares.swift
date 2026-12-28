@@ -4,7 +4,7 @@ public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ImageFlare: Equatable, Sendable {
+public struct ImageFlare: Equatable, Ranged, RecordGroup, Sendable {
     public var flare: imaging_flare
     public var lamps: [imaging_lamp] = []
     public var elements: [imaging_flare_element] = []
@@ -22,13 +22,13 @@ public struct ImageFlare: Equatable, Sendable {
         unsafe (glass, ghosts, shafts, threshold, knee) = (look.glass, look.ghosts, look.shafts, look.threshold, look.knee)
     }
 
-    public var refusals: [RenderingError.Refusal] { flare.refusals + glass.refusals + ghosts.refusals + shafts.refusals + lamps.flatMap(\.refusals) + elements.flatMap(\.refusals) }
-
-    public var held: Self {
-        var held = self
-        (held.flare, held.glass, held.ghosts, held.shafts) = (flare.held, glass.held, ghosts.held, shafts.held)
-        (held.lamps, held.elements) = (lamps.map(\.held), elements.map(\.held))
-        return held
+    public mutating func hold(in holder: inout RecordHolder) {
+        holder.hold(&flare)
+        holder.hold(&lamps)
+        holder.hold(&elements)
+        holder.hold(&glass)
+        holder.hold(&ghosts)
+        holder.hold(&shafts)
     }
 
     public var readsTextures: Bool { glass.count > 0 || ghosts.count > 0 || max(shafts.light.x, shafts.light.y, shafts.light.z, shafts.shade) > 0 }
@@ -49,13 +49,13 @@ public struct ImageFlare: Equatable, Sendable {
             .coverage: coverage.map { .texture($0) }
         ]
         return Pass.Plan(reading: reading, writing: [.light: .texture(light)], library: .imaging) { request, storage, size, refusal in
-            unsafe lamps.withUnsafeBufferPointer { lamps in
-                unsafe elements.withUnsafeBufferPointer { elements in
+            lamps.withUnsafeBufferPointer { lamps in
+                elements.withUnsafeBufferPointer { elements in
                     let scene = unsafe imaging_flare_scene(
                         flare: flare, lamps: .init(first: lamps.baseAddress, count: UInt32(clamping: lamps.count), offset: 0),
                         elements: .init(first: elements.baseAddress, count: UInt32(clamping: elements.count), offset: 0), glass: glass, ghosts: ghosts, shafts: shafts, size: 1, threshold: threshold,
                         knee: knee, halvings: UInt32(clamping: halvings), origin: origin, whole: whole)
-                    return unsafe withUnsafePointer(to: scene) { scene in unsafe imaging_flare_plan(scene, request, storage, size, refusal) }
+                    return withUnsafePointer(to: scene) { scene in unsafe imaging_flare_plan(scene, request, storage, size, refusal) }
                 }
             }
         }

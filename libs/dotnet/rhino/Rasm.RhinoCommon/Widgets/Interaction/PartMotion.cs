@@ -162,7 +162,7 @@ public closed record PartMotion {
             Translate => Transform.Translation(Transform.PlaneToPlane(Plane.WorldXY, frame) * amounts),
             Rotate => Transform.PlaneToPlane(Plane.WorldXY, frame) * InverseRotation(amounts).Transpose() * Transform.PlaneToPlane(frame, Plane.WorldXY),
             Scale => Transform.Scale(frame, amounts.X, amounts.Y, amounts.Z),
-            Along { Track: var track, FollowsTangent: var follows } => track.At(amounts.X, scope).Map(station =>
+            Along { Track: var track, FollowsTangent: var follows } => track.OnCurve(scope, curve => track.Located(scope, curve, amounts.X)).Map(station =>
                 Transform.Translation(station.Origin - frame.Origin) * (follows ? Transform.Rotation(frame.XAxis, station.XAxis, frame.Origin) : Transform.Identity)),
             Outward { FollowsTangent: var follows } outward => outward.Station(scope, None).Map(station =>
                 Transform.Translation(amounts.Z * station.ZAxis) * (follows ? Transform.PlaneToPlane(Plane.WorldXY, station) : Transform.Identity)),
@@ -220,10 +220,7 @@ public closed record PartMotion {
         Vector3d Nearer(Vector3d first, Vector3d second) => (second - held).SquareLength < (first - held).SquareLength ? second : first;
     }
 
-    public Fin<Seq<double>> Moved(ScalarScope scope, Point3d start, Point3d end, bool snapped = false)
-        => Moved(scope, start, end, snapped, []);
-
-    internal Fin<Seq<double>> Moved(ScalarScope scope, Point3d start, Point3d end, bool snapped, Seq<double> near, Option<Point3d> basis = default)
+    internal Fin<Seq<double>> Moved(ScalarScope scope, Point3d start, Point3d end, bool snapped = false, Seq<double> near = default, Option<Point3d> basis = default)
         => MovesPlane
             ? from pose in Posed(scope)
               from frame in Framed(scope)
@@ -245,7 +242,7 @@ public closed record PartMotion {
 
     // --- [CONSTRAINTS]
 
-    public IO<Option<GuideConstraint>> Path(ScalarScope scope, Point3d at)
+    internal IO<Option<GuideConstraint>> Path(ScalarScope scope, Point3d at)
         => this is Along { Track: var track }
             ? IO.lift(() => Held(scope).Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key))))
                 .Bind(row => track.Constraint(scope, row.Amount, at))

@@ -64,7 +64,7 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def of(cls, scene: bpy.types.Scene, namespace: str, /) -> Outcome[Self]:
         """Reads the pixel aspect, the share of the camera within the picture, and the unit scale of a scene, by the grids it states where it states any."""
-        render, meters = scene.render, length_scale(scene.unit_settings)
+        render, meters = scene.render, length_scale(scene)
 
         def framed(stated: tuple[Raster, Raster] | None, base: Framing | None) -> Self:
             if stated is None:
@@ -122,29 +122,14 @@ class GraphInputs(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     output_ports: OutputPorts = MappingProxyType({})
 
     @property
-    def config(self) -> PyOpenColorIO.Config:
-        """Color configuration the group is built under."""
-        return self.context.config
-
-    @property
-    def namespace(self) -> str:
-        """Name owned data-blocks are tagged under."""
-        return self.context.namespace
-
-    @property
-    def rasters(self) -> tuple[Raster, Raster] | None:
-        """Grids of the picture and its camera frame, `None` for a group that follows the render size."""
-        return self.context.rasters
-
-    @property
     def frame(self) -> CameraFrame:
         """Camera frame with each value reading its hidden input."""
         return FRAME_INPUTS
 
     def camera(self) -> Outcome[Raster]:
         """Reads the pixel grid of the camera frame at the size the scene renders now."""
-        held = self.rasters
-        return Ok(held[1]) if held is not None else render_rasters(self.context.scene, self.namespace).map(lambda found: found[1])
+        held = self.context.rasters
+        return Ok(held[1]) if held is not None else render_rasters(self.context.scene, self.context.namespace).map(lambda found: found[1])
 
     def input(self, *path: object) -> Expr:
         """Reads an input by its key, for one an effect states apart from its record."""
@@ -170,7 +155,7 @@ class GraphInputs(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 margin=combine_xyz((camera.bounds.left - data.bounds.left) / width, (camera.bounds.bottom - data.bounds.bottom) / height, 1.0),
             )
 
-        return FrameSpace.of(self.color, self.frame.aspect, self.frame.scale) if self.rasters is None else framed(*self.rasters)
+        return FrameSpace.of(self.color, self.frame.aspect, self.frame.scale) if self.context.rasters is None else framed(*self.context.rasters)
 
     @cached_property
     def passes(self) -> Mapping[str, str]:

@@ -83,5 +83,56 @@
             "fullness": 2.0,
             "strain": 0.0
         }
-    }
+    },
+    "material_strands": { "corium": { "length": 0.0012, "length_spread": 1.0, "width": 5.7e-5, "width_spread": 1.5, "depth": 2.5e-5, "depth_spread": 0.6, "curvature_spread": 900.0, "orientation_spread": 3.1416, "density": 1.2, "density_spread": 0.8, "taper": 0.6, "seed": 31 } },
+    "material_corium": {
+        "cattle": {
+            "source": "Perzolla 2017, etheses.whiterose.ac.uk/id/eprint/20042: grain layer of 323 um with a deviation of 74 on one coated cattle leather. Color, fuzz and reach estimated",
+            "body": { "color": [0.5, 0.34, 0.2], "roughness": 1.0, "ior": 1.5 },
+            "depth": 0.000323,
+            "spread": 0.23,
+            "reach": 0.01,
+            "fuzz": 0.35,
+            "fibers": "corium"
+        },
+        "calf": { "source": "Grain layer of a young, thin skin, estimated", "base": "cattle", "depth": 0.00012 },
+        "reptile": { "source": "Skin under the horn of a scale, estimated", "base": "cattle", "body": { "color": [0.55, 0.41, 0.27] }, "depth": 0.00015, "reach": 0.006, "fuzz": 0.2 },
+        "ray": { "source": "White of the ground crowns of a sword grip, Met 27598. Thickness of the enamel estimated", "body": { "color": [0.8, 0.78, 0.73], "free_path": [0.00032, 0.00024, 0.00016], "roughness": 0.12, "ior": 1.62 }, "depth": 0.00002, "spread": 0.2, "reach": 0.001 }
+    },
+    "material_marking_pattern": {
+        "python": { "lines": { "walls": "fold", "spacing": 0.12, "length": 0.17, "turn": 0.7, "spread": 0.5, "bend": 0.6, "share": 1.0, "aperture": 0.001, "division": 0.8, "seed": 5, "shortest": 0.7, "finest": 0.071 }, "band": 0.018, "rim_width": 0.0045, "scatter": 0.0018 },
+        "reticulated": {
+            "base": "python",
+            "lines": {
+                "spacing": 0.06,
+                "length": 0.11,
+                "share": 0.8,
+                "aperture": 0.002,
+                "aperture_spread": 0.35,
+                "scaling": 0.45,
+                "zone": 0.07,
+                "zoning": 0.6,
+                "rounding": 0.08,
+                "sheets": 2,
+                "ratio": 0.65,
+                "taper": 0.65,
+                "step": 0.002,
+                "segment": 0.014,
+                "branches": 2,
+                "branch_angle": 0.54,
+                "branch_length": 0.38,
+                "seed": 9,
+                "bands": { "share": 0.72, "size": 0.0665, "finest": 0.0332, "hurst": 0.5, "border": 0.00789, "stretch": 3.83 },
+                "finest": 0.041
+            },
+            "band": 0.009,
+            "rim_width": 0.003,
+            "scatter": 0.001
+        },
+        "leopard": { "patches": { "pitch": [0.045, 0.038], "irregularity": 0.4 }, "share": 0.55, "raggedness": 0.35, "border": 0.006, "breaking": 0.8, "scatter": 0.0006, "seed": 3 },
+        "holstein": { "patches": { "pitch": [0.42, 0.36], "irregularity": 1.0 }, "share": 0.45, "raggedness": 0.6, "scatter": 0.002, "seed": 4 },
+        "tabby": { "stripe": 0.024, "share": 0.42, "breaking": 0.25, "scatter": 0.0015, "seed": 5 },
+        "tiger": { "stripe": 0.075, "share": 0.34, "breaking": 0.12, "scatter": 0.002, "seed": 6 }
+    },
+    "material_marking": { "python": { "pattern": "python", "color": [0.035, 0.025, 0.018], "strength": 0.92, "rim": [0.5, 0.3, 0.09], "rim_strength": 0.75 }, "reticulated": { "base": "python", "pattern": "reticulated" } }
 }

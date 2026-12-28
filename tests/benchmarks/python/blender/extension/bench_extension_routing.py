@@ -6,6 +6,7 @@ import bpy
 from expression import Ok
 
 from rasm.blender_host.addons import Registered
+from rasm.blender_host.plugin import no_datablock_leaks
 from rasm.datablocks.rna.writes import write
 from rasm.render.files.controls import FileOutputs
 from rasm.render.files.nodes import FileItems
@@ -34,7 +35,7 @@ def test_view_layer_split_edited(benchmark: BenchmarkFixture, registered: Regist
         chosen.derived = {Derived.DEPTH_MAP.name}
 
     path = settled(OutputPath.of(scene, "{layer}/{pass}/{frame:4}", folder=render_output_directory))
-    settled(routing.placed(scene, path))
+    settled(routing.set_up(scene, path))
     tree = routing.held(scene).value
     edited = routing.routing.struct(subject)
 
@@ -56,9 +57,8 @@ def test_view_layer_split_edited(benchmark: BenchmarkFixture, registered: Regist
         edited.split = FileSplit.PASSES.name
 
     unchanged = {node.as_pointer(): data for node, data in outputs_by_layer().items() if data[0] != subject.name}
-    blocks = len(tuple(bpy.data.all_ids))
-    assert benchmark.pedantic(reconcile, setup=split_delivery, rounds=30, warmup_rounds=2)
-    assert len(tuple(bpy.data.all_ids)) <= blocks
+    with no_datablock_leaks():
+        assert benchmark.pedantic(reconcile, setup=split_delivery, rounds=30, warmup_rounds=2)
     scheduled = outputs_by_layer()
     assert {node.as_pointer(): data for node, data in scheduled.items() if data[0] != subject.name} == unchanged
     assert {node.layer for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeRLayers)} == set(scene.view_layers.keys())

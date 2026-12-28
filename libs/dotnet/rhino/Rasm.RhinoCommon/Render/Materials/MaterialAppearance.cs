@@ -18,6 +18,9 @@ public interface IAppearanceContent {
     [Description("The content it takes its look from. Whatever reaches that content reaches this one too")]
     public Option<Guid> Follows => None;
 
+    [Description("Whether a field holds what a person stated. What a material keeps for itself, such as its formed maps, changes with no edit")]
+    public bool States(string field) => true;
+
     public IO<Unit> Prepare();
 
     public IO<RenderMaterial> Physical(RhinoDoc doc, RenderTexture.TextureGeneration textures);

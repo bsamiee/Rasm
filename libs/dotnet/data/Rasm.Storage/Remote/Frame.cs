@@ -20,7 +20,6 @@ internal enum WireFeatures {
     UploadTerminator = 1 << 0,
     ListDocumentValues = 1 << 1,
     RecordQueries = 1 << 2,
-    WorkControls = 1 << 3,
     CacheControl = 1 << 4,
     DocumentBatchMatching = 1 << 5,
     StagePublication = 1 << 6,
@@ -55,9 +54,9 @@ internal closed partial record Frame {
 
     internal sealed record UploadCommitted(long ByteCount) : Frame;
 
-    internal const int Protocol = 6;
+    internal const int Protocol = 7;
     internal const WireFeatures SupportedFeatures = WireFeatures.UploadTerminator | WireFeatures.ListDocumentValues
-        | WireFeatures.RecordQueries | WireFeatures.WorkControls | WireFeatures.CacheControl | WireFeatures.DocumentBatchMatching
+        | WireFeatures.RecordQueries | WireFeatures.CacheControl | WireFeatures.DocumentBatchMatching
         | WireFeatures.StagePublication | WireFeatures.PinnedBlobReads | WireFeatures.BlobScans;
 
     internal static MessagePackSerializer Serializer { get; } = new() {

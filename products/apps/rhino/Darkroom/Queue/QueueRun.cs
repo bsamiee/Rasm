@@ -33,7 +33,7 @@ internal static partial class QueueRun {
         AllDocuments = ViewRendering.Changed + RenderJob.Changed
             + KeptFrames.Changed.Signal()
             + HostEvent.Of(PlugInSettings.Stored.State.Changed)
-            + RenderingEvent.Events.Of<RenderingEvent.EngineStateChanged>().Signal(),
+            + RenderEvents.EngineBusy.Signal(),
     };
 
     private static IO<RunReading> Read(RhinoDoc doc, bool review = false)
@@ -96,6 +96,10 @@ internal static partial class QueueRun {
         => Shown(doc, source).Bind(job => RenderPreview.Repair(doc, entry, source, region, job));
 
     internal static IO<Unit> Use(RhinoDoc doc, KeptGeneration frame) => Shown(doc, frame).Bind(job => RenderPreview.Use(doc, frame, job));
+
+    [Description("Makes the render before the newest one the view's own. Once more brings back the one it replaced")]
+    internal static IO<Unit> UseEarlier(RhinoDoc doc, Guid entry)
+        => KeptFrames.Pair(entry, 0).Bind(pair => IO.lift(pair.Previous.ToFin(Fault.Of(FinishingReason.NoEarlierRender, entry)))).Bind(kept => Use(doc, kept));
 
     private static IO<Option<Guid>> Shown(RhinoDoc doc, KeptGeneration frame)
         => Read(doc).Map(reading => reading.JobOf(frame.Entry).Filter(job => job.Completed.Exists(number => number == frame.Moment))

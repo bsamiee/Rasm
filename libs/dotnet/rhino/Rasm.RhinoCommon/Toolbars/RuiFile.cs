@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Globalization;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.UI;
@@ -113,7 +114,7 @@ public sealed record RuiFile {
                 _ => IO.lift(() => ignore(s_active.TryRemove(new System.Collections.Generic.KeyValuePair<Guid, ActiveFile>(file, active)))).OnMainThread)
             from registered in IO.lift(() => Calls.Each(unique, (item, index) =>
                 Fault.Unless(Registered((file, item.Key.Menu, item.Key.Id)), RhinoReason.Declined, item.Key.Id, index)))
-            from synced in OpenToolbars.Changed.Choose(raised => Conversions.Present(raised.File == file, raised.Change)).Within(change => IO.lift(() => change switch {
+            from synced in (ApplicationEvents.ToolbarFilesChanged.Choose(raised => Conversions.Present(raised.File == file, raised.Change)) | HostEvent.Empty<RuiFileChange>()).Within(change => IO.lift(() => change switch {
                 RuiFileChange.Opened => active.SetClosed(closed: false),
                 RuiFileChange.Closed => active.SetClosed(closed: true),
                 RuiFileChange.MacroAdded or RuiFileChange.MacroDeleted or RuiFileChange.MacroModified => unit,

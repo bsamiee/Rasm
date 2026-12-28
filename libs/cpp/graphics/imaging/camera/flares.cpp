@@ -28,6 +28,7 @@ using scheduling::as_role;
 using scheduling::each_row;
 using scheduling::entry_within_limits;
 using scheduling::every;
+using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reach;
@@ -169,7 +170,7 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
         const auto strip = as_role(imaging_flare_role_lamps, plane(scheduling_format_rgba32_float, std::max(scene.lamps.count, 1U), 1U));
         const Record part{seen.part};
         const Record rows{lamps};
-        const auto elements = drawn.empty() ? Record{imaging_flare_element{}} : Record{std::span{drawn}};
+        const auto elements = listed(drawn, imaging_flare_element{});
         const auto measured = plan.holds(imaging_flare_role_lamps) || lit == 0U || (picture == Resource::none && seen.depth == Resource::none)
                                   ? plan.supplied(imaging_flare_role_lamps, strip)
                                   : plan.run({.function = "imaging_lamp_measure"}, strip, {.resources = {picture, seen.depth}, .records = {rows, part}, .reach = {Reach{}}});

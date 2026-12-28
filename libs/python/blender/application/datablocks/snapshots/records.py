@@ -10,11 +10,12 @@ from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 
-from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.rna.descriptors import contents, Descriptor, portable
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.rna.contents import contents
+from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import beneath
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition, RnaOwner
-from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.values import portable, Value
 from rasm.datablocks.rna.writes import differing, scoped, WriteReport
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
@@ -42,7 +43,7 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
             values = contents(owner, selection, owned=owned, inactive=inactive)
             return cls(struct=rna_definition(owner).identifier, values={path: portable(value) for path, value in values.items()})
 
-        return catch(captured, exception=ReferenceError)().map_error(partial(Fault.of, BlenderReason.REFUSED, owner))
+        return bpy_call(owner, captured)
 
     # --- [APPLICATION]
 
@@ -95,15 +96,14 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
         subject = f"{manager!r}.clipboard"
 
         def paste(clip: Snapshot) -> Outcome[tuple[WriteReport, ...]]:
-            def apply(owner: BpyStruct, held: Snapshot) -> Outcome[WriteReport]:
-                report = Snapshot(struct=clip.struct, values={path: value for path, value in clip.values.items() if path in held.values}).apply(owner)
-                return report.outcome.map(lambda _: report)
+            def apply(owner: BpyStruct) -> Outcome[WriteReport]:
+                shared = Snapshot.capture(owner).map(lambda held: Snapshot(struct=clip.struct, values={path: value for path, value in clip.values.items() if path in held.values}))
+                return shared.map(lambda values: values.apply(owner)).bind(lambda report: report.outcome.map(lambda _: report))
 
-            candidates = tuple((rna_definition(owner).identifier, owner) for owner in owners)
-            targets = tuple(owner for identifier, owner in candidates if identifier == clip.struct)
-            if not targets:
-                return Error(Fault.of(Reason.OUTSIDE, subject, clip.struct, member=", ".join(dict.fromkeys(identifier for identifier, _ in candidates))))
-            return accumulated(Snapshot.capture(owner).bind(partial(apply, owner)) for owner in targets)
+            kinds = {owner: rna_definition(owner).identifier for owner in owners}
+            if clip.struct not in kinds.values():
+                return Error(Fault.of(Reason.OUTSIDE, subject, clip.struct, member=", ".join(dict.fromkeys(kinds.values()))))
+            return accumulated(apply(owner) for owner, kind in kinds.items() if kind == clip.struct)
 
         return Snapshot.parsed(subject, manager.clipboard).bind(paste)
 

@@ -21,8 +21,9 @@ auto planned(const scheduling_index& index, const scheduling_request& request) -
         const auto content = pairs(index.capacity);
         const auto count = plan.supplied(scheduling_index_role_count, buffer(sizeof(std::uint32_t)));
         const auto unsorted = plan.supplied(scheduling_index_role_pairs, content);
-        const auto starts = plan.result(scheduling_index_role_starts, bounds(index.buckets));
-        indexed(plan, unsorted, index, count, starts, plan.result(scheduling_index_role_sorted, content));
+        const auto ordered = indexed(plan, unsorted, index, count);
+        plan.deliver(scheduling_index_role_starts, ordered.starts);
+        plan.deliver(scheduling_index_role_sorted, ordered.sorted);
         return plan;
     });
 }
@@ -33,7 +34,7 @@ auto planned(const scheduling_sort& sort, const scheduling_request& request) -> 
         const auto content = pairs(sort.capacity);
         const auto count = plan.supplied(scheduling_sort_role_count, buffer(sizeof(std::uint32_t)));
         const auto unsorted = plan.supplied(scheduling_sort_role_pairs, content);
-        sorted(plan, unsorted, sort, count, plan.result(scheduling_sort_role_sorted, content));
+        plan.deliver(scheduling_sort_role_sorted, sorted(plan, unsorted, sort, count));
         return plan;
     });
 }
@@ -44,7 +45,7 @@ auto planned(const scheduling_sum& sum, const scheduling_request& request) -> st
     const auto count = plan.supplied(scheduling_sum_role_count, buffer(sizeof(std::uint32_t)));
     const auto values = plan.supplied(scheduling_sum_role_values, content);
     const auto sums = summed(plan, values, sum.capacity, count, plan.result(scheduling_sum_role_sums, content));
-    kept(plan, sums, sum.capacity, count, plan.result(scheduling_sum_role_places, content));
+    plan.deliver(scheduling_sum_role_places, kept(plan, sums, sum.capacity, count));
     return plan;
 }
 

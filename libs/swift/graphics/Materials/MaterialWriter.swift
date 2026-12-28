@@ -118,7 +118,7 @@ final class MaterialWriter {
     private func surface(readBy record: AuthoredRecord, off surfaces: [UInt32: Material]) throws(RenderingError) -> (member: String, name: String)? {
         let member = library.stages[record.name]?.parameters.values.first { parameter in parameter.kind == .surface }
         return try member.flatMap { member throws(RenderingError) -> (member: String, name: String)? in
-            let number = record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(fromByteOffset: member.offset, as: UInt32.self) }
+            let number = unsafe record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(fromByteOffset: member.offset, as: UInt32.self) }
             return try number == 0 ? nil : (member.name, name(of: number, among: surfaces, at: "\(record.name).\(member.name)"))
         }
     }
@@ -168,7 +168,7 @@ final class MaterialWriter {
             return record.isPlain ? [] : [.write(at, [String]())] + written
         case .bytes(let bytes) where parameter.kind == .part: return [.record(at, PlainRecord(type: member.type, bytes: bytes))]
         case .bytes(let bytes):
-            let numbers = bytes.withUnsafeBytes { held in unsafe parameter.numbers(at: held.baseAddress, count: held.count / parameter.width) }
+            let numbers = unsafe bytes.withUnsafeBytes { held in unsafe parameter.numbers(at: held.baseAddress, count: held.count / parameter.width) }
             return [.write(at, JSONValue.lanes(numbers))]
         case .field(let field): return [.write(at, try name(of: field, off: surfaces))]
         case .surface(let number): return [.write(at, try name(of: number, among: surfaces, at: at))]
@@ -230,7 +230,7 @@ struct PlainRecord: Sendable {
 
     @unsafe func node(in arena: RecordArena) -> material_node {
         let held = unsafe arena.copy(bytes)
-        unsafe lists.forEach { list in
+        lists.forEach { list in
             let first = unsafe list.count == 0 ? nil : UnsafePointer(arena.copy(list.rows).assumingMemoryBound(to: field_knot.self))
             unsafe held.storeBytes(of: field_knot_rows(first: first, count: UInt32(list.count), offset: 0), toByteOffset: list.offset, as: field_knot_rows.self)
         }

@@ -119,11 +119,11 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
             union: rhino_mesh_boolean_kind.union, intersection: rhino_mesh_boolean_kind.intersection, difference: rhino_mesh_boolean_kind.difference, split: rhino_mesh_boolean_kind.split);
         nint[] firsts = [.. meshes.First.Map(static mesh => Interop.NativeGeometryConstPointer(mesh))];
         nint[] seconds = [.. meshes.Others.Map(static mesh => Interop.NativeGeometryConstPointer(mesh))];
-        using RowReceiver<Seq<(Mesh Piece, Seq<int> Sources, bool Open)>> pieces = RowReceiver.Geometry<rhino_mesh_boolean_result, (Mesh Piece, Seq<int> Sources, bool Open)>(kind,
+        using RowReceiver<Seq<(Mesh Piece, Seq<int> Sources, bool Open)>> pieces = RowReceiver.Geometry<rhino_mesh_boolean_result, (Mesh Piece, Seq<int> Sources, bool Open)>(this,
             static (row, made) => Calls.Validated<Mesh>(made.ValueUnsafe(), nameof(MeshBoolean))
                 .Map(piece => (piece, LanguageExt.Seq.createRange(new ReadOnlySpan<int>(row.sources, checked((int)row.source_count))), row.open)));
-        using RowReceiver<Seq<rhino_mesh_boolean_fact>> facts = RowReceiver.Of<rhino_mesh_boolean_fact, rhino_mesh_boolean_fact>(kind, static fact => fact);
-        using RowReceiver<Seq<string>> log = RowReceiver.Of<rhino_text, string>(kind, Native.Text);
+        using RowReceiver<Seq<rhino_mesh_boolean_fact>> facts = RowReceiver.Of<rhino_mesh_boolean_fact, rhino_mesh_boolean_fact>(this, static fact => fact);
+        using RowReceiver<Seq<string>> log = RowReceiver.Of<rhino_text, string>(this, Native.Text);
         Fin<rhino_mesh_boolean_outcome> called = pieces.Explained(NativeCall.Watched(token, conditions.Progress.ValueUnsafe(), (_, share) => Native.Cancelable(cancellation => {
             fixed (nint* first = firsts)
             fixed (nint* second = seconds) {
@@ -141,7 +141,7 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
                     share = share,
                 };
                 rhino_mesh_boolean* stated = &request;
-                return Native.Value<rhino_mesh_boolean_outcome>(kind,
+                return Native.Value<rhino_mesh_boolean_outcome>(this,
                     outcome => ModelingNative.rhino_mesh_boolean_create(stated, outcome, pieces.Rows, facts.Rows, log.Rows), meshes.First, meshes.Others);
             }
         }, token)));

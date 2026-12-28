@@ -1,6 +1,6 @@
+internal import Concurrency
 internal import CoreGraphics
 internal import Foundation
-internal import ImageIO
 internal import Imaging
 internal import MaterialsLayout
 internal import OrderedCollections
@@ -21,13 +21,9 @@ struct TextureSet {
         var order: (Int, Int, Int, Int) { (isStated ? 0 : 1, kind.file.lanes.contains(where: \.isInverted) ? 1 : 0, -resolution, name.lowercased().hasSuffix("jpg") ? 1 : 0) }
     }
 
-    private static let ports: [material_property: String] = [
-        .base_metalness: "metalness", .joined_roughness: "roughness", .specular_roughness: "roughness", .geometry_opacity: "opacity", .visibility: "occlusion", .height: "height", .coat_height: "height",
-        .coat_resolved_roughness: "coat_roughness", .coat_roughness: "coat_roughness"
-    ]
-    private static let colors: [material_property: (color: String, weight: String)] = [
-        .color: ("color", "opacity"), .base: ("color", "opacity"), .emission: ("emission", "luminance"), .fuzz: ("fuzz", ""), .specular: ("specular", ""), .transmission: ("", "transmission"), .coat: ("", "coat"),
-        .conductor: ("", "metalness")
+    private static let previewed = [
+        "base_color": "diffuseColor", "specular_color": "specularColor", "specular_roughness": "roughness", "geometry_opacity": "opacity", "emission_color": "emissiveColor", "coat_weight": "clearcoat",
+        "coat_roughness": "clearcoatRoughness", "geometry_normal": "normal"
     ]
 
     let library: MaterialLibrary
@@ -37,87 +33,122 @@ struct TextureSet {
 
     // --- [MATCHING]
 
-    func surfaces(of names: [String]) throws(RenderingError) -> [PictureSurface] {
-        let found = library.textureNames.found(names.map { name in URL(filePath: name).deletingPathExtension().lastPathComponent })
-        let read = try zip(names, found).map { name, found throws(RenderingError) -> (name: String, match: Match?) in
-            let text = name.lowercased().hasSuffix("png") ? pictures.data(name).map(PNG.text) ?? [:] : [:]
-            let stated = try text["material:texture"].map { layout throws(RenderingError) in TextureNames.Kind(file: try TextureProfile.stated(layout, naming: library.channels)) }
-            return (name, (stated ?? found.kind).map { kind in Match(name: name, kind: kind, material: found.material, resolution: found.resolution, text: text) })
+    func surfaces(of names: [String]) async -> [SurfaceGraph] {
+        let texts = names.map { name in (try? name.fileType == "png" ? pictures.data(name) : nil).map { data in PNG.text(in: data) } ?? [:] }
+        let stated = texts.map { text in text["material:texture"].flatMap { layout in try? TextureProfile.stated(layout, naming: library.channels) }.map { file in TextureNames.Kind(file: file) } }
+        let found = library.textureNames.found(names.map { name in URL(filePath: name).deletingPathExtension().lastPathComponent }, stated: stated)
+        let read = names.indices.map { index -> (name: String, match: Match?) in
+            let (name, known) = (names[index], found[index])
+            return (name, (stated[index] ?? known.kind).map { kind in Match(name: name, kind: kind, material: known.material, resolution: known.resolution, text: texts[index]) })
         }
-        let matches = read.compactMap(\.match)
+        let matches = read.compactMap { row in row.match }
         let down = matches.contains(where: \.pointsDown)
-        let faced = matches.map { match in
-            let points = match.kind.isFacingAssumed ? CoarsePicture(match.name, in: pictures)?.pointsDown ?? down : false
+        let faced = await matches.concurrentMap { match in
+            let seen = await coarse(match.kind.isFacingAssumed ? match : nil)
+            let points = match.kind.isFacingAssumed && seen?.pointsDown ?? down
             var turned = match
             turned.kind.file.lanes = match.kind.file.lanes.map { lane in points && lane.index == 1 ? TextureProfile.Lane(lane.property, index: 1, isInverted: true) : lane }
             return turned
         }
         let groups = OrderedDictionary(grouping: faced) { match in match.material.lowercased() }
-        let folder = pictures.folder.lastPathComponent
-        let strange = read.filter { row in row.match == nil }.map(\.name)
-        return groups.values.map { group in surface(group, named: group[0].material.isEmpty ? folder : group[0].material, leaving: groups.count == 1 ? strange : []) }
+        let strange = read.filter { row in row.match == nil }.map { row in row.name }
+        return await groups.values.elements.concurrentMap { group in
+            await surface(group, named: group[0].material.isEmpty ? pictures.title : group[0].material, leaving: groups.count == 1 ? strange : [])
+        }
     }
 
-    private func surface(_ group: [Match], named name: String, leaving strange: [String]) -> PictureSurface {
+    private func surface(_ group: [Match], named name: String, leaving strange: [String]) async -> SurfaceGraph {
         let kept = group.sorted { one, other in one.order < other.order }.reduce(into: [Match]()) { held, match in
             let known = held.reduce(into: Set<[Int]>()) { lanes, other in lanes.formUnion(other.kind.lanes) }
             held += match.kind.lanes.isSubset(of: known) ? [] : [match]
         }
-        let height = kept.first { match in match.kind.file.lanes.contains { lane in lane.property == .height } }
-        let normal = kept.first { match in match.kind.file.lanes.contains { lane in lane.property == .geometry_normal } }
-        let measured = height.flatMap { height in
-            normal.flatMap { normal in
-                CoarsePicture(normal.name, in: pictures).flatMap { facing in
-                    CoarsePicture(height.name, in: pictures).flatMap { raised in facing.relief(of: raised, lane: height.kind.file.lanes.firstIndex { lane in lane.property == .height } ?? 0, pointsDown: normal.pointsDown) }
-                }
-            }
+        func holding(_ property: material_property) -> (match: Match, lane: Int)? {
+            kept.lazy.compactMap { match in match.kind.file.lanes.firstIndex { lane in lane.property == property }.map { lane in (match: match, lane: lane) } }.first
         }
+        let (height, normal) = (holding(.height) ?? holding(.coat_height), holding(.geometry_normal))
+        let (raised, facing) = await (coarse(height?.match), coarse(normal?.match))
+        let measured = raised.flatMap { raised in facing?.relief(of: raised, lane: height?.lane ?? 0, pointsDown: normal?.match.pointsDown ?? false) }
         let text = kept.reduce(into: [String: String]()) { held, match in held.merge(match.text) { known, _ in known } }
-        let raised = relief ?? measured.map { share in share * (text["material:texel-meters"].flatMap { texel in Float(texel) }.map { texel in texel * Float(height.flatMap { match in pictures.size(match.name)?.x } ?? 0) } ?? width) }
-        let inputs = kept.flatMap { match in inputs(match, raisedBy: raised) }
-        let named = inputs.filter { port, _ in !port.isEmpty }
-        let left = group.filter { match in !kept.contains { other in other.name == match.name } }.map(\.name) + (height != nil && !named.contains { port, _ in port == "height" } ? [height?.name ?? ""] : [])
-        let lost = kept.flatMap { match in match.kind.file.lanes.filter { lane in Self.ports[lane.property] == nil && Self.colors[lane.property] == nil && lane.property != .geometry_normal }.map { lane in "\(match.name): \(exchange(lane.property))" } }
-        return PictureSurface(
-            name: name, shader: MaterialXNode(name, "material_texture", "surfaceshader", OrderedDictionary(named) { first, _ in first }), statement: text, unread: strange + left + lost)
+        let span = text["material:texel-meters"].flatMap { texel in Float(texel) }.map { texel in texel * Float(height.flatMap { height in try? pictures.picture(height.match.name).get().size.x } ?? 0) } ?? width
+        let lift = relief ?? measured.map { share in share * span }
+        var graph = SurfaceGraph(name, stating: OrderedDictionary(uniqueKeysWithValues: text.sorted { one, other in one.key < other.key }))
+        let inputs = kept.flatMap { match in ports(of: match, raisedBy: lift, into: &graph) }
+        let named = OrderedDictionary(inputs.compactMap { port, value, _ in port.map { port in (port, value) } }) { first, _ in first }
+        let isDivided = named["base_color"] != nil && named["specular_color"] != nil && named["base_metalness"] == nil
+        let usual: OrderedDictionary<String, SurfaceGraph.Value> = isDivided
+            ? ["useSpecularWorkflow": .integer(1), "opacityMode": .text("presence")]
+            : [
+                "specular_roughness": .number(0.5), "emission_luminance": .number(1), "fuzz_weight": .number(named["fuzz_color"] == nil ? 0 : 1),
+                "transmission_color": named["base_color"] ?? .color(.one)
+            ]
+        let known = isDivided ? [:] : constants(in: text)
+        let told = isDivided ? OrderedDictionary(uniqueKeysWithValues: named.map { port, value in (Self.previewed[port] ?? port, value) }) : named
+        graph.surface = graph.add("surface", (isDivided ? SurfaceModel.preview : .openPbr).rawValue, "surfaceshader", usual.merging(known) { _, own in own }.merging(told) { _, own in own })
+        graph.unread = strange + group.filter { match in !kept.contains { other in other.name == match.name } }.map(\.name) + inputs.filter { row in row.port == nil }.map { row in row.source }
+        return graph
+    }
+
+    private func coarse(_ match: Match?) async -> CoarsePicture? {
+        switch match {
+        case let match?: await CoarsePicture(match.name, in: pictures)
+        case nil: nil
+        }
     }
 
     // --- [INPUTS]
 
-    private func exchange(_ property: material_property) -> String { library.channels.values.first { channel in channel.property == property }?.exchange ?? "" }
+    private func constants(in text: [String: String]) -> OrderedDictionary<String, SurfaceGraph.Value> {
+        let stated = text["material:texel"].flatMap { text in try? JSONDecoder().decode([String: [Float]].self, from: Data(text.utf8)) } ?? [:]
+        let ports = library.channels.values.flatMap { channel -> [(String?, SurfaceGraph.Value)] in
+            let lanes = stated[channel.exchange] ?? []
+            let color: [(String?, SurfaceGraph.Value)] = lanes.count < 3 ? [] : [(port(of: TextureProfile.Lane(channel.property)), .color(SIMD3(lanes[0], lanes[1], lanes[2])))]
+            let single: [(String?, SurfaceGraph.Value)] = lanes.count == 1 ? [(channel.exchange, .number(lanes[0]))] : lanes.count == 4 ? [(port(of: TextureProfile.Lane(channel.property, index: 3)), .number(lanes[3]))] : []
+            return color + single
+        }
+        return OrderedDictionary(ports.compactMap { port, value in port.flatMap { port in SurfaceInput(rawValue: port).map { _ in (port, value) } } }) { first, _ in first }
+    }
 
-    private func inputs(_ match: Match, raisedBy relief: Float?) -> [(String, MaterialXNode.Value)] {
-        let (file, stem) = (match.kind.file, "\(match.material)_\(match.name)")
-        let image = MaterialXNode(
-            stem, "image", "vector4",
+    private func port(of lane: TextureProfile.Lane) -> String? {
+        let channel = library.channels.values.first { channel in channel.property == lane.stored }
+        return switch (lane.stored, lane.index) {
+        case (.color, 0...2), (.base, 0...2): "base_color"
+        case (.color, _): "geometry_opacity"
+        case (.conductor, 3): "base_metalness"
+        case (.visibility, _): "occlusion"
+        case (.height, _), (.coat_height, _): "displacement"
+        case (.emission, 3): "emission_luminance"
+        case (_, 3): channel.map { channel in "\(channel.exchange.replacing("_color", with: ""))_weight" }
+        case (_, _): channel?.exchange
+        }
+    }
+
+    private func ports(of match: Match, raisedBy relief: Float?, into graph: inout SurfaceGraph) -> [(port: String?, value: SurfaceGraph.Value, source: String)] {
+        let file = match.kind.file
+        let image = graph.add(
+            match.name, "image", "vector4",
             [
                 "file": .file(match.name, colorSpace: file.isColor ? "srgb_texture" : nil), "uaddressmode": .text(match.text["material:uaddressmode"] ?? "periodic"),
                 "vaddressmode": .text(match.text["material:vaddressmode"] ?? "periodic")
             ])
         func range(_ lane: TextureProfile.Lane) -> (low: Float, high: Float)? {
-            match.text["material:\(exchange(lane.property)).\(lane.index)"].map { text in text.split { letter in "[], ".contains(letter) }.compactMap { part in Float(part) } }.flatMap { ends in
-                ends.count == 2 ? (ends[0], ends[1]) : nil
-            }
+            let exchange = library.channels.values.first { channel in channel.property == lane.property }?.exchange ?? ""
+            let ends = match.text["material:\(exchange).\(lane.index)"]?.split { letter in "[], ".contains(letter) }.compactMap { part in Float(part) } ?? []
+            return ends.count == 2 ? (ends[0], ends[1]) : nil
         }
-        func single(_ place: Int) -> MaterialXNode.Value {
-            let (lane, own) = (file.lanes[place], image.value(["r", "g", "b", "a"][place]))
-            let upright: MaterialXNode.Value = lane.isInverted ? .node(MaterialXNode("\(stem)_\(place)_flip", "invert", "float", ["in": own])) : own
-            return range(lane).map { ends in .node(MaterialXNode("\(stem)_\(place)_range", "remap", "float", ["in": upright, "outlow": .number(ends.low), "outhigh": .number(ends.high)])) } ?? upright
-        }
-        return file.lanes.enumerated().compactMap { place, lane -> (String, MaterialXNode.Value)? in
-            switch (lane.property, lane.index) {
+        return file.lanes.enumerated().compactMap { place, lane -> (port: String?, value: SurfaceGraph.Value, source: String)? in
+            let (port, ends) = (self.port(of: lane), range(lane))
+            let own = image.outlet(["r", "g", "b", "a"][place])
+            let upright = lane.isInverted ? graph.add("\(match.name) \(place) flip", "invert", "float", ["in": own]) : own
+            let single = ends.map { ends in graph.add("\(match.name) \(place) range", "remap", "float", ["in": upright, "outlow": .number(ends.low), "outhigh": .number(ends.high)]) } ?? upright
+            let isKnown = port.map { port in SurfaceInput(rawValue: port) != nil } ?? false
+            let isColor = file.lanes.count > 2 && file.lanes.filter { other in other.property == lane.property }.count > 2
+            return switch (lane.property, lane.index) {
             case (.geometry_normal, 0):
-                let isDown = file.lanes.contains { lane in lane.property == .geometry_normal && lane.index == 1 && lane.isInverted }
-                return ("normal", .node(MaterialXNode("\(stem)_frame", "normalmap", "vector3", ["in": .node(image), "scale": .pair(SIMD2(1, isDown ? -1 : 1))])))
-            case (.geometry_normal, _): return nil
-            case (.height, _), (.coat_height, _):
-                let isStated = range(lane) != nil
-                return isStated ? ("height", single(place)) : relief.map { relief in ("height", .node(MaterialXNode("\(stem)_relief", "multiply", "float", ["in1": single(place), "in2": .number(relief)]))) }
-            case (let property, 0) where Self.colors[property] != nil && file.lanes.count > 2:
-                let most = range(lane)?.high ?? 1
-                return (Self.colors[property]?.color ?? "", most == 1 ? .node(image) : .node(MaterialXNode("\(stem)_scaled", "multiply", "color3", ["in1": .node(image), "in2": .number(most)])))
-            case (let property, 3) where Self.colors[property] != nil: return (Self.colors[property]?.weight ?? "", single(place))
-            case (let property, _): return Self.ports[property].map { port in (port, single(place)) }
+                (port, graph.add("\(match.name) frame", "normalmap", "vector3", ["in": image, "scale": .pair(SIMD2(1, match.pointsDown ? -1 : 1))]), match.name)
+            case (.geometry_normal, _), (_, 1...2) where isColor: nil
+            case (.height, _) where ends == nil, (.coat_height, _) where ends == nil: (relief == nil ? nil : port, graph.scaled("\(match.name) relief", single, by: .number(relief ?? 0)), match.name)
+            case (_, 0) where isColor: (isKnown ? port : nil, graph.scaled("\(match.name) \(place)", image, by: .number(ends?.high ?? 1)), match.name)
+            case (_, _): (isKnown ? port : nil, single, "\(match.name): \(port ?? "")")
             }
         }
     }
@@ -132,11 +163,11 @@ private struct CoarsePicture {
     let height: Int
     private let values: [SIMD4<Float>]
 
-    init?(_ name: String, in pictures: PictureFolder) {
-        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: Self.cells] as CFDictionary
-        switch pictures.image(name).flatMap({ source in CGImageSourceCreateThumbnailAtIndex(source, 0, options) }) {
-        case nil: return nil
-        case let image?:
+    init?(_ name: String, in pictures: PictureFolder) async {
+        let decoded = await Result { () async throws(RenderingError) in try await pictures.image(name).decode(longestSide: Self.cells) }
+        switch decoded {
+        case .failure: return nil
+        case .success(let image):
             let space = image.colorSpace.flatMap { space in space.model == .rgb ? space : nil } ?? CGColorSpaceCreateDeviceRGB()
             var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
             bytes.withUnsafeMutableBytes { bytes in

@@ -17,7 +17,6 @@ using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Wacton.Unicolour;
 
@@ -87,12 +86,10 @@ internal static class BondEditor {
         Name = nameof(Bond),
         Help = "Select a wall, then click a brick, a board or a tile on it to drag its sides and its joints.",
         Shown = static state => !Layouts(state).IsEmpty,
-        Content = static (snapshot, _) => snapshot.Committed.Head.ToSeq().Bind(static state => Layouts(state) switch {
+        Content = static (snapshot, _) => snapshot.Committed.Head.ToSeq().Bind(static state => (Layouts(state) switch {
             [var only] => Rows(only),
             var several => several.Map(static Row<StudioState> (layout) => new Group<StudioState>(Rows(layout)) { Name = layout.Units.Property.Name, Key = layout.Units.Property.Key }),
-        }).Add(Row.Show<StudioState>("Unformed", static _ => new View.Text("Saved. The wall shows it once a Mac opens this model.") { Role = TypeRole.Note }) with {
-            Shown = static state => state.AwaitsForming,
-        }),
+        }) + state.Unformed.Map(static Row<StudioState> (told) => Row.Show<StudioState>(nameof(StudioState.Unformed), _ => new View.Text(told) { Role = TypeRole.Note })).ToSeq()),
     };
 
     // --- [WALL]
@@ -100,7 +97,7 @@ internal static class BondEditor {
     internal static Widget Model(WidgetState<StudioState> state) {
         StudioState studio = state.Value;
         Seq<SurfaceTarget> walls = !studio.Bench.Original && !studio.Bench.Laying.Picks && !Layouts(studio).IsEmpty
-            && state.Session.Exists(static session => !session.Hidden && session.Panel != PanelState.Closed && session.Tool == StudioTools.Edit)
+            && state.Session.Shows(StudioTools.Edit)
                 ? studio.Selected.Filter(static row => row.Block.IsNone).Map(static row => row.Target).Strict() : [];
         return walls.IsEmpty ? Widget.Empty : Widget.Deferred(walls, new SurfaceTool(
                 hit => hit.Piece.Within.IsEmpty && walls.Exists(wall => Covers(wall, hit)),
@@ -108,7 +105,7 @@ internal static class BondEditor {
             Tooltip = static _ => Some("Click to drag its sides and joints"),
         }.Hold(studio.Document, studio.Bring(static bench => bench with { Picked = None })).Map(static _ => Widget.Empty), requiredForPresentation: false)
             + (from picked in studio.Bench.Picked.Filter(picked => walls.Exists(wall => Covers(wall, picked.Hit)))
-               from finish in studio.Held.Appearance.Bind(static held => Optional(held as MaterialFinish))
+               from finish in studio.Held.Finish
                select picked.Seen.Bind(seen => UnitLayout.Of(seen.Finish.Design).Last.Map(layout => Sided(state, layout, seen.Wall, seen.Unit))).IfNone(Widget.Empty)
                    + (state.Held || picked.Seen.Exists(seen => seen.Finish == finish) ? Widget.Empty
                        : Widget.Deferred((finish, picked.Hit), picked.Read(studio, finish).Bind(seen => studio.Bring(bench => bench with {

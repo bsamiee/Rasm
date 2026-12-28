@@ -6,6 +6,7 @@ from functools import partial
 from typing import Final, Literal, TypedDict, Unpack
 
 import bpy
+from cachetools import LRUCache
 from expression import NOTHING, Ok
 import gpu
 from mathutils import Matrix
@@ -17,7 +18,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
 from rasm.addons.drawing.framebuffer import depth_tested, pixel_projection, read_pixels
 from rasm.addons.drawing.textures import ensure_gpu
-from rasm.addons.lifecycle.resources import bounded_cache
+from rasm.addons.lifecycle.resources import bounded_cache, Resource
 from rasm.addons.rectangles import Rect
 from rasm.addons.screens.areas import EditorArea
 from rasm.addons.theme import CLEAR
@@ -54,7 +55,7 @@ class Offscreen(msgspec.Struct, frozen=True, kw_only=True):
         """The whole image in its own pixels."""
         return Rect(0.0, 0.0, self.width, self.height)
 
-    def drawn(self, canvas: Canvas, draw: Callable[[Canvas], None], *, data: gpu.types.Buffer | None = None) -> Outcome[NDArray[numpy.float32]]:
+    def drawn(self, canvas: Canvas, draw: Callable[[Canvas], object], *, data: gpu.types.Buffer | None = None) -> Outcome[NDArray[numpy.float32]]:
         """Returns a drawing made with a canvas's sizes and colors over the empty image, as RGBA rows with the top row first."""
         pixels = msgspec.structs.replace(canvas, extent=self.bounds, clipping=None, pointer=NOTHING)
 
@@ -157,7 +158,7 @@ def render_viewport(target: gpu.types.GPUOffScreen, area: EditorArea, /, **optio
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-OFFSCREENS: Final = bounded_cache[Offscreen, tuple[gpu.types.GPUOffScreen, gpu.types.Buffer | None]](16)
+OFFSCREENS: Final[Resource[LRUCache[Offscreen, tuple[gpu.types.GPUOffScreen, gpu.types.Buffer | None]]]] = bounded_cache(16)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

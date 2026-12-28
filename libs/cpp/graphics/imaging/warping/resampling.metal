@@ -13,7 +13,6 @@
 
 constant uint warp_contents [[function_constant(warp_constant_contents)]];
 constant uint warp_stated_kinds [[function_constant(warp_constant_kinds)]];
-constant uint warp_kinds = is_function_constant_defined(warp_stated_kinds) ? warp_stated_kinds : ~0U;
 constant bool warp_followed [[function_constant(warp_constant_followed)]];
 
 namespace {
@@ -78,6 +77,7 @@ struct Chains {
     auto first() const -> const device uchar* { return step_after<Warp_sampling>(buffer); }
 
     [[gnu::always_inline]] auto chain(const device uchar* const moment, const float seconds) const -> Warp_chain<Table_planes, Warp_followed> {
+        const uint warp_kinds = is_function_constant_defined(warp_stated_kinds) ? warp_stated_kinds : ~0U;
         return {moment + sizeof(metal_step_header), next_record(moment), extent, stated.period(extent), {}, host(), stated.time + seconds, warp_kinds, posed};
     }
 
