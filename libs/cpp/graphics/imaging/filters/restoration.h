@@ -56,9 +56,9 @@ typedef struct Defect_search {
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_noise_role : uint32_t {
     imaging_noise_role_picture MEANING("Picture in linear light, premultiplied"),
-    imaging_noise_role_profile
-    MEANING("The noise as it was measured, in one row that serves any other picture or part with the same noise. Its first texel holds shot in red and read in green, and one for each size after it, "
-            "finest first, the power left there in light in red and in color in green"),
+    imaging_noise_role_profile MEANING("The noise as it was measured, in one row that serves any other picture or part with the same noise. Its first texel holds shot in red and read in green where "
+                                       "they were measured here, and one for each size after it, "
+                                       "finest first, the power left there in light in red and in color in green"),
     imaging_noise_role_quiet
 } imaging_noise_role;
 
