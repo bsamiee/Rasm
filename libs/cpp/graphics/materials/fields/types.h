@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/materials/ground/tracks.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/weathering/vines.h"
 #include "identity.h"
@@ -19,7 +20,8 @@
     APPLY(material_facing) \
     APPLY(material_edge) \
     APPLY(material_patches) \
-    APPLY(material_vine_reading)
+    APPLY(material_vine_reading) \
+    APPLY(material_wheel_paths)
 
 #ifdef __METAL_VERSION__
 

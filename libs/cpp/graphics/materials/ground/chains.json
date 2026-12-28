@@ -1,0 +1,87 @@
+{
+    "chains": {
+        "repaired_farm_track": {
+            "width": 4.0,
+            "synonyms": ["rutted lane", "cart track", "mended dirt road"],
+            "source": "studies/evidence/masonry/ground.md [02]: cracks 2.9 h^(2/3) apart. Carts passed while water filled 0.92 of the pores, the clay dried 12 mm deep, a car broke the plates, and gravel filled the worst of it",
+            "stages": [
+                { "stage": "material_bed", "base": "clay_lane" },
+                { "stage": "material_tracks", "base": "cart", "traffic": { "wetness": 0.92 }, "name": "carts" },
+                { "stage": "material_shrinkage", "base": "mud", "depth": 0.012, "loss": 0.035, "pattern": { "network": { "seed": 89 } }, "cycles": 0.0 },
+                { "stage": "material_tracks", "base": "car", "traffic": { "passes": 6.0, "lanes": { "seed": 21 } }, "name": "car" },
+                { "stage": "material_patching", "base": "gravel_fill", "with": [{ "stage": "material_bed", "base": "compacted_gravel" }] }
+            ]
+        },
+        "driven_dry_lake": {
+            "width": 2.4,
+            "synonyms": ["tire tracks on a playa", "broken mud crust"],
+            "source": "studies/evidence/masonry/ground.md [02]: playa plates 25 to 450 mm wide",
+            "stages": [
+                { "stage": "material_bed", "base": "dried_mud" },
+                { "stage": "material_tracks", "base": "car" }
+            ]
+        },
+        "windblown_footprints": {
+            "width": 2.0,
+            "synonyms": ["old footprints in sand", "half filled footprints"],
+            "source": "studies/evidence/masonry/ground.md [01]: play sand takes a heel 41 mm deep, and ripples stand 0.04 of their distance high. How deep the wind moved the sand is a choice",
+            "stages": [
+                { "stage": "material_bed", "base": "rippled_sand" },
+                { "stage": "material_tracks", "base": "bare_feet" },
+                { "stage": "material_crests", "base": "wind_ripples", "steepness": 0.04, "depth": 0.01, "hiding": 20000.0, "seed": 17 }
+            ]
+        },
+        "polished_road": {
+            "width": 4.0,
+            "synonyms": ["polished wheel paths", "worn road surface"],
+            "source": "studies/evidence/masonry/ground.md [04]: limestone lost 15 percent of its fine roughness under polishing and basalt none. The share of traffic outside the wheel paths is a choice",
+            "fields": { "wheels": { "stage": "material_wheel_paths", "base": "road_wheels" } },
+            "stages": [
+                { "stage": "material_bed", "base": "stone_mastic_asphalt", "binder": "aged_bitumen" },
+                {
+                    "stage": "material_abrasion",
+                    "base": "driven",
+                    "load": {
+                        "field": "wheels",
+                        "knots": [
+                            [0.0, 0.1],
+                            [1.0, 1.0]
+                        ],
+                        "blend": "linear"
+                    }
+                }
+            ]
+        },
+        "patched_road": {
+            "width": 4.0,
+            "synonyms": ["utility trench in a road", "patched asphalt", "road repair"],
+            "source": "studies/evidence/masonry/ground.md [04]: a patch covers at least 0.1 m2, its overband 75 to 125 mm wide and 3 to 6 mm thick",
+            "fields": { "wheels": { "stage": "material_wheel_paths", "base": "road_wheels" } },
+            "stages": [
+                { "stage": "material_bed", "base": "cracked_asphalt" },
+                {
+                    "stage": "material_abrasion",
+                    "base": "driven",
+                    "load": {
+                        "field": "wheels",
+                        "knots": [
+                            [0.0, 0.1],
+                            [1.0, 1.0]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                { "stage": "material_patching", "base": "trench", "with": [{ "stage": "material_bed", "base": "new_asphalt" }] }
+            ]
+        },
+        "potholed_road": {
+            "width": 3.0,
+            "synonyms": ["potholes", "broken asphalt"],
+            "source": "studies/evidence/masonry/ground.md [04]: moderate potholes are 25 to 50 mm deep and at least 150 mm wide",
+            "stages": [
+                { "stage": "material_bed", "base": "alligator_cracked_asphalt" },
+                { "stage": "material_patching", "base": "pothole", "with": [{ "stage": "material_bed", "base": "compacted_gravel" }] }
+            ]
+        }
+    }
+}
