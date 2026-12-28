@@ -6,7 +6,7 @@ from typing import Annotated, Final, Self
 import bpy
 import msgspec
 
-from rasm.compositing.operations.coordinates import FrameSpace
+from rasm.compositing.operations.coordinates import FrameSpace, uv_mapped
 from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.conditions import compare, switch
 from rasm.nodes.expressions.matrices import invert_matrix, project_point
