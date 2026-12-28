@@ -283,7 +283,7 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "WindowControl", "libs/swift/macos/WindowControl",
             [
-                "AccessibilityControl", "Applications", "Color", "Concurrency", "Containers", "Desktop", "Effects", "EffectsLayout", "Encoding", "Files", "Host", "Imaging", "Interface", "JSONRPC", "Keyboard",
+                "AccessibilityControl", "Applications", "Color", "Concurrency", "Containers", "Desktop", "Effects", "EffectsLayout", "Encoding", "Files", "Host", "Interface", "JSONRPC", "Keyboard",
                 "Pointer", "Privacy", "Processes", "Rendering", "Search", "ShadingLayout", "Trackpad", "WindowServer", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Clocks",
                 "IdentifiedCollections", "Logging", "MemberwiseInit", "OrderedCollections", "ServiceLifecycle", "Tagged"
             ], swift: resourceSwiftSettings),

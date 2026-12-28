@@ -56,6 +56,24 @@ internal import simd
         expectNoDifference(image[32, 32].w, 0)
     }
 
+    @Test func theChosenSlotRunsIntoTheNeckItSharesUnderGlass() async throws {
+        let glass = LayerSurface(material: .glass(dispersion: 0), backing: LayerBacking(thickness: 0), lighting: LayerLighting(lamps: [], room: LayerRoom(intensity: 0)))
+        let looks = OverlayLooks(menu: { part, _ in
+            switch part {
+            case .ring: [RegionStyle(styles: [.fill(.blue)])]
+            case .slot(_, isLit: true): [RegionStyle(styles: [.fill(.red)])]
+            case .cover: [RegionStyle(surface: glass)]
+            default: []
+            }
+        })
+        let metrics = RadialMetrics(outerRadius: 26, innerRadius: 10, deadzoneRadius: 6, commitRadius: 10)
+        let configuration = RadialMenuConfiguration(cornerRadius: 26, thickness: 16, slotGap: 4, slotFlow: 16)
+        let image = try await drawn(RadialState(origin: .zero, slotCount: 4, currentSlot: 0).groups(in: CGSize(width: 64, height: 64), metrics: metrics, configuration, looks: looks))
+        let (lit, beside) = (image[43, 18], image[45, 20])
+        #expect(lit.w > 0.5 && lit.x > 4 * lit.z)
+        #expect(beside.w > 0.5 && beside.z > 4 * beside.x)
+    }
+
     @Test func aDropTargetLightsItsSideOverThePreview() async throws {
         let bounds = CGRect(x: 0, y: 0, width: 64, height: 64)
         let target = DragDropTarget(WindowRecord(id: 1, ownerPID: 100, bounds: bounds), at: CGPoint(x: 60, y: 32), using: .default)
