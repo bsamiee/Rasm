@@ -46,7 +46,7 @@ internal static class CameraRows {
                        from name in IO.lift(StateName.Validated(ViewRows.NextName(named, entry.Label)))
                        let source = new RenderView.Named(name)
                        from saved in Commits.Commit(doc, Wording.Write(LocalText.Culture, "Camera.Freeze"),
-                           from written in NamedStates.Apply(doc, [new NamedCameraState(name, camera)])
+                           from written in NamedStates.Apply(doc, [new NamedViewState(name) { Camera = camera }])
                            from id in QueuedRender.Identify(doc, source)
                            from linked in Edited(doc, entry.Id, "Camera.Freeze", held => held with {
                                View = source,
