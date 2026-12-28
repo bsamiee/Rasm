@@ -58,7 +58,7 @@ public sealed record Diff(CodeView Original, CodeView Modified) : View.Component
             return float.Max(original.Map(at => given.Left(given.compared.Original[at])).IfNone(0f), modified.Map(at => given.Right(given.compared.Modified[at])).IfNone(0f));
         }));
         Seq<(Bound<TextSelection> Into, System.Range At)> hits = context.Remembered((compared, reader.Find, reader.Culture), static given => given.compared.Matches(given.Find, given.Culture))
-            .Choose(hit => (hit.InOriginal ? left : right).Selection.Map(bound => (Into: bound, hit.At))).Strict();
+            .Choose(hit => (hit.InOriginal ? left : right).TextSelection.Map(bound => (Into: bound, hit.At))).Strict();
         float height = float.Max(left.Height(), right.Height());
         return reader.Searched(Unified ? Column(key => Line(compared.Rows[RowOf(key)].Modified.IsNone, RowOf(key)))
                 : wrap ? Column(key => Beside(Named(Line(original: true, RowOf(key))), Named(Line(original: false, RowOf(key)))))
@@ -75,8 +75,8 @@ public sealed record Diff(CodeView Original, CodeView Modified) : View.Component
             => right.Scrolled((rows with { Anchor = seen.Map(static row => (Key)new Key.Position((uint)row)) }).Listed(PhysicalAxis.Vertical, element), estimate, owner, height);
 
         IO<Unit> Reached(int row) => compared.Rows[row] switch {
-            (_, { IsSome: true } modified, _) => modified.Map(line => right.Source.Reached(right.Selection, line)).IfNone(unitIO),
-            (var original, _, _) => original.Map(line => left.Source.Reached(left.Selection, line)).IfNone(unitIO),
+            (_, { IsSome: true } modified, _) => modified.Map(line => right.Source.Reached(right.TextSelection, line)).IfNone(unitIO),
+            (var original, _, _) => original.Map(line => left.Source.Reached(left.TextSelection, line)).IfNone(unitIO),
         };
 
         Option<IO<Unit>> Change(int by)
