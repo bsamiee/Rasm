@@ -365,7 +365,7 @@ inline auto material_stamping::spacings() const -> metal::array<Pattern_steps, 1
         const float rubbed = metal::saturate(safe_div(pressed.value - crest.value, worn));
         const bool inside = nearest.outside.value < 0.0F;
         const float cut = open * metal::mix(metal::min(measure.x, 1.0F), shape_coverage(nearest.outside).value, visible);
-        return held.raised(min(pressed, crest) + held.stock.hidden(rim.power * measure.y, visible))
+        return held.raised(min(pressed, crest) + held.stock.hidden(gauge * section.energy() * measure.y, visible))
             .with<&Surface_state::surface, &Surface_state::recess, &Surface_state::edge, &Surface_state::element, &Surface_state::wear>(
                 with<&metal_surface_properties::opacity>(held.surface, held.surface.opacity * (1.0F - cut)),
                 held.recess - min(pressed, crest),
