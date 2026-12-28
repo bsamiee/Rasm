@@ -203,7 +203,7 @@ struct Scene_room {
     constant material_path_view* view;
     float3 point;
 
-    auto arriving(const Mirror_lobe lobe) const -> float3 {
+    [[gnu::noinline]] auto arriving(const Mirror_lobe& lobe) const -> float3 {
         const bool reflects = !lobe.diffuse && !metal::is_null_texture(view->reflection.radiance);
         const Environment sky{reflects ? view->reflection : view->environment};
         return view->round == 0U ? Masked_room{sky, Masks{view->masks, view->mask_count}, point}.arriving(lobe) : float3(0.0F);
@@ -1024,7 +1024,7 @@ struct Scene {
                 const Lit_surface surface = opens ? at.texel : with<&Lit_surface::surface>(at.texel, with<&shading_surface_properties::emission>(at.texel.surface, float4(0.0F)));
                 return surface.lit(around, -ray.direction, view->exterior_ior, view->white_luminance);
             };
-            return (at.is_strand() ? strand() : layers()) * float3(opacity);
+            return (Traces && at.is_strand() ? strand() : layers()) * float3(opacity);
         };
         const auto beyond = [&] {
             const float3 glare = lamps().balanced(ray.origin, ray.direction, float2(0.0F, INFINITY), INFINITY, 0.0F, true, [](const float) { return float3(1.0F); });

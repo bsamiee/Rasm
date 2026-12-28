@@ -57,7 +57,7 @@ struct Glints {
         return flakes.coarse > 0.0F ? metal::mix(fine, flashed(1U, distribution, half_vector, radius), flakes.coarse) : fine;
     }
 
-    auto flashed(const uint kind, const float distribution, const float3 half_vector, const float radius) const -> float {
+    [[gnu::noinline]] auto flashed(const uint kind, const float distribution, const float3 half_vector, const float radius) const -> float {
         const float area = metal::abs(wedge(footprint[0], footprint[1]));
         const float roughness = flakes.roughness[kind];
         const auto flashing = [&] {

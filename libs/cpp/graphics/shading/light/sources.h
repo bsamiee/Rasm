@@ -850,7 +850,7 @@ struct Lamps {
     // --- [INTEGRATION]
 
     template <typename Response>
-    auto received(const float3 point, const Mirror_lobe& lobe, const Response& response, const shading_fluorescence body = {}) const -> Received {
+    [[gnu::noinline]] auto received(const float3 point, const Mirror_lobe& lobe, const Response& response, const shading_fluorescence body = {}) const -> Received {
         return summed(response.metamerism, body, [&](const Light light) { return light.received(point, lobe, response); });
     }
 
