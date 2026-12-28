@@ -1,5 +1,8 @@
 #pragma once
 
+#include "graphics/shading/parameter.h"
+#include "structure_tensor.h"
+#ifndef __METAL_VERSION__
 #include <algorithm>
 #include <bit>
 #include <cstdint>
@@ -9,8 +12,30 @@
 #include <vector>
 
 #include "graphics/scheduling/plan.hpp"
-#include "structure_tensor.h"
+#endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { structure_constant_source };
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum Structure_source : uint32_t {
+    structure_source_picture MEANING("Directions along which a picture or a normal map changes least"),
+    structure_source_positions MEANING("Directions along which a surface bends least, from its positions with coverage in alpha"),
+    structure_source_vectors MEANING("Directions of the vectors in red and green, as long as they are strong: drawn strokes, a velocity, a slope")
+};
+
+struct Structure_level {
+    imaging_structure structure;
+    uint32_t level MEANING("Halvings of the picture the written level has");
+    uint32_t width MEANING("Pixels of the picture itself");
+    uint32_t height;
+};
+
+static_assert(sizeof(Structure_level) == 20U && alignof(Structure_level) == 4U);
+
+#ifndef __METAL_VERSION__
 #pragma clang assume_nonnull begin
 
 namespace graphics::imaging {
@@ -35,7 +60,7 @@ inline auto form(scheduling::Plan& plan,
         return scheduling::plane(content.format, side(content.extent[0]), side(content.extent[1]));
     };
     const auto staged = [&](const char* function, std::uint32_t level, const scheduling_resource& output, std::vector<scheduling::Resource> read) {
-        const imaging_structure_level record{.structure = structure, .level = level, .width = content.extent[0], .height = content.extent[1]};
+        const Structure_level record{.structure = structure, .level = level, .width = content.extent[0], .height = content.extent[1]};
         return plan.run({.function = function}, output, {.resources = std::move(read), .records = {scheduling::Record{record}}});
     };
     const auto shown = [](const Form_guide& guide) static { return guide.picture != scheduling::Resource::none; };
@@ -72,3 +97,4 @@ inline auto guided(scheduling::Plan& plan, std::uint32_t guides, scheduling::Res
 }
 
 #pragma clang assume_nonnull end
+#endif

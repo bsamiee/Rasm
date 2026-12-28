@@ -59,8 +59,7 @@ auto ruled(const Hatching& hatching, const Hatch_layer& layer) -> Stripes {
         .reach = 4.0F,
         .tone = {toward * light.x, toward * light.y, toward * light.z, 0.0F},
         .ground = ground,
-        .course = hatching.course,
-        .level = 0U
+        .course = hatching.course
     };
 }
 

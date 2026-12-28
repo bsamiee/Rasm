@@ -198,8 +198,7 @@ static inline Stripes screen_stripes(const Print_screen screen, const float texe
         .reach = 4.0F,
         .tone = {lane == 0U ? 1.0F : 0.0F, lane == 1U ? 1.0F : 0.0F, lane == 2U ? 1.0F : 0.0F, lane == 3U ? 1.0F : 0.0F},
         .ground = 0.0F,
-        .course = {.following = 1.0F, .faint = imaging_structure_faint},
-        .level = 0U
+        .course = {.following = 1.0F, .faint = imaging_structure_faint}
     };
     return rows;
 }

@@ -1,8 +1,8 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/analysis/stripes.h"
+#include "graphics/imaging/analysis/stripes.hpp"
 #include "graphics/imaging/analysis/structure_tensor.h"
-#include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/print/sheet_light.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/cellular.h"
@@ -23,6 +23,11 @@ struct Cut {
     float distance;
     float2 slope;
 
+    static auto within(const float2 local, const float2 half_extent) -> Cut {
+        const float2 left = half_extent - metal::abs(local);
+        return left.x < left.y ? Cut{left.x, float2(-metal::copysign(1.0F, local.x), 0.0F)} : Cut{left.y, float2(0.0F, -metal::copysign(1.0F, local.y))};
+    }
+
     auto nearer(const Cut other) const -> Cut { return other.distance < distance ? other : *this; }
 };
 
@@ -34,12 +39,13 @@ inline auto whole_side(constant imaging_mosaic& mosaic) -> float { return float(
 
 inline auto whole_point(constant imaging_mosaic& mosaic, const uint2 position) -> float2 { return shading::sample_position(position + uint2(mosaic.origin.x, mosaic.origin.y)); }
 
-inline auto contour_cut(const Contours contours, const float2 point) -> Cut {
-    const auto measured = [&] {
-        const Contours::Line line = contours.nearest(point / contours.scale);
-        return Cut{line.distance() * contours.scale.x, metal::copysign(1.0F, line.way.x) * line.across};
+inline auto contour_cut(const Contours contours, const Contours::Line line) -> Cut { return {line.distance() * contours.scale.x, metal::copysign(1.0F, line.way.x) * line.across}; }
+
+inline auto region_at(constant imaging_mosaic& mosaic, const metal::texture2d<uint, metal::access::read> numbers, const int2 at) -> uint {
+    const auto along = [](const uint repeats, const int index, const uint extent) {
+        return uint(wrapped_index(repeats != 0U ? metal_wrap_mode_code_periodic : metal_wrap_mode_code_clamp, index, int(extent)));
     };
-    return contours.bound() ? measured() : Cut{INFINITY, float2(0.0F)};
+    return numbers.read(uint2(along(mosaic.leading.across, at.x, numbers.get_width()), along(mosaic.leading.down, at.y, numbers.get_height()))).x;
 }
 
 }
@@ -60,12 +66,7 @@ inline auto contour_cut(const Contours contours, const float2 point) -> Cut {
     const float2 rate = float2(count) / whole_extent(mosaic);
     const float2 point = whole_point(mosaic, position) * rate;
     const imaging_mosaic_cuts cuts = mosaic.cuts;
-    const auto regular = [&] {
-        const float2 local = metal::fract(point) - 0.5F;
-        const float2 left = (0.5F - metal::abs(local)) / rate;
-        const float2 inward = -metal::copysign(float2(1.0F), local);
-        return Cell{int2(metal::floor(point)), left.x < left.y ? Cut{left.x, float2(inward.x, 0.0F)} : Cut{left.y, float2(0.0F, inward.y)}};
-    };
+    const auto regular = [&] { return Cell{int2(metal::floor(point)), Cut::within((metal::fract(point) - 0.5F) / rate, 0.5F / rate)}; };
     const auto scattered = [&] {
         const uint field = seeded(cuts.seed);
         const auto place = placed(point, metal::float2x2(float2(rate.x, 0.0F), float2(0.0F, rate.y)));
@@ -85,46 +86,36 @@ inline auto contour_cut(const Contours contours, const float2 point) -> Cut {
     Mosaic_piece{number, cell.cut.distance, Mosaic_piece::visibility(metal::min(side.x, side.y)) * cell.cut.slope, 0.0F}.write(pieces, edges, position);
 }
 
-[[kernel]] void imaging_mosaic_points(metal::texture2d<uint, metal::access::write> numbers [[texture(0)]],
-    metal::texture2d<float, metal::access::write> places [[texture(1)]],
-    metal::texture2d<float, metal::access::read> points [[texture(2)]],
-    constant Site_layout& layout [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const Site_table table(uint2(layout.columns, layout.rows), layout.extent);
-    const float2 point = points.read(position).xy;
-    const bool stands = present(point) && metal::all(point >= 0.0F && point < table.extent);
-    numbers.write(uint4(stands ? table.number(metal::min(table.cell(point), table.texels - 1)) : 0U), position);
-    places.write(float4(point / table.scale, 1.0F, 1.0F), position);
-}
-
 [[kernel]] void imaging_mosaic_settled(metal::texture2d<uint, metal::access::write> settled [[texture(0)]],
     metal::texture2d<uint, metal::access::read> sites [[texture(1)]],
-    metal::texture2d<float> form [[texture(2)]],
+    metal::texture2d<float, metal::access::read> points [[texture(2)]],
+    metal::texture2d<float> form [[texture(3)]],
     const device Numbered_sum* sums [[buffer(0)]],
-    constant imaging_mosaic& mosaic [[buffer(1)]]) {
+    constant imaging_mosaic& mosaic [[buffer(1)]],
+    constant Rectilinear_axes& ground [[buffer(2)]]) {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     constexpr float trusted = 0.05F;
     const uint2 position = grid_position();
-    const Site_table table(texture_extent(settled), whole_extent(mosaic));
-    const float4 room = sums[table.number(int2(position)) - 1U].total();
-    const float2 center = table.scale * safe_div(room.xy, float2(room.z));
-    const bool started = !metal::is_null_texture(sites);
+    const Site_table table{texture_extent(settled), whole_extent(mosaic)};
+    const auto inside = [&](const float2 point) { return present(point) && metal::all(point >= 0.0F && point <= table.whole); };
     const auto pointed = [&] {
-        const float2 half_extent = 0.5F * whole_side(mosaic) * mosaic.size * float2(mosaic.proportion, 1.0F);
-        return Laid_site{center, room.z > 0.0F ? half_extent : float2(0.0F), bearing(mosaic.course.hand), pcg(uint3(position, 1U)).x >> 16U};
+        const float2 point = points.read(position).xy;
+        const float2 half_extent = float(inside(point)) * 0.5F * table.side() * mosaic.size * float2(mosaic.proportion, 1.0F);
+        return Laid_site{point, half_extent, bearing(mosaic.course.hand), pcg(uint3(position, 1U)).x >> 16U};
     };
-    const Laid_site own = started ? table.read(sites, position) : pointed();
     const auto moved = [&] {
-        const float2 home = table.middle(int2(position));
-        const float2 drift = metal::max(1.5F * table.scale, 0.5F * metal::min(own.half_extent.x, own.half_extent.y));
-        const float2 middle = metal::clamp(metal::mix(own.middle, center, mosaic.fitting.settled), home - drift, home + drift);
-        const float growth = metal::sqrt(room.w * table.scale.x * table.scale.y / (4.0F * own.half_extent.x * own.half_extent.y));
-        return Laid_site{middle, metal::mix(1.0F, growth, mosaic.fitting.fitted) * own.half_extent, own.along, own.key};
+        const Laid_site own = table.read(sites, position);
+        const float4 room = sums[table.number(position) - 1U].total();
+        const auto fitted = [&] {
+            const float growth = metal::sqrt(room.w * ground.coarse.x * ground.coarse.y / (4.0F * own.half_extent.x * own.half_extent.y));
+            return Laid_site{metal::mix(own.middle, room.xy / room.z, mosaic.fitting.settled), metal::mix(1.0F, growth, mosaic.fitting.fitted) * own.half_extent, own.along, own.key};
+        };
+        return own.laid() && inside(own.middle) && room.z > 0.0F ? fitted() : own;
     };
-    const bool inside = own.laid() && metal::all(own.middle >= 0.0F && own.middle <= table.extent);
-    const Laid_site stood = started && inside && room.z > 0.0F ? moved() : own;
-    const Orientation course = metal::is_null_texture(form) || !inside ? Orientation{own.along, 0.0F} : Orientation::of(form.sample(linear, stood.middle / table.extent).xyz);
-    settled.write(table.stored({stood.middle, stood.half_extent, course.coherence > trusted ? course.along : own.along, stood.key}), position);
+    const Laid_site stood = metal::is_null_texture(sites) ? pointed() : moved();
+    const Orientation course =
+        metal::is_null_texture(form) || !stood.laid() || !inside(stood.middle) ? Orientation{stood.along, 0.0F} : Orientation::of(form.sample(linear, stood.middle / table.whole).xyz);
+    settled.write(stood.laid() ? table.stored(with<&Laid_site::along>(stood, course.coherence > trusted ? course.along : stood.along)) : uint4(0U), position);
 }
 
 [[kernel]] void imaging_mosaic_tesserae(metal::texture2d<uint, metal::access::write> pieces [[texture(0)]],
@@ -132,24 +123,27 @@ inline auto contour_cut(const Contours contours, const float2 point) -> Cut {
     metal::texture2d<uint, metal::access::read> sites [[texture(2)]],
     metal::texture2d<uint, metal::access::read> owners [[texture(3)]],
     metal::texture2d<float, metal::access::read> lines [[texture(4)]],
-    constant imaging_mosaic& mosaic [[buffer(0)]]) {
+    constant imaging_mosaic& mosaic [[buffer(0)]],
+    constant Site_ground& stated [[buffer(1)]]) {
     const uint2 position = grid_position();
-    const Site_table table(texture_extent(sites), whole_extent(mosaic));
-    const Contours contours = Contours::over(lines, table.extent);
+    const Site_ground ground = stated;
+    const Site_table table{texture_extent(sites), whole_extent(mosaic)};
+    const Contours contours = Contours::over(lines, table.whole);
     const float2 point = whole_point(mosaic, position);
-    const uint nearest = table.nearest(sites, contours, point, 1, [&](const int2 at) { return owners.read(uint2(at)).x; });
+    const uint nearest = table.nearest(sites, contours, ground, point, [&](const uint2 at) { return owners.read(at).x; });
     const auto cut = [&] {
         constexpr uint sides = 4U;
         constexpr uint taps = 4U;
         constexpr float beyond = 1.4F;
         const Laid_site own = table.read(sites, nearest);
         const float2 from = point - own.middle;
-        const Cut walls = fold(Steps<sides * taps>(), contour_cut(contours, point), [&](const uint index, const Cut held) {
+        const Cut outline = contours.bound() ? contour_cut(contours, contours.nearest(point / contours.scale)) : Cut{INFINITY, float2(0.0F)};
+        const Cut walls = fold(Steps<sides * taps>(), outline, [&](const uint index, const Cut held) {
             const uint side = index / taps;
             const float place = 0.8F * float(index % taps) - 1.2F;
             const float out = (side & 1U) != 0U ? beyond : -beyond;
             const float2 tap = own.middle + own.turned((side < 2U ? float2(out, place) : float2(place, out)) * own.half_extent);
-            const uint number = clamped(owners, table.cell(tap)).x;
+            const uint number = clamped(owners, ground.cell(tap)).x;
             const auto met = [&] {
                 const Laid_site other = table.read(sites, number);
                 const float2 toward = other.middle - own.middle;
@@ -161,46 +155,68 @@ inline auto contour_cut(const Contours contours, const float2 point) -> Cut {
             };
             return number != 0U && number != nearest ? met() : held;
         });
-        const float2 local = own.framed(from);
-        const float2 left = (1.0F + mosaic.fitting.slack) * own.half_extent - metal::abs(local);
-        const float2 inward = -metal::copysign(float2(1.0F), local);
-        const Cut kept = walls.nearer(left.x < left.y ? Cut{left.x, own.turned(float2(inward.x, 0.0F))} : Cut{left.y, own.turned(float2(0.0F, inward.y))});
+        const Cut size = Cut::within(own.framed(from), (1.0F + mosaic.fitting.slack) * own.half_extent);
+        const Cut kept = walls.nearer({size.distance, own.turned(size.slope)});
         const float seen = Mosaic_piece::visibility(2.0F * metal::min(own.half_extent.x, own.half_extent.y));
-        return Mosaic_piece{nearest, kept.distance, seen * kept.slope, 2.0F * metal::max(-kept.distance, 0.0F)};
+        const float mortar = metal::dot(metal::abs(own.framed(kept.slope)), float2(mosaic.fitting.parting) * own.half_extent);
+        const float open = mortar + metal::clamp(walls.distance - size.distance, 0.0F, metal::max(own.half_extent.x, own.half_extent.y));
+        return Mosaic_piece{nearest, kept.distance - mortar, seen * kept.slope, 2.0F * open};
     };
     (nearest != 0U ? cut() : Mosaic_piece{}).write(pieces, edges, position);
 }
 
 // --- [DRAWINGS]
 
-[[kernel]] void imaging_mosaic_borders(
-    metal::texture2d<float, metal::access::write> mask [[texture(0)]], metal::texture2d<uint, metal::access::read> numbers [[texture(1)]], constant imaging_mosaic& mosaic [[buffer(0)]]) {
+[[kernel]] void imaging_mosaic_outlines(metal::texture2d<float, metal::access::write> outlines [[texture(0)]],
+    metal::texture2d<uint, metal::access::read> numbers [[texture(1)]],
+    metal::texture2d<float, metal::access::read> distances [[texture(2)]],
+    constant imaging_mosaic& mosaic [[buffer(0)]]) {
+    constexpr float reach = 0.75F;
     const uint2 position = grid_position();
-    const int2 extent = int2(texture_extent(numbers));
-    const uint own = numbers.read(position).x;
-    const auto continued = [](const uint repeats) { return repeats != 0U ? metal_wrap_mode_code_periodic : metal_wrap_mode_code_clamp; };
-    const auto meets = [&](const int2 step) {
-        const int2 at = int2(position) + step;
-        const uint other = numbers.read(uint2(int2(wrapped_index(continued(mosaic.leading.across), at.x, extent.x), wrapped_index(continued(mosaic.leading.down), at.y, extent.y)))).x;
-        return other != 0U && other != own;
+    const auto lined = [&](const float ahead, const float2 across) { return metal::any(across != 0.0F) ? float4(1.0F, 1.0F, (2.0F + metal::clamp(ahead, -reach, reach)) * across) : float4(0.0F); };
+    const auto measured = [&] {
+        const float3 held = distances.read(position).xyz;
+        return metal::abs(held.x) <= reach ? lined(-held.x, safe_normalize(held.yz)) : float4(0.0F);
     };
-    const bool marked = own == 0U || meets(int2(-1, 0)) || meets(int2(1, 0)) || meets(int2(0, -1)) || meets(int2(0, 1));
-    mask.write(float4(float(marked)), position);
+    const auto traced = [&] {
+        constexpr int around = 5;
+        constexpr uint side = 2U * uint(around) + 1U;
+        constexpr float deviation = 2.0F;
+        const uint own = region_at(mosaic, numbers, int2(position));
+        const auto parts = [&](const int2 step) { return region_at(mosaic, numbers, int2(position) + step) != own; };
+        const auto fitted = [&] {
+            const float4 sum = fold(Steps<side * side>(), float4(0.0F), [&](const uint index, const float4 held) {
+                const int2 step = int2(uint2(index % side, index / side)) - around;
+                const float weight = gaussian_weight(float(metal::dot(float2(step), float2(step))), deviation);
+                return held + weight * float4((parts(step) ? 1.0F : -1.0F) * float3(float2(step), 1.0F), 1.0F);
+            });
+            return lined(-deviation * metal::sqrt(M_PI_2_F) * sum.z / sum.w, safe_normalize(sum.xy));
+        };
+        return own != 0U && (parts(int2(1, 0)) || parts(int2(-1, 0)) || parts(int2(0, 1)) || parts(int2(0, -1))) ? fitted() : float4(0.0F);
+    };
+    outlines.write(metal::is_null_texture(distances) ? traced() : measured(), position);
 }
 
 [[kernel]] void imaging_mosaic_drawing(metal::texture2d<uint, metal::access::write> pieces [[texture(0)]],
     metal::texture2d<float, metal::access::write> edges [[texture(1)]],
     metal::texture2d<uint, metal::access::read> numbers [[texture(2)]],
-    metal::texture2d<float, metal::access::read> sites [[texture(3)]],
-    metal::texture2d<float, metal::access::read> field [[texture(4)]],
+    metal::texture2d<float, metal::access::read> lines [[texture(3)]],
     constant imaging_mosaic& mosaic [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const int4 nearest = labeled_sites(sites.read(position));
-    const float3 held = field.read(position).xyz;
-    const auto numbered = [&](const int2 site) { return site.x >= 0 ? numbers.read(uint2(site)).x : 0U; };
-    const uint own = numbers.read(position).x;
-    const bool touching = numbered(nearest.xy) != 0U;
-    Mosaic_piece{own != 0U ? own : numbered(nearest.zw), touching ? held.x + 1.0F : held.x, held.yz, touching ? 0.0F : mosaic.leading.line * whole_side(mosaic)}.write(pieces, edges, position);
+    const Contours contours = Contours::over(lines, whole_extent(mosaic));
+    const float2 place = whole_point(mosaic, position) / contours.scale;
+    const Contours::Line line = contours.nearest(place);
+    const Cut edge = contour_cut(contours, line);
+    const auto numbered = [&](const float2 at) { return region_at(mosaic, numbers, int2(metal::floor(at))); };
+    const float2 texel = metal::floor(place) + 0.5F;
+    const bool across = metal::any(line.across != 0.0F) && metal::dot(texel - place, edge.slope) < -metal::abs(line.way.x);
+    const uint own = numbered(across ? texel + edge.slope : texel);
+    const auto beyond = [&](const float texels) { return numbered(place - (metal::abs(line.way.x) + texels) * edge.slope); };
+    const uint opposite = metal::any(line.across != 0.0F) ? beyond(1.0F) : own;
+    const float lead = mosaic.leading.line * whole_side(mosaic);
+    const float away = metal::min(edge.distance, HALF_MAX);
+    const auto leaded = [&] { return Mosaic_piece{away <= lead + 1.0F ? (opposite != 0U ? opposite : beyond(2.0F)) : 0U, -away, -edge.slope, lead}; };
+    (own != 0U ? Mosaic_piece{own, away, edge.slope, opposite != 0U ? 0.0F : lead} : leaded()).write(pieces, edges, position);
 }
 
 // --- [COLORS]
@@ -223,7 +239,7 @@ inline auto contour_cut(const Contours contours, const float2 point) -> Cut {
     const float4 light = sums[piece].total();
     const float3 mean = unpremultiply(light).rgb;
     const Laid_site site =
-        metal::is_null_texture(sites) ? Laid_site{float2(0.0F), float2(0.0F), float2(1.0F, 0.0F), piece} : Site_table(texture_extent(sites), whole_extent(mosaic)).read(sites, position);
+        metal::is_null_texture(sites) ? with<&Laid_site::key>(Laid_site{}, piece) : Site_table{texture_extent(sites), whole_extent(mosaic)}.read(sites, position);
     const auto on_hand = [&] {
         const Steps<grid_longest_side> hand(table_size(glasses));
         const float3 seen = rgb_to_oklab(mean);
@@ -273,7 +289,7 @@ inline auto contour_cut(const Contours contours, const float2 point) -> Cut {
     const auto set = [&] {
         const float2 extent = whole_extent(mosaic);
         const float side = whole_side(mosaic);
-        const uint key = metal::is_null_texture(sites) ? piece.number : sites.read(Site_table(texture_extent(sites), extent).texel(piece.number)).w >> 16U;
+        const uint key = metal::is_null_texture(sites) ? piece.number : sites.read(Site_table{texture_extent(sites), extent}.texel(piece.number)).w >> 16U;
         const Set_piece held =
             Set_piece::of(with<&Mosaic_piece::number>(piece, key), mosaic.setting, table_entry(colors, piece.number - 1U), side, (whole_point(mosaic, position) - 0.5F * extent) / side);
         return Shown{source.a > 0.0F ? associated(float4(held.light(), source.a)) : source, float4(held.height, metal::mix(held.face, held.bed, held.mortar), 1.0F - held.mortar)};
