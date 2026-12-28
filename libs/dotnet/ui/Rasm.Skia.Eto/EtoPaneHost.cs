@@ -21,8 +21,10 @@ namespace Rasm.Skia.Eto;
 public sealed class EtoPaneHost : OverlayHost {
     private sealed record NativeSlot(Panel Clip, PixelLayout Inner, Control Control);
 
-    private sealed record Seat(Option<Key> Pane, Drawable Surface, PixelLayout Layout, RasterSurface Backing, Option<FloatingForm> Form) {
+    private sealed record Seat(Option<Key> Pane, Drawable Surface, PixelLayout Layout, RasterSurface Backing, Option<FloatingForm> Form) : IDisposable {
         internal required EtoTextInput Text { get; init; }
+
+        public void Dispose() => Released.Run();
 
         internal IO<Unit> Released
             => (Seq(IO.lift(Text.Dispose))
