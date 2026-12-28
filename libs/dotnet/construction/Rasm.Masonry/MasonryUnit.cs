@@ -21,10 +21,13 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
     public required Complex Middle { get; init; }
     public required Complex Along { get; init; }
     public required (double Length, double Height) Size { get; init; }
+    public Seq<ArcPolygon> Holes { get; init; }
     public uint Work { get; init; }
     public int Piece { get; init; }
 
     public uint Element => Address.Element(Work);
+
+    public double Area => Outline.Area + Holes.Sum(static hole => hole.Area);
 
     public static MasonryUnit Of(UnitKind kind, UnitAddress address, ArcPolygon outline, Complex along) {
         (Complex low, Complex high) = outline.Placed(Complex.Zero, Complex.Conjugate(along)).Bounds;
@@ -35,16 +38,28 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
         double scale = Complex.Abs(scaleRotation);
         return this with {
             Outline = Outline.Placed(origin, scaleRotation),
+            Holes = Holes.Map(hole => hole.Placed(origin, scaleRotation)).Strict(),
             Middle = origin + scaleRotation * Middle,
             Along = scaleRotation / scale * Along,
             Size = (Size.Length * scale, Size.Height * scale),
         };
     }
 
-    public Seq<MasonryUnit> Less(ArcPolygon opening, double tolerance) => Pieces(Outline.Less(opening, tolerance).Filter(static piece => piece.Area > 0d).Strict());
+    public Seq<MasonryUnit> Less(ArcPolygon opening, double tolerance)
+        => Holes.Exists(hole => opening.Less(hole.Reversed(), tolerance).IsEmpty) ? [this]
+            : Pieces(Outline.Less(opening, tolerance), Holes.Bind(hole => hole.Reversed().Less(opening, tolerance)).Filter(static part => part.Area > 0d), tolerance);
 
-    public Seq<MasonryUnit> Within(ArcPolygon region, double tolerance) => Pieces(Outline.Within(region, tolerance));
+    public Seq<MasonryUnit> Within(ArcPolygon region, double tolerance)
+        => Pieces(Outline.Within(region, tolerance), Holes.Map(static hole => hole.Reversed()), tolerance);
 
-    private Seq<MasonryUnit> Pieces(Seq<ArcPolygon> pieces)
-        => pieces is [var only] ? [this with { Outline = only }] : pieces.Map((piece, index) => this with { Outline = piece, Piece = pieces.Count * Piece + index }).Strict();
+    private Seq<MasonryUnit> Pieces(Seq<ArcPolygon> cut, Seq<ArcPolygon> openings, double tolerance) {
+        Seq<ArcPolygon> parts = openings.Fold(cut, (held, opening) => held.Bind(part => part.Area < 0d ? Seq(part) : part.Less(opening, tolerance)).Strict());
+        Seq<ArcPolygon> holes = parts.Filter(static part => part.Area < 0d).Strict();
+        Seq<ArcPolygon> outlines = parts.Filter(static part => part.Area > 0d).Strict();
+        return outlines is [var only] ? [this with { Outline = only, Holes = holes }] : outlines.Map((outline, index) => this with {
+            Outline = outline,
+            Holes = holes.Filter(hole => outline.Contains(hole.Vertices[0].Place)).Strict(),
+            Piece = outlines.Count * Piece + index,
+        }).Strict();
+    }
 }
