@@ -54,7 +54,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_dust {
     material_preference preference MEANING("Where more of it stays, as in hollows, on grease or on a damp face. The mean of rich and poor places keeps to the fall");
     float grain PARAMETER(parameter_unit_meter, 0.000001F, 0.01F, "Breadth of the coarsest specks") USUAL(0.0001F, 0.001F);
     float specks PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the dust gathered in specks, the rest too fine to tell apart");
-    material_strands lint;
+    material_strands lint MEANING("Fibers that fall with it, their density that of a year. Rain and wind take them one by one");
     uint32_t seed SEED("Draw of the dust");
     STAGE
 } material_dust;
@@ -111,6 +111,7 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_fingerprints {
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -195,13 +196,14 @@ static inline auto shade_deposit(const metal_surface_properties host, const mate
         const Pigment crossed{film.absorption * 2.0F, film.scattering};
         const Band_spectrum seen = film.over(Band_spectrum::reflecting(ground, host.metamerism)) + crossed.over(mirror) - crossed.over(0.0F) - mirror * straight;
         const float3 color = metal::min(safe_div(seen.color(), float3(1.0F - (1.0F - solid) * shown)), 1.0F);
-        const auto cover = with<&metal_surface_properties::metamerism, &metal_surface_properties::opacity, &metal_surface_properties::thickness, &metal_surface_properties::thin_wall>(
+        const auto hiding = with<&metal_surface_properties::metamerism, &metal_surface_properties::opacity, &metal_surface_properties::thickness, &metal_surface_properties::thin_wall>(
             matter.face({color, tone.roughness}), seen.metamerism(), host.opacity, host.thickness, host.thin_wall);
+        const auto cover = shading::lying_on(host, hiding, shading::grain_light(float3(tone.color), depth * matter.scattering));
         const auto filmed = host.film_weight > 0.0F ? host
                                                     : with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(
                                                           host, 1.0F - matter.porosity, micrometers * depth, matter.ior);
         const auto veiled = with<&metal_surface_properties::base, &metal_surface_properties::metamerism, &metal_surface_properties::conductor, &metal_surface_properties::transmission>(
-            filmed, cover.base, cover.metamerism, host.conductor * passed, host.transmission * passed);
+            filmed, hiding.base, hiding.metamerism, host.conductor * passed, shading::stained_through(host, passed.rgb));
         return phase_mixed(veiled, cover, metal::saturate(1.0F - shown));
     };
     return depth > 0.0F ? covered() : host;
@@ -227,6 +229,14 @@ static inline auto stained(const Surface_state held, const material_deposit matt
 // --- [DUST]
 
 [[gnu::always_inline]] inline auto material_dust::operator()(const Surface_state held) const -> Surface_state {
+    struct Fiber_left {
+        float share;
+
+        MEANING("Whether that fiber lies there, over the share of them that do") auto operator()(const Dual<2>, const Dual<2>, const Dual<2>, const uint key) const -> Strand_texture {
+            return {.tone = float(unit_draws(key).x < share) - share};
+        }
+    };
+
     constexpr float kilograms_a_year = 365.2425e-6F;
     constexpr float mineral = 2650.0F;
     constexpr float buried = 8.0F;
@@ -236,8 +246,8 @@ static inline auto stained(const Surface_state held, const material_deposit matt
     const float settled = metal::mix(1.0F, facing * around.visibility.value * held.local_visibility, settling);
     const float kept = with<&material_preference::clustering>(preference, 0.0F)(held, 0U).value * uneven(held.site, preference.cluster, preference.clustering, branch(seed, 1U)).value;
     const float elapsed = metal::min(years, held.age);
-    const float taken = rains * (1.0F - metal::pow(1.0F - washed, around.rain)) + blown;
-    const float load = fall * kilograms_a_year * elapsed * exprel(-taken * elapsed) * settled * kept;
+    const float spared = exprel(-(rains * (1.0F - metal::pow(1.0F - washed, around.rain)) + blown) * elapsed);
+    const float load = fall * kilograms_a_year * elapsed * spared * settled * kept;
     const Deposit laid{safe_div(load, mineral * (1.0F - matter.porosity)), elapsed, {}, 0.0F};
     const Deposit layer = laid.worn(around.worn);
     const float left = 1.0F - around.bared(laid.depth.value);
@@ -252,10 +262,17 @@ static inline auto stained(const Surface_state held, const material_deposit matt
         1.0F,
         speck,
         [](const float clear, const float drawn_clear, const Boolean_level sieve) { return clear * metal::mix(sieve.bare(M_LN2_F), drawn_clear, sieve.seen); });
-    const Strand_sample hairs = lint.sampled<4U * material_strand_visits>(straight_guide(held.site, 0.0F, held.period));
-    const float open = metal::exp(-shadow * (1.0F - specks)) * bare * metal::mix(1.0F, hairs.clear, left);
-    const Surface_state dusted = held.strewn(layer.depth, matter.face(matter.tone(layer)), 1.0F - open, matter.porosity);
-    return dusted.with<&Surface_state::coat>(dusted.coat + hairs.height * left);
+    const float doubled = metal::exp2(metal::ceil(metal::log2(elapsed)));
+    const float fallen = safe_div(elapsed, doubled) * spared;
+    const Strand_sample hairs = with<&material_strands::density>(lint, lint.density * doubled).sampled<4U * material_strand_visits>(straight_guide(held.site, 0.0F, held.period), Fiber_left{fallen});
+    const float lying_there = left * metal::saturate(fallen + safe_div(hairs.texture.tone, hairs.coverage()));
+    const float hidden = 1.0F - metal::exp(-shadow * (1.0F - specks)) * bare * (1.0F - hairs.coverage() * lying_there);
+    const material_tone shown = matter.tone(layer);
+    const metal_surface_properties grains = matter.face(shown);
+    const auto lying = [&](const float depth) __attribute__((always_inline)) { return shading::lying_on(held.surface, grains, shading::grain_light(float3(shown.color), depth)); };
+    const auto backlit = [&] { return phase_mixed(lying(shadow), lying(0.5F * grain * matter.scattering), safe_div(1.0F - bare, hidden)); };
+    const Surface_state dusted = held.replaced(held.surface.transmission.a > 0.0F ? backlit() : grains, hidden, held.constituent, matter.porosity).strewn(layer.depth, grains);
+    return dusted.with<&Surface_state::coat, &Surface_state::deposit>(dusted.coat + hairs.height * lying_there, metal::max(held.deposit, hidden));
 }
 
 // --- [WIPING]
