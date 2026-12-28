@@ -66,7 +66,8 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_glyph_role : uint
     imaging_glyph_role_rows MEANING("Rows and their waves, kept from frame to frame"),
     imaging_glyph_role_detail MEANING("Where cells shrink, weighed by the tone of the rows"),
     imaging_glyph_role_text MEANING("Letters of a text in reading order, a texel for each, row by row, with the number of its character from 0 in red. Cells take them along each row, line after "
-                                    "line, and begin again where the text ends. A number past the characters leaves its cell empty"),
+                                    "line, and begin again where the text ends. A line that comes into view later in a clip goes on after the last letter shown, and letters that come in before one "
+                                    "that stays lead up to it. A number past the characters leaves its cell empty"),
     imaging_glyph_role_places MEANING("Place in the text of the letter in each cell, from 1, and the key of the cell, kept from frame to frame so that letters stay on what moves"),
     imaging_glyph_role_guides MEANING("What the rows follow, a role for each imaging_guide in its order")
 } imaging_glyph_role;
