@@ -384,6 +384,25 @@ static inline auto dot_perimeter(const float tone) -> float {
     return 2.0F * metal::sqrt(M_PI_F * metal::max(share, 0.0F));
 }
 
+static inline auto ruled_tone(const float tone, const float spread, const float ratio) -> float {
+    const float printed = metal::saturate(tone + spread * dot_perimeter(tone));
+    const float gain = spread * ratio * metal::sqrt(M_PI_F);
+    const auto light = [&] {
+        const float side = metal::sqrt(gain * gain + printed) - gain;
+        return side * side;
+    };
+    const auto dark = [&] {
+        const float hole = metal::sqrt(gain * gain + 1.0F - printed) + gain;
+        return 1.0F - hole * hole;
+    };
+    return printed <= 0.0F || printed >= 1.0F ? printed : printed <= 0.5F + M_SQRT2_F * gain ? light() : metal::max(dark(), 0.5F);
+}
+
+static inline auto edge_density(const Print_screen screen, const float2 along, const float2 across) -> float {
+    const bool lined = screen.mark.growth.x == 0.0F && screen.mark.crossing == 0.0F && screen.grain.dot == 0.0F;
+    return lined ? metal::length(across) : metal::sqrt(0.5F * (metal::length_squared(along) + metal::length_squared(across)));
+}
+
 static inline auto screen_resolved(const float cells_per_texel) -> float { return 1.0F - metal::smoothstep(0.25F, 0.5F, cells_per_texel); }
 
 static inline auto held_tone(const Print_screen screen, const float2 cell, const float tone, const uint field) -> float {
@@ -413,24 +432,30 @@ static inline auto mark_edge(const Print_screen screen, const float order, const
 }
 
 template <typename Threshold>
-static inline auto screened_edge(const Print_screen screen, const Threshold threshold, const float2 point, const Plate_tone tone, const float texel, const uint field, const Screen_bend bend)
-    -> float {
-    const float mean = 0.5F - tone.level;
+static inline auto screened_edge(
+    const Print_screen screen, const Threshold threshold, const float2 point, const Plate_tone tone, const float texel, const uint field, const Screen_bend bend, const float allowed) -> float {
     const bool ruled = screen.mark.growth.x == 0.0F && screen.mark.crossing == 0.0F && metal::all(screen_heading(screen) == int2(1, 0));
     const auto screened = [&] {
         const Screen_place place = screen_place(screen, point, tone, field, bend);
         const float cells = metal::max(metal::length(place.along), metal::length(place.across)) * texel;
         const float resolved = screen_resolved(cells);
+        const float frequency = screen.ruling / meters_per_inch;
+        const float row = frequency / screen.lattice.aspect;
+        const float ratio = edge_density(screen, place.along, place.across) / edge_density(screen, float2(frequency, -screen.lattice.stagger * row), float2(0.0F, row));
+        const bool even = allowed == 0.0F || metal::abs(ratio - 1.0F) < 1.0e-3F;
+        const float level = even ? tone.level : ruled_tone(tone.level, allowed * frequency, ratio);
         const auto edge = [&] {
             const float pitch = 1.0F / cells;
-            const float held = held_tone(screen, place.cell, ruled ? bend.rows.evened(tone.level) : tone.level, field);
+            const float held = held_tone(screen, place.cell, ruled ? bend.rows.evened(level) : level, field);
             const float3 order = threshold(place);
             const float slope = metal::length(order.y * place.along + order.z * place.across) * texel;
             return held <= 0.0F ? pitch : held >= 1.0F ? -pitch : mark_edge(screen, order.x, held, slope, pitch);
         };
+        const float mean = 0.5F - metal::mix(tone.level, level, screen_resolved(frequency * texel));
         return resolved > 0.0F ? metal::mix(mean, edge(), resolved) : mean;
     };
     const auto cut = [&] {
+        const float mean = 0.5F - tone.level;
         const float reach = metal::max(screen.tool / texel, 0.5F);
         return mean / metal::max(metal::length(tone.slope) * texel, metal::max(metal::abs(mean) / reach, FLT_MIN));
     };

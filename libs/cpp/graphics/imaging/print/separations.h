@@ -59,7 +59,16 @@ static inline auto halftone_applied(const float4 color, const float2 point, cons
         const Print_screen screen = plate.screen;
         const float spread = plate.press.spread;
         const float2 at = registered(place, plate_register(plate, branch(landing, index)), plate.stretch);
-        const float edge = exposed_edge(plate, halftone.thresholds, index, [&](const float2) { return tone; }, at, texel, branch(chance, index), Screen_bend{float2(0.0F), metal::float2x2(0.0F), {}});
+        const float edge = exposed_edge(
+            plate,
+            halftone.thresholds,
+            index,
+            [&](const float2) { return tone; },
+            at,
+            texel,
+            branch(chance, index),
+            Screen_bend{float2(0.0F), metal::float2x2(0.0F), {}},
+            process.separation.gain_compensation);
         const float share = screened_coverage(screen, edge, edge * texel - spread, spread, texel, texel);
         const float around = metal::mix(spread_tone(screen, area_tone(tone, plate.press.depth), spread), share, dot_contrast(screen, process.stock.scattering));
         const float laid = tone_film(tone, plate.press.depth);

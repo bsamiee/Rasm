@@ -156,8 +156,15 @@ static inline auto screen_rows(const Print_screen screen, const Fields stripes, 
 }
 
 template <typename Table, typename Tone>
-static inline auto exposed_edge(
-    const device Print_plate& plate, const Table thresholds, const uint index, const Tone tone, const float2 point, const float texel, const uint field, const Screen_bend bend) -> float {
+static inline auto exposed_edge(const device Print_plate& plate,
+    const Table thresholds,
+    const uint index,
+    const Tone tone,
+    const float2 point,
+    const float texel,
+    const uint field,
+    const Screen_bend bend,
+    const float compensation) -> float {
     const Print_screen screen = plate.screen;
     const auto laid = [&](const float2 at) { return area_tone(tone(at), plate.press.depth); };
     const auto rounded = [&] {
@@ -172,7 +179,7 @@ static inline auto exposed_edge(
     };
     const Plate_tone held = screen.tool > 0.5F * texel ? rounded() : Plate_tone{laid(point), float2(0.0F)};
     const auto order = [&](const Screen_place place) { return tile_order(thresholds, index, screen, place); };
-    return screened_edge(screen, order, point, held, texel, field, {bend.shift * screen.bend, bend.rates * screen.bend, bend.rows});
+    return screened_edge(screen, order, point, held, texel, field, {bend.shift * screen.bend, bend.rates * screen.bend, bend.rows}, compensation * plate.press.spread);
 }
 
 #endif
