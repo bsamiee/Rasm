@@ -35,7 +35,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
     public static IO<Unit> Trim(FolderPath folder, Seq<string> extensions, Seq<FilePath> pending, double share = 1d / 8d)
         => (from room in folder.FreeBytes
             from files in IO.lift(() => toSeq(new DirectoryInfo(folder.To()).EnumerateFiles()
-                .Where(file => extensions.Contains(file.Extension) && Numbered(Path.GetFileNameWithoutExtension(file.Name)))
+                .Where(file => extensions.Exists(extension => string.Equals(extension, file.Extension, StringComparison.OrdinalIgnoreCase)) && Numbered(Path.GetFileNameWithoutExtension(file.Name)))
                 .OrderBy(static file => file.LastWriteTimeUtc)).Strict()).OffMainThread
             let over = files.Sum(static file => file.Length) - room * share
             from swept in when(over > 0d,

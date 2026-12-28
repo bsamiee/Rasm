@@ -73,15 +73,19 @@ public readonly record struct SurfaceTarget(Guid Object, ComponentIndex Face) {
 
     public IO<RenderMaterial> Material(RhinoDoc doc, BakeSide side = BakeSide.Front) {
         (Guid id, ComponentIndex face) = this;
-        return Calls.Of(() => doc.Objects.FindId(id)).Bind(owner => Calls.Maybe(() => side switch {
-            BakeSide.Front => owner.GetRenderMaterial(face),
-            BakeSide.Back => owner.GetRenderMaterial(frontMaterial: false),
-        }).Bind(found => found.Match(
-            Some: IO.pure,
-            None: () => Calls.Of(() => side switch {
+        return (from owner in Calls.Of(() => doc.Objects.FindId(id))
+                from found in Calls.Maybe(() => side switch {
+                    BakeSide.Front => owner.GetRenderMaterial(face),
+                    BakeSide.Back => owner.GetRenderMaterial(frontMaterial: false),
+                })
+                from material in found.Match(Some: IO.pure, None: () => Simulated(owner))
+                select material).OnMainThread;
+
+        IO<RenderMaterial> Simulated(RhinoObject owner)
+            => Calls.Of(() => side switch {
                 BakeSide.Front => owner.GetMaterial(face),
                 BakeSide.Back => owner.GetMaterial(frontMaterial: false),
-            }).Bind(basic => Scopes.Acquired(Calls.Of(() => RenderMaterial.FromMaterial(basic, doc))))))).OnMainThread;
+            }).Bind(basic => Scopes.Acquired(Calls.Of(() => RenderMaterial.FromMaterial(basic, doc))));
     }
 }
 
@@ -268,10 +272,8 @@ public closed record MaterialTarget {
     private static IO<Unit> Cleared(RhinoDoc doc, Seq<SurfaceTarget> rows, Seq<PlacedObject> pieces, Seq<int> layers, bool ground) {
         Step<ObjectAttributes> inherit = AttributeSteps.Material(doc, ObjectMaterialSource.MaterialFromLayer);
         ILookup<Guid, ComponentIndex> targets = rows.ToLookup(static row => row.Object, static row => row.Face);
-        return from before in IO.lift(() => (rows.Map(row => (Owner: row.Object, Part: Option<ComponentIndex>.None, Material: doc.Objects.FindId(row.Object)?.GetRenderMaterial(row.Face)))
-                    + pieces.Map(static piece => (Owner: piece.Owner.Id, piece.Part, Material: piece.Object.GetRenderMaterial(frontMaterial: true))))
-                .Choose(static row => row.Material is IAppearanceContent { Follows.IsSome: true } held
-                    ? Some((row.Owner, row.Part, row.Material.Id, held.MappingChannel)) : None).Distinct().Strict())
+        return from before in IO.lift(() => (rows.Choose(row => Followed(row.Object, None, doc.Objects.FindId(row.Object)?.GetRenderMaterial(row.Face)))
+                    + pieces.Choose(static piece => Followed(piece.Owner.Id, piece.Part, piece.Object.GetRenderMaterial(frontMaterial: true)))).Distinct().Strict())
                let own = before.Map(static row => row.Id).Distinct().Strict()
                from changed in unless(pieces.IsEmpty, Instances.Edit(doc, pieces, _ => [inherit])).As()
                from owners in toSeq(targets).MapM(target => Calls.Of(() => doc.Objects.FindId(target.Key)))
@@ -289,6 +291,9 @@ public closed record MaterialTarget {
                    .Traverse(channel => TexturePlacement.Cleared(doc, "Clear Material", [item], channel, unusedOnly: true)).As().Map(unit)))
                from purged in unless(own.IsEmpty, Contents.Purge(doc, RenderContentKind.Material, Some(own)).Map(unit)).As()
                select unit;
+
+        static Option<(Guid Owner, Option<ComponentIndex> Part, Guid Id, Option<int> MappingChannel)> Followed(Guid owner, Option<ComponentIndex> part, RenderMaterial? material)
+            => material is IAppearanceContent { Follows.IsSome: true } held ? Some((owner, part, material.Id, held.MappingChannel)) : None;
 
         IO<Unit> ClearObject(RhinoObject owner, Guid source) {
             Guid id = owner.Id;

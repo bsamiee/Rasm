@@ -10,6 +10,7 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
+        <PackageReference Include="Eto.Forms" ExcludeAssets="runtime" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />

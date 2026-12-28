@@ -64,6 +64,8 @@ public sealed record RenderPlan(RhinoDoc Document, Seq<RenderJob> Jobs, Seq<File
 
 [Description("One thing found before a render: why, what it concerns and what mends it")]
 public sealed record RenderFinding(Error Reason, [property: Description("Whether the renders cannot be made as long as it stands")] bool Refuses = false) {
+    internal RenderFinding(string message, Error cause) : this(Error.New(cause.Code, message, cause)) { }
+
     public Option<string> Asset { get; init; }
     public Option<string> Owner { get; init; }
     public Option<(string Caption, IO<Unit> Run)> Remedy { get; init; }
@@ -159,7 +161,7 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
             from space in Space.Find(copy)
             select (textures + toSeq(links.Graph.Edges).Choose(static link => Stored(link.Target))).Distinct()
                 .Map(path => new RenderFinding(
-                    Error.New(LocalText.Of("{0} stays outside the copy of the model", Path.GetFileName(path)).Local, Fault.Of(RhinoReason.Unavailable, path))) {
+                    LocalText.Of("{0} stays outside the copy of the model", Path.GetFileName(path)).Local, Fault.Of(RhinoReason.Unavailable, path)) {
                     Remedy = (LocalText.Of("Copy it beside the model").Local, Brought(plan.Document, folder, path)),
                 }) + writable + space);
 
@@ -196,7 +198,7 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
         .Filter(static row => !row.IsDeleted && !row.LightGeometry.IsEnabled).Map(row => {
             string name = Conversions.Present(row.Name).IfNone(static () => LocalText.Of("A light").Local);
             string caption = LocalText.Of("Switch it on").Local;
-            return new RenderFinding(Error.New(LocalText.Of("{0} is switched off", name).Local, Fault.Of(RhinoReason.Unavailable, row.Id))) {
+            return new RenderFinding(LocalText.Of("{0} is switched off", name).Local, Fault.Of(RhinoReason.Unavailable, row.Id)) {
                 Owner = Conversions.Present(row.Name),
                 Objects = [row.Id],
                 Remedy = (caption, Commits.Commit(plan.Document, caption, Lights.Edit(plan.Document, row.Id, Step.Set(static (Light light) => light.IsEnabled, value: true)).Map(unit))),
@@ -250,7 +252,7 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
             .Map(difference => Told(difference, view.View.Map(static held => held.Mode.Name), view.Matching(doc, difference.Aspect, model)))).Strict();
 
         RenderFinding Told(LightingDifference difference, Option<string> owner, Option<(string Caption, IO<Unit> Run)> remedy)
-            => new(Error.New(difference.Statement, Fault.Of(RhinoReason.Mismatched, difference))) {
+            => new(difference.Statement, Fault.Of(RhinoReason.Mismatched, difference)) {
                 Owner = owner,
                 Remedy = remedy,
                 Jobs = difference.Renders.Choose(at => renders.At(at)).Map(static render => render.Index).Strict(),

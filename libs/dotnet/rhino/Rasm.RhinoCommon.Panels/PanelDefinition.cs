@@ -12,6 +12,7 @@ using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.PlugIns.HostViews;
 using Rasm.RhinoCommon.PlugIns.Input;
+using Rasm.RhinoCommon.PlugIns.Notices;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.Skia.Interactions;
@@ -82,12 +83,12 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
     private static IO<Unit> Stepped(CommandRun run, StateSource<TState> source, string prompt, Func<TState, Seq<Row<TState>>> rows, Func<Key, IO<Unit>> entered) {
         IO<TState> read = source.Read.Bind(static targets => IO.lift(Conversions.Required(targets.Head, subject: typeof(TState))));
         IO<Next<TState, Unit>> resumed = read.Map(Next.Loop<TState, Unit>);
-        return read.Bind(first => new Stages<TState, Unit>(first, state => {
+        return read.Bind(first => run.Ask(new Stages<TState, Unit>(first, state => {
             (Seq<Row<TState>> groups, Seq<Row<TState>> own) = rows(state).Bind(row => Level(row, state)).Partition(static row => row is Group<TState>);
             return Prompt.Choose(prompt, IO.pure(Next.Done<TState, Unit>(unit)))
                 .Offering([], state, commit => run.Commit(commit.Name, source.Write(commit)) >> Notice.Tell(commit.Name) >> resumed, own.Strict(), Some(() => resumed))
                 .Offering(groups.Choose(row => (row.Name, row.Key).Apply(Down).As()).Strict());
-        }) { Command = Some(run) }.Ask(run.Document));
+        })));
 
         (string Name, Func<RhinoDoc, IO<Next<TState, Unit>>> Chosen) Down(string name, Key key)
             => (name, _ => entered(key) >> Stepped(run, source, name, state => rows(state).Bind(row => Level(row, state)).Find(row => row.Key == Some(key)).ToSeq()
@@ -101,7 +102,7 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
                     Name = field.Name.Map(static name => $"{name} settings"), Key = field.Key.Map(static key => new Key.Named(nameof(Field<>.Folded)).Under(key)),
                     Shown = held => field.Shown(held) && folded.Shown(held),
                 }).ToSeq()],
-                _ => [row],
+                Command<TState> or Field<TState> or Group<TState> or Display<TState> => [row],
             };
 
         Seq<Row<TState>> Inside(Group<TState> group, TState state)

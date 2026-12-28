@@ -32,6 +32,8 @@ public sealed record RenderEngine(
     public Func<CameraView, CameraView, bool> KeepsHistory { get; init; } = PassState.Overlap;
     public Option<ViewportMode> Viewport { get; init; }
 
+    internal Fin<ViewportMode> ViewportMode => Viewport.ToFin(Fault.Of(RhinoReason.Missing, typeof(ViewportMode)));
+
     internal Seq<RenderChannel> RenderChannels => toSeq((Channels + InitialChannel.ToSeq()).DistinctBy(static channel => channel.Id));
 
     internal Seq<Guid> SupportedChannels => RenderChannels.Bind(static channel => channel.ComponentIds).Distinct();

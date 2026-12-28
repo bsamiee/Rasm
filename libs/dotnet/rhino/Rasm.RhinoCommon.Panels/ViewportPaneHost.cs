@@ -134,11 +134,11 @@ internal sealed class ViewportPaneHost : IPaneHost {
 
     internal IO<Unit> Receive(RhinoDoc doc, Func<DataTransfer, ViewportRef, Point2d, IO<Option<IO<Unit>>>> prepare) {
         IO<bool> Drop(DataTransfer transfer, EditPhase phase)
-            => phase == EditPhase.Cancel ? IO.pure(false)
+            => phase == EditPhase.Cancel ? IO.pure(value: false)
                 : Pointer.Over(doc).Bind(hit => hit.Filter(held => _area.Bind(area => area.Region(held.Row.View)).IsSome)
                     .Traverse(held => prepare(transfer, held.Row, new Point2d(held.At.X, held.At.Y))).As())
                     .Bind(accepted => accepted.Flatten().Match(Some: apply => when(phase == EditPhase.Commit, apply).As().Map(static _ => true),
-                        None: static () => IO.pure(false))).Bracket();
+                        None: static () => IO.pure(value: false))).Bracket();
 
         IO<Unit> Offered(Eto.Forms.DragEventArgs args, EditPhase phase)
             => EtoTransfer.Read(args.Data).Match(

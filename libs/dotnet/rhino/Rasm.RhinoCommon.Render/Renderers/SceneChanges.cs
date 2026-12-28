@@ -123,7 +123,7 @@ public sealed record InstanceMotion(Transform Now, Option<Transform> Before) {
     public Option<Transform> Back => Now.TryGetInverse(out Transform inverse) ? Before.Map(before => before * inverse) : None;
 }
 
-internal sealed record MeshLandmarks(int Vertices, int Faces, ImmutableArray<Point3d> Points) {
+internal sealed record MeshLandmarks(int Vertices, int Faces, Seq<Point3d> Points) {
     private const int Count = 8;
 
     internal static MeshLandmarks Unknown { get; } = new(0, 0, []);
@@ -136,7 +136,7 @@ internal sealed record MeshLandmarks(int Vertices, int Faces, ImmutableArray<Poi
 
     internal Option<Transform> From(MeshLandmarks moved) {
         return ReferenceEquals(this, moved) ? Some(Transform.Identity)
-            : Vertices == moved.Vertices && Faces == moved.Faces && Points.Length >= 3 ? Fitted()
+            : Vertices == moved.Vertices && Faces == moved.Faces && Points.Count >= 3 ? Fitted()
             : None;
 
         Option<Transform> Fitted() {
@@ -146,14 +146,14 @@ internal sealed record MeshLandmarks(int Vertices, int Faces, ImmutableArray<Poi
             Plane rest = new(Points[0], Points[second], Points[third]);
             Plane shifted = new(moved.Points[0], moved.Points[second], moved.Points[third]);
             Transform back = Transform.PlaneToPlane(shifted, rest);
-            float reach = (float)Points.Concat(moved.Points).Max(static point => point.MaximumCoordinate);
+            float reach = (float)(Points + moved.Points).Map(static point => point.MaximumCoordinate).Max(0d);
             double tolerance = 16d * (float.BitIncrement(reach) - reach);
             return rest.IsValid && shifted.IsValid && back.IsValid && Points.Zip(moved.Points, (to, from) => (back * from).DistanceTo(to) <= tolerance).All(identity)
                 ? Some(back)
                 : None;
         }
 
-        int Farthest(Func<Point3d, double> distance) => Points.Select((point, index) => (Index: index, Distance: distance(point))).MaxBy(static row => row.Distance).Index;
+        int Farthest(Func<Point3d, double> distance) => Points.Map((point, index) => (Index: index, Distance: distance(point))).AsEnumerable().MaxBy(static row => row.Distance).Index;
     }
 }
 
@@ -168,7 +168,7 @@ internal sealed record SceneMotion(
         => new SceneMotion([], [], [], []).After(world) with { Changed = [] };
 
     internal HashMap<uint, InstanceMotion> Motions
-        => toHashMap(toSeq(Changed.Keys.AsEnumerable().Union(Settling)).Choose(id => Poses.Find(id).Map(now => (id, new InstanceMotion(now.Transform,
+        => toHashMap((toSeq(Changed.Keys) + toSeq(Settling)).Distinct().Choose(id => Poses.Find(id).Map(now => (id, new InstanceMotion(now.Transform,
             Changed.Find(id).Match(Some: then => then.Bind(pose => pose.Carrying(now)), None: () => Some(now.Transform)))))));
 
     internal SceneMotion Drawn => this with { Changed = [], Settling = toHashSet(Changed.Keys) };

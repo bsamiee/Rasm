@@ -30,7 +30,6 @@ internal sealed class ViewportArea : IDisposable {
     private sealed record ViewState(RhinoView View) {
         internal Key Key { get; } = new Key.Ordinal(View.RuntimeSerialNumber);
         internal Option<nint> Handle { get; } = OperatingSystem.IsMacOS() ? Viewports.Content(View) : Some(View.Handle);
-        internal LuminanceRange Shades { get; init; } = Shaded(View);
 
         internal Option<CameraSample> Camera(HashMap<uint, CameraSample> pictures)
             => pictures.Find(View.RuntimeSerialNumber).Filter(sample => sample.Viewport == View.ActiveViewportID);
@@ -38,7 +37,6 @@ internal sealed class ViewportArea : IDisposable {
 
     private sealed record Held {
         internal HashMap<Key, ViewState> Views { get; init; }
-        internal HashMap<Key, (LuminanceRange Shades, Option<CameraSample> Camera)> Underlays { get; init; }
         internal Seq<BoundingBox> Subjects { get; init; }
         internal Seq<BoundingBox> MovingSelection { get; init; }
         internal bool Moving { get; init; }
@@ -59,6 +57,8 @@ internal sealed class ViewportArea : IDisposable {
     private readonly Ref<HashMap<uint, CameraSample>> _pictures;
     private readonly EnvIO _watched = EnvIO.New(token: CancellationToken.None);
     private readonly Atom<Held> _held = Atom(new Held());
+    private readonly Ref<HashMap<Key, (LuminanceRange Shades, Option<CameraSample> Camera)>> _underlays =
+        Ref(HashMap<Key, (LuminanceRange, Option<CameraSample>)>());
     private readonly Atom<Placement> _placed = Atom(new Placement());
     private bool _composing;
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
@@ -88,13 +88,14 @@ internal sealed class ViewportArea : IDisposable {
            from faced in (Viewports.Activated.In(_doc).Signal() + Viewports.DetailChanged.In(_doc).Signal() + DocumentEvents.Activated.In(_doc).Signal()
                    + Viewports.ProjectionChanged.In(_doc).Choose(args => Optional(args.Viewport?.ParentView).Filter(view => !view.InDynamicViewChange).Bind(Of)).Signal())
                .PerTurn().Within(_ => Restaged)
-           from pictured in HostEvent.Of(_pictures).Signal().PerTurn().Within(_ => Underlaid)
-           from shaded in (RhinoAppearance.Changed + Viewports.ModeSwitched.In(_doc).Signal() + DisplayModes.Changed.Signal()).PerTurn().Within(_ =>
-               _held.SwapIO(static prior => prior with { Views = prior.Views.Map(static state => state with { Shades = Shaded(state.View) }) }).Bind(_ => Underlaid))
+           from pictured in (HostEvent.Of(_pictures).Signal() + RhinoAppearance.Changed + Viewports.ModeSwitched.In(_doc).Signal() + DisplayModes.Changed.Signal())
+               .PerTurn().Within(_ => Underlaid)
            let drawing = HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.DrawForeground += handler, static handler => DisplayPipeline.DrawForeground -= handler)
                .Choose(args => Optional(args.Viewport?.ParentView).Bind(Of))
-           from dragged in drawing.Choose(_ => Some(Selected(moving: true)).Filter(boxes => boxes != _held.Value.MovingSelection))
-               .PerTurn().Within(boxes => _held.SwapIO(prior => prior with { MovingSelection = boxes }).Bind(_ => Restaged))
+           from dragged in drawing.Choose(_ => Some(Selected(moving: true)))
+               .PerTurn(Seq<BoundingBox>(), static (_, latest) => latest).Within(boxes =>
+                   _held.SwapMaybeIO(prior => Conversions.Present(prior.MovingSelection != boxes, prior with { MovingSelection = boxes }))
+                       .Bind(changed => when(changed.IsSome, Restaged).As()))
            from moving in drawing
                .Choose(_ => Some(_held.Value.Views.Exists(static (_, state) => state.View.InDynamicViewChange)).Filter(moves => moves != _held.Value.Moving))
                .Within(moves => _held.SwapIO(prior => prior with { Moving = moves }).Bind(_ => Restaged))
@@ -117,7 +118,7 @@ internal sealed class ViewportArea : IDisposable {
            select unit;
 
     private Seq<BoundingBox> Selected(bool moving)
-        => Conversions.Rows(_doc.Objects.GetSelectedObjects(false, false)).Choose(item =>
+        => Conversions.Rows(_doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: false)).Choose(item =>
             item.HasDynamicTransform && item.GetDynamicTransform(out Transform moved) ? Conversions.Present(item.Geometry.GetBoundingBox(moved))
                 : moving ? None : Conversions.Present(item.Geometry.GetBoundingBox(accurate: false))).Strict();
 
@@ -137,9 +138,9 @@ internal sealed class ViewportArea : IDisposable {
     private IO<Unit> Underlaid
         => from held in _held.ValueIO
            from pictures in _pictures.ValueIO
-           let next = held.Views.Map(state => (state.Shades, Camera: state.Camera(pictures)))
-           from kept in _held.SwapIO(prior => prior with { Underlays = next })
-           from laid in toSeq(held.Views.Values).IterM(state => next.Find(state.Key).Filter(under => held.Underlays.Find(state.Key) != Some(under))
+           let next = held.Views.Map(state => (Shades: Shaded(state.View), Camera: state.Camera(pictures)))
+           from prior in _underlays.Exchange(_ => next)
+           from laid in toSeq(held.Views.Values).IterM(state => next.Find(state.Key).Filter(under => prior.Find(state.Key) != Some(under))
                .Traverse(under => Laid(state, under.Shades, under.Camera)).As().Map(static _ => unit))
            select unit;
 

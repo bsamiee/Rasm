@@ -177,7 +177,7 @@ public sealed class RenderBody {
 }
 
 file sealed class DefinedEngine<TDefinition> : IDefined<RenderEngine> where TDefinition : IDefined<RendererDefinition> {
-    public static RenderEngine Definition => TDefinition.Definition.Engine;
+    static RenderEngine IDefined<RenderEngine>.Definition => TDefinition.Definition.Engine;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -188,9 +188,9 @@ public static class RenderRegistrations {
     public static Registration DefinedEffect<T>() where T : PostEffect, IEffectRegistration => Registration.Effect<T>(T.Prepare() >> IO.lift(static () => Session.Current).Bind(static session => when(s_following.TryAdd(session, typeof(EffectList)), EffectList.Following).As()));
 
     public static Registration Viewport<T>() where T : IDefined<RenderEngine>
-        => Registration.Of(static plugIn => IO.lift(static () => T.Definition.Viewport.ToFin(Fault.Of(RhinoReason.Missing, typeof(ViewportMode))))
+        => Registration.Of(static plugIn => IO.lift(static () => T.Definition.ViewportMode)
             .Bind(mode => mode.DrawsObjects && Native.Available
-                ? new NativeViewportMode<T>().Register
+                ? new NativeViewportMode<T>().Register(mode)
                 : Registration.Register(plugIn, Registration.DisplayMode<ViewportRendererInfo<T>>())).Scoped().Map(unit));
 }
 

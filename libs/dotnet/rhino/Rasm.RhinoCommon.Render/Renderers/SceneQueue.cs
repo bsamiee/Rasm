@@ -248,12 +248,12 @@ public sealed class SceneQueue : ChangeQueue {
 
     private IO<SceneChanges> Clipped(Guid[] deleted, List<ClippingPlane> changed, Func<ClippingPlane, bool> clips)
         => changed.MapM(plane => plane.IsEnabled && clips(plane) ? Copied(plane).Map(clip => (plane.Id, Some(clip))) : IO.pure((plane.Id, Option<SceneClip>.None)))
-            .Map(rows => new SceneChanges { ClippingPlanes = new(toSeq(deleted).Map(static id => (id, Option<SceneClip>.None)) + rows, tryAdd: false) });
+            .Map(rows => new SceneChanges { ClippingPlanes = Replaced(deleted, rows) });
 
     private IO<SceneClip> Copied(ClippingPlane plane)
         => Scopes.Acquired(Calls.Maybe(() => plane.Attributes?.Duplicate())).Map(attributes => {
             plane.GetClipParticipation(out IEnumerable<Guid> objects, out IEnumerable<int> layers, out bool exclusion);
-            HashSet<int> listed = toHashSet(layers.Concat(_viewed.ToSeq().Bind(viewed => toSeq(layers)
+            LanguageExt.HashSet<int> listed = toHashSet(layers.Concat(_viewed.ToSeq().Bind(viewed => toSeq(layers)
                 .Bind(index => Conversions.Rows(viewed.Document.Layers.FindIndex(index)?.GetChildren(allChildren: true))).Map(static layer => layer.Index))));
             return new SceneClip(plane.Plane, Conversions.Present(plane.DepthEnabled, plane.Depth), (plane.ParticipationListsEnabled, exclusion) switch {
                 (false, _) => new ClipParticipation.Everything(),
@@ -263,7 +263,10 @@ public sealed class SceneQueue : ChangeQueue {
         });
 
     private static HashMap<TKey, Option<T>> Changed<TKey, T>(IEnumerable<TKey> deleted, Seq<(TKey Id, T Row)> changed) where T : notnull
-        => new(toSeq(deleted).Map(static id => (id, Option<T>.None)) + changed.Map(static held => (held.Id, Some(held.Row))), tryAdd: false);
+        => Replaced(deleted, changed.Map(static held => (held.Id, Some(held.Row))));
+
+    private static HashMap<TKey, Option<T>> Replaced<TKey, T>(IEnumerable<TKey> deleted, Seq<(TKey Id, Option<T> Row)> changed) where T : notnull
+        => new(deleted.Select(static id => (Id: id, Row: Option<T>.None)).Concat(changed), tryAdd: false);
 
     private void Collect(IO<SceneChanges> change, [CallerMemberName] string member = "")
         => ignore(Session.Run(Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>

@@ -32,7 +32,7 @@ public enum HeldKey {
 public enum MouseEventKind { Move, EndMove, Down, EndDown, Up, EndUp, DoubleClick, Enter, Hover, Leave }
 
 public sealed record MouseEvent(MouseEventKind Kind, MouseCallbackEventArgs Args) {
-    internal Option<(RhinoView View, Guid Viewport, System.Drawing.Point Client)> Sample
+    public Option<(RhinoView View, Guid Viewport, System.Drawing.Point Client)> Sample
         => Optional(Args.View).Map(view => (view, view.ActiveViewportID, Args.ViewportPoint));
 }
 

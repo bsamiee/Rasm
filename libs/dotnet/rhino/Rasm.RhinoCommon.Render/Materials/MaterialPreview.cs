@@ -202,19 +202,19 @@ public sealed class MaterialPreview {
         HashMap<Seq<Guid>, ReachedSurface> reached = toHashMap(shown.Map(static row => (row.Placed.Path, row)));
         return Instances.Placed(hidden).Bind(pieces => pieces.Filter(static piece => piece.Shows()).Strict().MapM(piece => reached.Find(piece.Path).Match(
             Some: row => row.Faces.IsEmpty ? IO.pure(Seq<Graphic>()) : Kept(row),
-            None: () => IO.pure(Seq(Placed(piece.Placement, piece.Path, new Graphic.Object(piece.Object))))))).Map(static rows => rows.Flatten().Strict());
+            None: () => IO.pure(Seq<Graphic>(Placed(piece.Placement, piece.Path, new Graphic.Object(piece.Object))))))).Map(static rows => rows.Flatten().Strict());
 
         static IO<Seq<Graphic>> Kept(ReachedSurface row) {
             RhinoObject owner = row.Placed.Object;
             Seq<ComponentIndex> assigned = Conversions.Rows(owner.SubobjectMaterialComponents);
-            return SurfaceTarget.FacesOf(owner.Geometry).Filter(face => !row.Faces.Contains(face)).Strict().MapM(face =>
-                Calls.Of(() => assigned.Contains(face) ? owner.GetMaterial(face) : row.Wearer.GetMaterial(frontMaterial: true))
+            return SurfaceTarget.FacesOf(owner.Geometry).Filter(face => !row.Faces.Exists(face.Equals)).Strict().MapM(face =>
+                Calls.Of(() => assigned.Exists(face.Equals) ? owner.GetMaterial(face) : row.Wearer.GetMaterial(frontMaterial: true))
                     .Bind(material => use(() => new DisplayMaterial(material)))
                     .Map<Graphic>(material => Placed(row.Placed.Placement, row.Placed.Path, new Graphic.Geometry(material, owner.Geometry) { Faces = [face] })));
         }
     }
 
-    private static Graphic Placed(Transform placement, Seq<Guid> path, Graphic graphic)
+    private static Graphic.Held Placed(Transform placement, Seq<Guid> path, Graphic graphic)
         => new Graphic.Held(new DrawState { ModelTransform = Conversions.Present(!placement.IsIdentity, placement), StandsFor = path }, [graphic]);
 
     [Description("One drawing for each placement, and one for each object where a clipping plane lists what it cuts or spares")]
@@ -227,7 +227,7 @@ public sealed class MaterialPreview {
                from drawn in toSeq(pieces.DistinctBy(static piece => piece.Key))
                    .MapM(piece => Drawable(piece.Row, piece.Mapping, relief).OnMainThread.Map(shapes => (piece.Key, shapes)))
                let shapes = toHashMap(drawn)
-               select toSeq(pieces.GroupBy(static piece => (piece.Placement, piece.Path))).Map(placed =>
+               select toSeq(pieces.GroupBy(static piece => (piece.Placement, piece.Path))).Map<Graphic>(placed =>
                    Placed(placed.Key.Placement, placed.Key.Path, new Graphic.Geometry(shading, toSeq(placed).Bind(piece => shapes[piece.Key]).Strict()))).Strict();
     }
 

@@ -208,12 +208,12 @@ new Guid(0x1ec87a84, 0xf61f, 0x43dc, 0xb3, 0x30, 0x62, 0xd8, 0xb8, 0x2e, 0xd4, 0
     public Option<UInt128> Background { get; init; }
     private BackgroundStyle Behind { get; init; }
     public Option<(bool ShadowOnly, Option<double> Altitude, Option<UInt128> Surface)> Ground { get; init; }
-    public Seq<(Guid Id, bool Visible, double ShadowIntensity, UInt128 Appearance)> Lights { get; init; }
+    public Seq<(Guid Id, bool Visible, double ShadowIntensity, UInt128 Appearance)> EnabledLights { get; init; }
     public bool HiddenLights { get; init; }
     public bool LightColors { get; init; } = true;
     public Color Ambient { get; init; }
 
-    internal Seq<(Guid Id, bool Visible, double ShadowIntensity, UInt128 Appearance)> Shining => Lights.Filter(light => light.Visible || HiddenLights).Strict();
+    internal Seq<(Guid Id, bool Visible, double ShadowIntensity, UInt128 Appearance)> Shining => EnabledLights.Filter(light => light.Visible || HiddenLights).Strict();
     internal bool IsLit => Sun.IsSome || Skylight.IsSome || !Shining.IsEmpty;
 
     // --- [SURFACES]
@@ -239,9 +239,9 @@ new Guid(0x1ec87a84, 0xf61f, 0x43dc, 0xb3, 0x30, 0x62, 0xd8, 0xb8, 0x2e, 0xd4, 0
 
     public static IO<PictureLighting> Of(RhinoDoc doc, Option<RenderSettingsSource> settings = default, Renderer renderer = default)
         => IO.lift(() => new PictureLighting {
-            Lights = toSeq(Conversions.Rows(doc.Lights)
+            EnabledLights = toSeq(Conversions.Rows(doc.Lights)
                 .Filter(static row => !row.IsDeleted && row.LightGeometry.IsEnabled).OrderBy(static row => row.Id))
-                .Map(static row => (row.Id, row.Visible, row.LightGeometry.ShadowIntensity, Documents.Objects.Lights.AppearanceKey(row.LightGeometry))).Strict(),
+                .Map(static row => (row.Id, row.Visible, row.LightGeometry.ShadowIntensity, Lights.AppearanceKey(row.LightGeometry))).Strict(),
             HasProceduralTextures = Contents.Worn(doc).Exists(static material =>
                 Contents.Tree(material).Exists(static content => content is RenderTexture texture && !texture.IsImageBased())),
         }).Bind(model => model.Rendered(doc, settings.IfNone(() => doc), renderer)).OnMainThread;
@@ -320,7 +320,7 @@ new Guid(0x1ec87a84, 0xf61f, 0x43dc, 0xb3, 0x30, 0x62, 0xd8, 0xb8, 0x2e, 0xd4, 0
             LitByModel = lit,
             Sun = Sun.Filter(_ => lit),
             Skylight = Skylight.Filter(_ => lit),
-            Lights = lit ? Lights : [],
+            EnabledLights = lit ? EnabledLights : [],
             HiddenLights = style.Lighting.HiddenLights.IfNone(noneValue: false) || (HiddenLights && materials),
             LightColors = realtime.IsSome || style.Lighting.LightColors.IfNone(noneValue: true),
             Ambient = realtime.IsSome ? Ambient : style.Lighting.Ambient.IfNone(Ambient),

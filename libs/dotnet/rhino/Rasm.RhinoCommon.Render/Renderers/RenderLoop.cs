@@ -19,6 +19,18 @@ internal sealed record RenderOpening(RenderEngine Engine, RhinoDoc Document, Ren
     internal Func<ViewInfo, uint> Frame { get; init; } = static _ => 0u;
     internal required Func<RenderProgress, IO<Unit>> Shown { get; init; }
     internal Func<Fin<Unit>, IO<Unit>> Ended { get; init; } = static _ => unitIO;
+
+    internal IO<RenderWork> Open(RenderFrame frame, SceneQueue scene, (Seq<RenderChannel> Filled, Seq<Guid> Unfilled) channels,
+        Atom<RenderProgress> progress, AsyncAutoResetEvent turns)
+        => from work in Engine.Open(new EngineStart(Document, Target, Camera, frame, scene) {
+            Channels = channels.Filled,
+            Unfilled = channels.Unfilled,
+            Status = text => progress.SwapIO(held => held with { Status = Conversions.Present(text) }).Bind(Shown),
+            Restart = progress.SwapIO(held => held.Restarted(Engine.Clock.GetCurrentInstant())).Map(unit) >> IO.lift(turns.Set),
+        })
+           from valid in IO.lift(work.Valid(DrawsObjects))
+           from limited in progress.SwapIO(held => held with { Limit = held.Limit || work.Passes })
+           select work;
 }
 
 internal sealed record PassState(CameraView Camera, uint Frame) {
@@ -110,14 +122,7 @@ internal sealed class RenderLoop {
            from scene in SceneQueue.Of(
                opening.Document, opening.View, opening.Engine.Scene(opening.Target) with { Frame = opening.Frame }, Optional(viewport).Bind(static shown => shown.Attributes), Some(IO.lift(turns.Set)))
            from world in scene.World
-           from work in opening.Engine.Open(new EngineStart(opening.Document, opening.Target, opening.Camera, frame, scene) {
-               Channels = channels.Filled,
-               Unfilled = channels.Unfilled,
-               Status = text => progress.SwapIO(held => held with { Status = Conversions.Present(text) }).Bind(opening.Shown),
-               Restart = progress.SwapIO(held => held.Restarted(opening.Engine.Clock.GetCurrentInstant())).Map(unit) >> IO.lift(turns.Set),
-           })
-           from valid in IO.lift(work.Valid(opening.DrawsObjects))
-           from limited in progress.SwapIO(held => held with { Limit = held.Limit || work.Passes })
+           from work in opening.Open(frame, scene, channels, progress, turns)
            from gated in when(work.EffectsOncePerPass || work.EffectReady.IsSome,
                use(() => new EffectControl(progress, work)).Bind(control => IO.lift(() => opening.Window.RegisterPostEffectExecutionControl(control)))).As()
            select new RenderLoop(opening, frame, scene, work, progress, turns);

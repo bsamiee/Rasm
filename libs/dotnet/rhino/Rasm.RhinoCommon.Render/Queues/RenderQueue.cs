@@ -39,9 +39,17 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
 
     // --- [FILES]
 
-    public Fin<FilePath> Model(Guid submission) => Folder.Subfolder([s_models]).Map(models => models[NamePart.Create(submission.ToString("N")), s_model]);
+    public Fin<FilePath> Model(Guid submission)
+        => from models in Folder.Subfolder([s_models])
+           from name in Part(submission)
+           select models[name, s_model];
 
     internal Fin<FolderPath> Tiles => Folder.Subfolder([s_tiles]);
+
+    internal static Fin<FolderPath> JobTiles(Fin<FolderPath> root, Guid job)
+        => root.Bind(folder => Part(job).Bind(name => folder.Subfolder([name])));
+
+    private static Fin<NamePart> Part(Guid id) => NamePart.From(id.ToString("N"));
 
     public IO<long> Bytes
         => IO.liftAsync(env => Task.Run(() => Directory.Exists(Folder.To())
@@ -108,10 +116,11 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
     private IO<bool> Moved(Atom<(Seq<(string Name, DateTime Written, long Length)> Files, bool Open)> seen)
         => (from prior in seen.ValueIO
             from files in IO.liftAsync(env => Task.Run(() => toSeq(new DirectoryInfo(Path.Join(Folder.To(), Name)).EnumerateFiles().OrderBy(static file => file.Name, StringComparer.Ordinal)
-                .Select(static file => (file.Name, file.LastWriteTimeUtc, file.Length))).Strict(), env.Token))
-            from open in files == prior.Files ? IO.pure(prior.Open) : Use(Unfinished).Map(static rows => !rows.IsEmpty)
+                .Select(static file => (file.Name, Written: file.LastWriteTimeUtc, file.Length))).Strict(), env.Token))
+            let moved = files != prior.Files
+            from open in moved ? Use(Unfinished).Map(static rows => !rows.IsEmpty) : IO.pure(prior.Open)
             from kept in seen.SwapIO(_ => (files, open))
-            select open || files != prior.Files)
+            select open || moved)
             | @catch(static error => error.HasException<IOException>(), static _ => IO.pure(value: false));
 
     // --- [CONTROL]
@@ -144,7 +153,7 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
            from after in Use(store => store.Run(Work.Inspect(Name, Codec, Codec)))
            let left = toHashSet(after.Map(static item => item.Id))
            let models = Submissions(after)
-           from tiles in before.Filter(item => !left.Contains(item.Id)).IterM(item => IO.lift(Tiles.Bind(folder => folder.Subfolder([NamePart.Create(item.Id.ToString("N"))]))).Bind(Removed))
+           from tiles in before.Filter(item => !left.Contains(item.Id)).IterM(item => IO.lift(JobTiles(Tiles, item.Id)).Bind(Removed))
            from copies in toSeq(Submissions(before).Except(models)).IterM(submission => IO.lift(Model(submission)).Bind(static model => IO.lift(() => File.Delete(model.To()))))
            select unit;
 

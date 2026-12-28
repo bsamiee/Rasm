@@ -158,22 +158,20 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
     // --- [PRESENTING]
 
     internal IO<Unit> Present(Seq<PresentedPane> panes, Option<Key> raised)
-        => IO.lift(() => {
-            bool closed = Closed(_tags.Filter((key, _) => !panes.Exists(pane => pane.Key == key)));
-            return panes.Traverse(pane => Placed(pane, raised == Some(pane.Key))).As().Map(changed => closed || changed.Exists(identity));
-        }).Bind(changed => when(changed, IO.lift(() => toSeq(doc.Views.GetViewList(ViewTypeFilter.All)).Filter(viewports).Iter(static view => view.RedrawOverlays()))).As()).OnMainThread;
+        => (from closed in IO.lift(() => Closed(_tags.Filter((key, _) => !panes.Exists(pane => pane.Key == key))))
+            from changed in panes.MapM(pane => Placed(pane, raised == Some(pane.Key)))
+            from drawn in when(closed || changed.Exists(identity), IO.lift(() => toSeq(doc.Views.GetViewList(ViewTypeFilter.All)).Filter(viewports).Iter(static view => view.RedrawOverlays()))).As()
+            select unit).OnMainThread;
 
-    private Fin<bool> Placed(PresentedPane pane, bool raised)
-        => _tags.Find(pane.Key).Match(Some: Fin.Succ, None: () => Opened(pane.Key))
+    private IO<bool> Placed(PresentedPane pane, bool raised)
+        => IO.lift(() => _tags.Find(pane.Key)).Bind(held => held.Match(
+                Some: IO.pure,
+                None: () => Scopes.Transfer(() => new Tag(pane.Key, viewports, sent), tag =>
+                    Calls.Accepted(() => doc.ViewUserInterface.Add(tag, _group)).Map(_ => {
+                        _tags = _tags.Add(pane.Key, tag);
+                        return tag;
+                    }))))
             .Map(tag => tag.Placed(pane.Region.Bind(target).Map(point => new Placement(pane, point.World, point.Screen, raised))));
-
-    private Fin<Tag> Opened(Key key) {
-        Tag tag = new(key, viewports, sent);
-        return Fault.Unless(doc.ViewUserInterface.Add(tag, _group), RhinoReason.Declined, key).Map(_ => {
-            _tags = _tags.Add(key, tag);
-            return tag;
-        }).MapFail(error => fun(tag.Dispose)().Return(error));
-    }
 
     private bool Closed(HashMap<Key, Tag> gone) {
         _tags = _tags.RemoveRange(gone.Keys);

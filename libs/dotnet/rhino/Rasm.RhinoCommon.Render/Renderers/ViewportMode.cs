@@ -41,7 +41,6 @@ public enum HudParts {
     All = Shown | Controls | Passes | MaximumPasses | MaximumPassesEdit | StatusText | PostEffects,
 }
 
-[Flags]
 public enum HudControl {
     Play = (int)rhino_realtime_status_bar_component.play,
     Pause = (int)rhino_realtime_status_bar_component.pause,
@@ -64,8 +63,8 @@ internal sealed unsafe class NativeViewportMode<TEngine> where TEngine : IDefine
     private readonly Ref<(Option<rhino_handle> Mode, HashMap<uint, (ViewportRenderer<TEngine> Renderer, Option<Seq<(Mesh Mesh, Material Material)>> Batch)> Instances)> _state =
         Ref((Option<rhino_handle>.None, HashMap<uint, (ViewportRenderer<TEngine>, Option<Seq<(Mesh, Material)>>)>()));
 
-    internal IO<Unit> Register
-        => NativeViewportHost.Register(ViewportRenderer<TEngine>.Name, ViewportRenderer<TEngine>.Mode, raised => Session.Run(Raised(raised)).Map(static _ => rhino_status.done)).Bind(mode =>
+    internal IO<Unit> Register(ViewportMode viewport)
+        => NativeViewportHost.Register(TEngine.Definition.Caption.Local, viewport, raised => Session.Run(Raised(raised)).Map(static _ => rhino_status.done)).Bind(mode =>
             Scopes.Acquired(_state.Exchange(state => (Some(mode), state.Instances)), _ => _state.Exchange(static _ => (None, []))
                 .Bind(static prior => Calls.Each(toSeq(prior.Instances.Values).Map(static held =>
                     held.Batch.Traverse(Disposed).As().Ensuring(held.Renderer.Stopped))).Map(unit))).Map(unit));

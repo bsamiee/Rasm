@@ -34,10 +34,7 @@ public sealed record ViewportRender {
 
 internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEngine : IDefined<RenderEngine> {
     private static readonly RenderEngine s_engine = TEngine.Definition;
-
-    internal static ViewportMode Mode { get; } = s_engine.Viewport.ToFin(Fault.Of(RhinoReason.Missing, typeof(ViewportMode))).ThrowIfFail();
-
-    internal static string Name => s_engine.Caption.Local;
+    internal static readonly ViewportMode s_mode = s_engine.ViewportMode.ThrowIfFail();
 
     private readonly Ref<Option<Owned<RenderLoop>>> _loops = Ref(Option<Owned<RenderLoop>>.None);
     private readonly Ref<Option<Owned<DisplayPipelineAttributes>>> _attributes = Ref(Option<Owned<DisplayPipelineAttributes>>.None);
@@ -46,11 +43,11 @@ internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEng
 
     // --- [LIFECYCLE]
 
-    public override void PostConstruct() => SetUseDrawOpenGl(Mode.OpenGl);
+    public override void PostConstruct() => SetUseDrawOpenGl(s_mode.OpenGl);
 
-    public override bool DrawOpenGl() => Mode.OpenGl;
+    public override bool DrawOpenGl() => s_mode.OpenGl;
 
-    public override bool UseFastDraw() => Mode.FastDraw;
+    public override bool UseFastDraw() => s_mode.FastDraw;
 
     public override void CreateWorld(RhinoDoc doc, ViewInfo viewInfo, DisplayPipelineAttributes displayPipelineAttributes)
         => ignore(Session.Run(Scopes.Replace(_attributes, use(() => new DisplayPipelineAttributes(displayPipelineAttributes))).Scoped()));
@@ -81,7 +78,7 @@ internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEng
                 Shown = native.IfNone(() => _ => IO.lift(SignalRedraw)),
             })
             from attached in unless(native.IsSome, Attached(loop)).As()
-            let render = new ViewportRender(Mode.Id, IO.lift(() => loop.Progress), Controlled)
+            let render = new ViewportRender(s_mode.Id, IO.lift(() => loop.Progress), Controlled)
             from registered in unless(target.ForCapture, Scopes.Acquired(
                 ViewportRender.s_running.SwapIO(map => map.AddOrUpdate(target.Id, render)).Map(unit),
                 _ => ViewportRender.s_running.SwapIO(map => map.Find(target.Id).Exists(row => ReferenceEquals(row, render)) ? map.Remove(target.Id) : map).Map(unit))).As()
@@ -157,17 +154,17 @@ internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEng
 
     public override int LastRenderedPass() => Running.Map(static progress => progress.Pass).IfNone(base.LastRenderedPass);
 
-    public override bool ShowCaptureProgress() => Mode.CaptureProgress;
+    public override bool ShowCaptureProgress() => s_mode.CaptureProgress;
 
     public override double CaptureProgress() => Running.Bind(static progress => progress.Share).IfNone(base.CaptureProgress);
 
     // --- [HUD]
 
-    public override bool HudShow() => Mode.Hud.HasFlag(HudParts.Shown);
+    public override bool HudShow() => s_mode.Hud.HasFlag(HudParts.Shown);
 
-    public override bool HudShowControls() => Mode.Hud.HasFlag(HudParts.Controls);
+    public override bool HudShowControls() => s_mode.Hud.HasFlag(HudParts.Controls);
 
-    public override string HudProductName() => Name;
+    public override string HudProductName() => s_engine.Caption.Local;
 
     public override string HudCustomStatusText() => Conversions.Unset(Running.Bind(static progress => progress.Status));
 
@@ -189,7 +186,7 @@ internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEng
 
     public override DateTime HudStartTime() => Running.Map(static progress => progress.Started.ToDateTimeUtc()).IfNone(base.HudStartTime);
 
-    private bool Shows(HudParts part, Func<RenderProgress, bool> known) => Mode.Hud.HasFlag(part) && Running.Exists(known);
+    private bool Shows(HudParts part, Func<RenderProgress, bool> known) => s_mode.Hud.HasFlag(part) && Running.Exists(known);
 
     // --- [CONTROL]
 
@@ -207,7 +204,7 @@ internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEng
     private IO<Unit> Controlled(Func<RenderControl, RenderControl> change)
         => from asked in IO.lift(() => Running.Map(held => (From: held.Control, To: change(held.Control))))
            from steered in Steered(change)
-           from told in unless(Mode.DrawsObjects && Native.Available, asked.ToSeq().Bind(held => Seq<(bool Differs, Action Tell)>(
+           from told in unless(s_mode.DrawsObjects && Native.Available, asked.ToSeq().Bind(held => Seq<(bool Differs, Action Tell)>(
                    (held.From.Paused != held.To.Paused, () => Paused = held.To.Paused),
                    (held.From.Locked != held.To.Locked, () => Locked = held.To.Locked),
                    (held.From.Effects != held.To.Effects, () => PostEffectsOn = held.To.Effects),
@@ -220,9 +217,9 @@ internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEng
 }
 
 internal sealed class ViewportRendererInfo<TEngine> : RealtimeDisplayModeClassInfo where TEngine : IDefined<RenderEngine> {
-    public override string Name => ViewportRenderer<TEngine>.Name;
-    public override Guid GUID => ViewportRenderer<TEngine>.Mode.Id;
-    public override bool DrawOpenGl => ViewportRenderer<TEngine>.Mode.OpenGl;
-    public override DisplayTechnology RequiredDisplayTechnology => ViewportRenderer<TEngine>.Mode.Technology;
+    public override string Name => TEngine.Definition.Caption.Local;
+    public override Guid GUID => ViewportRenderer<TEngine>.s_mode.Id;
+    public override bool DrawOpenGl => ViewportRenderer<TEngine>.s_mode.OpenGl;
+    public override DisplayTechnology RequiredDisplayTechnology => ViewportRenderer<TEngine>.s_mode.Technology;
     public override Type RealtimeDisplayModeType => typeof(ViewportRenderer<TEngine>);
 }

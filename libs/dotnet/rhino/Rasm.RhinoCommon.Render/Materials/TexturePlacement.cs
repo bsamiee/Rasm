@@ -99,7 +99,8 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
         => (from points in IO.lift(Fin<Transform> () => Moved.TryGetInverse(out Transform inverse) ? inverse : Fault.Of(RhinoReason.Declined, Moved))
             from sheet in Sheet
             from found in IO.lift(() => Calls.Each(samples, (sample, index) => sheet.Match(
-                Some: mesh => Fin.Succ((Texture: Mapping.UvwTransform * CoordinatesAt(mesh.ClosestMeshPoint(Mapping.PrimitiveTransform * (points * sample.Point), maximumDistance: 0d)), Side: 1)),
+                Some: mesh => Optional(mesh.ClosestMeshPoint(Mapping.PrimitiveTransform * (points * sample.Point), maximumDistance: 0d))
+                    .Map(at => (Texture: Mapping.UvwTransform * CoordinatesAt(at), Side: 1)).ToFin(Fault.Of(RhinoReason.Declined, sample.Point, index)),
                 None: () => Mapping.Evaluate(sample.Point, sample.Normal, out Point3d texture, points, Moved.Transpose()) switch {
                     0 => Fin.Fail<(Point3d Texture, int Side)>(Fault.Of(RhinoReason.Declined, sample.Point, index)),
                     var side => Fin.Succ((texture, side)),

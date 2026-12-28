@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Units;
 using Rhino;
@@ -71,7 +72,7 @@ public sealed record StoredMaterial(RenderMaterial Content) : MaterialAppearance
 
     public override MaterialAppearance Mapped(int channel, Option<UnitsNet.Length> width) => this;
 
-    public bool Equals(StoredMaterial? other) => other is not null && other.Content.Id == Content.Id;
+    public bool Equals([NotNullWhen(true)] StoredMaterial? other) => other is not null && other.Content.Id == Content.Id;
 
     public override int GetHashCode() => Content.Id.GetHashCode();
 }
