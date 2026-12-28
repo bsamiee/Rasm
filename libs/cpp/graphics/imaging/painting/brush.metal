@@ -224,7 +224,7 @@ inline auto stroke_order(const uint turn) -> int2 {
     const auto painted = [&](const Paint_layer start) {
         constexpr int side = int(stroke_side);
         const int2 first = int2(metal::floor(point / pitch)) + int(imaging_paint_limit_margin) - int(imaging_paint_limit_reach);
-        const int2 count(texture_extent(strokes));
+        const int2 count = int2(texture_extent(strokes));
         return fold(Steps<stroke_side * stroke_side>(), start, [&](const uint turn, const thread Paint_layer& held) {
             const int2 cell = first + (stroke_order(turn) - first % side + side) % side;
             const auto crossed = [&] {

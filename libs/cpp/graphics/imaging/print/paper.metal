@@ -194,7 +194,7 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     const device Print_process& process [[buffer(0)]]) {
     constexpr uint most = 24U;
     const uint3 position = grid_index();
-    const float2 extent(texture_extent(output));
+    const float2 extent = float2(texture_extent(output));
     const float deviation = process.stock.spread / process.texel_size;
     const float reach = 3.0F * deviation;
     const Steps<most> steps(metal::max(metal::ceil(0.5F * reach), 1.0F));

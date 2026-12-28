@@ -135,7 +135,7 @@ static inline auto softened(const metal::texture2d<float, metal::access::sample>
     const float variance = deviation * deviation;
     const float level = metal::min(cubic_bspline_level(variance, imaging_downsample_variance), float(picture.get_num_mip_levels() - 1U));
     const auto smoothed = [&](const float held) {
-        const float2 size(texture_extent(picture, uint(held)));
+        const float2 size = float2(texture_extent(picture, uint(held)));
         return cubic_bspline_taps([&](const float2 at, const float weight) { return picture.sample(linear, at / size, metal::level(held)) * weight; }, uv * size - 0.5F, bool2(true));
     };
     const float finer = metal::floor(level);

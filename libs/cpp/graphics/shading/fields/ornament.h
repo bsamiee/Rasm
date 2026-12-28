@@ -617,9 +617,10 @@ private:
 
 template <typename Read>
 [[gnu::always_inline]] inline auto field_ornament::operator()(const Field_site at, const Read read) const -> Field_sample {
+    const field_ornament own = *this;
     const auto offset = place_duals(place(read.placed(at, place.basis)));
     const float scale = safe_div(1.0F, size);
-    return ornament_answer(*this, Dual_vector<2, 2>{{{offset[0] * scale, offset[1] * scale}}}, read.rows(made));
+    return ornament_answer(own, Dual_vector<2, 2>{{{offset[0] * scale, offset[1] * scale}}}, read.rows(made));
 }
 
 #endif

@@ -551,7 +551,7 @@ struct Scanlines {
     metal::texture2d<float, metal::access::read> signal;
 
     [[gnu::always_inline]] auto operator()(const int column, const int line) const -> float4 {
-        const int2 extent(texture_extent(signal));
+        const int2 extent = int2(texture_extent(signal));
         const int past = floored(column, extent.x);
         const int row = line + past;
         return signal.read(uint2(int2(column - past * extent.x, row - floored(row, extent.y) * extent.y)));

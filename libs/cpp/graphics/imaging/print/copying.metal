@@ -148,7 +148,7 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
     metal::texture2d<float, metal::access::sample> relief [[texture(2)]],
     constant Imaging_page_photograph& photograph [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float2 extent(texture_extent(output));
+    const float2 extent = float2(texture_extent(output));
     const Open_page page{photograph.spine * float2(photograph.size).x, photograph.rise, metal::max(photograph.reach, FLT_EPSILON)};
     const Sheet_light light = photograph.light;
     const Page_shadow shade = photograph.shadow;
@@ -230,7 +230,7 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
 [[kernel]] void imaging_copy_exposure(
     metal::texture2d<float, metal::access::write> charge [[texture(0)]], metal::texture2d<float, metal::access::sample> original [[texture(1)]], constant Photocopier& copier [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float2 extent(texture_extent(charge));
+    const float2 extent = float2(texture_extent(charge));
     const float texel = copier.texel_size;
     const float2 page = extent * texel;
     const float2 point = pixel_offset(position, extent) * texel;
@@ -250,7 +250,7 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
 [[kernel]] void imaging_copy_toner(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> charge [[texture(1)]], constant Photocopier& copier [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float2 extent(texture_extent(output));
+    const float2 extent = float2(texture_extent(output));
     const float texel = copier.texel_size;
     const float2 point = pixel_offset(position, extent) * texel;
     const float2 uv = shading::sample_position(position) / extent;

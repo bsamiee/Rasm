@@ -238,7 +238,7 @@ struct Background_mixing {
 
 static inline auto grained(const thread effect_background_grain& grain, const Site at, const float4 color) -> float4 {
     const auto drawn = [&] {
-        const int2 cell(metal::floor((at.position - at.bounds.xy) / metal::max(grain.size, at.pixel)));
+        const int2 cell = int2(metal::floor((at.position - at.bounds.xy) / metal::max(grain.size, at.pixel)));
         const float4 draw = unit_draws(int4(cell, 0, 0), grain.seed);
         const float4 spread(normal_quantile(metal::clamp(draw.x, 0x1p-12F, 1.0F - 0x1p-12F)),
             normal_quantile(metal::clamp(draw.y, 0x1p-12F, 1.0F - 0x1p-12F)),

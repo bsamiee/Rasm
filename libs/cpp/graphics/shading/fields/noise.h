@@ -1420,8 +1420,9 @@ template <metal_noise_basis_code Basis, int Rank>
 
 template <typename Read>
 [[gnu::always_inline]] inline auto field_noise::operator()(const Field_site at, const Read read) const -> Field_sample {
+    const field_noise own = *this;
     const Noise_place laid = placed(at, read);
-    return with_basis(basis, laid.rank, [&](const auto known, const auto rank) { return noise_answer<decltype(known)::value, decltype(rank)::value>(*this, laid); });
+    return with_basis(basis, laid.rank, [&](const auto known, const auto rank) { return noise_answer<decltype(known)::value, decltype(rank)::value>(own, laid); });
 }
 
 #endif

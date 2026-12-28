@@ -375,7 +375,7 @@ template <typename Plane>
         return offset(gain * float4(float2(relief.slope[0].z, relief.slope[1].z) * size * side / extent, relief.value.zw) + float4(picture.carried * relief.value.xy, 0.0F, 0.0F));
     };
     const auto placed = [&] {
-        const float2 turn(period > 0.0F);
+        const float2 turn = float2(period > 0.0F);
         const auto place = [&](const float4 stored) { return gain * float4(stored.xyz, 1.0F); };
         const float2 near = place(texel(plane, int2(metal::floor(share * size)), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp)).xy;
         const float2 reference = metal::select(float2(0.0F), near, present(near));

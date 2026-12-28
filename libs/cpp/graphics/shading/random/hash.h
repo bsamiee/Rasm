@@ -152,7 +152,7 @@ template <int L>
 template <int L>
 static inline auto whole_turns(const metal::vec<int, L> cell, const metal::vec<int, L> period) -> metal::vec<int, L> {
     const metal::vec<int, L> size = metal::max(period, 1);
-    const metal::vec<int, L> near(metal::floor(metal::vec<float, L>(cell) / metal::vec<float, L>(size)));
+    const auto near = metal::vec<int, L>(metal::floor(metal::vec<float, L>(cell) / metal::vec<float, L>(size)));
     const metal::vec<int, L> left = cell - near * size;
     return metal::select(metal::vec<int, L>(0), near + metal::vec<int, L>(left >= size) - metal::vec<int, L>(left < 0), period > 0);
 }
