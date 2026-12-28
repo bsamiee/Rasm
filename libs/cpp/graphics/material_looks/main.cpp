@@ -170,7 +170,7 @@ auto shown_by(const material_library& library) -> std::vector<Shown> {
     const auto alone = [](const material_stage& stage) static { return stage.surfaces == 1U && stage.role != material_role_field; };
     const auto presets = [&](const material_stage& stage) {
         return data::outcomes::borrowed(stage.presets, stage.preset_count) | std::views::transform([&stage](const material_preset& preset) {
-            return Shown{.stage = stage.name, .name = preset.name, .design = std::format(R"([{{"stage": "{}", "base": "{}"}}])", stage.name, preset.name)};
+            return Shown{.stage = stage.name, .name = preset.name, .design = std::format(R"({{"formed": [{{"stage": "{}", "base": "{}"}}]}})", stage.name, preset.name)};
         });
     };
     auto made = stages_of(library) | std::views::filter(alone) | std::views::transform(presets) | std::views::join | std::ranges::to<std::vector>();
@@ -311,7 +311,7 @@ auto main(int count, char** const words) -> int {
                              : library ? graphics::materials::write_looks(**library, arguments[1], shaders, chosen)
                                        : std::vector{library.error()};
         std::ranges::for_each(refused, [](const std::string& reason) static { std::println(stderr, "{}", reason); });
-        return read && library ? EXIT_SUCCESS : EXIT_FAILURE;
+        return refused.empty() ? EXIT_SUCCESS : EXIT_FAILURE;
     };
     const auto reported = [&] {
         return graphics::scheduling::contain(run).or_else([](const graphics::scheduling::Failure& failure) static -> std::expected<int, graphics::scheduling::Failure> {

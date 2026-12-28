@@ -311,7 +311,7 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
     const device imaging_print_process& process = print_process(printing);
     const uint3 position = grid_index();
     const float2 uv = graphics::shading::sample_position(position.xy) / float2(texture_extent(output));
-    const float4 color = unpremultiply(picture.sample(smooth, uv));
+    const float4 color = metal::is_null_texture(picture) ? float4(0.0F) : unpremultiply(picture.sample(smooth, uv));
     const float alpha = metal::saturate(color.a);
     const float4 solved = separated(color.rgb, films, imaging_separation_table_side, position.z);
     const auto toned = [&](const uint index, const uint lane) {
