@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using Rasm.Imaging.Materials;
+using Rasm.Materials;
+using Rasm.Materials.Maps;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Render.Materials;

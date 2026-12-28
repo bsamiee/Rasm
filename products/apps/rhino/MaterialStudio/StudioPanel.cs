@@ -4,7 +4,7 @@ using MaterialStudio.Editing;
 using MaterialStudio.Interface;
 using MaterialStudio.Library;
 using MaterialStudio.Surfaces;
-using Rasm.Metal.Materials;
+using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;

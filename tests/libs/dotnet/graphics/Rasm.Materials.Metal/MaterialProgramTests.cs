@@ -2,14 +2,16 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using Metal;
-using Rasm.Imaging.Materials;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Materials.Designs;
+using Rasm.Materials.Maps;
+using Rasm.Metal;
 using Rasm.Metal.Textures;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.Metal.Materials.Tests;
+namespace Rasm.Materials.Metal.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

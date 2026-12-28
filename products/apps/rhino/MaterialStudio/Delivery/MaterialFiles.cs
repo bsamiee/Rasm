@@ -1,8 +1,9 @@
 using System.Drawing;
 using System.Text.Json;
 using MaterialStudio.Editing;
-using Rasm.Imaging.Materials;
-using Rasm.Metal.Materials;
+using Rasm.Materials.Exchange;
+using Rasm.Materials.Maps;
+using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;

@@ -6,11 +6,13 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Shading;
+using Rasm.Materials.Maps;
 using Wacton.Unicolour;
 
-namespace Rasm.Imaging.Materials;
+namespace Rasm.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -1,13 +1,14 @@
 using System.Collections.Generic;
 using System.Numerics;
-using Rasm.Storage.Files;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Materials;
 using Rasm.Imaging.Pixels;
+using Rasm.Materials;
+using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
+using Rasm.Storage.Files;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;

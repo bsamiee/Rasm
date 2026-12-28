@@ -1,17 +1,16 @@
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Buffers;
+using Rasm.Imaging;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
+using Rasm.Materials.Maps;
 using Rasm.Traversals;
-using TinyEXR;
 
-namespace Rasm.Imaging.Materials;
+namespace Rasm.Materials.Exchange;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -58,34 +57,14 @@ public static class MaterialExr {
 
     public static IO<Unit> Write(Stream stream, PixelExtent extent, UnitsNet.Length span, MaterialValues constants, Seq<material_property> properties,
         Func<Func<material_property, Func<ReadOnlySpan2D<float>>, IO<Unit>>, IO<Unit>> produce, Option<(WrapMode Across, WrapMode Down)> edges = default) {
-        Box2i window = ExrHeader.Window(default, extent, default);
-        Seq<(material_property Property, Header Header, Seq<Channel> Channels)> parts = properties.Map((property, index) => {
-            MaterialChannel channel = property.Channel;
-            Seq<Channel> channels = Layout(channel).Names.Map(name => new Channel($"{channel.Exchange}.{name}", PixelType.Float)).Strict();
-            FileMetadata metadata = index switch {
-                0 => FileMetadata.Empty with {
-                    Fields = Placed(Fields(span / extent.Width, constants.Texel,
-                    constants.Properties.Filter(held => !properties.Exists(layer => layer == held || layer.Channel.Covers(held.Channel))).Map(static held => held.Channel),
-                    constants.Omitted(properties)), edges.IfNone((WrapMode.Periodic, WrapMode.Periodic)), None).Add(PropertiesAttribute, s_properties.Value)
-                },
-                _ => FileMetadata.Empty,
-            };
-            return (property, ExrHeader.Describe(channels, Compression.ZIP, window, window, channel.Exchange, None, colored: false, metadata), channels);
-        }).Strict();
-        FrozenDictionary<material_property, int> indices = parts.Map(static (part, index) => (part.Property, index)).ToFrozenDictionary(static row => row.Property, static row => row.index);
-        return ExrOutput.Write(stream, multipart: true, parts.Map(static part => part.Header), writer => produce((property, samples) =>
-            ExrOutput.Store(writer, [indices[property]], (part, region, buffers) => {
-                int rows = (int)region.Height;
-                int width = extent.Width;
-                using MemoryOwner<float> lane = MemoryOwner<float>.Allocate(width * rows);
-                parts[part].Channels.AsIterable().Iter((channel, component) => {
-                    ReadOnlySpan2D<float> source = samples();
-                    int stride = source.Width / width;
-                    for (int row = 0; row < rows; row++)
-                        source.GetRowSpan(region.MinY + row).AsSpan2D(width, stride).GetColumn(component).CopyTo(lane.Span.Slice(row * width, width));
-                    buffers.Add(new ChannelBuffer(channel.Name, channel.PixelType, MemoryMarshal.AsBytes(lane.Span)));
-                });
-            })));
+        FileMetadata metadata = FileMetadata.Empty with {
+            Fields = Placed(Fields(span / extent.Width, constants.Texel,
+                constants.Properties.Filter(held => !properties.Exists(layer => layer == held || layer.Channel.Covers(held.Channel))).Map(static held => held.Channel),
+                constants.Omitted(properties)), edges.IfNone((WrapMode.Periodic, WrapMode.Periodic)), None).Add(PropertiesAttribute, s_properties.Value),
+        };
+        FrozenDictionary<material_property, int> indices = properties.Map(static (property, index) => (property, index)).ToFrozenDictionary(static row => row.property, static row => row.index);
+        return ExrPlanes.Write(stream, extent, properties.Map(static property => (property.Channel.Exchange, Layout(property.Channel))).Strict(), metadata,
+            store => produce((property, samples) => store(indices[property], samples)));
     }
 
     // --- [DECODING]

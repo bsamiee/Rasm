@@ -4,7 +4,7 @@ using System.Resources;
 using System.Xml.Linq;
 using Rasm.Imaging.Shading;
 
-namespace Rasm.Imaging.Materials;
+namespace Rasm.Materials.Exchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

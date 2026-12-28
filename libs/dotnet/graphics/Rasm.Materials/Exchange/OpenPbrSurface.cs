@@ -3,12 +3,14 @@ using System.Globalization;
 using System.Numerics;
 using System.Runtime.Intrinsics;
 using System.Xml.Linq;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
-using static Rasm.Imaging.Materials.MaterialExpression;
+using Rasm.Materials.Maps;
+using static Rasm.Materials.Exchange.MaterialExpression;
 
-namespace Rasm.Imaging.Materials;
+namespace Rasm.Materials.Exchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

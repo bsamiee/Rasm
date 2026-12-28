@@ -1,5 +1,5 @@
 using MaterialStudio.Surfaces;
-using Rasm.Imaging.Materials;
+using Rasm.Materials.Exchange;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;

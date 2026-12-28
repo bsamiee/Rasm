@@ -1,17 +1,16 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Imaging;
-using Rasm.Imaging.Materials;
 using Rasm.Imaging.Shading;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Interfaces;
 using UnitsNet.Units;
 using Wacton.Unicolour;
 
-namespace Rasm.Metal.Materials;
+namespace Rasm.Materials.Metal;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

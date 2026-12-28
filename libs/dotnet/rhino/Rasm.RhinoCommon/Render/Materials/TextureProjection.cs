@@ -1,5 +1,5 @@
-using Rasm.Imaging.Materials;
 using Rasm.Imaging.Pixels;
+using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;

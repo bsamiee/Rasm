@@ -4,14 +4,16 @@ using System.Numerics;
 using System.Resources;
 using System.Text.Json;
 using System.Xml.Linq;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
+using Rasm.Materials.Maps;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 
-namespace Rasm.Imaging.Materials;
+namespace Rasm.Materials.Exchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

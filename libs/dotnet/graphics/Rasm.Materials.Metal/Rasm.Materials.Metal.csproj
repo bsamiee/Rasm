@@ -23,7 +23,9 @@
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../Rasm.Imaging/Rasm.Imaging.csproj" />
+        <ProjectReference Include="../Rasm.Materials/Rasm.Materials.csproj" />
         <ProjectReference Include="../Rasm.Metal/Rasm.Metal.csproj" />
         <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
@@ -31,6 +33,6 @@
 
     <ItemGroup Label="Bindings">
         <InterfaceHeader Include="$(NativeSources)materials/**/*.h" />
-        <BindingHeader Include="@(MaterialInterface)" LibraryPath="$(InterfaceLibrary)" Presets="false" Using="Rasm.Imaging.Materials;Rasm.Imaging.Relief;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
+        <BindingHeader Include="@(MaterialInterface)" LibraryPath="$(InterfaceLibrary)" Presets="false" Using="Rasm.Imaging.Relief;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
     </ItemGroup>
 </Project>

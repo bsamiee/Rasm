@@ -2,10 +2,11 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using Rasm.Imaging;
 using Rasm.Imaging.Shading;
 using UnitsNet;
 
-namespace Rasm.Imaging.Materials;
+namespace Rasm.Materials.Maps;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

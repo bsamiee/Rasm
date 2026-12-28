@@ -4,12 +4,14 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Metal;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Materials;
 using Rasm.Imaging.Pixels;
+using Rasm.Materials.Exchange;
+using Rasm.Materials.Maps;
+using Rasm.Metal;
 using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
-namespace Rasm.Metal.Materials;
+namespace Rasm.Materials.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

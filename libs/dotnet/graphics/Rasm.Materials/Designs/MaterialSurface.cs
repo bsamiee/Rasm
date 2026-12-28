@@ -3,8 +3,9 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.Imaging.Pixels;
+using Rasm.Materials.Maps;
 
-namespace Rasm.Imaging.Materials;
+namespace Rasm.Materials.Designs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

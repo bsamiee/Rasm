@@ -2,16 +2,19 @@ using System.Numerics;
 using System.Runtime.Intrinsics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Materials;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Materials.Designs;
+using Rasm.Materials.Exchange;
+using Rasm.Materials.Maps;
 using Rasm.Testing;
 using UnitsNet;
 using Xunit;
 
-namespace Rasm.Imaging.Tests;
+namespace Rasm.Materials.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

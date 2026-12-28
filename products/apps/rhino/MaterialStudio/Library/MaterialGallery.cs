@@ -1,7 +1,7 @@
 using System.Globalization;
 using MaterialStudio.Interface;
-using Rasm.Imaging.Materials;
-using Rasm.Metal.Materials;
+using Rasm.Materials;
+using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
