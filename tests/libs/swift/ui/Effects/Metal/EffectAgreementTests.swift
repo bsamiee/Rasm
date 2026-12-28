@@ -1,0 +1,56 @@
+internal import CoreGraphics
+internal import Fixtures
+@unsafe @preconcurrency internal import Metal
+internal import Rendering
+internal import SwiftUI
+internal import TestSupport
+internal import Testing
+
+@testable internal import Effects
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+struct EffectAgreementTests {
+    private static let size = CGSize(width: 24, height: 16)
+    private static let scale: CGFloat = 3
+    private static let context = EffectContext(pixelLength: 1 / scale, destination: .sRGB)
+    private static let twirl = Warp.Radial.twirl.limited(to: .linear(start: .leading, end: .trailing))
+    private static let dim = ColorGradeEffect.Blend(color: .black, opacity: 1)
+
+    @MainActor private static func viewed(_ effects: [any InlineSurfaceEffect & ComputeEffect]) throws -> Raster<SIMD4<UInt8>> {
+        let colors = [Color(.sRGB, red: 0.9, green: 0.5, blue: 0.1), Color(.sRGB, red: 0.1, green: 0.3, blue: 0.8)]
+        let card = LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing).overlay { Rectangle().fill(.white).padding(4) }
+        let frame = EffectFrame(size: size, context: context)
+        let drawn = effects.map { effect in effect.inlinePass(in: frame) }.reduce(AnyView(card)) { view, pass in
+            AnyView(view.visualEffect { content, _ in content.applying(pass, isEnabled: true) })
+        }
+        return try Offscreen(scale: scale).raster(of: drawn, size: size)
+    }
+
+    private static func textured(_ effects: [any InlineSurfaceEffect & ComputeEffect], over card: Raster<SIMD4<UInt8>>) async throws -> Raster<SIMD4<UInt8>> {
+        let device = try GPU.current.device
+        let ring = try FrameRing(device: device, depth: .double)
+        let source = try device.texture(.rgba8, card.width, card.height) { x, y in card[x, y] }
+        let output = try device.output(.rgba8, card.width, card.height)
+        let session = ComputeEffectSession(device: device)
+        let ticket = try await ring.submit { graph throws(RenderingError) in
+            try ImageEffectChain(effects).encode(EffectTextures(source: source, destination: output, session: session), in: EffectFrame(covering: output, context: context), into: &graph)
+        }
+        _ = try await ticket.completion()
+        return try output.raster(.rgba8)
+    }
+
+    @Test(
+        .gpu,
+        arguments: [
+            [Self.dim.limited(mix: 0.5)], [ColorGradeEffect.Blend(color: .gray, opacity: 1, mode: .blending_mode_code_multiply).limited(mix: 0.5)],
+            [Self.dim.limited(to: .roundedRectangle(center: .center, halfExtent: CGSize(width: 0.25, height: 0.25), radius: 0.2, feather: 0))], [Self.twirl],
+            [Self.twirl, Self.dim.limited(to: .light(0.5...1, softness: 0.5))]
+        ] as [[any InlineSurfaceEffect & ComputeEffect]]) func aViewAndATextureShowTheSamePicture(_ effects: [any InlineSurfaceEffect & ComputeEffect]) async throws
+    {
+        let card = try await Self.viewed([])
+        let shown = try await Self.viewed(effects)
+        #expect(shown.difference(from: card, within: 6).share > 0.1)
+        try await shown.expect(matches: Self.textured(effects, over: card), within: 6)
+    }
+}
