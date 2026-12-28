@@ -15,7 +15,7 @@ public sealed class FaceFilletTests {
     public async Task AnEdgeFilletRefusesUnknownBlendOrRailModes(bool invalidBlend) {
         using Brep box = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep();
         Assert.NotNull(box);
-        EdgeFillet fillet = new(Map<int, Law>((box.Edges[0].EdgeIndex, new Law.Constant(1d)))) {
+        EdgeFillet fillet = new(Map<int, Law>((box.Edges[0].EdgeIndex, 1d))) {
             Blend = invalidBlend ? (BlendType)int.MaxValue : BlendType.Fillet,
             Rail = invalidBlend ? RailType.RollingBall : (RailType)int.MaxValue,
         };
@@ -30,7 +30,7 @@ public sealed class FaceFilletTests {
             Assert.NotNull(box);
             BrepEdge vertical = Assert.Single(box.Edges, static edge => edge.PointAtStart.X is 0d && edge.PointAtEnd.X is 0d
                 && edge.PointAtStart.Y is 0d && edge.PointAtEnd.Y is 0d);
-            EdgeFillet chamfer = new(Map<int, Law>((vertical.EdgeIndex, new Law.Constant(setback)))) {
+            EdgeFillet chamfer = new(Map<int, Law>((vertical.EdgeIndex, setback))) {
                 Blend = BlendType.Chamfer,
                 Rail = RailType.DistanceFromEdge,
             };

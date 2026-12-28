@@ -101,10 +101,10 @@ public sealed class SweepTests {
         Assert.NotNull(box);
         using ArcCurve profile = new(new Circle(1d));
         Atom<Option<bool>> sampled = Atom(Option<bool>.None);
-        Law.Function scale = new(_ => {
+        Func<double, double> scale = _ => {
             sampled.Swap(static _ => Some(RhinoApp.IsOnMainThread));
             return double.NaN;
-        });
+        };
         ProfilePlacing.Repeated placing = new(Plane.WorldXY, new Spacing.Count(2)) { Placement = new LawPlacement { Scale = scale } };
         Fin<Shapes<Brep>> result = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in IO.lift(() => doc.Objects.AddBrep(box))
@@ -213,8 +213,8 @@ public sealed class PipeTests {
         => Gen.Int[15, 45].Select(Gen.Int[3, 6], Gen.Int[7, 10], Gen.Bool, Gen.Int[-20, 20]).SampleAsync(
             static async (length, start, end, hollow, origin) => {
                 using LineCurve rail = new(Point3d.Origin, new Point3d(0, 0, length)) { Domain = new Interval(origin, origin + 9) };
-                Pipe pipe = new(new Law.Linear(start, end)) {
-                    Inner = hollow ? Some<Law>(new Law.Linear(1d, 2d)) : None,
+                Pipe pipe = new((start, end)) {
+                    Inner = hollow ? Some<Law>((1d, 2d)) : None,
                     Cap = PipeCapMode.Flat,
                 };
                 using Brep result = await RhinoHost.RunAsync(pipe.Single(ModelGrid.Model, rail));
@@ -229,7 +229,7 @@ public sealed class PipeTests {
     [Fact]
     public async Task AThicknessThatVanishesOnlyAtTheMiddleStationRefusesTheEntirePipe() {
         using LineCurve rail = new(Point3d.Origin, new Point3d(0, 0, 12)) { Domain = new Interval(7, 19) };
-        Pipe pipe = new(new Law.Constant(3d)) { Inner = Some<Law>(Law.Even([1d, 3d, 1d]).ThrowIfFail()), Spacing = new Spacing.Count(3) };
+        Pipe pipe = new(3d) { Inner = Some<Law>(Law.Even([1d, 3d, 1d]).ThrowIfFail()), Spacing = new Spacing.Count(3) };
         Fault<RhinoReason> failure = await Expect.FailReasonAsync(pipe.Run(ModelGrid.Model, rail), RhinoReason.OutOfRange);
         Assert.Equal(Some(1), failure.Index);
     }
@@ -239,7 +239,7 @@ public sealed class PipeTests {
     [InlineData(true)]
     public async Task APipeWithoutRadiusStationsIsMissingItsSection(bool hollow) {
         using LineCurve rail = new(Point3d.Origin, new Point3d(0, 0, 12));
-        Pipe pipe = new(new Law.Constant(3d)) { Spacing = new Spacing.Parameters([]), Inner = hollow ? Some<Law>(new Law.Constant(1d)) : None };
+        Pipe pipe = new(3d) { Spacing = new Spacing.Parameters([]), Inner = hollow ? Some<Law>(1d) : None };
         _ = await Expect.FailReasonAsync(pipe.Run(ModelGrid.Model, rail), RhinoReason.Missing);
     }
 }

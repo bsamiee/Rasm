@@ -116,7 +116,7 @@ public sealed record EdgeFillet(Map<int, Law> Radii) : IOperation<Brep, Shapes<B
             from present in IO.lift(Fault.Unless(!rows.IsEmpty, RhinoReason.Missing, Radii))
             from edges in IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, rows.Map(static row => row.Key)))
             let tolerance = conditions.Tolerances
-            from pieces in rows.ForAll(static row => row.Value is Law.Constant or Law.Linear)
+            from pieces in rows.ForAll(static row => row.Value is double or ValueTuple<double, double>)
                 ? IO.lift(() => Calls.Each(rows, static (row, _) => Ends(row.Key, row.Value)))
                     .Bind(ends => Calls.Many(() => Brep.CreateFilletEdges(
                         brep, edges, ends.Map(static pair => pair.Start), ends.Map(static pair => pair.End),
