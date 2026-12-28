@@ -18,7 +18,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_foxing {
     float middle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Distance over which the middle fades, as its standard deviation over the radius of the mark") USUAL(0.05F, 0.6F);
     float variation PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of both units from mark to mark") USUAL(0.0F, 0.8F);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far a halo strays along the fibers, over its radius") USUAL(0.1F, 0.5F);
-    material_clustering clustering MEANING("Where marks crowd, as toward a damp gutter or an edge");
+    material_clustering clustering MEANING("Where marks crowd, as toward a damp gutter or an edge. Two kinds of one seed crowd in the same places, as specks inside a blot");
     uint32_t seed SEED("Draw of the marks");
     STAGE
 } material_foxing;
@@ -46,7 +46,8 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_cockling {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_foxing::operator()(const Surface_state held) const -> Surface_state {
-    constexpr float softest = 0.6F;
+    constexpr float border = 0.5F;
+    constexpr float filled = 0.575F;
     constexpr float narrowest = 0x1p-10F;
     const Surface_location at = held.stock;
     const uint crowds = branch(seed, 0U);
@@ -59,15 +60,14 @@ inline auto material_foxing::operator()(const Surface_state held) const -> Surfa
             const float away = metal::length(local) * (1.0F + frayed);
             const float2 doses = metal::exp(variation * (normal_quantile(metal::clamp(mark.draw.zw, FLT_EPSILON, 1.0F - FLT_EPSILON)) - 0.5F * variation));
             const float rust = metal::max(metal::exp(-0.5F * away * away / rusted) - edge, 0.0F) / (1.0F - edge);
-            const float cloud = metal::max(1.0F - away * away, 0.0F);
             const bool grown = mark.draw.y < clustering.accepted(at.shifted(float3(local * -mark.radius, 0.0F)).widened(0.0F), 2.0F * mark.radius, crowds);
-            return grown ? sum + doses * float2(rust, cloud * metal::mix(cloud, 1.0F, softest)) : sum;
+            return grown ? sum + doses * float2(rust, metal::smoothstep(0.0F, border, 1.0F - away)) : sum;
         };
         const float ceiling = clustering.ceiling();
         const float kept = clustering.crowd(at, crowds).content.value / ceiling;
         const Boolean_model law{.size = size, .least = least, .spacing = spacing * metal::rsqrt(ceiling), .stray = raggedness, .kept = kept};
         const auto thinned = [&](const float2 sum, const float2 drawn, const Boolean_level level) {
-            const float2 mean = level.share * float2(2.0F * rusted - edge / (1.0F - edge), (2.0F + softest) / 6.0F) * law.kept;
+            const float2 mean = level.share * float2(2.0F * rusted - edge / (1.0F - edge), filled) * law.kept;
             return sum + metal::mix(mean, drawn, level.seen);
         };
         const float2 doses = boolean_fold<2>(law, at, branch(seed, 2U), float2(0.0F), marked, thinned) * float2(rusting, browning);
