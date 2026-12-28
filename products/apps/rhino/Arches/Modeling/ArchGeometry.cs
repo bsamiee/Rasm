@@ -87,7 +87,7 @@ internal static class ArchGeometry {
         => IO.lift(arch.Bays).Bind(bays => bays switch {
             [] => IO.fail<Shapes<T>>(Fault.Of(ArchReason.NoArch, arch.Row.Bays)),
             [var only] => pieces(only).Map(static built => new Shapes<T>(built)),
-            [var first, ..] when bays.ForAll(bay => bay.Length == first.Length) =>
+            [var first, ..] when bays.ForAll(bay => bay with { Span = first.Span, Wall = first.Wall } == first) =>
                 Scopes.Acquired(pieces(first)).Bind(template =>
                     new Arrayed(new FrameArray.Through(bays.Map(static bay => bay.Span.Frame)), first.Span.Frame).Run(conditions, template)).Bracket(),
             _ => Scopes.Transfer(bays.Map(pieces)).Map(static built => new Shapes<T>(built.Flatten().Strict()) {

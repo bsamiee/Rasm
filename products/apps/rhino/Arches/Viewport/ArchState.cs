@@ -8,6 +8,7 @@ using Arches.Walls;
 using Rasm.Editing;
 using Rasm.Editing.Quantities;
 using Rasm.Masonry.Arches;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -34,7 +35,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
     public bool Thrust { get; init; }
     public Option<ProfileMenu> Menu { get; init; }
     public Option<(Guid Owner, ArchFamily Family)> Primary { get; init; }
-    public ArchIncrements Increments { get; init; } = ArchIncrements.Current;
+    public ArchSnap Snap { get; init; } = ArchSnap.Current;
 
     // --- [READINGS]
 
@@ -70,7 +71,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
     public Fin<ArchState> Fitted(Arch arch) {
         Arch next = Draft.IsNone && (!arch.Span.Frame.Equals(Arch.Span.Frame) || arch.Up != Arch.Up || arch.Inward != Arch.Inward)
             ? arch with { Wall = None } : arch;
-        return (next.Row.Rail.IsSome && (next.Length, next.Pier) != (Span, Pier) ? next.Rowed(next.Row) : next.Accepted()).Map(With);
+        return (next.Row.Rail.IsSome && (next.Length, next.Piers) != (Span, Arch.Piers) ? next.Rowed(next.Row) : next.Accepted()).Map(With);
     }
 
     public Fin<ArchState> Shaped(ArchShape shape) => Fitted(Arch with { Shape = shape });
@@ -95,6 +96,17 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
             },
             None: () => Fitted(Arch with { Span = span })));
 
+    public static StateSource<ArchState> OneBay(StateSource<ArchState> row, int bay) {
+        return new(row.Targets.Map(targets => targets.Filter(static target => target.Value.Touched)
+                .Choose(target => At(target.Value).Map(one => target with { Value = one })).Strict()), row.Changed,
+            commit => row.Write(new Commit<ArchState>(commit.Name, (target, state) => state.Touched
+                ? At(state).ToFin(Fault.Of(ArchReason.NoArch, bay)).Bind(one => commit.Change(target, one))
+                    .Bind(one => state.Arch.Varied(bay, _ => one.Arch)).Map(state.With)
+                : state))) { Atomic = row.Atomic };
+
+        Option<ArchState> At(ArchState state) => state.Arch.Stood.At(bay).Map(one => state with { Arch = one, Placed = one, Stored = one });
+    }
+
     // --- [DOCUMENTS]
 
     internal static Atom<HashSet<Guid>> Pinned(RhinoDoc doc) => s_pinned.GetValue(doc, static _ => Atom(HashSet<Guid>()));
@@ -102,7 +114,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
     public static StateSource<ArchState> Selected(RhinoDoc doc, Option<Guid> touched = default) {
         Atom<HashSet<Guid>> pinned = Pinned(doc);
         StateSource<(Guid Owner, Arch State)> arches = ArchObjects.Definition.Owned(doc, touched);
-        HostEvent<Unit> nearby = (HostEvent.Of(ArchObjects.Definition.States(doc).Changed) + ArchIncrements.Changed
+        HostEvent<Unit> nearby = (HostEvent.Of(ArchObjects.Definition.States(doc).Changed) + ArchSnap.Changed
             + DocumentEvents.PropertiesChanged.In(doc).Signal() + DocumentEvents.SelectionChanged.In(doc).Signal()
             + DocumentEvents.UnitsChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal()).PerTurn().Signal();
         IO<Seq<Guid>> scope = touched.Match(Some: static id => IO.pure(Seq(id)), None: () => arches.Read.Map(static rows => rows.Map(static row => row.Owner)));
@@ -121,7 +133,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
                 Arch current = read.Selected.Find(one.Owned.Owner).IfNone(one.Owned.State);
                 return new ArchState(current, Nearest(current, read.All), read.Metres) {
                     Owner = one.Owned.Owner, Stored = one.Owned.State, Touched = touched.ForAll(one.Owned.Owner.Equals),
-                    Thrust = one.Thrust, Menu = one.Menu, Primary = read.Primary, Increments = ArchIncrements.Current,
+                    Thrust = one.Thrust, Menu = one.Menu, Primary = read.Primary, Snap = ArchSnap.Current,
                 };
             },
             static state => ((state.Owner, state.Arch == state.Placed ? state.Stored : state.Arch), state.Thrust, state.Menu));

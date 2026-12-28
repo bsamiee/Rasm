@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Linq.Expressions;
 using Arches.Commands;
+using Arches.Placement;
 using Arches.Viewport.Inspection;
 using MathNet.Numerics;
 using MathNet.Numerics.RootFinding;
@@ -9,6 +11,8 @@ using Rasm.Editing.Quantities;
 using Rasm.Geometry.Curves;
 using Rasm.Masonry;
 using Rasm.Masonry.Arches;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Interaction;
 
@@ -27,7 +31,7 @@ internal static class ArchParameters {
         };
 
         Handle Ruled(PartInput.Hold hold, Scale scale) {
-            ArchIncrements choice = state.Value.Increments;
+            ArchSnap choice = state.Value.Snap;
             bool length = scale.Notation is Notation.Spatial;
             Seq<Graduation> divisions = scale.Notation switch {
                 Notation.Spatial => choice.Lengths(state.Units, state.Value.Span),
@@ -213,7 +217,7 @@ internal static class ArchParameters {
         static state => Scale.Count.Within(Limit.Of(1d, ArchReason.NoArch), Limit.Of(state.Arch.RowCapacity, ArchReason.TooManyBays)));
 
     public static Property<ArchState, double> Pier { get; } = Length(
-        Property.Of(static (ArchState state) => state.Pier, static (state, pier) => state.Arch.Rowed(state.Arch.Row with { Pier = Some(pier) }).Map(state.With)),
+        Property.Of(static (ArchState state) => state.Pier, static (state, pier) => state.Arch.Rowed(state.Arch.Row with { Piers = Paced(state.Arch.Row, pier) }).Map(state.With)),
         static state => {
             (Limit minimum, string meeting) = state.Arch.Ring.Map(static ring => (Limit.Of(2d * ring.Foot, ArchReason.RingsOverlap), "Rings meet"))
                 .IfNone(((Limit)0d, "Springings meet"));
@@ -222,13 +226,27 @@ internal static class ArchParameters {
             };
         });
 
+    private static Seq<double> Paced(Arcade row, double pier)
+        => row.Piers.IsEmpty ? [pier] : row.Piers.Map((width, index) => index == row.Lead % row.Piers.Count ? pier : width).Strict();
+
+    public static Property<ArchState, string> Piers { get; } = new(new Key.Named(nameof(Piers)), nameof(Piers), static state =>
+        string.Join(',', (state.Arch.Row.Piers.IsEmpty ? [state.Pier] : state.Arch.Row.Piers).Map(static pier => pier.ToString("0.######", CultureInfo.InvariantCulture)))) {
+        Help = "Widths of the piers in order, repeated along the row",
+        Domain = static _ => new Domain<string>.Text(new TextRules { Placeholder = "0.6,0.6,1.2" }),
+        Write = Some<Func<ArchState, string, Fin<ArchState>>>(static (state, text) =>
+            toSeq(text.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                .Traverse(static width => double.TryParse(width, NumberStyles.Float, CultureInfo.InvariantCulture, out double pier)
+                    ? Fin.Succ(pier) : Fault.Of(RhinoReason.Unreadable, width)).As()
+                .Bind(piers => state.Arch.Rowed(state.Arch.Row with { Piers = piers })).Map(state.With)),
+    };
+
     // --- [STONES]
 
     public static double Around(ArchState state) => 2d * state.Arch.Shape.Profile.Bedding.Length * state.Span;
 
     private static Limit Widest(ArchState state, double taper) {
         double thickest = double.Min(state.Arch.Shape.Profile.Thickest * state.Span, s_maximumDistance);
-        return state.Arch.Row.Pier.Filter(_ => state.Bays > 1).Map(pier => pier / (2d * taper)).Filter(limit => limit < thickest)
+        return Conversions.Present(state.Bays > 1 && !state.Arch.Row.Piers.IsEmpty, state.Arch.Row.Piers.Min(double.PositiveInfinity) / (2d * taper)).Filter(limit => limit < thickest)
             .Match(Some: limit => Limit.Of(limit, ArchReason.RingsOverlap), None: () => Limit.Of(thickest, MasonryReason.HollowPassed));
     }
 
@@ -257,8 +275,8 @@ internal static class ArchParameters {
                 + state.Arch.Wall.Map(static wall => new Landmark(wall.Depth, "Wall thickness")).ToSeq(),
         });
 
-    public static Property<ArchState, int> Count { get; } = Ruled(
-        Stone(static ring => ring.Count),
+    public static Property<ArchState, int> StoneCount { get; } = Ruled(
+        Stone(static ring => ring.Count) with { Key = new Key.Named(nameof(StoneCount)), Name = "Stone count" },
         static state => Stones(state, state.Stone));
 
     private static Scale Stones(ArchState state, ArchRing ring) {

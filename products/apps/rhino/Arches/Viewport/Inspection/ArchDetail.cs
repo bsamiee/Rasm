@@ -132,11 +132,11 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Detai
         Option<RingSection> masonry = subject.Section.Filter(static section => section.JointsFit);
         bool sectioned = widget.Active(ArchParameters.Ring) || widget.Active(ArchParameters.Foot);
         bool stone = (widget.Inspecting || widget.Held || ArchParts.HoveredStone(widget.Hovered).IsNone)
-            && Seq<Property<ArchState>>(ArchParameters.KeyProjection, ArchParameters.KeyWidth, ArchParameters.Count, ArchParameters.Joint, ArchParameters.Ring, ArchParameters.Foot)
+            && Seq<Property<ArchState>>(ArchParameters.KeyProjection, ArchParameters.KeyWidth, ArchParameters.StoneCount, ArchParameters.Joint, ArchParameters.Ring, ArchParameters.Foot)
                 .Exists(widget.Active);
         Option<(int Bay, int Bed)> plotBed = widget.Inspecting && !widget.Held && field.IsNone ? ThrustDrawing.SelectedBed(widget.Hovered, State.Owner)
             | (State.Thrust ? ArchParts.HoveredBed(widget).Map(static bed => (Bay: 0, Bed: bed)) : None) : None;
-        bool lost = ((widget.Holds(ArchParameters.Count) && widget.Captured.IsSome)
+        bool lost = ((widget.Holds(ArchParameters.StoneCount) && widget.Captured.IsSome)
             || field.Exists(static key => key is Key.Path { Segments: [.., Key.Ordinal] })) && ArchParts.HoveredBed(widget).IsNone;
         return (Plan: left || depth || widget.Active(ArchParts.Right.Value), Full: widget.Inspecting || foreshortened) switch {
             _ when lost => None,
@@ -320,7 +320,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Detai
             widget.Active(ArchParameters.KeyWidth) && widget.Field.IsNone, widget.Active(ArchParameters.Foot)) switch {
                 (true, _, _, _) => Key(),
                 (_, true, _, _) => JointWidth(),
-                (_, _, var wide, _) when ring || wide || widget.Active(ArchParameters.Count) || widget.Field.IsSome =>
+                (_, _, var wide, _) when ring || wide || widget.Active(ArchParameters.StoneCount) || widget.Field.IsSome =>
                     Draw(new Joint(inner[0], inner[^1]), inner + outer.Rev(), string.Create(CultureInfo.CurrentCulture, $"Stone {stone + 1}"),
                         (face, _) => Blocked(widget, arch, section, stone, face, wide ? None : Some(ring)), whole: true),
                 (_, _, _, true) => Across(section.Across(stone is 0 ? section.Beds[0] : section.Beds[^1]), "Foot", "Springing section"),

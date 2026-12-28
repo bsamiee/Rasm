@@ -125,7 +125,8 @@ internal static class ArchGuides {
         Vector3d along = arch.Span.Frame.XAxis;
         double pitch = arch.Length + arch.Pier;
         double foot = arch.Ring.Map(static ring => ring.Foot).IfNone(0d);
-        return (new Ray3d(arch.Span.End + along * (foot - pitch), along), pitch);
+        Point3d end = arch.Stood.Last.Map(static bay => bay.Span.End).IfNone(arch.Span.End);
+        return (new Ray3d(end + along * (foot - pitch * arch.Row.Bays), along), pitch);
     }
 
     public static Ray3d PierRay(Arch arch) => new(arch.Span.End, arch.Span.Frame.XAxis);
@@ -140,7 +141,7 @@ internal static class ArchGuides {
         double Foot(Point3d point) => curve.ClosestPoint(point, out double parameter)
             ? parameter <= curve.Domain.T0 ? 0d : curve.GetLength(new Interval(curve.Domain.T0, parameter)) : 0d;
         double first = Foot(arch.Span.End);
-        double second = arch.Stood.At(1).Map(bay => Foot(bay.Span.Start)).IfNone(first);
+        double second = arch.Stood.At(arch.Row.Lead + 1).Map(bay => Foot(bay.Span.Start)).IfNone(first);
         double gap = count > 1 ? double.Max(second - first, 0d) : arch.Pier;
         double minimum = arch.Ring.Map(static ring => 2d * ring.Foot).IfNone(0d);
         double maxPier = count > 1 ? (length - count * Rhino.RhinoMath.ZeroTolerance) / (count - 1d) : 0d;

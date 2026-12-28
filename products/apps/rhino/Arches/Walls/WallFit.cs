@@ -26,11 +26,14 @@ internal static class WallFit {
     public static Fin<Either<Interior.Solid, Extrusion>> Material(RhinoObject found)
         => Fault.Unless(!found.IsDeleted && found is not ArchBrepObject && ArchObjects.Definition.OwnerOf(found).IsNone,
                    RhinoReason.Unsupported, found.ObjectType)
-               .Bind(_ => found.Geometry switch {
-                   Brep { IsSolid: true, IsValid: true } wall => Interior.Solid.Validated(wall).Map(static solid => Left<Interior.Solid, Extrusion>(solid)),
-                   Extrusion { IsSolid: true, IsValid: true } wall => Right<Interior.Solid, Extrusion>(wall),
-                   _ => Fault.Of(RhinoReason.Unsupported, found.ObjectType),
-               });
+               .Bind(_ => Material(CutWall.Of(found).Map(static cut => cut.Whole).IfNone(() => found.Geometry)));
+
+    public static Fin<Either<Interior.Solid, Extrusion>> Material(GeometryBase wall)
+        => wall switch {
+            Brep { IsSolid: true, IsValid: true } solid => Interior.Solid.Validated(solid).Map(static held => Left<Interior.Solid, Extrusion>(held)),
+            Extrusion { IsSolid: true, IsValid: true } extrusion => Right<Interior.Solid, Extrusion>(extrusion),
+            _ => Fault.Of(RhinoReason.Unsupported, wall.ObjectType),
+        };
 
     public static Fin<Brep> Solid(Extrusion wall)
         => Conversions.Required(wall.ToBrep(splitKinkyFaces: true), subject: wall.ObjectType);
@@ -55,14 +58,26 @@ internal static class WallFit {
         => from tolerances in hit.Plane.Filter(static face => double.Abs(face.ZAxis.Z) < Vector3d.CrossProduct(Vector3d.ZAxis, face.ZAxis).Length)
                .Bind(_ => Units(hit.Object))
            let face = hit.Frame
+           let inset = fun((double toward) => double.CopySign(4d * tolerances.Absolute, toward))
            from depth in Read(hit.Object, wall => wall.Brep.GetBoundingBox(face) is { IsValid: true } box
-               ? Crossing(wall, new Line(face.Origin, face.Normal), new Interval(box.Min.Z, box.Max.Z), tolerances).Map(static span => span.Length)
+               ? Crossing(wall, new Line(face.PointAt(inset(box.Center.X), inset(box.Center.Y)), face.Normal), new Interval(box.Min.Z, box.Max.Z), tolerances)
+                   .Map(static span => span.Length)
                : None)
            select (hit.Object, depth);
 
+    public static Option<FaceHit> Facing(RhinoObject wall, Point3d near)
+        => Read(wall, solid => toSeq(solid.Brep.Faces).Choose(static face => face.TryGetPlane(out Rhino.Geometry.Plane plane) && double.Abs(plane.ZAxis.Z) <= Rhino.RhinoMath.SqrtEpsilon
+                    ? Some((Index: face.ComponentIndex(), Plane: face.OrientationIsReversed ? new Rhino.Geometry.Plane(plane.Origin, plane.YAxis, plane.XAxis) : plane, Size: face.GetBoundingBox(plane).Diagonal))
+                    : None)
+                .OrderBy(row => double.Round(double.Abs(row.Plane.DistanceTo(near)), 6)).ThenByDescending(static row => row.Size.X * row.Size.Y).AsIterable().Head)
+            .Map(row => {
+                Rhino.Geometry.Plane placed = row.Plane with { Origin = row.Plane.ClosestPoint(near) };
+                return new FaceHit(wall, row.Index, placed) { Plane = placed };
+            });
+
     public static Option<ArchWall> Around(RhinoObject source, Arch arch)
         => Units(source).Bind(tolerances => s_fits.GetOrAdd(
-            (source.RuntimeSerialNumber, arch with { Wall = None, OpeningSources = [] }, tolerances),
+            (source.RuntimeSerialNumber, arch with { Wall = None, Walls = [] }, tolerances),
             key => Read(source, wall => Around(wall, key.Arch, key.Tolerances))).Map(fit => fit with { Source = source.Id }));
 
     internal static Option<ArchWall> Around(Brep wall, Arch arch, Tolerances tolerances)
