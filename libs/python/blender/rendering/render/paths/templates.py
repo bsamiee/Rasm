@@ -265,7 +265,7 @@ def _root(folder: Path | str | None, variable: str | None, source: Path | None, 
 
     match folder, variable:
         case _, str(name):
-            return present("Blender project path variable", name, option.of_optional(bpy.data.project).bind(lambda project: project_path_variable(project, name))).bind(partial(below, name))
+            return present("Blender project path variable", name, None if bpy.data.project is None else project_path_variable(bpy.data.project, name)).bind(partial(below, name))
         case None, _:
             held = context_member(bpy.context, bpy.types.Preferences).map(lambda preferences: preferences.filepaths.render_output_directory)
         case given, _:

@@ -10,7 +10,6 @@ from typing import Annotated, ClassVar, Final
 
 import bpy
 from expression import Ok
-from expression.extra.result import catch
 import mathutils
 import msgspec
 
@@ -20,7 +19,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member, owning_id
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import accumulated, Fault, Outcome, present, Reason
+from rasm.records.faults import accumulated, Outcome, present
 from rasm.records.transactions import commit, remove_on_exit
 from rasm.render_jobs.outputs import Fields, NumberKey, OutputName, TextKey
 
@@ -94,7 +93,7 @@ def rendered_layers(scene: bpy.types.Scene) -> tuple[bpy.types.ViewLayer, ...]:
 
 def layer_of(scene: bpy.types.Scene, name: str) -> Outcome[bpy.types.ViewLayer]:
     """Returns the scene's view layer `name`, absent fault naming it."""
-    return catch(lambda: scene.view_layers[name], exception=KeyError)().map_error(lambda cause: Fault.of(Reason.ABSENT, scene.view_layers, cause, member=name))
+    return present(scene.view_layers, name, scene.view_layers.get(name))
 
 
 def render_alone(layer: bpy.types.ViewLayer, /, *, scope: ExitStack | None = None) -> Outcome[bool]:

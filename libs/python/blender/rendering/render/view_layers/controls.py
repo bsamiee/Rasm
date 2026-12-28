@@ -8,7 +8,6 @@ from typing import Annotated, ClassVar, Final
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
-from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -28,14 +27,14 @@ from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.collections import layer_collections
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.scopes import Scenes, ViewLayers
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write, WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import accumulated, combined, Fault, Outcome, present
+from rasm.records.faults import accumulated, combined, Outcome, present
 from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.render.view_layers.freestyle import Freestyle, LINE_STYLES
@@ -175,24 +174,19 @@ def view_layer_override(setups: dict[str, LayerMaterial], call: Call[Overriding]
     setup = setups[call.properties.setup]
 
     def overridden(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[OperatorResult]:
-        def toggled(paint: bpy.types.Material) -> Outcome[None]:
+        def toggled(paint: bpy.types.Material, tag: LayerTag) -> Outcome[None]:
             enabled = layer.material_override != paint
-            return write(layer, {"material_override": paint if enabled else None}).bind(lambda _: described(enabled=enabled))
+            role = {"role": (Role.DATA if enabled else Role.BEAUTY).name} if isinstance(setup, ShaderAovs) else {}
+            painted = combined(write(layer, {"material_override": paint if enabled else None}), write(tag, role))
+            return painted.bind(lambda *_: setup.prepare(scene, call.context) if enabled else Ok(None))
 
-        def described(*, enabled: bool) -> Outcome[None]:
-            role = (Role.DATA if enabled else Role.BEAUTY).name
-            tagged = LAYER_TAG.read(call.addon, layer).bind(lambda tag: write(tag, {"role": role})).map(lambda _: None) if isinstance(setup, ShaderAovs) else Ok(None)
-            return tagged.bind(lambda _: setup.prepare(scene, call.context) if enabled else Ok(None))
-
-        return setup.install(call.addon.manifest.id).bind(toggled).map(lambda _: Finished())
+        return combined(setup.install(call.addon.manifest.id), LAYER_TAG.read(call.addon, layer)).bind(toggled).map(lambda _: Finished())
 
     return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.ViewLayer)).bind(overridden)
 
 
 def _moved(_addon: Addon, context: bpy.types.Context, start: int, target: int) -> Outcome[None]:
-    return context_member(context, bpy.types.Scene).bind(
-        lambda scene: catch(scene.view_layers.move, exception=RuntimeError)(start, target).map(lambda _: None).map_error(partial(Fault.of, BlenderReason.REFUSED, scene.view_layers))
-    )
+    return context_member(context, bpy.types.Scene).bind(lambda scene: bpy_call(scene.view_layers, scene.view_layers.move, start, target))
 
 
 # --- [CLIPBOARD]
@@ -280,13 +274,14 @@ def _collection_rows(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[
             call = OperatorCall(collection_state, {"layer": layer, "collection": cell.collection.session_uid, "flag": member.prop.identifier, "value": not on})
             Button(call, text="", icon=member.prop.icon, depress=on).draw(line, context, addon)
 
-    def celled(layer: bpy.types.ViewLayer, held: dict[int, bpy.types.LayerCollection], collection: bpy.types.Collection) -> Option[partial[None]]:
-        return option.of_optional(held.get(collection.session_uid)).map(lambda cell: partial(toggles, layer.name, cell))
-
     return Ok((
         tuple(layer.name for layer in layers),
         tuple(
-            TableRow(label=node.collection, depth=len(ancestors) - 1, cells=tuple(celled(layer, held, node.collection).to_optional() for layer, held in zip(layers, cells)))
+            TableRow(
+                label=node.collection,
+                depth=len(ancestors) - 1,
+                cells=tuple(None if (cell := held.get(node.collection.session_uid)) is None else partial(toggles, layer.name, cell) for layer, held in zip(layers, cells)),
+            )
             for first in layers[:1]
             for node, ancestors in layer_collections(first.layer_collection)
             if ancestors
