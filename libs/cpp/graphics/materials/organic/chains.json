@@ -218,11 +218,18 @@
         },
         "distressed_leather": {
             "synonyms": ["worn leather", "vintage leather"],
-            "width": 0.1,
+            "width": 0.3,
             "stages": [
                 { "stage": "material_hide", "base": "calf" },
                 { "stage": "material_dye", "base": "cognac" },
                 { "stage": "material_currying", "base": "oil" },
+                {
+                    "stage": "material_folding",
+                    "opening": 0.6,
+                    "crushing": { "base": "crushed", "size": 0.12, "count": 4, "slope": 0.1, "evenness": 0.4, "patch": 0.2, "width": 0.0008, "wear": 0.5, "seed": 14 },
+                    "stiffness": { "thickness": 0.0012, "relaxation": 0.03, "softness": 0.5, "crossing": 0.01 },
+                    "face": { "core": [0.42, 0.27, 0.16], "baring": 0.6, "whitening": 0.1, "roughness": 0.7, "tuft": 0.0005, "nap": 0.00002 }
+                },
                 { "stage": "material_leather_wear", "base": "strap" }
             ]
         },
