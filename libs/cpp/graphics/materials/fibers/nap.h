@@ -844,7 +844,7 @@ MEANING("The tuft whose cell holds a point") inline auto material_tufts::over(co
         const float2 spacing = grid.pitch;
         const float told = frequency_clamp(footprint_width(footprint) / metal::min(spacing.x, spacing.y));
         const metal::float2x2 sides(float2(grid.count.x * spacing.x, 0.0F), float2(0.0F, grid.count.y * spacing.y));
-        const Shot_noise number = shot_noise(point, footprint, sides, spacing, 1.0F, safe_div(1.0F + told, 1.0F - told), growth.draw);
+        const Shot_noise number = shot_noise(point, footprint, sides, spacing, 1.0F, growth.draw, safe_div(1.0F + told, 1.0F - told));
         const float2 lean = growth.lean + growth.disorder * number.aside;
         const float many = float(strands);
         const float strand_width = width(yarn.thickness);
