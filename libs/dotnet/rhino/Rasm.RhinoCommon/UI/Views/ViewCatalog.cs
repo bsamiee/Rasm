@@ -53,13 +53,10 @@ internal sealed record ViewCatalog(Seq<HostView> Rows) {
 
     private static IO<Unit> Placed(HostView.Panel panel, Option<IconResource> icon, Rhino.PlugIns.PlugIn plugIn) {
         Type control = HostTypes.Identified<PanelControl>(panel.Id, panel.Identity.Name, panel);
-        return icon.Match(
-            Some: art => art switch {
-                IconResource.Embedded embedded => Register(panel, () => Panels.RegisterPanel(plugIn, control, panel.Presentation.Text, embedded.Assembly, embedded.Id, panel.Kind)),
-                IconResource.Host or IconResource.Inline => Icons.DrawingIcon(art, IconSlot.PanelTab)
-                    .Bind(drawn => Register(panel, () => Panels.RegisterPanel(plugIn, control, panel.Presentation.Text, drawn, panel.Kind))),
-            },
-            None: () => Register(panel, () => Panels.RegisterPanel(plugIn, control, panel.Presentation.Text, icon: null, panelType: panel.Kind)));
+        return icon.Case is IconResource.Embedded embedded
+            ? Register(panel, () => Panels.RegisterPanel(plugIn, control, panel.Presentation.Text, embedded.Assembly, embedded.Id, panel.Kind))
+            : Register(panel, () => Panels.RegisterPanel(plugIn, control, panel.Presentation.Text, icon: null, panelType: panel.Kind))
+                >> icon.Traverse(art => HostPanel.Marked(control, art)).As().Map(static _ => unit);
     }
 
     internal static IO<Unit> Pages(OptionsDialogPage.PageType dialog, Option<RhinoDoc> document, ICollection<OptionsDialogPage> pages)
