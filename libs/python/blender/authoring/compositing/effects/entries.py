@@ -19,6 +19,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.graphs import CameraFrame, effect_group, GroupContext
 from rasm.compositing.operations.blending import Blend
 from rasm.datablocks.animation.curves import animate, Animation, clear_animation, copy_animation
+from rasm.datablocks.ids.blocks import copy_id
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct
@@ -219,9 +220,13 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
             if tree.is_editable and not self._shared(tree):
                 return Ok(tree)
             with ExitStack() as rollback:
-                copy = typed(bpy.types.CompositorNodeTree, tree, tree.copy()).bind(
-                    lambda made: self.ownership.adopt(self.namespace, made, source=self.scene, scope=rollback).bind(
-                        lambda held: write(self.owner, {"node_group": held}, scope=rollback).map(lambda _: held)
+                copy = (
+                    copy_id(tree)
+                    .bind(lambda made: typed(bpy.types.CompositorNodeTree, tree, made))
+                    .bind(
+                        lambda made: self.ownership.adopt(self.namespace, made, source=self.scene, scope=rollback).bind(
+                            lambda held: write(self.owner, {"node_group": held}, scope=rollback).map(lambda _: held)
+                        )
                     )
                 )
                 return commit(copy, rollback, scope)
