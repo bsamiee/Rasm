@@ -5,6 +5,9 @@ Tags:
     - { Name: Imaging_blur_edge, EnumKind: CFClosedEnum }
     - { Name: Imaging_blur_opening, EnumKind: CFClosedEnum }
     - { Name: Imaging_blur_role, EnumKind: CFClosedEnum }
+    - { Name: Imaging_blur_edge, EnumKind: CFClosedEnum }
+    - { Name: Imaging_blur_opening, EnumKind: CFClosedEnum }
+    - { Name: Imaging_blur_role, EnumKind: CFClosedEnum }
     - { Name: Diffusion_tile, EnumKind: CFClosedEnum }
     - { Name: Screen_tile, EnumKind: CFClosedEnum }
     - { Name: Mark_outline, EnumKind: CFClosedEnum }
@@ -104,6 +107,7 @@ Enumerators:
     - { Name: fourier_samples_per_lane, SwiftName: Fourier_tiles.samplesPerLane }
     - { Name: fourier_lines_per_group, SwiftName: Fourier_tiles.linesPerGroup }
     - { Name: convolution_tap_limit, SwiftName: Convolution.tapLimit }
+    - { Name: imaging_blur_most_reads, SwiftName: Imaging_blur_frame.mostReads }
     - { Name: imaging_blur_most_reads, SwiftName: Imaging_blur_frame.mostReads }
     - { Name: warp_sample_limit, SwiftName: Warped_parameters.sampleLimit }
     - { Name: warp_map_limit, SwiftName: Warped_parameters.mapLimit }
