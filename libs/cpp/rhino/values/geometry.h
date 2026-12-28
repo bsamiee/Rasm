@@ -65,12 +65,6 @@ typedef struct rhino_arc {
     rhino_interval angle;
 } rhino_arc;
 
-typedef struct rhino_ellipse {
-    rhino_plane plane;
-    double radius1;
-    double radius2;
-} rhino_ellipse;
-
 typedef struct rhino_sphere {
     rhino_plane plane;
     double radius;
