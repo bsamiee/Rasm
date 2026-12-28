@@ -256,5 +256,5 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
     };
     const float2 sum = viewport::exposed(settings, suns, surface, pixel, before, visible);
     total.write(float4(sum, 0.0F, 1.0F), pixel);
-    output.write(viewport::exposure_texel(settings.reading, sum, surface.coverage), pixel);
+    output.write(viewport::exposure_texel(settings, sum, surface.coverage), pixel);
 }

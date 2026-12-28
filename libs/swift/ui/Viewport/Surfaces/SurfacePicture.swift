@@ -13,6 +13,14 @@ public enum SurfaceAppearance: Equatable, Sendable {
     case headlit(shade: Float = 0.35)
     case toned(SurfaceTones)
     case measured(SurfaceMeasure, ColorScale, under: SurfaceShade? = nil)
+    case exposed(SurfaceExposure, ColorScale, pace: Int = 1)
+
+    var exposure: SurfaceExposure? {
+        switch self {
+        case .plain, .headlit, .toned, .measured: nil
+        case .exposed(let exposure, _, _): exposure
+        }
+    }
 }
 
 @MemberwiseInit(.public) public struct SurfaceTones: Sendable {
@@ -50,6 +58,7 @@ extension viewport_relief: Equatable { public static func == (lhs: Self, rhs: Se
     public var normals: (any MTLTexture)? = nil
     public var identities: (any MTLTexture)? = nil
     public var color: (any MTLTexture)? = nil
+    public var light: (any MTLTexture)? = nil
     public var camera: Camera
     public var pixel: Float = 1
     public var colors: [SIMD4<Float>] = []
@@ -105,6 +114,11 @@ extension SurfacePicture {
             let light = try shade.map { shade throws(RenderingError) in (shade: shade, measured: try measured(.light(shade.light), graph: &graph)) }
             let colored = try scale.pass(values, covering: .y, lit: light.map { light in (light.measured.values, light.shade.levels) }, into: picture)
             return [read] + [light?.measured.pass].compactMap(\.self) + [colored]
+        case .exposed(_, let scale, _):
+            switch light {
+            case let light?: return [try scale.pass(light, covering: .y, into: picture)]
+            case nil: throw .unmet(.requiredInput)
+            }
         }
     }
 

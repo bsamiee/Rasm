@@ -34,7 +34,8 @@ internal import simd
 
 extension viewport_exposure: Equatable {
     public static let standard = Self(
-        camera: .init(), up: packed_float3(x: 0, y: 0, z: 1), reading: .received, suns: 0, rim: 1, falloff: 0, rays: 1, contrast: 0, lift: 0.01, reach: 1_000, mask: UInt32(UInt8.max), sequence: 0)
+        camera: .init(), up: packed_float3(x: 0, y: 0, z: 1), reading: .received, suns: 0, rim: 1, falloff: 0, rays: 1, contrast: 0, lift: 0.01, reach: 1_000, mask: UInt32(UInt8.max), sequence: 0,
+        whole: 0)
 
     public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) }
 }
@@ -66,6 +67,7 @@ extension SurfaceExposure {
             let share = Float(max(1, repeats))
             let lit = try risen.map { sun throws(RenderingError) in viewport_sun(direction: try direction(sun.toward), light: sun.light / share) }
             let suns = lit.isEmpty ? [viewport_sun()] : lit
+            exposure.whole = risen.reduce(0) { sum, sun in sum + sun.light }
             (exposure.rim, exposure.suns, exposure.sequence) = (Float(cos(angularRadius)), UInt32(clamping: suns.count), record.sequence &+ UInt32(truncatingIfNeeded: number))
             return (exposure, suns)
         case .sky(_, let contrast):
@@ -75,15 +77,20 @@ extension SurfaceExposure {
     }
 
     func round(_ number: Int, from camera: shading_camera_view) throws(RenderingError) -> (record: viewport_exposure, suns: [viewport_sun]) {
-        let (turn, part) = number.quotientAndRemainder(dividingBy: rounds / max(1, repeats))
-        let first = part * Self.most
-        let count = min(Self.most, spent - first)
-        var (exposure, suns) = try self.turn(turn, from: camera)
-        let isSky = suns.isEmpty
-        (exposure.suns, exposure.rays) = isSky ? (0, UInt32(count)) : (UInt32(count), 1)
-        exposure.sequence &+= isSky ? UInt32(first) : 0
-        suns = isSky ? [viewport_sun()] : Array(suns[first..<(first + count)])
-        return (exposure, suns)
+        let parts = rounds / max(1, repeats)
+        let (turn, part) = number.quotientAndRemainder(dividingBy: parts)
+        let whole = try self.turn(turn, from: camera)
+        var exposure = whole.record
+        switch source {
+        case .suns:
+            let suns = stride(from: part, to: whole.suns.count, by: parts).map { index in whole.suns[index] }
+            exposure.suns = UInt32(suns.count)
+            return (exposure, suns)
+        case .sky:
+            let first = part * Self.most
+            (exposure.rays, exposure.sequence) = (UInt32(min(Self.most, spent - first)), exposure.sequence &+ UInt32(first))
+            return (exposure, [viewport_sun()])
+        }
     }
 }
 

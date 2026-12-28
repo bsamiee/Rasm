@@ -76,5 +76,5 @@ struct Written_surface {
     const auto visible = [&](const float3 direction) { return float(!present(terrain.crossing(origin, direction, settings.reach))); };
     const float2 sum = viewport::exposed(settings, suns, surface, pixel, before, visible);
     total.write(float4(sum, 0.0F, 1.0F), pixel);
-    write_bound(output, viewport::exposure_texel(settings.reading, sum, surface.coverage), pixel);
+    write_bound(output, viewport::exposure_texel(settings, sum, surface.coverage), pixel);
 }

@@ -103,6 +103,7 @@ typedef struct viewport_exposure {
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance after which nothing hides light");
     uint32_t mask MEANING("Bits of the instances that hide light in the low 8. Any above them where curves are among those");
     uint32_t sequence MEANING("Rays spent before this pass, so passes add up");
+    float whole PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light the suns of all passes send, so what arrived so far stands for all of it while passes still add up. 0 for the sum alone");
 } viewport_exposure;
 
 static_assert(sizeof(viewport_occlusion) == 200U && alignof(viewport_occlusion) == 4U && __builtin_offsetof(viewport_occlusion, filter) == 188U);
@@ -111,7 +112,7 @@ static_assert(__builtin_offsetof(viewport_shadow, sun) == 192U && __builtin_offs
 static_assert(sizeof(viewport_reflection) == 252U && alignof(viewport_reflection) == 4U);
 static_assert(__builtin_offsetof(viewport_reflection, environment) == 196U && __builtin_offsetof(viewport_reflection, reach) == 212U);
 static_assert(sizeof(viewport_sun) == 16U && alignof(viewport_sun) == 4U);
-static_assert(sizeof(viewport_exposure) == 212U && alignof(viewport_exposure) == 4U);
+static_assert(sizeof(viewport_exposure) == 216U && alignof(viewport_exposure) == 4U);
 static_assert(__builtin_offsetof(viewport_exposure, reading) == 172U && __builtin_offsetof(viewport_exposure, lift) == 196U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -144,12 +145,12 @@ template <typename Suns, typename Visible>
     });
 }
 
-static inline auto exposure_texel(const viewport_exposure_reading reading, const float2 total, const float coverage) -> float4 {
+static inline auto exposure_texel(const viewport_exposure settings, const float2 total, const float coverage) -> float4 {
     const float share = safe_div(total.x, total.y);
     const auto number = [&] {
-        switch (reading) {
+        switch (settings.reading) {
         case viewport_exposure_reading_received:
-            return total.x;
+            return settings.whole > 0.0F ? share * settings.whole : total.x;
         case viewport_exposure_reading_share:
             return share;
         case viewport_exposure_reading_shade:
