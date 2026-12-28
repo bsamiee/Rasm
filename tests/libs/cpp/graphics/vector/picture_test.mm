@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string_view>
@@ -19,10 +20,10 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/vector/drawing.hpp"
 #include "graphics/vector/drawings.h"
 #include "graphics/vector/paints.h"
+#include "graphics/vector/paths.h"
 #include "graphics/vector/picture.h"
 #include "testing/tolerance.hpp"
 
@@ -106,16 +107,16 @@ auto on_metal_4(const Canvas& canvas, id<MTLTexture> output, std::invocable<id<M
     CHECK(retained != nil);
 }
 
-auto recorded(vector_picture& picture, const vector_results* results, id<NSObject> commands, const scheduling_attachments* attachments = nullptr) -> id {
-    scheduling_commands lent{.current = commands, .attachments = attachments};
+auto recorded(vector_picture& picture, std::optional<const vector_results&> results, id<NSObject> commands, std::optional<const scheduling_attachments&> attachments = std::nullopt) -> id {
+    scheduling_commands lent{.current = commands, .attachments = attachments ? &*attachments : nullptr};
     void* retained = nullptr;
-    done([&](void** error) { return vector_picture_draw(&picture, results, &lent, &retained, error); });
+    done([&](void** error) { return vector_picture_draw(&picture, results ? &*results : nullptr, &lent, &retained, error); });
     return (__bridge_transfer id)retained;
 }
 
 auto blended(vector_picture& picture, id<NSObject> encoder, std::uint32_t samples) -> id {
     const scheduling_attachments attachments{.color_formats = {MTLPixelFormatRGBA32Float}, .sample_count = samples};
-    return recorded(picture, nullptr, encoder, &attachments);
+    return recorded(picture, std::nullopt, encoder, attachments);
 }
 
 template <std::uint32_t Samples>
@@ -166,7 +167,7 @@ auto written_3(const Canvas& canvas, vector_picture& picture, id<MTLTexture> out
 auto written_4(const Canvas& canvas, vector_picture& picture, id<MTLTexture> output) -> void {
     on_metal_4(canvas, output, [&](id<MTL4CommandBuffer> commands) {
         const vector_results results{.color = output};
-        return recorded(picture, &results, commands);
+        return recorded(picture, results, commands);
     });
 }
 
@@ -247,7 +248,6 @@ TEST_CASE("A picture refuses a drawing, a view or a result it cannot draw, and d
         const auto invalid = [](std::invocable<void**> auto call) {
             const auto [status, error] = answered(call);
             CHECK(status == scheduling_status_invalid);
-            CHECK(error.localizedDescription.length > 0U);
             return error;
         };
         auto broken = drawing;
@@ -255,17 +255,18 @@ TEST_CASE("A picture refuses a drawing, a view or a result it cannot draw, and d
         const auto stated = broken.stated();
         std::unique_ptr<vector_picture, std::constant_wrapper<vector_picture_destroy>> none{};
         NSError* const refusal = invalid([&](void** error) { return vector_picture_create(canvas.session.get(), &stated, std::out_ptr(none), error); });
+        CHECK(refusal.localizedDescription.length > 0U);
         CHECK([refusal.localizedFailureReason isEqualToString:@"shapes.path"]);
         CHECK(none == nullptr);
         const auto picture = canvas.picture(drawing);
         auto empty = drawing.view;
         empty.extent[0] = 0U;
         const vector_preparation blank{.picture = picture.get(), .views = &empty, .view_count = 1U};
-        invalid([&](void** error) { return vector_picture_prepare(&blank, 1U, error); });
+        CHECK(invalid([&](void** error) { return vector_picture_prepare(&blank, 1U, error); }).localizedDescription.length > 0U);
         Canvas::prepare(*picture, std::span{&drawing.view, 1UZ});
         const auto target = canvas.target();
         const vector_results unmade{.color = target, .inks = target};
-        invalid([&](void** error) { return vector_picture_draw(picture.get(), &unmade, nullptr, nullptr, error); });
+        CHECK(invalid([&](void** error) { return vector_picture_draw(picture.get(), &unmade, nullptr, nullptr, error); }).localizedDescription.length > 0U);
         Canvas::draw(*picture, {.color = target});
         check_square(target);
     }

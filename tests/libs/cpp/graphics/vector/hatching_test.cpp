@@ -5,10 +5,8 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <numbers>
 #include <ranges>
-#include <span>
 #include <vector>
 
 #include "graphics/shading/vectors.h"
@@ -62,11 +60,11 @@ struct Hatched_plate {
         return made;
     }
 
-    auto paths() const -> const vector_paths& { return *reinterpret_cast<const vector_paths*>(storage.data()); }
+    auto paths() const -> const vector_paths& { return *static_cast<const vector_paths*>(__builtin_assume_aligned(storage.data(), alignof(vector_paths))); }
 
     auto lines() const -> std::vector<std::array<simd_double2, 2>> {
         std::vector<vector_curve> curves(vector_paths_outline(paths(), nullptr, nullptr, nullptr).curve_count);
-        vector_paths_outline(paths(), curves.data(), nullptr, nullptr);
+        REQUIRE(vector_paths_outline(paths(), curves.data(), nullptr, nullptr).curve_count == curves.size());
         return curves
                | std::views::transform([](const vector_curve& curve) static { return std::array{simd_double(simd_float2(curve.start)), simd_double(simd_float2(curve.end))}; })
                | std::ranges::to<std::vector>();

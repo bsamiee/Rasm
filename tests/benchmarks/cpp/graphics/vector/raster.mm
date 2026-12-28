@@ -19,6 +19,7 @@
 
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
+#include "graphics/scheduling/queue.h"
 #include "graphics/session/session.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/primitives.h"
