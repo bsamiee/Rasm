@@ -33,7 +33,7 @@ The [surface record](../../libs/cpp/graphics/materials/texel.h) names the proper
 
 ## [02]-[MEASURED_OPTICS]
 
-Keep the source with each optical value. The [color samples](../../libs/cpp/graphics/shading/surfaces/measured_colors.h) give linear Rec.709 means and deviations. A lone sample gives no estimate of population spread. The [optical records](../../libs/cpp/graphics/shading/surfaces/substances.h) distinguish measurements, fits and assumptions even within one pigment.
+Keep the source with each optical value. The [optical records](../../libs/cpp/graphics/shading/surfaces/substances.h) distinguish measurements, fits and assumptions even within one pigment. Colors of whole substances give linear Rec.709 means and deviations with the count of samples, as a lone sample gives no estimate of population spread.
 
 | [INDEX] | [QUANTITY]            | [EXAMPLES]                                                                                                                         |
 | :-----: | :-------------------- | :--------------------------------------------------------------------------------------------------------------------------------- |
@@ -50,6 +50,9 @@ Keep the source with each optical value. The [color samples](../../libs/cpp/grap
 - Take index and extinction per band for a metal under a thin film, as reflectance alone loses the phase that colors the film
 - Keep the core and haze together in a two-lobe fit. The blue acrylic fit assigns 0.625 of the reflection to the broader lobe
 - Mix pigments by absorption and scattering, so hue shifts with density as it does in fired clay, dye and paint
+- Mix two colorants over the eight bands of `Band_spectrum`, which end at 380, 440, 470, 500, 530, 560, 590, 620 and 781 nm and weigh the CIE 1931 observer under D65. One color made darker or paler can stay in RGB
+- Give a pigment the index, size and packing of its grains. Grains near the index of their binder hide little (chalk in oil), coarse ones shade themselves, and crowded ones turn back less light
+- State oxides dissolved in a glass as absorption per meter for each ion, as they scatter nothing
 
 ## [03]-[FORMATION]
 
