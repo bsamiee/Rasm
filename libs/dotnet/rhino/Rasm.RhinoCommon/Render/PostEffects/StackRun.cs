@@ -84,6 +84,9 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         init;
     }
     public Option<NodaTime.Duration> Time { get; init; }
+
+    [Description("Shot the frame belongs to, for effects that read other frames of it. Without one every frame is the one drawn")]
+    public Option<FrameSequence> Shot { get; init; }
     public Option<CameraView> Camera { get; init; }
     public Option<CameraView> PreviousCamera { get; init; }
     public Option<OutputDepth> Depth { get; init; }
@@ -122,8 +125,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     private IO<EffectContext> Scene(
         PixelExtent size, PixelExtent source, Seq<PlaneRole> held, Option<IO<PixelFrame>> subject, EffectNeeds needs, Option<Rectangle> window, bool loaded)
         => from view in Camera.Map(static chosen => IO.pure(Some(chosen))).IfNone(() => Document.Traverse(static doc => RenderView.Rendering.Read(doc)).As())
-           from camera in Windowed(view, source, size, window)
-           from previous in Windowed(PreviousCamera, source, size, window)
+           from camera in IO.lift(Windowed(view, source, size, window))
+           from previous in IO.lift(Windowed(PreviousCamera, source, size, window))
            let meters = view.Map(static chosen => (float)LengthUnit.Scale(chosen.Unit, in LengthUnit.Meters))
            from lights in Document.Traverse(doc => Lit(doc, needs.Lights, view)).As()
            from owners in Owned(needs.Owners)
@@ -139,11 +142,40 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                Subject = foreground.Map(mask => Windowed(Picture.Of(mask), mask.Size, size, Sampling.Linear, window.Filter(_ => mask.Size.Equals(source)))),
                Time = Time,
                Rendering = Rendering,
-               Guides = toHashMap(needs.RequestedGuides.Filter(role => held.Exists(kept => kept == role))
-                   .Map(role => (role, Windowed(role.Measured(new Picture.Guide(role), loaded ? size : source, meters), source, size, Sampled(role), window, loaded)))),
+               Guides = Measured(needs.RequestedGuides, held, static role => new Picture.Guide(role), loaded ? size : source, meters)
+                   .Map((role, plane) => Windowed(plane, source, size, Sampled(role), window, loaded)),
            }, static (context, samples) => context with { Samples = samples })
            from entered in IO.lift(Position.Fold(Fin.Succ(started), static (held, position) => held.Bind(context => position.Entered(context))))
-           select entered;
+           from shot in Shot.Filter(_ => needs.Shot).Traverse(frames => frames.Opened(window.IsSome ? source : size, (frame, asked) => Saved(frame, asked, entered, source, needs, window, meters))).As()
+           select entered with { Shot = shot };
+
+    private Fin<(Picture Input, EffectContext Context)> Saved(
+        SavedFrame frame, Option<PixelExtent> asked, EffectContext context, PixelExtent source, EffectNeeds needs, Option<Rectangle> window, Option<float> meters) {
+        Option<Rectangle> part = window.Filter(_ => asked.IsNone);
+        PixelExtent size = asked.IfNone(context.Extent);
+        PixelExtent whole = part.IsSome ? source : frame.Extent;
+        Seq<PlaneRole> held = frame.Guides.Map(static guide => guide.Plane).Strict();
+        Picture light = frame.Plane(RenderChannel.Rgba, FramePlanes.Light(Working));
+        return from camera in Windowed(Some(frame.Camera), whole, size, part)
+               from previous in Windowed(frame.PreviousCamera, whole, size, part)
+               from clean in SourceDenoise.Filter(_ => Cleans).Traverse(denoise => Cleaned(denoise, light, frame.Extent, Working, held, Plane)).As()
+               select (Placed(clean.Flatten().IfNone(light), Sampling.Lanczos), context with {
+                   Extent = size,
+                   Window = part.Bind(_ => context.Window),
+                   Camera = camera,
+                   PreviousCamera = previous,
+                   Owners = frame.Owners.Filter((owner, _) => needs.Owners.Exists(wanted => wanted == owner)),
+                   Subject = context.Subject.Map(_ => Windowed(new Picture.Filtered(frame.Subject(Working), new ImageFilter.Scale(whole, Sampling.Linear)), whole, size, Sampling.Linear, part)),
+                   Guides = Measured(needs.RequestedGuides, held, Plane, frame.Extent, meters).Map((role, plane) => Placed(plane, Sampled(role))),
+               });
+
+        Picture Plane(PlaneRole role) => RenderGuide.For(role).Map(guide => frame.Plane(guide.Channel, new PixelContent.Values())).IfNone(new Picture.Guide(role));
+
+        Picture Placed(Picture picture, Sampling sampling) => Windowed(Scaled(picture, frame.Extent, whole, sampling), whole, size, sampling, part);
+    }
+
+    private static HashMap<PlaneRole, Picture> Measured(Seq<PlaneRole> wanted, Seq<PlaneRole> held, Func<PlaneRole, Picture> plane, PixelExtent extent, Option<float> meters)
+        => toHashMap(wanted.Filter(role => held.Exists(kept => kept == role)).Map(role => (role, role.Measured(plane(role), extent, meters))));
 
     private IO<HashMap<Guid, ushort>> Owned(Seq<Guid> owners)
         => owners.IsEmpty
@@ -152,10 +184,10 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                 Some: captured => IO.pure(toHashMap(owners.Choose(owner => captured.Find(owner).Map(id => (owner, id))))),
                 None: () => IO.lift(() => toHashMap(owners.Choose(owner => Document.Map(doc => (owner, RenderOwnerId.Channeled(doc, owner)))))).OnMainThread);
 
-    private static IO<Option<Camera>> Windowed(Option<CameraView> view, PixelExtent source, PixelExtent size, Option<Rectangle> window)
-        => IO.lift(view.Traverse(camera => window.Match(
+    private static Fin<Option<Camera>> Windowed(Option<CameraView> view, PixelExtent source, PixelExtent size, Option<Rectangle> window)
+        => view.Traverse(camera => window.Match(
             Some: crop => camera.Sized(new Size(source.Width, source.Height)).Bind(full => full.Cropped(crop)),
-            None: () => camera.Sized(new Size(size.Width, size.Height))).Bind(static chosen => chosen.Imaging)).As());
+            None: () => camera.Sized(new Size(size.Width, size.Height))).Bind(static chosen => chosen.Imaging)).As();
 
     private static Picture Windowed(Picture input, PixelExtent source, PixelExtent size, Sampling sampling, Option<Rectangle> window, bool loaded = false)
         => loaded ? input : window.Match(
@@ -261,15 +293,15 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     private IO<Option<PixelFrame>> Cleaned(FrameSource source, Denoise denoise) {
         PixelExtent extent = source.Light.Size;
-        EffectContext context = new(extent, source.Working, Display) {
-            Guides = toHashMap(denoise.Guides.Roles.Filter(source.Planes.ContainsKey).Map(role => (role, role.Measured(new Picture.Guide(role), extent, None)))),
-        };
-        return from result in IO.lift(denoise.Pass(new Picture.Frame(), context))
+        return from cleaned in IO.lift(Cleaned(denoise, new Picture.Frame(), extent, source.Working, source.Roles, static role => new Picture.Guide(role)))
                from renderer in Drawing
-               from filtered in result.Bind(static effect => effect is EffectResult.Replacement picture ? Some(picture.Pass) : None)
-                   .Traverse(pass => renderer.Rendered(pass, source.Pixels(extent)).Map(frame => frame.As(frame.Content.Encoded(source.Light.Content.Encoding)))).As()
+               from filtered in cleaned.Traverse(pass => renderer.Rendered(pass, source.Pixels(extent)).Map(frame => frame.As(frame.Content.Encoded(source.Light.Content.Encoding)))).As()
                select filtered;
     }
+
+    private Fin<Option<Picture>> Cleaned(Denoise denoise, Picture light, PixelExtent extent, Gamut working, Seq<PlaneRole> held, Func<PlaneRole, Picture> plane)
+        => denoise.Pass(light, new EffectContext(extent, working, Display) { Guides = Measured(denoise.Guides.Roles, held, plane, extent, None) })
+            .Map(static result => result.Bind(static effect => effect is EffectResult.Replacement picture ? Some(picture.Pass) : None));
 
     // --- [WINDOWS]
 
