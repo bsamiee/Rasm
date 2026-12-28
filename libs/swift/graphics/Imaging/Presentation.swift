@@ -145,23 +145,6 @@ internal import simd
     }
 }
 
-public enum ImageGuide: Sendable {
-    case depth(shading_camera_depth)
-    case normals
-
-    public static func depth(metersPerUnit scale: Float) -> Self { .depth(shading_camera_depth(scale: scale, offset: 0, empty: .infinity, reciprocal: 0)) }
-
-    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([source], target)
-        switch self {
-        case .depth(let coding):
-            try RenderingError.require(coding.scale.isFinite && coding.scale != 0 && coding.offset.isFinite && !coding.empty.isNaN, .parameters)
-            return [ImageGPU.kernel("depth_meters", into: target, reading: [source], buffers: [.value(coding)])]
-        case .normals: return [ImageGPU.kernel("unit_normals", into: target, reading: [source])]
-        }
-    }
-}
-
 extension imaging_reference_lighting {
     public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let lamps = unsafe UnsafeBufferPointer(start: highlights.first, count: Int(highlights.count))

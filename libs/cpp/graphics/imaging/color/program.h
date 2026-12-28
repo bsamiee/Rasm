@@ -3,9 +3,10 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "records.h"
+#include "step_arguments.h"
 
 #ifdef __METAL_VERSION__
+#include "aces.h"
 #include "channels.h"
 #include "dither.h"
 #include "gamuts.h"
@@ -13,50 +14,65 @@
 #include "graphics/imaging/camera/vignetting.h"
 #include "graphics/imaging/film/emulsions.h"
 #include "graphics/imaging/masks/keying.h"
+#include "graphics/shading/color/transfers.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "layers.h"
 #include "luts.h"
-#include "night_vision.h"
 #include "tone.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 #define IMAGING_COLOR_STEPS(STEP) \
-    STEP(affine, "affine", straight, affine_applied, affine_applied) \
-    STEP(range, "range", straight, range_applied, range_applied) \
-    STEP(exposure, "imaging_exposure", straight, exposure_applied, exposure_applied) \
-    STEP(primary, "primary", straight, primary_applied, primary_applied) \
-    STEP(cdl, "cdl", straight, cdl_applied, cdl_applied) \
-    STEP(wheels, "wheels", straight, wheels_applied, wheels_applied) \
-    STEP(tone_zones, "tone", straight, tone_applied, tone_zones_from<Table_texels>) \
-    STEP(rgb_curve, "rgb_curve", straight, rgb_curve_applied, rgb_curve_from<Table_texels>) \
-    STEP(hue_curve, "hue_curve", straight, hue_curve_applied, hue_curve_from<Table_texels>) \
-    STEP(selective_grade, "imaging_selective_grade", straight, selective_grade_applied, selective_grade_applied) \
-    STEP(moves, "imaging_color_moves", straight, color_moves_applied, color_moves_applied) \
-    STEP(selective_color, "selective_color", straight, selective_color_applied, selective_color_from<Table_texels>) \
-    STEP(ramp, "ramp", straight, ramp_applied, ramp_from<Table_texels>) \
-    STEP(cube, "cube", straight, cube_applied, cube_from<Table_texels>) \
-    STEP(channel_curve, "channel_curve", straight, channel_curve_applied, channel_curve_from<Table_texels>) \
-    STEP(night_vision, "night_sight", straight, night_sight_applied, night_sight_applied) \
-    STEP(gamut_compression, "gamut_compression", straight, gamut_compression_applied, gamut_compression_applied) \
-    STEP(gamut_fit, "imaging_gamut_fit", straight, gamut_fit_applied, gamut_fit_applied) \
-    STEP(gamut_check, "gamut_check", straight, gamut_check_applied, gamut_check_applied) \
-    STEP(negative_desaturation, "negative_desaturation", straight, negative_desaturation_applied, negative_desaturation_applied) \
-    STEP(eetf, "eetf", straight, eetf_applied, eetf_applied) \
-    STEP(transfer, "imaging_transfer", straight, transferred, transferred) \
-    STEP(tone_sigmoid, "tone_curve_sigmoid", straight, tone_curve_applied<Tone_curve_sigmoid_parameters>, tone_curve_applied<Tone_curve_sigmoid_parameters>) \
-    STEP(tone_rational, "tone_curve_rational", straight, tone_curve_applied<Tone_curve_rational_parameters>, tone_curve_applied<Tone_curve_rational_parameters>) \
-    STEP(tone_segmented, "tone_curve_segmented", straight, tone_curve_applied<Tone_curve_segmented_parameters>, tone_curve_applied<Tone_curve_segmented_parameters>) \
-    STEP(tone_logarithmic, "tone_curve_logarithmic", straight, tone_curve_applied<Tone_curve_logarithmic_parameters>, tone_curve_applied<Tone_curve_logarithmic_parameters>) \
-    STEP(tone_neutral, "pbr_neutral", straight, pbr_neutral_applied, pbr_neutral_applied) \
-    STEP(fill, "color_fill", premultiplied, color_fill_applied, color_fill_applied) \
-    STEP(screen_key, "imaging_screen_key", premultiplied, screen_key_applied, screen_key_applied) \
-    STEP(threshold_matte, "threshold_matte", premultiplied, threshold_matte_applied, threshold_matte_applied) \
-    STEP(quantized, "quantized", straight, quantized_applied, quantized_from<Table_texels>) \
-    STEP(channels, "channels", straight, channels_applied, channels_applied) \
-    STEP(film, "film", straight, film_applied, film_from) \
-    STEP(lens_vignette, "lens_vignette", premultiplied, lens_vignette_applied, lens_vignette_from<Table_texels>)
+    STEP(affine, straight, affine_applied) \
+    STEP(range, straight, range_applied) \
+    STEP(exposure, straight, exposure_applied) \
+    STEP(primary, straight, primary_applied) \
+    STEP(cdl, straight, cdl_applied) \
+    STEP(wheels, straight, wheels_applied) \
+    STEP(tone, straight, tone_applied) \
+    STEP(rgb_curve, straight, rgb_curve_applied) \
+    STEP(hue_curve, straight, hue_curve_applied) \
+    STEP(selective_grade, straight, selective_grade_applied) \
+    STEP(color_moves, straight, color_moves_applied) \
+    STEP(selective_color, straight, selective_color_applied) \
+    STEP(ramp, straight, ramp_applied) \
+    STEP(cube, straight, cube_applied) \
+    STEP(channel_curve, straight, channel_curve_applied) \
+    STEP(night_sight, straight, night_sight_applied) \
+    STEP(gamut_compression, straight, gamut_compression_applied) \
+    STEP(gamut_fit, straight, gamut_fit_applied) \
+    STEP(gamut_check, straight, gamut_check_applied) \
+    STEP(negative_desaturation, straight, negative_desaturation_applied) \
+    STEP(eetf, straight, eetf_applied) \
+    STEP(aces, straight, aces_applied) \
+    STEP(transfer, straight, transferred) \
+    STEP(tone_curve_sigmoid, straight, tone_curve_applied<Tone_curve_sigmoid_parameters>) \
+    STEP(tone_curve_rational, straight, tone_curve_applied<Tone_curve_rational_parameters>) \
+    STEP(tone_curve_segmented, straight, tone_curve_applied<Tone_curve_segmented_parameters>) \
+    STEP(tone_curve_logarithmic, straight, tone_curve_applied<Tone_curve_logarithmic_parameters>) \
+    STEP(tone_curve_neutral, straight, tone_curve_neutral_applied) \
+    STEP(color_fill, premultiplied, color_fill_applied) \
+    STEP(screen_key, premultiplied, screen_key_applied) \
+    STEP(threshold_matte, premultiplied, threshold_matte_applied) \
+    STEP(quantized, straight, quantized_applied) \
+    STEP(channels, straight, channels_applied) \
+    STEP(film, straight, film_applied) \
+    STEP(lens_vignette, premultiplied, lens_vignette_applied)
+
+#define IMAGING_PICTURE_STEPS(STEP) \
+    STEP(photoreceptor, straight, photoreceptor_applied) \
+    STEP(halftone, straight, halftone_applied) \
+    STEP(difference_shown, premultiplied, difference_applied) \
+    STEP(matte, straight, matte_applied) \
+    STEP(world_position, straight, world_position_applied) \
+    STEP(depth, straight, depth_applied) \
+    STEP(normals, straight, normals_applied) \
+    STEP(reciprocal, straight, reciprocal_applied) \
+    STEP(opaque, straight, opaque_applied)
+
+#define IMAGING_STEP_QUOTED(name) #name
+#define IMAGING_STEP_NAME(step) IMAGING_STEP_QUOTED(imaging_##step)
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -90,23 +106,39 @@ static_assert(sizeof(imaging_color_step) == sizeof(metal_step_header) && alignof
 
 #ifndef __METAL_VERSION__
 MEANING("Name of the stitched function of a step") static inline const char* _Nonnull imaging_color_step_name(const imaging_color_step_code code) {
-#define IMAGING_COLOR_STEP_NAME(step, name, ...) code == imaging_color_step_code_##step ? name:
+#define IMAGING_COLOR_STEP_NAME(step, ...) code == imaging_color_step_code_##step ? IMAGING_STEP_NAME(step):
     return IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_NAME) "";
 #undef IMAGING_COLOR_STEP_NAME
 }
 
 MEANING("Form of the color that function takes and returns") static inline metal_pixel_alpha imaging_color_step_alpha(const imaging_color_step_code code) {
-#define IMAGING_COLOR_STEP_ALPHA(step, name, alpha, ...) code == imaging_color_step_code_##step ? metal_pixel_alpha_##alpha:
+#define IMAGING_COLOR_STEP_ALPHA(step, alpha, ...) code == imaging_color_step_code_##step ? metal_pixel_alpha_##alpha:
     return IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_ALPHA) metal_pixel_alpha_straight;
 #undef IMAGING_COLOR_STEP_ALPHA
 }
 
 #else
-inline auto film_from(const float3 color, const Film_parameters, const Table_texels table) -> float3 { return Film_table{table}(color); }
+inline auto film_applied(const float3 color, const Film_parameters parameters, const Step_payload payload) -> float3 { return Film_table{payload.texels(parameters.table)}(color); }
 
-inline auto film_applied(const float3 color, const Film_parameters parameters) -> float3 { return Film_table{parameters.table}(color); }
-
-inline auto lens_vignette_applied(const float4 color, const Step_site site, const Lens_vignette vignette) -> float4 { return lens_vignette_from(color, site, vignette, vignette.color); }
+template <bool Inverted>
+inline auto agx_log(const float3 light) -> float3 {
+    const float below = 10.0F;
+    const float above = 15.0F;
+    const float slope = 1.0F / (below + above);
+    const float black = 0.18F * metal::exp2(-below);
+    const float offset = -slope * metal::log2(black);
+    const float toe = slope / (black * 0x1.62E430p-1F);
+    const Log_curve_parameters curve = {
+        .log2_slope = {slope, slope, slope},
+        .log_side_offset = {offset, offset, offset},
+        .linear_side_slope = {1.0F, 1.0F, 1.0F},
+        .linear_side_offset = {0.0F, 0.0F, 0.0F},
+        .has_camera = 1U,
+        .linear_side_break = {black, black, black},
+        .linear_slope = {toe, toe, toe},
+    };
+    return log_curve_applied(curve, light, Inverted);
+}
 
 // --- [STEPS]
 
@@ -142,9 +174,9 @@ template <auto& Applied, metal_pixel_alpha Alpha, typename Answers>
 template <typename Answers>
 [[gnu::always_inline]] inline auto color_stepped(const float4 color, const Step_site site, const device uchar* const step, const thread Answers& answers, const uint place) -> float4 {
     switch (reinterpret_cast<const device imaging_color_step*>(step)->code) {
-#define IMAGING_COLOR_STEP_RUN(code, name, alpha, texture, view) \
+#define IMAGING_COLOR_STEP_RUN(code, alpha, applied) \
     case imaging_color_step_code_##code: \
-        return straight_worked<view, metal_pixel_alpha_##alpha>(color, site, step, answers, place);
+        return straight_worked<applied, metal_pixel_alpha_##alpha>(color, site, step, answers, place);
         IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_RUN)
 #undef IMAGING_COLOR_STEP_RUN
     }

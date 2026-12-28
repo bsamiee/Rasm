@@ -18,19 +18,6 @@ extension ColorRecord {
 
 // --- [PROGRAMS]
 
-public struct ImageAcesTables: Sendable {
-    public let texture: any MTLTexture
-    public let passes: [Pass]
-    fileprivate let rendering: Aces_rendering
-
-    public init(_ rendering: Aces_rendering, on device: any MTLDevice) throws(RenderingError) {
-        try RenderingError.require((1...12).contains(rendering.nominal_length), .parameters)
-        self.rendering = rendering
-        texture = try ImageGPU.texture(on: device, width: 362, height: 2, format: .rgba32Float, storage: .private, usage: [.shaderRead, .shaderWrite])
-        passes = [ImageGPU.kernel("aces_rendering", into: texture, buffers: [.value(rendering)])]
-    }
-}
-
 public struct ImageColorStep: Sendable {
     fileprivate let function: String
     fileprivate let bytes: Data
@@ -49,16 +36,12 @@ public struct ImageColorStep: Sendable {
         bytes = Data(of: [header]) + body + padding
     }
 
-    public init(_ step: ColorStep, on device: any MTLDevice) throws(RenderingError) {
-        let stated = try step.standalone().bytes
+    public init(_ step: ColorStep) throws(RenderingError) {
+        let record = step.authored
+        try RenderingError.require(record.members.isEmpty && record.controls.isEmpty, .parameters)
         let form = imaging_color_step_alpha(step.code)
-        let textures = try step.tables.filter { held in held.table != .empty }.map { held throws(RenderingError) in
-            (place: MemoryLayout<imaging_color_step>.stride + held.place, texture: try ImageGPU.table(held.table.texels, on: device, rowWidth: held.table.width))
-        }
-        (function, reads, alpha) = (step.code.function, textures.map(\.texture), (form, form))
-        bytes = textures.reduce(into: stated + Data(count: RecordArena.aligned(stated.count) - stated.count)) { bytes, held in
-            withUnsafeBytes(of: metal_table_texture(handle: held.texture.gpuResourceID._impl)) { handle in unsafe bytes.replaceSubrange(held.place..<(held.place + handle.count), with: handle) }
-        }
+        (function, reads, alpha) = (step.code.function, [], (form, form))
+        bytes = record.bytes + Data(count: RecordArena.aligned(record.bytes.count) - record.bytes.count)
     }
 
     public init<Record: ColorRecord & BitwiseCopyable>(_ record: Record, attaching handles: [(WritableKeyPath<Record, metal_table_texture>, (any MTLTexture)?)] = []) {
@@ -67,28 +50,16 @@ public struct ImageColorStep: Sendable {
 }
 
 public struct ImageColorProgram: Sendable {
-    private let pipeline: any MTLComputePipelineState
+    private let linkage: FunctionLinkage
+    private let records: Pass.Argument
     private let reads: [any MTLTexture]
-    private let buffers: [Pass.Argument?]
 
-    public init(_ steps: [ImageColorStep], using renderer: Renderer, alpha: metal_pixel_alpha = .premultiplied, outputAlpha: metal_pixel_alpha? = nil) async throws(RenderingError) {
+    public init(_ steps: [ImageColorStep], on device: any MTLDevice, alpha: metal_pixel_alpha = .premultiplied, outputAlpha: metal_pixel_alpha? = nil) throws(RenderingError) {
         let encoded = try Self.convertingAlpha(in: steps, from: alpha, to: outputAlpha ?? alpha)
-        try self.init(encoded, linked: try await renderer.pipelineLibrary(bundle: .imaging).pipeline(for: Self.request(calling: encoded)), on: renderer.device)
-    }
-
-    public init(prepared steps: [ImageColorStep], using renderer: Renderer, alpha: metal_pixel_alpha = .premultiplied, outputAlpha: metal_pixel_alpha? = nil) throws(RenderingError) {
-        let encoded = try Self.convertingAlpha(in: steps, from: alpha, to: outputAlpha ?? alpha)
-        try self.init(encoded, linked: renderer.pipelineLibrary(bundle: .imaging).prepared(Self.request(calling: encoded)), on: renderer.device)
-    }
-
-    private init(_ encoded: [ImageColorStep], linked: any MTLComputePipelineState, on device: any MTLDevice) throws(RenderingError) {
-        let inputs = Array(encoded.lazy.flatMap(\.reads).uniqued(on: { ObjectIdentifier($0) }))
-        try RenderingError.require(inputs.allSatisfy { texture in texture.device === device }, .sameDevice)
-        let records = try device.buffer(copying: encoded.flatMap(\.bytes).span)
-        let accesses = inputs.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }
-        pipeline = linked
-        reads = inputs
-        buffers = [.buffer(records, accesses: accesses)]
+        reads = Array(encoded.lazy.flatMap(\.reads).uniqued(on: { ObjectIdentifier($0) }))
+        try RenderingError.require(reads.allSatisfy { texture in texture.device === device }, .sameDevice)
+        records = .buffer(try device.buffer(copying: encoded.flatMap(\.bytes).span), accesses: reads.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) })
+        linkage = FunctionLinkage(chain: FunctionLinkage.Chain(name: "imaging_color_steps", steps: encoded.map(\.function), advance: "imaging_next_step", inputs: 4))
     }
 
     private static func convertingAlpha(in steps: [ImageColorStep], from input: metal_pixel_alpha, to output: metal_pixel_alpha) throws(RenderingError) -> [ImageColorStep] {
@@ -103,28 +74,28 @@ public struct ImageColorProgram: Sendable {
         return encoded
     }
 
-    private static func request(calling steps: [ImageColorStep]) -> ComputeRequest {
-        ComputeRequest("color_program", linkage: FunctionLinkage(chain: FunctionLinkage.Chain(name: "color_run", steps: steps.map(\.function), advance: "next_step", inputs: 4)))
-    }
-
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target)
         try RenderingError.requireDisjoint(reads, from: target)
         let extent = MTLSize(width: target.width, height: target.height, depth: 1)
-        return [Pass(pipeline: pipeline, bindings: Pass.bindings([target, source], buffers: buffers), grid: .threads(extent))]
+        return [Pass("imaging_color_program", bindings: Pass.bindings([target, source], buffers: [records]), library: .imaging, linkage: linkage, grid: .threads(extent))]
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ImageColorStep {
-    public static let premultiply = Self("premultiply", (), alpha: (.straight, .premultiplied))
-    public static let unpremultiply = Self("unpremultiply", (), alpha: (.premultiplied, .straight))
-    public static let opaque = Self("opaque", ())
+    public static let premultiply = Self("imaging_premultiplied", (), alpha: (.straight, .premultiplied))
+    public static let unpremultiply = Self("imaging_unpremultiplied", (), alpha: (.premultiplied, .straight))
+    public static let opaque = Self("imaging_opaque", ())
+    public static let normals = Self("imaging_normals", ())
 
-    public static func aces(_ tables: ImageAcesTables, inverse: Bool = false) -> Self {
-        Self(Aces_parameters(tables: .init(), rendering: tables.rendering, inverted: inverse ? 1 : 0), attaching: [(\.tables, tables.texture)])
+    public static func depth(_ coding: shading_camera_depth) throws(RenderingError) -> Self {
+        try RenderingError.require(coding.scale.isFinite && coding.scale != 0 && coding.offset.isFinite && !coding.empty.isNaN, .parameters)
+        return Self("imaging_depth", coding)
     }
+
+    public static func depth(metersPerUnit scale: Float) throws(RenderingError) -> Self { try depth(shading_camera_depth(scale: scale, offset: 0, empty: .infinity, reciprocal: 0)) }
 
     public static func cube(
         _ volume: any MTLTexture, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: Lut_interpolation_code = .lut_interpolation_code_tetrahedral,
@@ -141,14 +112,13 @@ extension ImageColorStep {
 
 // --- [RECORDS]
 
-extension Photoreceptor_parameters: ColorRecord { public static let function = "photoreceptor" }
-extension Aces_parameters: ColorRecord { public static let function = "aces" }
-extension Matte_parameters: ColorRecord { public static let function = "matte" }
+extension Photoreceptor_parameters: ColorRecord { public static let function = "imaging_photoreceptor" }
+extension Matte_parameters: ColorRecord { public static let function = "imaging_matte" }
 extension imaging_edge_source: ColorRecord { public static let function = "imaging_edge_source" }
-extension World_position_parameters: ColorRecord { public static let function = "world_position" }
+extension World_position_parameters: ColorRecord { public static let function = "imaging_world_position" }
 
 extension Difference_parameters: ColorRecord {
-    public static let function = "difference"
+    public static let function = "imaging_difference_shown"
     public static let alpha = metal_pixel_alpha.premultiplied
 }
 

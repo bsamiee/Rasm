@@ -8,7 +8,7 @@
 #include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/color/records.h"
+#include "graphics/imaging/color/step_arguments.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"

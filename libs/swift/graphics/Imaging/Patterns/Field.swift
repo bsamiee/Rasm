@@ -45,9 +45,3 @@ extension imaging_ornament_picture {
         }
     }
 }
-
-extension Signal_color: ImageKernel {
-    public static let function = "signal_color"
-
-    public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target)] }
-}

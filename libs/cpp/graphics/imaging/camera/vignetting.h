@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/imaging/color/records.h"
+#include "graphics/imaging/color/step_arguments.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -53,11 +53,10 @@ static inline auto lens_over(const Lens lens, const float2 extent) -> Lens {
     return lens.projection.width == 0U ? fitted() : lens;
 }
 
-template <typename Table>
-inline auto lens_vignette_from(const float4 color, const Step_site site, const Lens_vignette vignette, const Table toward) -> float4 {
+inline auto lens_vignette_applied(const float4 color, const Step_site site, const Lens_vignette vignette, const Step_payload payload) -> float4 {
     const auto darkened = [&] {
         const float light = lens_illumination(lens_over(vignette.lens, site.extent), site.point, vignette.strength);
-        return vignetted(color, toward.read(uint2(0U)).rgb, vignette.opacity * (1.0F - light), vignette.highlights);
+        return vignetted(color, payload.texels(vignette.color).read(uint2(0U)).rgb, vignette.opacity * (1.0F - light), vignette.highlights);
     };
     return vignette.opacity > 0.0F ? darkened() : color;
 }

@@ -55,8 +55,8 @@ TEST_CASE("A lattice interpolates by trilinear weights or by walking the fractio
             });
         };
         const auto input = image.plane(colors, colors.size());
-        matches(image.color_program("cube", planar, input, {lattice}));
-        matches(image.color_program("cube", spatial, input, {volume}));
+        matches(image.color_program("imaging_cube", planar, input, {lattice}));
+        matches(image.color_program("imaging_cube", spatial, input, {volume}));
     });
 }
 
@@ -77,7 +77,7 @@ TEST_CASE("A table carries light on past both of its ends when told to, and stop
             .lattice = std::bit_cast<metal_table_texture>(lattice.gpuResourceID),
             .extended = extended
         };
-        CHECK_THAT(image.color_program("cube", unchanged, image.plane(beyond, beyond.size()), {lattice}) | std::views::join,
+        CHECK_THAT(image.color_program("imaging_cube", unchanged, image.plane(beyond, beyond.size()), {lattice}) | std::views::join,
             Catch::Matchers::RangeEquals((extended != 0U ? beyond : stopped) | std::views::join, test::Tolerance{1e-6}));
     });
 }

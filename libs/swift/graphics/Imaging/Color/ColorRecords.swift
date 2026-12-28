@@ -44,17 +44,14 @@ extension Affine_parameters {
     }
 
     public init(from source: Gamut, to target: Gamut) { self.init(source.conversion(to: target)) }
-}
 
-extension Grading_style_parameters {
-    public static let log = Self(saturation_scale: 4, style: .grading_style_code_log, encoding: .init())
-    public static let video = Self(saturation_scale: 1.25, style: .grading_style_code_video, encoding: .init())
-    public static let linear: Self = {
-        let shift: Float = -0.000157849851665374
-        return Self(
-            saturation_scale: 1.4, style: .grading_style_code_linear,
-            encoding: Log_curve_parameters(log2Slope: 1, logSideOffset: -log2(0.18 + shift), linearSideOffset: shift, below: 0.0041318374739483946))
-    }()
+    public init(from source: metal_working_gamut, to target: metal_working_gamut, scale: Float = 1) {
+        func wide(_ matrix: metal_packed_float3x3) -> simd_double3x3 {
+            let columns = [matrix.c0, matrix.c1, matrix.c2].map { column in SIMD3(Double(column.x), Double(column.y), Double(column.z)) }
+            return simd_double3x3(columns)
+        }
+        self.init(wide(target.from_xyz) * wide(source.to_xyz) * Double(scale))
+    }
 }
 
 extension Cube_parameters {
@@ -66,8 +63,6 @@ extension Cube_parameters {
 }
 
 extension Gamut_compression_parameters {
-    public static let standard = Self(threshold: SIMD3(0.815, 0.803, 0.88), limit: SIMD3(1.147, 1.264, 1.312), power: 1.2)
-
     public init(threshold: SIMD3<Float>, limit: SIMD3<Float>, power: Float, inverted: Bool = false) {
         let start = SIMD3<Double>(threshold)
         let span = SIMD3<Double>(limit) - start

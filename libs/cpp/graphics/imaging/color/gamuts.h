@@ -1,11 +1,11 @@
 #pragma once
 
-#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/numerics/iteration.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -90,5 +90,15 @@ inline auto gamut_fit_applied(const float3 color, const Imaging_gamut_fit fit) -
     };
     const float reach = chroma > 0.0F ? fitted() : 0.0F;
     return oklab_to_rgb(float3(lightness, lab.yz * safe_div(reach, chroma)), inverse ? fit.source : fit.target);
+}
+
+inline auto negative_desaturation_applied(const float3 color) -> float3 {
+    const float least = metal::min3(color.r, color.g, color.b);
+    const auto neutralized = [&] {
+        const float average = metal::max(metal::dot(color, float3(1.0F / 3.0F)), 0.0F);
+        const float gain = linearstep(average, least, 0.0F);
+        return metal::max(gain * color - gain * least, 0.0F);
+    };
+    return least < 0.0F ? neutralized() : color;
 }
 #endif

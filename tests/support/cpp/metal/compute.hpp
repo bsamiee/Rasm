@@ -127,7 +127,7 @@ struct Function_constant {
 struct Stitched_graph {
     std::string function_name{};
     std::vector<std::string> steps{};
-    std::string next_step{"next_step"};
+    std::string next_step{"imaging_next_step"};
 
     auto operator<=>(const Stitched_graph&) const = default;
 };

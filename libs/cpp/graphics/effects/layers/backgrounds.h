@@ -11,7 +11,7 @@
 #include "graphics/shading/parameter.h"
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
-#include "graphics/imaging/color/records.h"
+#include "graphics/imaging/color/step_arguments.h"
 #include "graphics/imaging/patterns/density.h"
 #include "graphics/imaging/patterns/ornament.h"
 #include "graphics/shading/color/blending.h"

@@ -22,7 +22,7 @@ struct Table_texels {
     const device packed_float4* texels;
     uint2 extent;
 
-    static auto of(const device uchar* const tables, const int index) -> Table_texels {
+    static auto of(const device uchar* const tables, const int index = 0) -> Table_texels {
         const device uchar* const at = unrolled<0, 4>(tables, [&](const int table, const device uchar* const held) { return table < index ? next_record(held) : held; });
         const Step_table table = *reinterpret_cast<const device Step_table*>(at);
         return {reinterpret_cast<const device packed_float4*>(at + sizeof(Step_table)), uint2(table.width, table.height)};
@@ -35,10 +35,31 @@ struct Table_texels {
     auto read(const uint2 at) const -> float4 { return texels[at.y * extent.x + at.x]; }
 };
 
-struct Step_records {
-    const device uchar* first;
+struct Step_texels {
+    metal_table_texture stated;
+    Table_texels following;
+    bool beside;
 
-    static auto of(const device uchar* const payload, const int) -> Step_records { return {payload}; }
+    auto get_width() const -> uint { return beside ? stated.get_width() : following.get_width(); }
+
+    auto get_height() const -> uint { return beside ? stated.get_height() : following.get_height(); }
+
+    auto read(const uint2 at) const -> float4 { return beside ? stated.read(at) : following.read(at); }
+};
+
+struct Step_payload {
+    const device uchar* first;
+    const device uchar* end;
+
+    auto table(const int index) const -> Table_texels {
+        const device uchar* const at = unrolled<0, 4>(first, [&](const int table, const device uchar* const held) { return table < index && held < end ? next_record(held) : held; });
+        return at < end ? Table_texels::of(at) : Table_texels{nullptr, uint2(0U)};
+    }
+
+    auto texels(const metal_table_texture stated, const int index = 0) const -> Step_texels {
+        const bool beside = !metal::is_null_texture(stated);
+        return {stated, beside ? Table_texels{nullptr, uint2(0U)} : table(index), beside};
+    }
 };
 
 struct Step_site {
@@ -78,18 +99,19 @@ static inline auto table_missing(const Table_texels table) -> bool { return tabl
 
 static inline auto table_missing(const metal_table_texture table) -> bool { return metal::is_null_texture(table); }
 
-static inline auto table_entry(const Table_texels table, const uint index) -> float4 { return table.texels[index]; }
+static inline auto table_entry(const Step_texels table, const uint index) -> float4 {
+    const uint width = metal::max(table.get_width(), 1U);
+    return table.read(uint2(index % width, index / width));
+}
 
 template <typename Answers, typename Call>
 [[gnu::always_inline]] inline auto with_arguments(const device uchar* const, const thread Answers&, const uint, const Call call, Step_arguments<>) {
     return call();
 }
 
-template <typename Answers, typename Call, typename Parameters, typename... Table>
-[[gnu::always_inline]] inline auto with_arguments(const device uchar* const step, const thread Answers& answers, const uint place, const Call call, Step_arguments<Parameters, Table...>) {
-    return [&]<int... Index>(metal::integer_sequence<int, Index...>) __attribute__((always_inline)) {
-        return call(Step_record<Parameters>::of(step, answers, place), Table::of(payload_after<Parameters>(step), Index)...);
-    }(metal::make_integer_sequence<int, int(sizeof...(Table))>{});
+template <typename Answers, typename Call, typename Parameters, typename... Payload>
+[[gnu::always_inline]] inline auto with_arguments(const device uchar* const step, const thread Answers& answers, const uint place, const Call call, Step_arguments<Parameters, Payload...>) {
+    return call(Step_record<Parameters>::of(step, answers, place), Payload{payload_after<Parameters>(step), next_record(step)}...);
 }
 
 template <auto& Applied, typename With, typename... Argument>

@@ -48,14 +48,14 @@ TEST_CASE("ACES gamut compression maps the published limits to the gamut boundar
         };
     };
     const auto expected = levels(inverted == 0);
-    const auto actual = transform_row("gamut_compression", settings, levels(inverted != 0));
+    const auto actual = transform_row("imaging_gamut_compression", settings, levels(inverted != 0));
     CHECK_THAT(actual | std::views::join, Catch::Matchers::RangeEquals(expected | std::views::join, test::Tolerance{2e-6, 3e-4}));
 }
 
 TEST_CASE("Inverse compression leaves a channel outside its asymptote alone while expanding an in-range neighbor", "[gpu][color]") {
     constexpr Gamut_compression_parameters settings{.threshold = {.x = 0.5F, .y = 0.5F, .z = 0.5F}, .scale = {.x = 0.5F, .y = 0.5F, .z = 0.5F}, .power = 1, .inverted = 1};
     const auto red = GENERATE(-1.0F, 0.0F);
-    const auto actual = transform_row("gamut_compression", settings, std::views::single(std::array{red, 1.0F, 0.25F, 1.0F}));
+    const auto actual = transform_row("imaging_gamut_compression", settings, std::views::single(std::array{red, 1.0F, 0.25F, 1.0F}));
     CHECK_THAT(actual.front(), Catch::Matchers::RangeEquals(std::array{red, 1.0F, 0.0F, 1.0F}, test::Tolerance{2e-6}));
 }
 
