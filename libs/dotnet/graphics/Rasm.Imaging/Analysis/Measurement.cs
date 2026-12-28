@@ -2,8 +2,11 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
+using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Depth;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Wacton.Unicolour;
@@ -88,7 +91,30 @@ public closed record Measurement {
     [Description("Colors the picture holds most of, each with its share and its place. Two that look alike but for their brightness count as one")]
     public sealed record Palette(int Size) : Measurement, IMeasurement<Color.Palette>;
 
-    public sealed record Lighting(PixelExtent Analysis, int PaletteSize) : Measurement, IMeasurement<MeasuredLighting>;
+    [Description("Where the light of a picture comes from, how large and how warm it is, and how sure that is. Normals or a depth make it surer and tell the size, and so does a subject in Within, whose outline stands in for its shape")]
+    public sealed record Lighting : Measurement, IMeasurement<MeasuredLighting> {
+        [Description("Unit vectors of the surfaces in the world of the camera, or right, up and toward the viewer without a camera")]
+        public Option<Picture> Normals { get; init; }
+
+        [Description("Meters to the surface of each pixel, which takes a camera")]
+        public Option<Picture> Depth { get; init; }
+
+        public Option<Camera> Camera { get; init; }
+
+        [Description("Light on the scene as a share of the full light, as from a render or a lamp taken out of the scene. An estimate made from the picture itself flattens the shading the way is read from")]
+        public Option<Picture> Present { get; init; }
+
+        [Description("Difference of hue and chroma over lightness at which two places stop counting as one substance")]
+        [Range(0.001f, 1f), Usual(0.03d, 0.12d)] public float Likeness { get; init; } = 0.06f;
+
+        [Description("Angle of the light toward the viewer, assumed where only the picture is given, as that does not tell it")]
+        [Range(0d, double.Pi / 2d), Usual(0.35d, 1.05d)] public UnitsNet.Angle Height { get; init; } = UnitsNet.Angle.FromRadians(0.7m);
+
+        [Description("Time since the last frame of a clip, zero to begin again as after a cut, and the time in which a reading covers 63% of a change. The history of the frame keeps what came before")]
+        public Option<(NodaTime.Duration Interval, NodaTime.Duration Settling)> Clip { get; init; }
+
+        internal bool Shaped => Within.IsSome || Normals.IsSome || Depth.IsSome;
+    }
 
     [Description("Mean color of each patch of a chart")]
     public sealed record Patches(ChartPlacement Placement) : Measurement, IMeasurement<ChartSamples>;
@@ -192,51 +218,84 @@ public sealed class Reading : Applicative<Reading> {
     public static K<Reading, TResult> Apply<TSource, TResult>(K<Reading, Func<TSource, TResult>> mf, Memo<Reading, TSource> ma) => Apply(mf, ma.Value);
 }
 
-[SmartEnum]
-public sealed partial class LightingKey {
-    public static readonly LightingKey HighKey = new(RgbModels.StandardRgb.ToLinear(0.45d), 2f, float.PositiveInfinity);
-    public static readonly LightingKey MidKey = new(RgbModels.StandardRgb.ToLinear(0.22d), 3f, 0.42f);
-    public static readonly LightingKey LowKey = new(double.NegativeInfinity, float.PositiveInfinity, float.PositiveInfinity);
-
-    private readonly double _minimumMean;
-    private readonly float _maximumRatio;
-    private readonly float _maximumSplit;
-
-    internal bool Holds(MeasuredLighting lighting) => lighting.MeanLuminance >= _minimumMean && lighting.Ratio <= _maximumRatio && lighting.Split <= _maximumSplit;
+public enum LightingStyle {
+    [Description("Dark, or with deep shadow against the light")] LowKey,
+    MiddleKey,
+    [Description("Bright, with shadows filled to within two stops")] HighKey,
 }
 
-public sealed record PaletteEntry(Vector3 Color, Vector2 Position, float Share) {
-    public static Seq<PaletteEntry> Merge(Seq<PaletteEntry> clusters, Gamut working)
-        => toSeq(clusters.OrderByDescending(static cluster => cluster.Share)
-            .Select(cluster => {
-                Vector3 level = cluster.Color / float.Max(Vector3.Dot(working.Luminance, cluster.Color), FrameStatistic.Floor);
-                (double lightness, double red, double yellow) = new Unicolour(working.Configuration, ColourSpace.RgbLinear, level.X, level.Y, level.Z)
-                    .ConvertToConfiguration(Configuration.Default).Oklab.Tuple;
-                return (Entry: cluster, Perceived: new Vector3((float)lightness, (float)red, (float)yellow));
-            })
-            .Aggregate(Lst<(PaletteEntry Entry, Vector3 Perceived)>.Empty, static (kept, next) =>
-                kept.Index()
-                    .Select(pair => (Distance: Vector3.DistanceSquared(pair.Item.Perceived, next.Perceived), pair.Index))
-                    .Where(static candidate => candidate.Distance < 0.08f * 0.08f)
-                    .DefaultIfEmpty((float.PositiveInfinity, -1))
-                    .Min() switch {
-                        (_, -1) => kept.Add(next),
-                        (_, var index) => kept.SetItem(index, kept[index] with { Entry = kept[index].Entry with { Share = kept[index].Entry.Share + next.Entry.Share } }),
-                    })
-            .Select(static held => held.Entry)
-            .OrderByDescending(static entry => entry.Share));
-}
+[Description("Light of a picture, its colors linear in the primaries it was measured in")]
+public sealed record MeasuredLighting {
+    [Description("Unit vector toward the light: right, up and toward the viewer. Below 0 the last one is a light from behind")]
+    public required Vector3 Direction { get; init; }
 
-public sealed record MeasuredLighting(
-    Vector3 KeyColor, Vector3 FillColor, Vector3 AmbientColor, float Ratio, float Range, float MeteredExposure, float MeanLuminance,
-    Vector2 Direction, float Hardness, float Split, bool Backlit, Seq<PaletteEntry> Clusters) {
-    public LightingKey Key => toSeq(LightingKey.Items).Find(key => key.Holds(this)).IfNone(LightingKey.LowKey);
+    [Description("Angle around the picture within which the light lay in two of three scenes the estimate was measured on, half a turn where nothing tells")]
+    public required UnitsNet.Angle TurnSpread { get; init; }
 
-    [Description("Colored lights among the two widest clusters, the one on the key's side first")]
-    public Seq<PaletteEntry> Gels
-        => toSeq(Clusters.Take(2)
-            .Filter(static entry => new Unicolour(ColourSpace.Rgb, entry.Color.X, entry.Color.Y, entry.Color.Z).Hsb.S >= 0.18d)
-            .OrderByDescending(entry => Vector2.Dot(entry.Position * new Vector2(1f, -1f), Direction)));
+    [Description("The same angle toward or away from the viewer")]
+    public required UnitsNet.Angle HeightSpread { get; init; }
+
+    [Description("Half the angle the light fills")]
+    public required UnitsNet.Angle AngularRadius { get; init; }
+
+    [Description("Angle within which that half angle lay in two of three scenes, a quarter turn where only the picture is given, as nothing in it tells the size")]
+    public required UnitsNet.Angle SizeSpread { get; init; }
+
+    [Description("What a surface that faces the light shows of it, already dimmed by its paint")]
+    public required Vector3 Lamp { get; init; }
+
+    [Description("What every surface shows of the light from everywhere else")]
+    public required Vector3 Surround { get; init; }
+
+    [Description("Mean color of the brightest 15 percent")]
+    public required Vector3 Key { get; init; }
+
+    [Description("Mean color from the 35th to the 60th percent")]
+    public required Vector3 Fill { get; init; }
+
+    [Description("Mean color of the darkest 15 percent")]
+    public required Vector3 Ambient { get; init; }
+
+    [Description("Mean color of the brightest part outside the middle")]
+    public required Option<Vector3> Rim { get; init; }
+
+    [Description("Temperature of the key, none where it is no color of a glowing body")]
+    public required Option<Temperature> Temperature { get; init; }
+
+    [Description("Distance in u'v' between the key and the mean of all, the two answers for the color of the light. Paint decides it where they lie apart")]
+    public required float ColorGap { get; init; }
+
+    [Description("Stops from fill to key")]
+    public required float Ratio { get; init; }
+
+    [Description("Stops from the 5th to the 95th percent")]
+    public required float Range { get; init; }
+
+    [Description("Stops that bring the mean to middle gray")]
+    public required float Exposure { get; init; }
+
+    public required float Mean { get; init; }
+
+    [Description("Difference of light between the two sides, over their sum")]
+    public required float Split { get; init; }
+
+    [Description("Stops by which what surrounds the middle outshines it")]
+    public required float Backlight { get; init; }
+
+    [Description("Steepest change of light within one substance, in stops over a 96th of the longer side")]
+    public required float Steepest { get; init; }
+
+    public required LightingStyle Style { get; init; }
+
+    [Description("The light as a lamp in the world of the camera, for a scene whose surfaces return a share of the light that falls on them")]
+    public RelightLamp LampIn(Camera camera, float albedo = 0.18f)
+        => new(Vector3.TransformNormal(Direction, camera.ViewToWorld), Range: 0f, Lamp * (float.Pi / albedo), (float)AngularRadius.Radians, ShadowDistance: 0f, Rim: 0f);
+
+    [Description("Colored lights among the two widest colors of the picture, the one on the side of the light first")]
+    public Seq<PaletteColor> Gels(Palette palette)
+        => toSeq(palette.Colors.Take(2)
+            .Filter(static color => Gamut.StandardRgb.Linear(color.Color) switch { var light => new Unicolour(ColourSpace.Rgb, light.X, light.Y, light.Z).Hsb.S >= 0.18d })
+            .OrderByDescending(color => Vector2.Dot(color.Place.IfNone(Vector2.Zero) * new Vector2(1f, -1f), new Vector2(Direction.X, Direction.Y))));
 }
 
 public sealed record FlowSettings {

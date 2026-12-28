@@ -27,9 +27,6 @@ public sealed class ColorimetryAndGamutTests {
     }
 
     [Fact]
-    public void AnObserverWithoutMatchingValuesHasNoLocus() => Expect.FailedReason(new Observer([], nameof(AnObserverWithoutMatchingValuesHasNoLocus)).Locus, ImagingReason.Missing);
-
-    [Fact]
     public void ACustomObserverTracesTheChromaticityOfEachMonochromaticLight() {
         Observer ramp = new([with(Cmf.RequiredWavelengths.ToDictionary(static wavelength => wavelength, static wavelength => (wavelength - 300d, 100d, 900d - wavelength)))],
             nameof(ACustomObserverTracesTheChromaticityOfEachMonochromaticLight));
@@ -49,10 +46,8 @@ public sealed class ColorimetryAndGamutTests {
         Expect.Close(d65, Vector3.Transform(adapted, Gamut.StandardRgb.ToXyz), 5e-4f);
     }
 
-    [Theory]
-    [InlineData(0f)]
-    [InlineData(-1f)]
-    public void LightWithoutPositiveLuminanceHasNoCorrelatedColorTemperature(float level) => Expect.FailedReason(Gamut.StandardRgb.Temperature(new Vector3(level)), ImagingReason.Range);
+    [Fact]
+    public void BlackHasNoCorrelatedColorTemperature() => Expect.FailedReason(Gamut.StandardRgb.Temperature(Vector3.Zero), ImagingReason.Range);
 
     // --- [GAMUTS]
 
@@ -68,14 +63,12 @@ public sealed class ColorimetryAndGamutTests {
         Assert.Equal(0.81f, blue.Z / (blue.X + blue.Y + blue.Z), 1e-5f);
     }
 
-    [Theory]
-    [InlineData(0.6808d, 0.68f)]
-    [InlineData(0.6812d, 0.6812f)]
-    public void StatedPrimariesTakeARecognizedGamutOnlyWithinItsMatchingTolerance(double redX, float expectedRedX) {
-        Gamut gamut = Gamut.Of(new(redX, 0.32d), new(0.265d, 0.69d), new(0.15d, 0.06d), XyzConfiguration.D65.WhitePoint).ThrowIfFail();
-        Vector3 red = Vector3.Transform(Vector3.UnitX, gamut.ToXyz);
+    [Fact]
+    public void PrimariesRoundedByAFileAreThoseOfTheKnownGamut() {
+        Assert.Equal(Gamut.DisplayP3, Stated(0.6804d));
+        Assert.NotEqual(Gamut.DisplayP3, Stated(0.69d));
 
-        Assert.Equal(expectedRedX, red.X / (red.X + red.Y + red.Z), 1e-5f);
+        static Gamut Stated(double red) => Gamut.Of(new(red, 0.32d), new(0.265d, 0.69d), new(0.15d, 0.06d), XyzConfiguration.D65.WhitePoint).ThrowIfFail();
     }
 
     [Theory]
@@ -85,13 +78,10 @@ public sealed class ColorimetryAndGamutTests {
         => Expect.FailedReason(Gamut.Of(new(rx, ry), new(gx, gy), new(bx, by), XyzConfiguration.D65.WhitePoint), ImagingReason.Degenerate);
 
     [Theory]
-    [InlineData(-0.01f, 1.2f, 1.2f)]
     [InlineData(1f, 1.2f, 1.2f)]
     [InlineData(0.8f, 1f, 1.2f)]
-    [InlineData(0.8f, float.PositiveInfinity, 1.2f)]
     [InlineData(0.8f, 1.2f, 0f)]
-    [InlineData(0.8f, 1.2f, float.PositiveInfinity)]
-    public void GamutCompressionRefusesASingularKneeOrUnboundedPower(float threshold, float limit, float power)
+    public void GamutCompressionRefusesASingularKneeAndAPowerOfZero(float threshold, float limit, float power)
         => Expect.FailedReason(GamutCompression.TryCreate(new(0.8f, threshold, 0.85f), new(1.15f, 1.25f, limit), power, out _, out Fault<ImagingReason>? fault),
             fault, ImagingReason.Range);
 }

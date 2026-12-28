@@ -99,24 +99,24 @@ public sealed record UnusedRows {
             return Optional(section).Map(static style => style.HatchIndex);
         }) + Conversions.Rows(doc.SectionStyles).Filter(static style => style.IsDeleted).Map(static style => style.HatchIndex);
         return (retained.Bind(static index => Indexed(s_document, RelationKind.SectionHatch, index))
-                + objects.Filter(static drawn => !drawn.IsDeleted && !drawn.IsInstanceDefinitionGeometry).Bind(static drawn => Drawn(s_document, drawn)))
+                + objects.Filter(static drawn => !drawn.IsDeleted && !drawn.IsInstanceDefinitionGeometry).Bind(drawn => Drawn(s_document, drawn, Style)))
             .Distinct().Map(static link => (User: s_document, Link: link)).Strict()
-            + rows.Bind(static row => {
+            + rows.Bind(row => {
                 ComponentIdentity user = ComponentIdentity.Of(row);
                 return (row switch {
-                    InstanceDefinition definition => Conversions.Rows(definition.GetObjects()).Bind(member => Drawn(user, member)).Distinct(),
-                    Layer layer => ArchiveGraph.Relations(user, layer) + Indexed(user, RelationKind.LayerSection, layer.SectionStyleIndex),
-                    _ => ArchiveGraph.Relations(user, row),
+                    InstanceDefinition definition => Conversions.Rows(definition.GetObjects()).Bind(member => Drawn(user, member, Style)).Distinct(),
+                    Layer layer => ArchiveGraph.Relations(user, layer, Style) + Indexed(user, RelationKind.LayerSection, layer.SectionStyleIndex),
+                    _ => ArchiveGraph.Relations(user, row, Style),
                 }).Map(link => (User: user, Link: link)).Strict();
             }).Strict();
+
+        DimensionStyle? Style(Guid id) => doc.DimStyles.Find(id, ignoreDeleted: false);
     }
 
-    private static Seq<DanglingLink> Drawn(ComponentIdentity user, RhinoObject drawn) {
+    private static Seq<DanglingLink> Drawn(ComponentIdentity user, RhinoObject drawn, Func<Guid, DimensionStyle?> styles) {
         ObjectAttributes attributes = drawn.Attributes;
-        using DimensionStyle? overriding = drawn.Geometry is AnnotationBase { HasPropertyOverrides: true } annotation ? annotation.DimensionStyle : null;
-        return ArchiveGraph.Relations(user, drawn)
-            + Indexed(user, RelationKind.UsesLinetype, drawn.IsInstanceDefinitionGeometry || attributes.LinetypeSource is ObjectLinetypeSource.LinetypeFromObject ? attributes.LinetypeIndex : -1)
-            + Optional(overriding).ToSeq().Bind(RelationKind.Arrows).Map(arrow => new DanglingLink(user.Id, arrow.Kind, arrow.Target)).Strict();
+        return ArchiveGraph.Relations(user, drawn, styles)
+            + Indexed(user, RelationKind.UsesLinetype, drawn.IsInstanceDefinitionGeometry || attributes.LinetypeSource is ObjectLinetypeSource.LinetypeFromObject ? attributes.LinetypeIndex : -1);
     }
 
     private static Seq<DanglingLink> Indexed(ComponentIdentity user, RelationKind kind, int index)

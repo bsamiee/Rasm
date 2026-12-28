@@ -2,18 +2,19 @@
 <html lang="en">
     <head>
         <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>Questions about pictures</title>
         <style>
-        :root { color-scheme: light; font: 15px/1.45 system-ui, sans-serif; background: #777; color: #111; }
+        :root { color-scheme: light; font: 16px/1.4 system-ui, sans-serif; background: #777; color: #111; }
         body { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 27rem; height: 100vh; margin: 0; }
-        header { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.5rem 1rem; background: #ddd; }
+        header { grid-column: 1 / -1; position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.5rem 1rem; background: #ddd; }
         header output { margin-right: auto; }
         main { display: grid; grid-template-columns: repeat(var(--sides), minmax(0, 1fr)); gap: 0.5rem; grid-auto-rows: max-content; align-content: start; padding: 1rem; overflow: auto; }
         main p { grid-column: 1 / -1; margin: 0.5rem 0 0; color: #fff; }
         figure { margin: 0; overflow: auto; max-height: 85vh; }
         figure div { position: relative; }
-        figure.marking div { cursor: crosshair; touch-action: none; }
+        figure.marking div { cursor: crosshair; }
+        figure.drawing div { touch-action: none; }
         img { display: block; width: 100%; user-select: none; }
         i { position: absolute; box-sizing: border-box; aspect-ratio: 1; translate: -50% -50%; border: 2px solid #fff; border-radius: 50%; outline: 1px solid #000; pointer-events: none; }
         form { overflow: auto; padding: 0 1rem 2rem; background: #eee; }
@@ -26,6 +27,7 @@
         [role='alert'] { padding: 0.5rem; background: #fff; }
         table { border-collapse: collapse; font-size: 0.85em; }
         td { padding: 0.15rem 0.4rem; border: 1px solid #999; vertical-align: top; }
+        @media (width < 60rem) { body { display: block; height: auto; } main, form { padding-inline: 0.5rem; overflow: visible; } }
         </style>
     </head>
     <body>
@@ -104,11 +106,7 @@
         );
       const mark = (label, side, put) =>
         h("button", { type: "button", onclick: () => ((view.marking = { side, put }), show()) }, label);
-      const severities = [
-        ["Large: seen in the whole picture", "large"],
-        ["Medium: seen at full size", "medium"],
-        ["Small: found after a search", "small"],
-      ];
+      const severities = Object.entries(study.severities).map(([severity, found]) => [`${severity}: ${found}`, severity]);
       const attributes = Object.entries(study.attributes).map(([key, [label]]) => [label, key]);
 
       const recognition = {
@@ -121,7 +119,7 @@
         marks: (held) => (held.x === undefined ? [] : [{ ...held, picture: "picture.webp", across: 80 }]),
         done: (held) => Boolean(held.substance?.trim()) && held.x !== undefined,
         given: ({ observation = "", substance, x, y }) => ({ observation, substance, x, y }),
-        marking: (held) => ({ side: "picture", put: ({ x, y }) => Object.assign(held, { x, y }), lasts: true }),
+        marking: (held) => ({ side: "picture", put: ({ x, y }) => Object.assign(held, { x, y }) }),
       };
       const preference = {
         form: (held) => [
@@ -151,7 +149,6 @@
           text("What shows on the left", held, "left", { rows: 2 }),
           text("What shows on the right", held, "right", { rows: 2 }),
         ],
-        marks: () => [],
         done: (held) => held.wanted !== undefined && held.told !== undefined,
         given: ({ left = "", right = "", wanted, real, told }) => ({ left, right, wanted, real, told }),
       };
@@ -204,7 +201,6 @@
         ],
         marks: (held) => held.ratings.flatMap((rating) => rating.defects),
         done: (held) => held.ratings.every((rating) => rating.grade !== undefined && rating.defects.every((defect) => defect.loss.trim())),
-        given: (held) => held,
       };
       const differences = {
         form: (held) => [
@@ -292,14 +288,14 @@
         const question = study.questions[view.room];
         const names = Object.keys(question.pictures);
         const sides = new Set(names.map(sideOf)).size;
-        const marks = matter(view.room).marks(draft());
+        const marks = matter(view.room).marks?.(draft()) ?? [];
         const marking = view.marking ?? matter(view.room).marking?.(draft());
         const panes = names.map((name) => {
           const size = question.pictures[name];
           const image = h("img", { src: `${view.room}/${name}`, alt: name, draggable: false });
           const stage = h("div", {}, image, marks.filter((held) => held.picture === name).map((held) => ring(held, size)));
           stage.style.width = view.full ? `${size[0] / devicePixelRatio}px` : "100%";
-          const pane = h("figure", { className: marking?.side === sideOf(name) ? "marking" : "" }, stage);
+          const pane = h("figure", { className: marking?.side === sideOf(name) ? `marking ${view.marking ? "drawing" : ""}` : "" }, stage);
           stage.onpointerdown = (event) => {
             if (marking?.side !== sideOf(name)) return;
             stage.setPointerCapture(event.pointerId);
@@ -309,6 +305,7 @@
               return Math.min(Math.max(Math.round(2 * Math.hypot(edge.x - middle.x, edge.y - middle.y)), 24), Math.max(...size));
             };
             const drawing = stage.appendChild(ring({ ...middle, across: 24 }, size));
+            stage.onpointercancel = () => drawing.remove();
             stage.onpointermove = (moved) => (drawing.style.width = `${(reach(moved) / size[0]) * 100}%`);
             stage.onpointerup = (moved) => {
               marking.put({ picture: name, ...middle, across: reach(moved) });
@@ -343,7 +340,7 @@
         if (!view.room) return;
         ask();
         show();
-        at("answer").scrollTop = at("pictures").scrollTop = 0;
+        at("answer").scrollTop = at("pictures").scrollTop = document.documentElement.scrollTop = 0;
       };
 
       at("size").onclick = () => {
@@ -354,7 +351,7 @@
       at("back").onclick = () => go(rooms[rooms.indexOf(view.room) - 1]);
       at("next").onclick = () => go(rooms[rooms.indexOf(view.room) + 1]);
       at("save").onclick = () => {
-        const answers = Object.fromEntries(rooms.filter(done).map((room) => [room, matter(room).given(drafts[room])]));
+        const answers = Object.fromEntries(rooms.filter(done).map((room) => [room, matter(room).given?.(drafts[room]) ?? drafts[room]]));
         const file = new Blob([JSON.stringify({ saved: new Date().toISOString(), answers, drafts })], { type: "application/json" });
         const link = h("a", { href: URL.createObjectURL(file), download: "answers.json" });
         link.click();

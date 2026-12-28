@@ -3,7 +3,7 @@
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import AbstractContextManager, contextmanager, ExitStack
 import datetime
-from functools import partial
+from functools import cached_property, partial
 import inspect
 from itertools import pairwise
 from types import MappingProxyType
@@ -263,15 +263,15 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
             yield (*groups, attached_property(self.owner, attached.name, pointer), *((Startup(lambda: seed(addon).bind(attached.seeded)),) if seed is not None else ()))
 
 
-class TextRecord[G: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
+class TextRecord[G: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Settings on the window manager that save into a text block of the file and return when it opens."""
 
     key: Identifier
     form: type[G]
 
-    @property
+    @cached_property
     def attachment(self) -> Attachment[G]:
-        """Attach the working copy to the window manager."""
+        """Attach the working copy to the window manager, one attachment for every reader, as Blender takes its name once."""
         return Attachment(key=self.key, form=self.form, owner=bpy.types.WindowManager)
 
     @property

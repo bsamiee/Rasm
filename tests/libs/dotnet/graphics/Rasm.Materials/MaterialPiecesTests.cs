@@ -19,7 +19,7 @@ public sealed unsafe class MaterialPiecesTests {
         Listing grown = new() { Units = [.. Enumerable.Range(1, 40).Select(static element => Unit((uint)element))], Tallies = [.. Enumerable.Repeat(new material_unit_tally { whole = 1u }, 5)] };
         int calls = 0;
 
-        MaterialPieces read = LayoutReading.Units(s_wall, (asked, list) => (++calls is 1 ? small with { Counted = 8 } : grown).Answered(list), new LayoutRoom(4, 4, 1, 1)).ThrowIfFail();
+        MaterialPieces read = LayoutReading.Units(s_wall, (asked, list) => (++calls is 1 ? small with { Counted = 8 } : grown).Answered(list), new LayoutRoom(4, 4, 4, 1, 1)).ThrowIfFail();
 
         Assert.Equal(Enumerable.Range(1, 40).Select(static element => (uint)element), read.Pieces.Map(static piece => piece.Element));
         Assert.Equal(5, read.Order.Laid.Count);

@@ -258,7 +258,7 @@ internal static class Marks {
         return Optional(effect.ToShader(uniforms, children)).Map(static held => held.Using(static owned => new SKPaint { IsAntialias = true, Shader = owned }));
     }
 
-    private static Func<Fraction, Option<SKColorF>> Resolved(LayoutNode layout, ColorRamp scale) => fraction => scale.At(fraction).Map(color => color.Mapped(layout.Cascade.Theme.Theme.Palette.Gamut));
+    private static Func<Fraction, Option<SKColorF>> Resolved(LayoutNode layout, ColorRamp scale) => fraction => scale.At(fraction).Map(color => color.Mapped(layout.Cascade.Theme.Theme.ColorScheme.Gamut));
 
     private static Seq<(int Step, Outline.Traced Cells)> Levels(Figure.Field field, PlotFrame frame) {
         float[] fractions = field.Fractions();

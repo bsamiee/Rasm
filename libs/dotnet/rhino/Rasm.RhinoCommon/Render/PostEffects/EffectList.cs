@@ -160,13 +160,15 @@ public static class EffectList {
             from restored in before.Matches(written) ? unitIO : StackState.Open(current).Bind(live => live.Restore(before, written))
             select unit).Bracket();
 
-    private sealed record StackState(PostEffectCollection Collection, Seq<Guid> Order, HashMap<Guid, (uint Data, bool On, bool Shown)> Effects, HashMap<PostEffectType, Guid> Selection) {
+    private sealed record StackState(
+        PostEffectCollection Collection, Seq<Guid> Order, HashMap<Guid, (uint Data, bool On, bool Shown)> Effects, HashMap<rhino_post_effect_stage, Guid> Selection) {
         internal static IO<StackState> Open(RenderSettings settings)
             => from effects in use(Calls.Of(() => settings.PostEffects))
                from rows in Rows(effects)
                select new StackState(effects, rows.Map(static row => row.Id).Strict(),
                    toHashMap(rows.Map(static row => (row.Id, (row.DataCRC(0u), row.On, row.Shown)))),
-                   toHashMap(s_stages.Map(type => (type, effects.GetSelectedPostEffect(type, out Guid id) ? id : Guid.Empty))));
+                   toHashMap(toSeq(Enum.GetValues<rhino_post_effect_stage>()).Map(stage =>
+                       (stage, effects.GetSelectedPostEffect((PostEffectType)stage, out Guid id) ? id : Guid.Empty))));
 
         internal bool Matches(StackState other) => Order == other.Order && Effects == other.Effects && Selection == other.Selection;
 
@@ -174,8 +176,8 @@ public static class EffectList {
             => Matches(written) ? Copied(Collection, before.Collection) :
                 from ordered in RenderSettingsSource.Changed(before.Order, written.Order, Order)
                     .Filter(ids => ids.Count == Order.Count && ids.ForAll(Effects.ContainsKey)).Map(ids => Ordered(Collection, ids)).IfNone(unitIO)
-                from selected in IO.lift(() => s_stages.Iter(type => RenderSettingsSource.Changed(before.Selection[type], written.Selection[type], Selection[type])
-                    .Filter(id => id == Guid.Empty || Effects.ContainsKey(id)).Iter(id => Collection.SetSelectedPostEffect(type, id))))
+                from selected in IO.lift(() => toSeq(Selection.Keys).Iter(stage => RenderSettingsSource.Changed(before.Selection[stage], written.Selection[stage], Selection[stage])
+                    .Filter(id => id == Guid.Empty || Effects.ContainsKey(id)).Iter(id => Collection.SetSelectedPostEffect((PostEffectType)stage, id))))
                 from changed in before.Order.Filter(id => Effects.ContainsKey(id) && written.Effects.Find(id).Exists(value => before.Effects[id] != value))
                     .IterM(id => Restore(id, before, written))
                 select unit;
@@ -202,13 +204,18 @@ public static class EffectList {
 
     private static unsafe IO<Unit> Stated(PostEffectCollection effects, ListEdit.StateParameter state)
         => iff(IO.lift(static () => Native.Available),
-            IO.lift(() => Native.Value<byte>(state.Effect, _ => Native.Sent(state.Name, name => Native.Sent(StateParameter, key => Native.Sent(state.Encoded, value =>
-                HostNative.rhino_post_effect_parameter_write((ON_PostEffects*)CollectionPointer(effects), state.Stage switch {
-                    PostEffectType.Early => rhino_post_effect_stage.early,
-                    PostEffectType.ToneMapping => rhino_post_effect_stage.tone_mapping,
-                    PostEffectType.Late => rhino_post_effect_stage.late,
-                }, state.Effect, name, new() { key = key, value = value }, state.Styles.HasFlag(PostEffectStyles.DefaultOn),
-                    state.Styles.HasFlag(PostEffectStyles.DefaultShown))))), effects)).Map(unit),
+            IO.lift(() => Native.Value<Unit>(state.Effect, _ => Native.Sent(state.Name, name => Native.Sent(StateParameter, key => Native.Sent(state.Encoded, value => {
+                rhino_post_effect_parameter written = new() {
+                    effect = state.Effect, effect_name = name, name = key, value = value,
+                    on = state.Styles.HasFlag(PostEffectStyles.DefaultOn), shown = state.Styles.HasFlag(PostEffectStyles.DefaultShown),
+                    stage = state.Stage switch {
+                        PostEffectType.Early => rhino_post_effect_stage.early,
+                        PostEffectType.ToneMapping => rhino_post_effect_stage.tone_mapping,
+                        PostEffectType.Late => rhino_post_effect_stage.late,
+                    },
+                };
+                return HostNative.rhino_post_effect_parameter_write((ON_PostEffects*)CollectionPointer(effects), &written);
+            }))), effects)),
             Data(effects, state.Effect).Bind(data => data.WriteParameter(StateParameter, state.Encoded))).As();
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_CppPointer")]

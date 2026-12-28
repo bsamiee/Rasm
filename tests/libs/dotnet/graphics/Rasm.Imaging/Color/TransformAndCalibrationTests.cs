@@ -49,18 +49,20 @@ public sealed class TransformAndCalibrationTests {
         });
     }
 
+    public static TheoryData<ColorTransform> OneWay { get; } = new() {
+        Curve(0f, 1f, 0.5f),
+        Curve(0f, 0f, 0f),
+        new ColorTransform.ToneCurve(new ToneCurveShape.Reinhard(FrameStatistic.White), 0f, Gamut.StandardRgb),
+        new ColorTransform.Range((0.5f, 0.25f), (0.5f, 0.75f)),
+        new ColorTransform.Range((0.25f, 0.5f), (0.75f, 0.5f)),
+    };
+
     [Theory]
-    [InlineData(1f, 0.5f)]
-    [InlineData(0f, 0f)]
-    public void AChannelThatReversesDirectionOrStaysFlatHasNoUniqueInverse(float middle, float last) {
-        Lut1D table = Lut1D.From(new float[] { 0f, 0f, 0f, 1f, middle, 1f, 2f, last, 2f }, Vector3.Zero, Vector3.One).ThrowIfFail();
+    [MemberData(nameof(OneWay), DisableDiscoveryEnumeration = true)]
+    public void AStepThatTurnsBackStaysFlatOrReadsItsWhiteFromThePictureHasNoInverse(ColorTransform step) => Expect.FailedReason(step.Inverse(), ImagingReason.NoInverse);
 
-        _ = Expect.FailedReason(new ColorTransform.ChannelCurve(table).Inverse(), ImagingReason.NoInverse);
-    }
-
-    [Fact]
-    public void ACurveThatReadsItsWhiteFromThePictureItCompressesHasNoInverse()
-        => Expect.FailedReason(new ColorTransform.ToneCurve(new ToneCurveShape.Reinhard(FrameStatistic.White), 0f, Gamut.StandardRgb).Inverse(), ImagingReason.NoInverse);
+    private static ColorTransform.ChannelCurve Curve(float first, float middle, float last)
+        => new(Lut1D.From(new float[] { first, 0f, 0f, middle, 1f, 1f, last, 2f, 2f }, Vector3.Zero, Vector3.One).ThrowIfFail());
 
     [Fact]
     public void AnAffineSequenceInvertsTranslationAndScalingInReverseOrder() {
@@ -73,35 +75,21 @@ public sealed class TransformAndCalibrationTests {
         Assert.Equal(new Vector3(0.25f, 0.5f, -0.5f), Vector3.Transform(new Vector3(1.5f, 1f, 0.25f), applied));
     }
 
-    [Theory]
-    [InlineData(0.5f, 0.25f, 0.5f, 0.75f)]
-    [InlineData(0.25f, 0.5f, 0.75f, 0.5f)]
-    public void ARangeWithEqualEndpointsHasNoInverse(float lowIn, float lowOut, float highIn, float highOut)
-        => Expect.FailedReason(new ColorTransform.Range((lowIn, lowOut), (highIn, highOut)).Inverse(), ImagingReason.NoInverse);
-
     // --- [CALIBRATION]
 
-    public static TheoryData<float, Seq<int>> FrameEdges { get; } = new() {
-        { -60f, [0, 6, 12, 18] },
-        { -20f, [] },
+    public static TheoryData<FrameQuad, bool, Seq<int>> Placements { get; } = new() {
+        { Placed(-60f, 540f), false, [0, 6, 12, 18] },
+        { Placed(-20f, 580f), false, [] },
+        { Placed(600f, 200f), true, [] },
     };
 
     [Theory]
-    [MemberData(nameof(FrameEdges), DisableDiscoveryEnumeration = true)]
-    public void AChartReportsOnlyThePatchesThatCrossTheFrameEdge(float left, Seq<int> expected) {
-        FrameQuad quad = FrameQuad.Validated(new(left, 100f), new(left + 600f, 100f), new(left + 600f, 500f), new(left, 500f)).ThrowIfFail();
-        ChartPlacement placement = ChartPlacement.Validated(ColorChart.ColorCheckerClassic, quad, 0.5f).ThrowIfFail();
+    [MemberData(nameof(Placements), DisableDiscoveryEnumeration = true)]
+    public void AChartReportsThePatchesPastTheFrameEdgeAndAReflection(FrameQuad quad, bool mirrored, Seq<int> outside)
+        => Assert.Equal((mirrored, Option<(Angle, Angle)>.None, outside),
+            ChartPlacement.Validated(ColorChart.ColorCheckerClassic, quad, 0.5f).ThrowIfFail().Findings(PixelExtent.Reference, Angle.FromDegrees(5d)));
 
-        Assert.Equal((false, Option<(Angle, Angle)>.None, expected), placement.Findings(PixelExtent.Reference, Angle.FromDegrees(5d)));
-    }
-
-    [Fact]
-    public void AHorizontalReflectionIsReportedEvenWhenAllPatchesFit() {
-        FrameQuad mirrored = FrameQuad.Validated(new(600f, 100f), new(200f, 100f), new(200f, 400f), new(600f, 400f)).ThrowIfFail();
-        ChartPlacement placement = ChartPlacement.Validated(ColorChart.ColorCheckerClassic, mirrored, 0.5f).ThrowIfFail();
-
-        Assert.Equal((true, Option<(Angle, Angle)>.None, Seq<int>()), placement.Findings(PixelExtent.Reference, Angle.FromDegrees(5d)));
-    }
+    private static FrameQuad Placed(float left, float right) => FrameQuad.Validated(new(left, 100f), new(right, 100f), new(right, 500f), new(left, 500f)).ThrowIfFail();
 
     [Fact]
     public void AnObliqueChartReportsTheAngleRatherThanTheChangeInSideLength() {
@@ -128,10 +116,6 @@ public sealed class TransformAndCalibrationTests {
     }
 
     [Fact]
-    public void AChartFitRefusesAGainBeyondTheFloatRange()
-        => Expect.FailedReason(Mixed(Matrix4x4.CreateScale(float.ScaleB(1f, -100))).Fitted(Mixed(Matrix4x4.CreateScale(float.ScaleB(1f, 100)))), ImagingReason.Range);
-
-    [Fact]
     public void ChartNormalizationSeparatesOneStopFromTheChannelMix() {
         (SceneExposure exposure, ChannelMixer mixer) = s_measured.Fitted(Mixed(s_mix)).ThrowIfFail().Grade.ThrowIfFail();
 
@@ -139,17 +123,17 @@ public sealed class TransformAndCalibrationTests {
         Expect.Close(new Vector3(0f, 0.5f, 1f), new Vector3(mixer.Red.X, mixer.Green.X, mixer.Blue.X), 1e-5f);
     }
 
-    [Fact]
-    public void AChartFitRefusesSourceMeasurementsThatSpanNoColorVolume() => Expect.FailedReason(Mixed(s_gray).Fitted(Mixed(s_mix)), ImagingReason.Degenerate);
+    public static TheoryData<ChartSamples, ChartSamples, ImagingReason> Unsolvable { get; } = new() {
+        { Mixed(s_gray), Mixed(s_mix), ImagingReason.Degenerate },
+        { s_measured, Mixed(s_gray), ImagingReason.Degenerate },
+        { Mixed(Matrix4x4.CreateScale(float.ScaleB(1f, -100))), Mixed(Matrix4x4.CreateScale(float.ScaleB(1f, 100))), ImagingReason.Range },
+        { ChartSamples.Reference(ColorChart.ColorCheckerClassic, Gamut.StandardRgb), ChartSamples.Reference(ColorChart.SpyderCheckr24, Gamut.StandardRgb), ImagingReason.Mismatch },
+    };
 
-    [Fact]
-    public void AChartFitRefusesTargetMeasurementsThatSpanNoColorVolume() => Expect.FailedReason(s_measured.Fitted(Mixed(s_gray)), ImagingReason.Degenerate);
-
-    [Fact]
-    public void AChartFitRefusesMeasurementsAgainstADifferentReference()
-        => Expect.FailedReason(
-            ChartSamples.Reference(ColorChart.ColorCheckerClassic, Gamut.StandardRgb).Fitted(ChartSamples.Reference(ColorChart.SpyderCheckr24, Gamut.StandardRgb)),
-            ImagingReason.Mismatch);
+    [Theory]
+    [MemberData(nameof(Unsolvable), DisableDiscoveryEnumeration = true)]
+    public void AChartFitRefusesPatchesWithoutAVolumeAGainPastAFloatAndAnotherChart(ChartSamples source, ChartSamples target, ImagingReason reason)
+        => Expect.FailedReason(source.Fitted(target), reason);
 
     private static ChartSamples Mixed(Matrix4x4 mix) => ChartSamples.Validated(s_measured.Chart, s_measured.Gamut, s_measured.Patches.Map(patch => Vector3.Transform(patch, mix))).ThrowIfFail();
 }

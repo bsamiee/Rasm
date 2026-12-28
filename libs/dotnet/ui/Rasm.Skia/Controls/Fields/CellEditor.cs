@@ -67,10 +67,10 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
 
     public override View Build(BuildContext context)
         => Value.Value.Filter(static grid => grid.Rows > 0).Map(grid => {
-            View canvas = Canvas(grid, context);
-            return Tools && Value.Settable ? new Flex(PhysicalAxis.Vertical, Bar(context.Format.Culture), canvas) {
+            View drawn = Drawn(grid, context);
+            return Tools && Value.Settable ? new Flex(PhysicalAxis.Vertical, Bar(context.Format.Culture), drawn) {
                 Gap = Gap.Row, Width = Sizing.Fill,
-            } : canvas;
+            } : drawn;
         }).IfNone(Bound.Blank).Showing(Value);
 
     // --- [TOOLS]
@@ -121,7 +121,7 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
 
     // --- [CANVAS]
 
-    private View Canvas(CellGrid<T> grid, BuildContext context) {
+    private View Drawn(CellGrid<T> grid, BuildContext context) {
         PlotPlane fit = CellEditor.Plane(grid, Aspect);
         PlotPlane plane = Navigation.Bind(static navigate => navigate.Plane.Value).IfNone(fit);
         Option<CellPen<T>> pen = Pen.Value.Filter(_ => Value.Settable);

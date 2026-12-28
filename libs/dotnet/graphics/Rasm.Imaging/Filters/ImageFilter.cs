@@ -71,7 +71,9 @@ public closed record ImageFilter {
         [Description("Factor on the light that arrives")] public Vector3 Tint { get; init; } = Vector3.One;
         [Description("Halvings of the picture that hold back single bright texels, whose light is then lost")] public int Restraint { get; init; }
     }
-    public sealed record Ghosts(Picture Wide, int Count, float First, float Last, float Modulation, float Shift) : ImageFilter;
+    [Description("Light above a threshold, eased in over a knee")] public sealed record BrightPass(float Threshold, float Knee) : ImageFilter;
+    [Description("Images of the whole picture in the glass, the first and the last by their size over that of the picture and their softness in short sides")]
+    public sealed record Ghosts(int Count, Vector2 Sizes, Vector2 Softness, float Modulation, float Shift) : ImageFilter;
     [Description("Light as a lens out of focus spreads it. Radius is the blur in pixels where nothing else states one, and the widest any place takes")]
     public sealed record Defocused(LensPupil Pupil, double Radius) : ImageFilter {
         [Description("Meters to what each place shows, in red, which the lens turns into a blur")]

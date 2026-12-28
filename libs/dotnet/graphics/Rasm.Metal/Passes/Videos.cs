@@ -1,9 +1,13 @@
 using System.ComponentModel;
 using System.IO.Hashing;
+using System.Runtime.InteropServices;
+using Metal;
 using MetalPerformanceShaders;
+using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Media;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
 using Rasm.Metal.Commands;
@@ -40,6 +44,36 @@ internal static class Videos {
                .. drives.Map(static (drive, index) => ((uint)imaging_video_role.first_drive + (uint)index, Some(drive))),
            ], stream)
            select played;
+
+    // --- [DAMAGE]
+
+    internal static Fin<Work> Damaged(ProceduralField.DamagedSignal signal, PixelExtent extent)
+        => signal.Followed(extent).Map(chain => Work.Draw((signal, chain), extent, static (scope, held, destination) =>
+            from size in IO.lift(destination.Dimensions)
+            from codes in scope.Image(held.signal.Codes)
+            from motion in held.signal.Motion.Traverse(way => scope.Image(way.Vectors)).As()
+            from pictures in held.chain.Pictures.MapM(scope.Image)
+            from sites in held.signal.Blocks.Sites.Traverse(scope.Image).As()
+            from stream in held.signal.Blocks.Stream.Traverse(scope.Image).As()
+            from torn in scope.Record([
+                new PlannedOperation(BundledNativeLibrary.Export(nameof(Planners.imaging_glitch_plan)), pins => Torn(held.chain, Handle(sites), Handle(stream), pins), size, [
+                    Given((uint)imaging_glitch_role.picture, codes), .. motion.Map(static way => Given((uint)imaging_glitch_role.motion, way)),
+                    .. pictures.Map(static (picture, number) => Given((uint)imaging_glitch_role.followed + (uint)number, picture)),
+                    Given((uint)imaging_glitch_role.torn, destination) with { Filled = false },
+                ]) { Wanted = 1UL << (int)imaging_glitch_role.torn, Reached = (sites.ToSeq() + stream.ToSeq()).Map(static image => (IMTLResource)image.Texture).Strict() },
+            ], nameof(Planners.imaging_glitch_plan))
+            select unit));
+
+    private static unsafe nint Torn(FieldChain<Picture> chain, metal_table_texture sites, metal_table_texture stream, PinnedMemory pins) {
+        imaging_glitch stated = MemoryMarshal.Read<imaging_glitch>(chain.Record.Span);
+        return (nint)pins.Of<imaging_glitch>(new[] {
+            stated with { glitch = stated.glitch with { blocks = stated.glitch.blocks with { sites = sites, stream = stream } }, fields = chain.Bytes.IsEmpty ? null : pins.Of(chain.Bytes) },
+        });
+    }
+
+    private static metal_table_texture Handle(Option<MPSImage> image) => image.Map(static held => new metal_table_texture { handle = held.Texture.GpuResourceId.Impl }).IfNone(default(metal_table_texture));
+
+    private static PlannedResource Given(uint role, MPSImage image) => new(role, Some<IMTLResource>(image.Texture), Filled: true);
 }
 
 internal static class Codecs {

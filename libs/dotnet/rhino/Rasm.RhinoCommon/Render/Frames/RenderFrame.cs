@@ -143,7 +143,8 @@ public sealed class RenderFrame : IRenderedFrame {
 
     private static unsafe Fin<Option<Guid>> Showing(RenderWindow window, Seq<Guid> known)
         => Native.Available && window.SessionId != Guid.Empty
-            ? Native.Value<Guid>(window.SessionId, channel => HostNative.rhino_render_window_channel_shown(window.SessionId, channel), window).Map(Conversions.Present)
+            ? Native.Value<rhino_render_window>(window.SessionId, read => HostNative.rhino_render_window_read(window.SessionId, read), window)
+                .Map(static read => Conversions.Present(read.shown_channel))
             : known.Find(window.IsChannelShown);
 
     private IO<RhinoDoc> Document
@@ -198,8 +199,7 @@ public sealed class RenderFrame : IRenderedFrame {
             select unit).OnMainThread;
 
     public IO<Unit> Show(RenderChannel channel)
-        => Use(window => Native.Value<byte>(channel, _ => HostNative.rhino_render_window_channel_show(window.SessionId, channel.Id), window).Map(static _ => unit))
-            .OnMainThread;
+        => Use(window => Set(window, channel, new() { id = channel.Id, shows = true })).OnMainThread;
 
     public IO<(float Least, float Most)> Range(RenderWindow.StandardChannels channel) => Use(window => Opened(window, channel, static opened => Fin.Succ(Ends(opened))));
 
@@ -273,9 +273,11 @@ public sealed class RenderFrame : IRenderedFrame {
         => channel switch {
             RenderChannel.Standard { Channel: var standard } => Fault.Unless(window.AddChannel(standard), RhinoReason.Declined, channel, index),
             RenderChannel.Custom custom => Fault.Unless(custom.PixelSize > 0, RhinoReason.OutOfRange, custom, index)
-                .Bind(_ => Native.Value<Unit>(custom, _ => HostNative.rhino_render_window_channel_add(window.SessionId, custom.Id, (uint)custom.PixelSize), window))
-                .Map(static _ => unit),
+                .Bind(_ => Set(window, custom, new() { id = custom.Id, pixel_size = (uint)custom.PixelSize })),
         };
+
+    private static unsafe Fin<Unit> Set(RenderWindow window, RenderChannel channel, rhino_render_channel stated)
+        => Native.Value<Unit>(channel, _ => Native.Sent<rhino_render_channel, rhino_status>(stated, row => HostNative.rhino_render_window_channel_set(window.SessionId, row)), window);
 
     private static Fin<Unit> Wired(RenderWindow window, RhinoDoc doc, CameraView camera)
         => camera.Projection().Bind(projection => Try.lift(() => {
@@ -302,7 +304,8 @@ public sealed class RenderFrame : IRenderedFrame {
     internal static rhino_channel_source ChannelSource(RenderWindow window, Guid channel)
         => new() { session = window.SessionId, channel = channel, kind = rhino_channel_source_kind.window };
 
-    private static IO<Unit> Destroy(Guid session) => unitIO.Bind(_ => Native.Available ? IO.lift(() => HostNative.rhino_render_window_destroy(session)) : IO.fail<Unit>(Native.Unavailable));
+    private static IO<Unit> Destroy(Guid session)
+        => IO.lift(() => RenderSession.Command(session, rhino_render_session_command.dispose)) | @catch(static error => error.Only(RhinoReason.Missing), unitIO);
 
     private static unsafe rhino_status Created(RhinoDoc doc, ViewInfo view, Size pixels, Guid* session) {
         rhino_render_view held = Captures.Viewed(view);

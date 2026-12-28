@@ -1,5 +1,7 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging.Patterns;
+using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pictures;
 
 namespace Rasm.Metal.Pipelines;
@@ -7,12 +9,15 @@ namespace Rasm.Metal.Pipelines;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal readonly record struct DistanceProgram(Seq<(Seq<metal_field_instruction_parameters> Copies, metal_field_instruction_parameters Step)> Steps, int Depth) {
-    internal static Fin<KernelRecord> Encode(
-        DistanceField field, Matrix3x2 frame, Func<metal_field_program_parameters, KernelRecord> header) {
+    internal static Fin<KernelRecord> Encode(DistanceField field, Matrix3x2 frame, Func<metal_field_program_parameters, KernelRecord> header)
+        => Of(field, frame).Map(outline => (Head: header(outline.Program), outline.Steps)).Map(static drawn => drawn.Head with { Record = drawn.Head.Record.Followed(drawn.Steps) });
+
+    [Description("An outline as a kernel runs it: what heads the record, and the steps that stand behind it")]
+    internal static Fin<(metal_field_program_parameters Program, Seq<BoundRecord<KernelSource>> Steps)> Of(DistanceField field, Matrix3x2 frame) {
         DistanceProgram program = Lower(field, frame, []).Run();
         Seq<metal_field_instruction_parameters> steps = program.Instructions();
         return Fault.Unless(program.Depth <= (int)metal_field_limit.stack && steps.Count <= (int)metal_field_limit.instructions, MetalReason.Overflow, (program.Depth, steps.Count))
-            .Map(_ => header(new metal_field_program_parameters { count = (uint)steps.Count, depth = (uint)program.Depth }).Followed(steps.Map(static step => KernelRecord.Of(step))));
+            .Map(_ => (new metal_field_program_parameters { count = (uint)steps.Count, depth = (uint)program.Depth }, steps.Map(static step => BoundRecord.Of<metal_field_instruction_parameters, KernelSource>(step)).Strict()));
     }
 
     private Seq<metal_field_instruction_parameters> Instructions()

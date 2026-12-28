@@ -153,7 +153,7 @@ public closed class Picture : KernelResource {
             Composited pass => pass.Backdrop.Content.WithAlpha(AlphaConvention.Associated),
             Positional pass => pass.Operation switch {
                 PositionalOperation.Difference or PositionalOperation.Overlay or PositionalOperation.Pull
-                    or PositionalOperation.PictureGrain or PositionalOperation.BrightPass
+                    or PositionalOperation.PictureGrain
                     or PositionalOperation.ChromaKey or PositionalOperation.ThresholdMatte or PositionalOperation.ColorFill
                     => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
                 PositionalOperation.Matte or PositionalOperation.EdgeSource or PositionalOperation.WorldPosition

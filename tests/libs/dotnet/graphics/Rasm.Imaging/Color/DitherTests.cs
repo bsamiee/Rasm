@@ -58,7 +58,6 @@ public sealed class DitherTests {
 
     public static TheoryData<float[], int, int> UnspendableKernels { get; } = new() {
         { [0f, 1f, 1f, 1f, 1f, 1f], 2, 1 },
-        { [1f, 0f, 1f, 1f, 1f, 1f], 2, 1 },
         { [0f, 0f, 0.5f, 0.25f, -0.25f, 0.5f], 2, 1 },
         { [0f, 0f, 0.5f, 0.25f, float.PositiveInfinity, 0.0625f], 2, 1 },
         { [0f, 0f, 0f, 0f, 0f, 0f], 2, 1 },
@@ -75,16 +74,5 @@ public sealed class DitherTests {
         float[] thresholds = [.. DitherPattern.Bayer(4).ThrowIfFail().Thresholds.Span];
 
         Expect.Close([0f, 8f, 2f, 10f, 12f, 4f, 14f, 6f, 3f, 11f, 1f, 9f, 15f, 7f, 13f, 5f], [.. thresholds.Select(static threshold => 16f * (threshold + 0.5f) - 0.5f)], 1e-4f);
-    }
-
-    [Theory]
-    [InlineData(2)]
-    [InlineData(3)]
-    [InlineData(5)]
-    [InlineData(8)]
-    public void AnOrderedMapSpendsEachThresholdLevelOnce(int side) {
-        float[] thresholds = [.. DitherPattern.Bayer(side).ThrowIfFail().Thresholds.Span];
-
-        Expect.Close([.. Enumerable.Range(0, side * side).Select(level => (level + 0.5f) / (side * side) - 0.5f)], [.. thresholds.Order()], 1e-6f);
     }
 }

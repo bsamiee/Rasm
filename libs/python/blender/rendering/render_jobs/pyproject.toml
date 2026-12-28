@@ -18,7 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 notices     = ["httpx2", "opentelemetry-instrumentation-httpx", "tenacity"]
-supervision = ["rasm-telemetry[faults]", "tenacity", "wakepy"]
+supervision = ["rasm-telemetry[faults]", "wakepy"]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

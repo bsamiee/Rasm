@@ -145,7 +145,6 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
     [Description("A burning flame in place of the cloud, risen and turned over by the drift and evolution of the noise")] public Option<FlameShape> Flame { get; init; }
     [Description("Horizontal displacement per unit of rise")] public float Lean { get; init; }
     public Option<Scatter> Sparks { get; init; }
-    public EmberStyle Embers { get; init; } = EmberStyle.Default;
     public Angle Lighting { get; init; } = Angle.FromDegrees(135);
     [Description("Shadow depth in stops")] public float Shadow { get; init; }
     [Description("Share of the color that follows the side turned to the light in place of density")]
@@ -173,11 +172,11 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
         => from noise in Noise.Validated()
            from vortex in Fault.Unless(!VortexShape.Exists(static shape => (float)shape.Radius is 0f || shape.Arms < 0), ImagingReason.Range, VortexShape)
            from valid in Fault.Unless(
-               Flame.ForAll(static shape => shape.IsValid) && Embers.IsValid && Contrast is >= 0f and < float.PositiveInfinity
+               Flame.ForAll(static shape => shape.IsValid) && Contrast is >= 0f and < float.PositiveInfinity
                && Extinction.ForAll(static value => value is >= 0f and < float.PositiveInfinity)
                && Cooling is >= 0f and <= 1f && Lit is >= 0f and <= 1f && Risen is >= 0f and <= 1f
                && float.IsFinite(Warp) && float.IsFinite(Lean) && float.IsFinite(Shadow) && float.IsFinite(Level),
-               ImagingReason.Range, (Flame, Embers, Contrast, Extinction, Cooling, (Warp, Lean), (Shadow, Lit, Risen, Level)))
+               ImagingReason.Range, (Flame, Contrast, Extinction, Cooling, (Warp, Lean), (Shadow, Lit, Risen, Level)))
            let time = Clock.At(context).Held
            let seconds = (float)time.TotalSeconds
            let frame = context.Frame(Placement)
@@ -192,8 +191,10 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
                None: ProceduralField () => new ProceduralField.DensityLayer(
                    noise, WarpBasis, Warp, time.TotalSeconds, frame, context.Seeded(Seed), colors, Incandescence.Bind(_ => hot), context.Encoding,
                    VortexShape, Envelope, Extinction, Contrast, new Vector2((float)lighting.Cos * noise.ScaleX, (float)lighting.Sin * noise.ScaleY), Shadow, Lit, Risen, Level, SourceHeight.Share))
-           let layer = sparks.Fold(context.Field(body), (under, placed) => BlendingMode.Normal.Composite(under, context.Field(new ProceduralField.Embers(
-               placed with { Travel = new Vector2(noise.DriftX, noise.DriftY) * seconds }, Embers, hot.IfNone(colors), context.Encoding, frame, context.Shares(Placement), Flame, Lean)), 1f, []))
+           let layer = sparks.Fold(context.Field(body), (under, placed) => BlendingMode.Normal.Composite(under, context.Drawn(
+               new ProceduralField.PopulationLayer(new PointPopulation(placed with { Travel = placed.Travel + new Vector2(noise.DriftX, noise.DriftY) * seconds }), hot.IfNone(colors)) {
+                   Center = DistanceField.Point(context.Canvas, Placement.Center), Turn = Placement.Rotation, Softness = 0.8f,
+               }), 1f, []))
            from shimmer in Flame.Traverse(flame =>
                from scaleX in ShortSideLength.Of(double.Max(0.032d, 0.14d * flame.Width) * context.Canvas.ShortSide, context.Canvas)
                from scaleY in ShortSideLength.Of(double.Max(0.06d, 0.24d * flame.Height) * context.Canvas.ShortSide, context.Canvas)

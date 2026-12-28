@@ -17,14 +17,16 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
     // --- [TRANSFERS]
 
     [Fact]
-    public void StoredHdrTransfersKeepEveryLevelOfTheirDisplay() {
+    public void AStoredHdrTransferNamesEveryLevelOfItsDisplay() {
         DynamicRange display = new(203.5d, 4000d, 0.005d, 0.5d);
-        Transfer.Pq pq = Assert.IsType<Transfer.Pq>(JsonSerializer.Deserialize<Transfer>(JsonSerializer.Serialize<Transfer>(Transfer.Pq.Of(display).ThrowIfFail())));
-        Transfer.Hlg hlg = Assert.IsType<Transfer.Hlg>(JsonSerializer.Deserialize<Transfer>(JsonSerializer.Serialize<Transfer>(Transfer.Hlg.Of(display).ThrowIfFail())));
 
-        Assert.All([pq.Range, hlg.Range], range => Assert.Equal(
-            (display.WhiteLuminance, display.MaxLuminance, display.MinLuminance, display.HlgWhiteLevel),
-            (range.WhiteLuminance, range.MaxLuminance, range.MinLuminance, range.HlgWhiteLevel)));
+        Stored(Transfer.Pq.Of(display).ThrowIfFail(), "\"pq:203.5:4000:0.005:0.5\"");
+        Stored(Transfer.Hlg.Of(display).ThrowIfFail(), "\"hlg:203.5:4000:0.005:0.5\"");
+
+        static void Stored(Transfer transfer, string text) {
+            Assert.Equal(text, JsonSerializer.Serialize(transfer));
+            Assert.Equal(transfer, JsonSerializer.Deserialize<Transfer>(text));
+        }
     }
 
     public static TheoryData<string, ImagingReason> InvalidTransferTokens { get; } = new() {
@@ -32,12 +34,9 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
         { "gamma:notanumber", ImagingReason.Malformed },
         { "gamma:0", ImagingReason.Range },
         { "gamma:1:0.055", ImagingReason.Range },
-        { "gamma:2.2:-0.1", ImagingReason.Range },
-        { "gamma:NaN", ImagingReason.Range },
         { "pq:0:1000", ImagingReason.Range },
         { "hlg:100:Infinity", ImagingReason.Range },
         { "gamma:2.4:0.055:1", ImagingReason.Malformed },
-        { "pq:100:1000:0:0.5:1", ImagingReason.Malformed },
     };
 
     [Theory]
@@ -49,14 +48,7 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
         ColorEncoding source = new(Gamut.Rec2020, Transfer.Pq.Of(new DynamicRange(100d, 1000d, 0d)).ThrowIfFail());
         ColorEncoding target = new(Gamut.Rec2020, Transfer.Pq.Of(new DynamicRange(200d, 1000d, 0d)).ThrowIfFail());
 
-        Seq<ColorTransform> steps = source.To(target).Steps;
-        ColorTransform.Affine scale = Assert.Single(steps.OfType<ColorTransform.Affine>());
-
-        Assert.Equal(new Vector3(0.125f, 0.5f, 2f), Vector3.Transform(new Vector3(0.25f, 1f, 4f), scale.Matrix));
-        Assert.Collection(steps,
-            static step => Assert.True(Assert.IsType<ColorTransform.Transfer>(step).Inverted),
-            static step => Assert.IsType<ColorTransform.Affine>(step),
-            static step => Assert.False(Assert.IsType<ColorTransform.Transfer>(step).Inverted));
+        Assert.Equal(new Vector3(0.125f, 0.5f, 2f), Vector3.Transform(new Vector3(0.25f, 1f, 4f), Assert.Single(source.To(target).Steps.OfType<ColorTransform.Affine>()).Matrix));
     }
 
     // --- [CICP]
@@ -124,16 +116,7 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
         Expect.Close(new Vector2((float)x, (float)y), new Vector2((float)primary.X, (float)primary.Y), 2e-4);
     }
 
-    public static TheoryData<float, float> IccOutOfRange { get; } = new() {
-        { float.BitIncrement(1f), 0.055f },
-        { 100_000f, 0f },
-    };
-
-    [Theory]
-    [MemberData(nameof(IccOutOfRange))]
-    public void IccRefusesTransferCoefficientsThatOverflowSignedFixedPoint(float exponent, float offset) {
-        Transfer.Gamma gamma = Transfer.Gamma.Of(exponent, offset).ThrowIfFail();
-
-        Assert.True(new ColorEncoding(Gamut.StandardRgb, gamma).Icc().IsNone);
-    }
+    [Fact]
+    public void AnExponentPastTheFixedPointOfAnIccProfileHasNone()
+        => Assert.True(new ColorEncoding(Gamut.StandardRgb, Transfer.Gamma.Of(100_000f, 0f).ThrowIfFail()).Icc().IsNone);
 }

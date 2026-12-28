@@ -17,111 +17,15 @@ namespace Rasm.Imaging.Skies;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record ParticleField(
-    float Evolution = 0.16f, float Depth = 6f, float DepthVariation = 1f, float Focus = 0.5f, float Fringe = 0f, float Fade = 0f, bool Covering = true,
-    float Incandescence = 0f, float Twinkle = 0.4f, float TwinkleRate = 1.5f) : IEffect<ParticleField>, IDomains<ParticleField> {
+[Description("Dust, motes and lights that float between the camera and the scene, in depth and through the opening of a lens")]
+public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleField> {
+    private const int Layers = 4;
+
     public static Seq<DomainRule<ParticleField>> Domains { get; } = [
         DomainRule.Of(static (ParticleField state) => state.Elements.Density.Value, static _ => Scale.Percent with { Usual = Some((0d, 1d)) }),
     ];
 
-    private static readonly ColorRamp s_dustColors = Ramps.Between(
-            new Unicolour(ColourSpace.RgbLinear, 1d, 0.72d, 0.28d), new Unicolour(ColourSpace.RgbLinear, 1d, 0.90d, 0.62d));
-    private static readonly ColorRamp s_dustCoating = Ramps.Solid(new Unicolour(ColourSpace.RgbLinear, 0.035d, 0.028d, 0.022d, 0.82d));
-
     public static ParticleField Default { get; } = new();
-
-    public static ParticleField Sparks { get; } = Default with {
-        Elements = new Scatter(ShortSideLength.Create(0.048f), ShortSideLength.Create(0.0022f)) {
-            Density = 0.74f,
-            Brightness = 0.85f,
-            Levels = 3,
-            Sizes = Patterns.Distribution.PerLevel(0.85f, 3),
-            Lights = Patterns.Distribution.PerLevel(1.2f, 3),
-            Life = NodaTime.Duration.FromSeconds(1.8d),
-            Onset = 0.05f,
-        },
-        Depth = 4.5f,
-        Fade = 1f,
-        Covering = true,
-        Incandescence = 1f,
-        Aperture = new Iris { Blades = 6, Roundness = 0.5f },
-        Twinkle = 0.3f,
-        TwinkleRate = 6f,
-        Softness = 0.55f,
-        Heading = Angle.FromDegrees(84),
-        ScreenSpeed = 1.05f,
-        Gravity = Acceleration.FromMetersPerSecondSquared(1.05d),
-        Emitter = new UnitPoint(Fraction.Clamped(0.67f), Fraction.Clamped(0.8f)),
-        EmitterRadius = ShortSideLength.Create(0.145f),
-        Launch = Angle.FromDegrees(95),
-        Turbulence = ShortSideLength.Create(0.03f),
-        Eddy = ShortSideLength.Create(0.12f),
-        Defocus = ShortSideLength.Create(0.0022f),
-        Shutter = NodaTime.Duration.FromSeconds(1d / 18d),
-        Coating = Ramps.Solid(new Unicolour(ColourSpace.RgbLinear, 0.018d, 0.013d, 0.01d, 0.98d)),
-        Emission = new(UnitsNet.Temperature.FromKelvins(1100d), UnitsNet.Temperature.FromKelvins(3500d)),
-        Cooling = 1f,
-        Radiance = 4.4f,
-    };
-
-    public static ParticleField Embers { get; } = Sparks with {
-        Elements = new Scatter(ShortSideLength.Create(0.072f), ShortSideLength.Create(0.0025f)) {
-            Evenness = 0.2f,
-            Density = 0.2f,
-            Brightness = 0.5f,
-            Levels = 4,
-            Sizes = Patterns.Distribution.PerLevel(0.72f, 4),
-            Lights = Patterns.Distribution.PerLevel(0.9f, 4),
-            Life = NodaTime.Duration.FromSeconds(2.4d),
-            Onset = 0.12f,
-        },
-        Emitter = None,
-        Gravity = Acceleration.Zero,
-        ScreenSpeed = 0.16f,
-        Heading = Angle.FromDegrees(78),
-        Launch = Angle.Zero,
-        Turbulence = ShortSideLength.Create(0.042f),
-        Shutter = NodaTime.Duration.FromSeconds(1d / 24d),
-        Emission = new(UnitsNet.Temperature.FromKelvins(1000d), UnitsNet.Temperature.FromKelvins(2650d)),
-        Radiance = 3.8f,
-    };
-
-    public static EffectLook<ParticleField> CellRain { get; } = new(nameof(CellRain), Default with {
-        Elements = new Scatter(ShortSideLength.Create(PixelExtent.Reference.Across(0.05f)), ShortSideLength.Create(PixelExtent.Reference.Across(0.005f))) {
-            Density = 1f, Levels = 4,
-        },
-        Depth = 4f,
-        Focus = 1f,
-        Twinkle = 0f,
-        Covering = true,
-        Colors = Ramps.White,
-        Coating = Ramps.White,
-        Radiance = None,
-        Softness = 0f,
-        Heading = Angle.FromDegrees(-90),
-        ScreenSpeed = 24f * 0.05f * 0.5f * float.Hypot(0.4f, 0.5f) * PixelExtent.Reference.Across(1f / 2f),
-        Turbulence = ShortSideLength.Create(PixelExtent.Reference.Across(0.12f / 2f / 2f)),
-        Eddy = ShortSideLength.Create(PixelExtent.Reference.Across(1f / 2f / 1.6f)),
-        Defocus = None,
-        Aperture = new Iris { Blades = 4, Rotation = Angle.FromDegrees(45), Roundness = 0f },
-    }) { Exposure = 2f, Blend = BlendingMode.Add };
-
-    public static ParticleField Starfield { get; } = Default with {
-        Elements = new Scatter(ShortSideLength.Create(0.028f), ShortSideLength.Create(0.0007f)) { Density = 0.22f, Brightness = -3.4f, Levels = 5, Sizes = Patterns.Distribution.PerLevel(0.38f, 5), Lights = Patterns.Distribution.PerLevel(2.4f, 5) },
-        Depth = 1f,
-        Covering = false,
-        Colors = Ramps.White,
-        Coating = Ramps.White,
-        Incandescence = 1f,
-        TwinkleRate = 2f,
-        Softness = 1f,
-        ScreenSpeed = 0f,
-        Turbulence = None,
-        Defocus = None,
-        Aperture = Iris.Round,
-        Radiance = 2.6f,
-        Emission = new(UnitsNet.Temperature.FromKelvins(3000d), UnitsNet.Temperature.FromKelvins(12_000d)),
-    };
 
     public static ParticleField BokehLights { get; } = Default with {
         Elements = new Scatter(ShortSideLength.Create(0.21f), ShortSideLength.Create(0.033f)) {
@@ -131,15 +35,12 @@ public sealed record ParticleField(
         DepthVariation = 0.85f,
         Focus = 1f,
         Fringe = 0.05f,
-        Covering = true,
         ScreenSpeed = 0.007f,
         Defocus = ShortSideLength.Create(0.018f),
         Turbulence = None,
-        Shutter = NodaTime.Duration.Zero,
         Softness = 0.25f,
         Rim = 0.55f,
         CatEye = 0.45f,
-        Twinkle = 0f,
         Radiance = -0.25f,
         Colors = Ramps.Between(
             new Unicolour(ColourSpace.RgbLinear, 1d, 0.46d, 0.09d), new Unicolour(ColourSpace.RgbLinear, 0.16d, 0.52d, 1d)),
@@ -163,91 +64,98 @@ public sealed record ParticleField(
         Radiance = -0.15f,
     };
 
-    [Description("Places, sizes, and light of the particles, each level farther away than the one before it")]
+    // --- [MATTER]
+
+    [Description("Places, sizes and light of the nearest particles. Farther ones are copies of them, smaller and slower")]
     public Scatter Elements { get; init; } =
         new(ShortSideLength.Create(0.093f), ShortSideLength.Create(0.0024f)) { Density = 0.38f, Brightness = -0.5f, Levels = 3, Sizes = Patterns.Distribution.PerLevel(1.15f, 3), Lights = Patterns.Distribution.PerLevel(-0.25f, 3), LightByRank = -1f };
 
-    [Description("Width of a particle's soft edge as a share of its radius")] public float Softness { get; init; } = 0.9f;
-    public Angle Heading { get; init; } = Angle.FromDegrees(40);
-    [Description("Short sides the nearest particles travel each second")] public float ScreenSpeed { get; init; } = 0.02f;
-    [Description("Downward gravitational acceleration")]
-    public Acceleration Gravity { get; init; }
-    [Description("Physical span of the shorter frame edge at the nearest particle distance")]
-    public UnitsNet.Length FrameHeight { get; init; } = UnitsNet.Length.FromMeters(0.75d);
-    [Description("Where new particles start. Leave unset to scatter them across the frame")]
-    public Option<UnitPoint> Emitter { get; init; }
-    [Description("Radius of the source as a share of the shorter frame edge")]
-    public ShortSideLength EmitterRadius { get; init; } = ShortSideLength.Create(0.1f);
-    [Description("Full angle of the launch cone about the heading")]
-    public Angle Launch { get; init; }
-    [Description("Frame height at which emitted particles bounce. Leave unset for free flight")]
-    public Option<Fraction> Floor { get; init; }
-    [Description("Extra light at the rim of each defocused disc")]
-    [Range(0d, double.PositiveInfinity)] public float Rim { get; init; }
-    [Description("How strongly the pupil clips discs toward the corners")]
-    [Range(0d, 1d)] public float CatEye { get; init; }
-    public NoiseBasis Basis { get; init; } = NoiseBasis.Perlin.Default;
-    public ShortSideLength Eddy { get; init; } = ShortSideLength.Create(0.2f);
-    public Iris Aperture { get; init; } = Iris.Round;
-    public NodaTime.Duration Shutter { get; init; } = NodaTime.Duration.FromSeconds(0.5d / 24d);
-    public ColorRamp Colors { get; init; } = s_dustColors;
-    public ColorRamp Coating { get; init; } = s_dustCoating;
-    public Blackbody Emission { get; init; } = Blackbody.Default;
-    public EffectClock Clock { get; init; } = EffectClock.Default;
-    public Option<ShortSideLength> Turbulence { get; init; } = ShortSideLength.Create(0.02f);
-    public Option<ShortSideLength> Defocus { get; init; } = ShortSideLength.Create(0.0042f);
-    [Description("Stops of light particles give off, and none lets them only cover")] public Option<float> Radiance { get; init; } = -0.35f;
+    [Description("Light particles give off, each a color of its own along the ramp")]
+    public ColorRamp Colors { get; init; } = Ramps.Between(
+        new Unicolour(ColourSpace.RgbLinear, 1d, 0.72d, 0.28d), new Unicolour(ColourSpace.RgbLinear, 1d, 0.90d, 0.62d));
 
-    [Description("Share of its temperatures a particle cools through over its life, its light falling as it cools")]
-    [Range(0d, 1d)]
-    public float Cooling { get; init; }
+    [Description("Stops of that light, and none lets them only cover")] public Option<float> Radiance { get; init; } = -0.35f;
 
-    [Description("Share of the picture covered by particles too far to see singly")]
+    [Description("What a particle looks like without its light, with how much it hides")]
+    public ColorRamp Coating { get; init; } = Ramps.Solid(new Unicolour(ColourSpace.RgbLinear, 0.035d, 0.028d, 0.022d, 0.82d));
+
+    [Description("Whether particles hide what is behind them, or only add light to it")] public bool Covering { get; init; } = true;
+
+    [Description("Width of a particle's soft edge as a share of its radius")]
     [Range(0d, 1d)]
-    public float Haze { get; init; }
+    public float Softness { get; init; } = 0.9f;
 
     [Description("Radius over which particles gather the light of the picture around them, and none shows them in their own colors")]
     public Option<ShortSideLength> Diffusion { get; init; }
 
-    [Description("Distance of the nearest particles, which hides those behind the scene where its depth is known")]
-    public Option<UnitsNet.Length> Nearest { get; init; }
+    // --- [MOTION]
 
-    [Description("Distance of the farthest particles. An unset distance uses the depth ratio")]
-    public Option<UnitsNet.Length> Farthest { get; init; }
+    public Angle Heading { get; init; } = Angle.FromDegrees(40);
+    [Description("Short sides the nearest particles travel each second")] public float ScreenSpeed { get; init; } = 0.02f;
+    [Description("Farthest an eddy carries a particle from its way")] public Option<ShortSideLength> Turbulence { get; init; } = ShortSideLength.Create(0.02f);
+    public ShortSideLength Eddy { get; init; } = ShortSideLength.Create(0.2f);
+    [Description("Turns the eddies take each second")] public float Evolution { get; init; } = 0.16f;
+    public EffectClock Clock { get; init; } = EffectClock.Default;
+
+    // --- [DEPTH]
+
+    [Description("Distance of the farthest particles over that of the nearest")]
+    [Range(1d, double.PositiveInfinity)]
+    public float Depth { get; init; } = 6f;
+
+    [Description("Share of the way to the next layer over which the particles of one are spread")]
+    [Range(0d, double.PositiveInfinity)]
+    public float DepthVariation { get; init; } = 1f;
+
+    [Description("Way from the nearest particles, 0, to the farthest, 1, at which the lens is sharp")] public float Focus { get; init; } = 0.5f;
+
+    // --- [LENS]
+
+    public Iris Aperture { get; init; } = Iris.Round;
+    [Description("Radius the lens adds to a particle far out of focus. None keeps all sharp")] public Option<ShortSideLength> Defocus { get; init; } = ShortSideLength.Create(0.0042f);
+    [Description("Difference in radius between red and blue")] public float Fringe { get; init; }
+    [Description("Extra light at the rim of each disc out of focus")]
+    [Range(0d, double.PositiveInfinity)] public float Rim { get; init; }
+    [Description("Share of a disc's radius that rim takes")]
+    [Range(0d, 1d)] public float RimWidth { get; init; } = 0.22f;
+    [Description("How strongly the pupil clips discs toward the corners")]
+    [Range(0d, 1d)] public float CatEye { get; init; }
+
+    // --- [LOWERING]
 
     private bool Visible => !Elements.IsEmpty && Aperture.Obstruction is not 1f && (Covering || Radiance.IsSome);
 
-    public EffectNeeds Needs => Visible ? Elements.Needs + (Clock.Needs with { Guides = Nearest.IsSome ? [PlaneRole.Depth] : [] }) : EffectNeeds.None;
+    private bool Deep => ScreenSpeed is not 0f && DepthVariation > 0f && Depth > 1f;
+
+    public EffectNeeds Needs => Visible ? Elements.Needs + (ScreenSpeed is 0f && Turbulence.IsNone ? Elements.Timed(Clock) : Clock.Needs) : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => !Visible ? Option<EffectResult>.None :
-                from framing in Fault.Unless(FrameHeight > UnitsNet.Length.Zero && double.IsFinite(Gravity.MetersPerSecondSquared.ToDouble()), ImagingReason.Range, (FrameHeight, Gravity))
-                from depths in Fault.Unless(Depth is >= 1f and < float.PositiveInfinity && DepthVariation is >= 0f and < float.PositiveInfinity
-                    && Nearest.ForAll(static near => near > UnitsNet.Length.Zero) && Farthest.ForAll(far => Nearest.Exists(near => far >= near)),
-                    ImagingReason.Range, (Depth, DepthVariation, Nearest, Farthest))
-                from source in Fault.Unless(
-                    Emitter.ForAll(_ => EmitterRadius > 0f && Elements.Life.Exists(static life => life > NodaTime.Duration.Zero))
-                    && Launch.Radians.ToDouble() is >= 0d and <= double.Tau, ImagingReason.Range, (EmitterRadius, Elements.Life, Launch))
-                from optics in Fault.Unless(Softness is >= 0f and < float.PositiveInfinity && Shutter >= NodaTime.Duration.Zero && Fade is >= 0f and <= 1f
-                    && Rim is >= 0f and < float.PositiveInfinity && CatEye is >= 0f and <= 1f,
-                    ImagingReason.Range, (Softness, Shutter, Fade, Rim, CatEye))
-                let heading = float.SinCos((float)Heading.Radians)
-                let velocity = ScreenSpeed * new Vector2(heading.Cos, -heading.Sin)
-                let sway = Turbulence.Share
-                from eddies in Fault.Unless(sway is >= 0f and < float.PositiveInfinity && (sway is 0f || Eddy > 0f), ImagingReason.Range, (sway, Eddy))
-                from occlusion in Nearest.Traverse(near => context.Required(PlaneRole.Depth).Map(depth => (Depth: depth, Nearest: (float)near.Meters))).As()
-                from inks in (context.Ramp(Colors), context.Ramp(Coating)).Apply(static (colors, coating) => (Colors: colors, Coating: coating)).As()
-                from elements in context.Scattered(input, Elements, Clock.At(context).Held, reach: 0f)
-                from emission in Emission.Glow(context.Working, radiance: 4f * Cooling)
-                let extent = new Vector2(context.Extent.Width, context.Extent.Height) / context.Extent.ShortSide
-                let emitter = Emitter.Map(at => new Vector4((at.Vector - Vector2.One / 2f) * extent, EmitterRadius,
-                    Floor.Map(floor => ((float)floor - 0.5f) * extent.Y).IfNone(float.PositiveInfinity))).IfNone(Vector4.Zero)
-                let ratio = Farthest.Bind(far => Nearest.Map(near => (float)(far / near))).IfNone(Depth)
-                let field = new ProceduralField.Particles(
-                    elements, Softness, velocity, Basis, Eddy, Evolution, ratio, DepthVariation, Focus, Aperture, Fringe, Shutter.TotalSeconds, Fade, Covering,
-                    inks.Colors, inks.Coating, emission, Incandescence, Twinkle, TwinkleRate, sway, Defocus.Share, Radiance, Cooling, Covering ? Haze : 0f,
-                    occlusion, context.Integration, context.Encoding, emitter, (float)Launch.Radians, Rim, CatEye,
-                    (float)(Gravity.MetersPerSecondSquared.ToDouble() / FrameHeight.Meters.ToDouble()))
-                let layer = context.Diffused(context.Field(field), input, Diffusion)
-                select Some<EffectResult>(new EffectResult.Layer(layer) { AddsLight = !Covering });
+        => !Visible ? Option<EffectResult>.None
+            : from depths in Fault.Unless(Depth is >= 1f and < float.PositiveInfinity && DepthVariation is >= 0f and < float.PositiveInfinity, ImagingReason.Range, (Depth, DepthVariation))
+              from optics in Fault.Unless(Softness is >= 0f and <= 1f && Rim is >= 0f and < float.PositiveInfinity && RimWidth is >= 0f and <= 1f && CatEye is >= 0f and <= 1f,
+                  ImagingReason.Range, (Softness, Rim, RimWidth, CatEye))
+              from eddies in Fault.Unless(Turbulence.ForAll(sway => sway >= 0f && Eddy > 0f), ImagingReason.Range, (Turbulence, Eddy))
+              let seconds = Clock.At(context).Held
+              let layers = Deep ? Layers : 1
+              from placed in context.Scattered(input, Elements with { Layers = layers, Recession = float.Pow(Depth, 1f / layers) }, seconds, reach: 0f)
+              from colors in context.Ramp(Colors)
+              from coating in context.Ramp(Coating)
+              from inks in RampTable.From([.. colors.Samples.Zip(coating.Samples, Inked)])
+              let heading = double.SinCos(Heading.Radians)
+              let layer = context.Drawn(new ProceduralField.PopulationLayer(new PointPopulation(placed with {
+                  Travel = placed.Travel + ScreenSpeed * (float)seconds.TotalSeconds * new Vector2((float)heading.Cos, (float)heading.Sin),
+              }), inks) {
+                  Softness = Softness, Additivity = Covering ? 0f : 1f, Wind = (Turbulence.Share, Eddy, Evolution * (float)seconds.TotalSeconds),
+                  Lens = Defocus.Map(radius => new PopulationLens(Aperture) {
+                      Defocus = radius, Focus = float.Pow(Depth, -Focus), Spread = float.Pow(Depth, DepthVariation / layers), Fringe = Fringe, Clipping = CatEye, Rim = Rim, RimWidth = RimWidth,
+                  }),
+              })
+              select Some<EffectResult>(new EffectResult.Layer(context.Diffused(layer, input, Diffusion)) { AddsLight = !Covering });
+
+    [Description("Light and cover of a particle in one color")]
+    private Vector4 Inked(Vector4 light, Vector4 coating) {
+        float cover = Covering ? float.Max(coating.W, 1f / 256f) : 1f;
+        Vector3 given = light.AsVector3() * light.W * Radiance.Map(float.Exp2).IfNone(0f);
+        return new Vector4(Covering ? coating.AsVector3() + given / cover : given, cover);
+    }
 }

@@ -3,6 +3,7 @@ using System.IO.Hashing;
 using System.Runtime.InteropServices;
 using Metal;
 using Rasm.ClangSharp;
+using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials.Designs;
 using Rasm.Metal;
@@ -80,12 +81,16 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
             .Bind(loaded => (
                 from renderer in device.Match(Some: held => use(MetalRenderer.For(held)).Map(Some), None: static () => IO.pure(Option<MetalRenderer>.None))
                 let key = (Shaders: digest.GetCurrentHashAsUInt128(), Archives: archives)
-                from native in Apart(_ => renderer.Match(Some: held => held.Opened(key, queue => Compiler(loaded.Sources, queue)), None: () => Compiler(loaded.Sources, null)))
+                from native in Apart(_ => renderer.Match(Some: held => held.Opened(key, queue => Compiler(loaded.Sources, queue, held.Textures.NativeRoom)), None: () => Compiler(loaded.Sources, null, default)))
                 select new MetalMaterials(native, renderer, key.Shaders, loaded.Paths, loaded.Listing)).BracketFail());
 
-        Fin<NativeResource> Compiler(Seq<material_shaders> sources, IMTL4CommandQueue? queue)
-            => Opened(Interface, queue is null ? null : (void*)(nint)queue.Handle, pins.Of<material_shaders>(sources.ToArray()), sources.Count,
-                (sbyte*)archives.Map(path => (nint)pins.Text(path)).IfNone(0));
+        Fin<NativeResource> Compiler(Seq<material_shaders> sources, IMTL4CommandQueue? queue, (nint Function, nint Context) room) {
+            scheduling_opening opening = new() {
+                archives = (sbyte*)archives.Map(path => (nint)pins.Text(path)).IfNone(0),
+                memory = new scheduling_memory { room = (delegate* unmanaged[Cdecl]<void*, ulong, ulong>)room.Function, context = (void*)room.Context },
+            };
+            return Opened(Interface, queue is null ? null : (void*)(nint)queue.Handle, pins.Of<material_shaders>(sources.ToArray()), sources.Count, &opening);
+        }
 
         material_shaders Source(byte* code, int size, ReadOnlyMemory<byte> listing) {
             _ = digest.Bytes(new ReadOnlySpan<byte>(code, size)).Bytes(listing.Span);

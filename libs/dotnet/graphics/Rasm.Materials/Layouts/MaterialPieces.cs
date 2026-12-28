@@ -10,7 +10,7 @@ namespace Rasm.Materials.Layouts;
 
 // --- [WALLS]
 
-[Description("Kind or lot of a layout. A kind is numbered by its place in the design's list, from 1, and a lot by its name")]
+[Description("Kind, lot or joint of a layout. A kind is numbered by its place in the design's list, from 1, and a lot or a joint by its name")]
 public sealed record LayoutEntry(uint Number, Option<string> Name);
 
 [Description("Place of a unit: along its course, course from the level line up, and leaf into the wall")]
@@ -184,6 +184,15 @@ public sealed record MaterialPiece {
     }
 }
 
+[Description("""
+    Middle of the joint between two pieces, in meters on their face. Lines meet where joints cross, and a bed ends where the piece above or below it does.
+    None stands at an edge of the wall
+    """)]
+public sealed record LayoutJoint(MaterialPiece First, MaterialPiece Second, VectorSubpath Line, [property: Description("0 where the two pieces touch")] double Width) {
+    [Description("As bed or perpend. None where the design names none")]
+    public Option<LayoutEntry> Kind { get; init; }
+}
+
 [Description("Units of one kind and lot on the faces. One seen on several faces counts once")]
 public sealed record LaidUnits(Option<LayoutEntry> Kind, Option<LayoutEntry> Lot,
     [property: Description("Units no edge or opening cuts")] int Whole,
@@ -204,6 +213,9 @@ public sealed record MaterialOrder(Seq<LaidUnits> Laid, Seq<BoughtUnits> Bought,
 
 [Description("Every piece of a layout on some faces, with the order for them. Both come from one reading, so a drawing and an order agree")]
 public sealed record MaterialPieces(Seq<MaterialPiece> Pieces, MaterialOrder Order) {
+    [Description("Each joint between two pieces, once")]
+    public Seq<LayoutJoint> Joints { get; init; }
+
     [Description("Width and height after which the units come round again, none along a side where they never do")]
     public (Option<UnitsNet.Length> Width, Option<UnitsNet.Length> Height) Repeat { get; init; }
 
@@ -221,6 +233,9 @@ public sealed record MaterialPieces(Seq<MaterialPiece> Pieces, MaterialOrder Ord
 
     [Description("Pieces of one face as closed curves, in meters. The space between two of them is a joint")]
     public VectorPath Drawing(int face = 0) => new(Pieces.Filter(piece => piece.Face == face).Bind(static piece => VectorPath.Of(piece.Outline).Subpaths).Strict());
+
+    [Description("Joints of one face as the lines through their middles, in meters. A drawing at a small scale and a hatch show a joint so")]
+    public VectorPath Middles(int face = 0) => new(Joints.Filter(joint => joint.First.Face == face).Map(static joint => joint.Line).Strict());
 }
 
 [Description("One way to start the rows of a wall, with the cuts it makes on the first face and the units it takes on all of them. A wall takes it by its two landings")]
@@ -244,15 +259,17 @@ public sealed record LayoutStart(
 
 // --- [ROOM]
 
-[Description("Rows a reading has storage for. None for units and corners asks for the order alone")]
-internal readonly record struct LayoutRoom(int Units, int Corners, int Tallies, int Orders) {
-    internal static LayoutRoom Order { get; } = new(0, 0, 64, 64);
+[Description("Rows a reading has storage for. None for units asks for the order alone")]
+internal readonly record struct LayoutRoom(int Units, int Corners, int Joints, int Tallies, int Orders) {
+    internal static LayoutRoom Order { get; } = new(0, 0, 0, 64, 64);
 
-    internal static LayoutRoom Usual { get; } = Order with { Units = 4096, Corners = 4 * 4096 };
+    internal static LayoutRoom Usual { get; } = Order with { Units = 4096, Corners = 4 * 4096, Joints = 4 * 4096 };
 
-    internal LayoutRoom Widened => new(int.Max(Usual.Units, Units + Units / 8), int.Max(Usual.Corners, Corners + Corners / 8), int.Max(Usual.Tallies, Tallies), int.Max(Usual.Orders, Orders));
+    internal LayoutRoom Widened => new(int.Max(Usual.Units, Units + Units / 8), int.Max(Usual.Corners, Corners + Corners / 8), int.Max(Usual.Joints, Joints + Joints / 8),
+        int.Max(Usual.Tallies, Tallies), int.Max(Usual.Orders, Orders));
 
-    internal bool Holds(LayoutRoom needed) => needed.Units <= Units && needed.Corners <= Corners && needed.Tallies <= Tallies && needed.Orders <= Orders;
+    internal bool Holds(LayoutRoom needed)
+        => needed.Units <= Units && needed.Corners <= Corners && needed.Joints <= Joints && needed.Tallies <= Tallies && needed.Orders <= Orders;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -287,29 +304,32 @@ internal static unsafe class LayoutReading {
         material_unit_request asked = request.Parameters(pins);
         material_set_unit[] units = GC.AllocateUninitializedArray<material_set_unit>(room.Units);
         material_set_corner[] corners = GC.AllocateUninitializedArray<material_set_corner>(room.Corners);
+        material_set_joint[] joints = GC.AllocateUninitializedArray<material_set_joint>(room.Joints);
         material_unit_tally[] tallies = GC.AllocateUninitializedArray<material_unit_tally>(room.Tallies);
         material_unit_order[] orders = GC.AllocateUninitializedArray<material_unit_order>(room.Orders);
         material_unit_list list = new() {
             units = pins.Of<material_set_unit>(units), unit_capacity = (nuint)room.Units,
             corners = pins.Of<material_set_corner>(corners), corner_capacity = (nuint)room.Corners,
+            joints = pins.Of<material_set_joint>(joints), joint_capacity = (nuint)room.Joints,
             tallies = pins.Of<material_unit_tally>(tallies), tally_capacity = (nuint)room.Tallies,
             orders = pins.Of<material_unit_order>(orders), order_capacity = (nuint)room.Orders,
         };
         Fin<Unit> called = call(&asked, &list);
         (int unplaced, Vector2 repeat) = (checked((int)list.unplaced), list.repeat);
-        LayoutRoom found = new(
-            room.Units > 0 ? checked((int)list.unit_count) : 0, room.Units > 0 ? checked((int)list.corner_count) : 0, checked((int)list.tally_count), checked((int)list.order_count));
+        LayoutRoom counted = new(checked((int)list.unit_count), checked((int)list.corner_count), checked((int)list.joint_count), checked((int)list.tally_count), checked((int)list.order_count));
+        LayoutRoom found = room.Units > 0 ? counted : counted with { Units = 0, Corners = 0, Joints = 0 };
         return called.Bind(_ => room.Holds(found) ? Fin.Succ(Read()) : Units(request, call, found));
 
         MaterialPieces Read() {
             Seq<material_unit_tally> laid = toSeq(tallies).Take(found.Tallies).Strict();
             FrozenDictionary<uint, LayoutEntry> kinds = Entries(laid.Map(static tally => (tally.kind, (nint)tally.kind_name)));
             FrozenDictionary<uint, LayoutEntry> lots = Entries(laid.Map(static tally => (tally.lot, (nint)tally.lot_name)));
-            return new(toSeq(Enumerable.Range(0, found.Units)).Map(index => Piece(units[index], corners, kinds, lots)), new(
+            Seq<MaterialPiece> pieces = toSeq(Enumerable.Range(0, found.Units)).Map(index => Piece(units[index], corners, kinds, lots)).Strict();
+            return new(pieces, new(
                 laid.Map(tally => new LaidUnits(Entry(kinds, tally.kind), Entry(lots, tally.lot), (int)tally.whole, (int)tally.cut, UnitsNet.Area.FromSquareMeters(tally.area))).Strict(),
                 toSeq(orders).Take(found.Orders).Map(order => new BoughtUnits(Entry(lots, order.lot), Entry(kinds, order.kind),
                     (UnitsNet.Length.FromMeters(order.size.X), UnitsNet.Length.FromMeters(order.size.Y), UnitsNet.Length.FromMeters(order.size.Z)), (int)order.count)).Strict(),
-                unplaced)) { Room = found, Repeat = (Side(repeat.X), Side(repeat.Y)) };
+                unplaced)) { Joints = toSeq(joints).Take(found.Joints).Map(joint => Joint(joint, pieces)).Strict(), Room = found, Repeat = (Side(repeat.X), Side(repeat.Y)) };
         }
 
         static Option<UnitsNet.Length> Side(float meters) => Some(UnitsNet.Length.FromMeters(meters)).Filter(static side => side > UnitsNet.Length.Zero);
@@ -358,6 +378,15 @@ internal static unsafe class LayoutReading {
                 new ArcVertex(Planar(corner.place), corner.bulge) { IsCut = corner.sawn > 0 })).Map(static ring => toSeq(ring).Strict()).Strict();
             return new ArcPolygon(rings[0], rings.Tail);
         }
+    }
+
+    private static LayoutJoint Joint(material_set_joint joint, Seq<MaterialPiece> pieces) {
+        (Complex start, Complex end, double bulge) = (Planar(joint.from), Planar(joint.to), joint.bulge);
+        double radius = Complex.Abs(end - start) * (1d + bulge * bulge) / (4d * double.Abs(bulge));
+        VectorSegment line = bulge is 0d ? new VectorSegment.Line(end) : new VectorSegment.Arc(radius, radius, 0d, Large: double.Abs(bulge) > 1d, Sweep: bulge > 0d, end);
+        return new(pieces[(int)joint.units[0]], pieces[(int)joint.units[1]], new VectorSubpath(start, [line]), joint.width) {
+            Kind = joint.joint > 0u ? Some(new LayoutEntry(joint.joint, None)) : None,
+        };
     }
 
     private static Complex Planar(Vector2 place) => new(place.X, place.Y);

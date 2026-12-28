@@ -1,7 +1,7 @@
 """The scale a judge showed on real originals, untouched and with a measured loss, and how far a count can be trusted."""
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from itertools import combinations, groupby
+from itertools import combinations
 import math
 import statistics
 from typing import Final, override, Self
@@ -15,6 +15,7 @@ from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Anchor
 from rasm.mahak.views.frames import Side
 from rasm.mahak.views.matching import worded
+from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -102,7 +103,8 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
             The scale, or nothing below two originals, which show no spread.
         """
         steps = {(anchor.original, anchor.loss, anchor.difference): (anchor, scores) for anchor, scores in sittings}
-        ladders = tuple(tuple(group) for _, group in groupby(sorted(steps.values(), key=lambda step: (step[0].original, step[0].loss, step[0].difference)), key=lambda step: step[0].original))
+        ordered = sorted(steps.values(), key=lambda step: (step[0].original, step[0].loss, step[0].difference))
+        ladders = tuple(grouped((anchor.original, (anchor, scores)) for anchor, scores in ordered).values())
         levels = tuple(scores.original for ladder in ladders for _, scores in ladder if scores.original is not None)
 
         def given(anchor: Anchor, scores: Scores, /) -> float | None:

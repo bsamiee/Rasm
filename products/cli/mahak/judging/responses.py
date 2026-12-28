@@ -112,16 +112,17 @@ class Usage(msgspec.Struct, frozen=True, omit_defaults=True):
 class Judgment(msgspec.Struct, frozen=True, kw_only=True):
     """Everything one judge returned, each picture named by its file in the comparison and each defect placed in the pixels of that file.
 
-    `asked` is the model the judge was named with and `model` the one that says it answered, or every one of them.
-    `ratings` are those of the candidate and `reference` those of the thing beside it. `moves` hold how far each
-    rating moved when its question came again. `lacking` counts the blind questions without an answer, `refusals` say
-    why where somebody was asked, and `folder` is where a judge who answers by hand finds what is open. `diagnosis` is
-    None until the judge has looked at its marks beside the reference.
+    `model` is the one that says it answered, or every one of them, and `models` holds each name it goes by, the one
+    it was asked under among them. Two judges who share one are not independent. `ratings` are those of the candidate
+    and `reference` those of the thing beside it. `moves` hold how far each rating moved when its question came again.
+    `lacking` counts the blind questions without an answer, `refusals` say why where somebody was asked, and `folder`
+    is where a judge who answers by hand finds what is open. `diagnosis` is None until the judge has looked at its
+    marks beside the reference.
     """
 
     judge: str
-    asked: str
     model: str
+    models: frozenset[str]
     recognitions: Mapping[str, Recognition] = {}
     preferences: Mapping[str, Preference] = {}
     ratings: tuple[Rating, ...] = ()
@@ -134,21 +135,8 @@ class Judgment(msgspec.Struct, frozen=True, kw_only=True):
     folder: str = ""
 
     @property
-    def models(self) -> frozenset[str]:
-        """The names its model goes by. Two judges who share one are not independent."""
-        return frozenset(name.casefold() for name in (self.asked, self.model))
-
-    @property
     def marks(self) -> tuple[Difference, ...]:
         """Every defect it marked on the candidate before the sides were named, the most severe on the weakest rating first and one at each place."""
         severities = tuple(Severity)
         ranked = sorted(((rating, defect) for rating in self.ratings for defect in rating.defects), key=lambda row: (severities.index(row[1].severity), row[0].score or 0.0))
         return tuple(group[0] for group in grouped(((defect.picture, defect.x, defect.y), Difference(rating.attribute, defect, candidate=defect.loss)) for rating, defect in ranked).values())
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def weakest(ratings: tuple[Rating, ...], /) -> Mapping[Attribute, float]:
-    """Keeps the lowest score of each attribute, as a thing is believed no longer than its worst view."""
-    return {attribute: min(given) for attribute in Attribute if (given := tuple(score for rating in ratings if rating.attribute is attribute and (score := rating.score) is not None))}
