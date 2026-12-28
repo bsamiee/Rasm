@@ -63,6 +63,13 @@ struct Told_error : material_error {
     std::string spot{};
 };
 
+struct Scroll_drawing {
+    vector_scroll scroll{};
+    std::string region{};
+    std::string leaf{};
+    float unit{1.0F};
+};
+
 namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -589,14 +596,7 @@ auto waypoints(std::span<const field_waypoint> rows) -> glz::generic {
 }
 
 auto fitted(const glz::generic& value, const std::string& place) -> std::expected<glz::generic, Refusal> {
-    struct Drawing {
-        vector_scroll scroll{};
-        std::string region{};
-        std::string leaf{};
-        float unit{1.0F};
-    };
-
-    Drawing design{};
+    Scroll_drawing design{};
     const auto description = glz::write_json(value).value_or(std::string{});
     const auto fault = glz::read_json(design, description);
     const auto contour = [](const std::string& svg, const std::string& at, const auto& draw) static {
