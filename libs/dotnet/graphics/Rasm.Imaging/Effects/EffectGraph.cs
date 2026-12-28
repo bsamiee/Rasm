@@ -88,14 +88,15 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
         return frame => new XxHash128().Integer(settled.Value).Integer(frame).Integer(Start.Shot.Map(shot => shot.Key(frame)).IfNone(UInt128.Zero)).GetCurrentHashAsUInt128();
     }
 
-    private Fin<(Picture Input, EffectContext Context)> At(int frame)
+    private Fin<(Picture Input, EffectContext Context)> At(int frame, Option<PixelExtent> size)
         => from shot in Start.Shot.ToFin(Fault.Of(ImagingReason.Missing, nameof(EffectContext.Shot)))
-           from opened in shot.Frame(frame)
+           from opened in shot.Frame(frame, size)
            let start = opened.Context with {
                Shot = Start.Shot,
                Images = Start.Images,
                Luts = Start.Luts,
                Clips = Start.Clips,
+               Depth = size.IsSome ? None : opened.Context.Depth,
                Time = Some(NodaTime.Duration.FromSeconds(frame / shot.Rate)),
                SourceColor = Some(opened.Context.SourceColor.IfNone((opened.Input, opened.Context.Encoding))),
            }

@@ -52,7 +52,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("Shot the picture is a frame of. Where none is given, every frame is the picture in hand")]
     public Option<Shot> Shot { get; init; }
 
-    internal Func<int, Fin<(IEffect State, Picture Input, EffectContext Context)>> Ahead { get; init; } = static frame => Fault.Of(ImagingReason.Missing, (nameof(Shot), frame));
+    [Description("A frame of the shot as the effect drawn finds it, at the size drawn or at one that stays whatever size is drawn")]
+    internal Func<int, Option<PixelExtent>, Fin<(IEffect State, Picture Input, EffectContext Context)>> Ahead { get; init; } = static (frame, _) => Fault.Of(ImagingReason.Missing, (nameof(Shot), frame));
 
     [Description("Names a frame of the shot as the effect drawn finds it, with the settings it is drawn by")]
     internal Func<int, UInt128> Key { get; init; } = static _ => UInt128.Zero;
@@ -117,7 +118,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     internal int Numbered(NodaTime.Duration time) => Shot.Map(shot => PictureSequence.At(time, shot.Rate)).IfNone(0);
 
     [Description("Frame of the shot at a time, as the effect that asks finds it, with what is known of that frame")]
-    public Fin<(Picture Input, EffectContext Context)> At(NodaTime.Duration time) => Ahead(Numbered(time)).Map(static held => (held.Input, held.Context));
+    public Fin<(Picture Input, EffectContext Context)> At(NodaTime.Duration time) => Ahead(Numbered(time), None).Map(static held => (held.Input, held.Context));
 
     public Fin<Vector4> Light(Guid light) => Lights.Bind(held => held.Lights.Find(light)).ToFin(Fault.Of(ImagingReason.Missing, light));
 
@@ -127,10 +128,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         return this with { Guides = Guides.Map((role, plane) => plane.Through(plain, role)), Subject = Subject.Map(plane => plane.Through(plain, PlaneRole.Mask)) };
     }
 
-    [Description("Names what holds for every frame of a shot: the size, the colors and the files its effects read")]
+    [Description("Names what holds for every frame of a shot at any size: the colors and the files its effects read")]
     internal XxHash128 Settled(XxHash128 digest) {
-        XxHash128 written = digest.ExtentValue(Extent).Optional(Window, static (held, window) => held.ExtentValue(window.Extent).Integer(window.Origin.X).Integer(window.Origin.Y))
-            .Optional(Depth, static (held, depth) => held.Text(depth.Key)).Integer(BitConverter.DoubleToUInt64Bits(Exposure)).Integer(Samples).Flag(Rendering).Flag(DisplayReferred).Single(ReferenceWhite)
+        XxHash128 written = digest.Integer(BitConverter.DoubleToUInt64Bits(Exposure)).Integer(Samples).Flag(Rendering).Flag(DisplayReferred).Single(ReferenceWhite)
             .Optional(PrintWidth, static (held, width) => held.Integer(BitConverter.DoubleToUInt64Bits(width.Meters))).Integer(BitConverter.DoubleToUInt64Bits(Display.Peak.Nits)).Matrix(Display.LimitingGamut.ToXyz);
         Encoding.AppendDigest(written);
         Display.Encoding.AppendDigest(written);
@@ -234,7 +234,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 public sealed record Shot(
     [property: Description("Frames a second")] double Rate,
     [property: Description("Names what a frame shows, so a frame rendered again has another key")] Func<int, UInt128> Key,
-    Func<int, Fin<(Picture Input, EffectContext Context)>> Frame);
+    [property: Description("A frame by its number at the size drawn. Asked for a size, it is as near to it as the source comes, and the context names the size it has")]
+    Func<int, Option<PixelExtent>, Fin<(Picture Input, EffectContext Context)>> Frame);
 
 public sealed record SceneLights(Option<Vector4> Sun, HashMap<Guid, Vector4> Lights);
 

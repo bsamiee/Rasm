@@ -46,11 +46,11 @@ public sealed partial record CodecStream : IEffect<CodecStream> {
                None: () => context.Number - context.Numbered(Opening) is >= 0 and var number
                    ? Frame(number, size.IfNone(context.Extent), context).Bind(frame => VideoStandard.Transmitted(input, context, light =>
                        Fin.Succ(light.Recolored(new Picture.Point(
-                           Sized(new Picture.Generated(size.IfNone(context.Extent), frame), size.IsSome, context.Extent), VideoStandard.Encoding(context).Decode))))).Map(Some)
+                           Sized(new Picture.Generated(size.IfNone(context.Extent), frame), size.IfNone(context.Extent), context.Extent), VideoStandard.Encoding(context).Decode))))).Map(Some)
                    : Option<Picture>.None)
            select shown.Map(static picture => (EffectResult)picture);
 
-    private static Picture Sized(Picture picture, bool resized, PixelExtent extent) => resized ? new Picture.Filtered(picture, new ImageFilter.Scale(extent, Sampling.Linear)) : picture;
+    private static Picture Sized(Picture picture, PixelExtent held, PixelExtent wanted) => held == wanted ? picture : new Picture.Filtered(picture, new ImageFilter.Scale(wanted, Sampling.Linear));
 
     // --- [STREAM]
 
@@ -82,9 +82,9 @@ public sealed partial record CodecStream : IEffect<CodecStream> {
         NodaTime.Duration Moment(int at) => NodaTime.Duration.FromSeconds((first + at) / rate);
 
         Fin<(CodecStream State, Picture Picture, EffectContext Context)> Signal(int at)
-            => context.Ahead(first + at).Map(held => (
+            => context.Ahead(first + at, Some(size)).Map(held => (
                 (CodecStream)held.State,
-                Sized(new Picture.Point((held.Context.DisplayReferred ? held.Input : held.Context.Decoded(held.Input)).Straight, VideoStandard.Encoding(held.Context).Encode), Coded.IsSome, size),
+                Sized(new Picture.Point((held.Context.DisplayReferred ? held.Input : held.Context.Decoded(held.Input)).Straight, VideoStandard.Encoding(held.Context).Encode), held.Context.Extent, size),
                 held.Context));
     }
 }

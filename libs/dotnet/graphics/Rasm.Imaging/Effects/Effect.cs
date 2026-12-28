@@ -270,7 +270,7 @@ public abstract record Effect(Guid Id) {
 
     public abstract Option<Func<Vector3, Fin<Effect>>> AroundHue();
 
-    internal abstract Fin<Option<EffectStep>> Stepped(Picture input, EffectContext context, Func<int, Fin<(Picture Input, EffectContext Context)>> ahead);
+    internal abstract Fin<Option<EffectStep>> Stepped(Picture input, EffectContext context, Func<int, Option<PixelExtent>, Fin<(Picture Input, EffectContext Context)>> ahead);
 
     public static Property<Effect, TValue> Setting<T, TValue>(Expression<Func<T, TValue>> member) where T : class, IEffect<T> where TValue : notnull
         => Setting(Property.Of(member));
@@ -307,11 +307,11 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
         => State.AroundHue().Map<Func<Vector3, Fin<Effect>>>(around => light =>
             Fault.Unless(HueRange.HasHue(light), ImagingReason.Range, light).Bind(_ => around(light)).Map(Effect (state) => this with { State = state }));
 
-    internal override Fin<Option<EffectStep>> Stepped(Picture input, EffectContext context, Func<int, Fin<(Picture Input, EffectContext Context)>> ahead)
+    internal override Fin<Option<EffectStep>> Stepped(Picture input, EffectContext context, Func<int, Option<PixelExtent>, Fin<(Picture Input, EffectContext Context)>> ahead)
         => from state in Motions.FoldM(State, (held, motion) => motion.Moved(held, context)).As()
            let drawing = context with {
                Stream = Of.Stream,
-               Ahead = frame => ahead(frame).Bind(held => Motions.FoldM(State, (moved, motion) => motion.Moved(moved, held.Context)).As()
+               Ahead = (frame, size) => ahead(frame, size).Bind(held => Motions.FoldM(State, (moved, motion) => motion.Moved(moved, held.Context)).As()
                    .Map(moved => (State: (IEffect)moved, held.Input, Context: held.Context with { Stream = Of.Stream }))),
            }
            from found in state.Idle ? Option<EffectResult>.None
