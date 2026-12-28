@@ -5,6 +5,7 @@ from contextlib import ExitStack
 from enum import Enum
 from functools import reduce
 import math
+from operator import add
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Final
@@ -22,7 +23,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.lighting_design.rigs.emitters import Angle
 from rasm.lighting_design.rigs.placement import LUMENS_PER_WATT
-from rasm.lighting_design.rigs.skies import CLEAR_HAZE, ClearSky, haze_light, OvercastSky, PhotographedSky
+from rasm.lighting_design.rigs.skies import CLEAR_HAZE, ClearSky, haze_light, OvercastSky, PhotographedSky, RoomSky
 from rasm.lighting_design.solar import SunPosition
 from rasm.lights.emitters import TEMPERATURE, tinted
 from rasm.nodes.expressions import array_api, values
@@ -186,27 +187,30 @@ def world_output(surface: Expr, /) -> Expr:
 # --- [SKIES]
 
 
-def sky_surface(sky: ClearSky | OvercastSky | PhotographedSky, strength: float, frame: Matrix, /) -> Expr:
+def sky_surface(sky: ClearSky | OvercastSky | PhotographedSky | RoomSky, strength: float, frame: Matrix, /) -> Expr:
     """Builds the shader that shows the sky of a placed rig in the turn of the rig, the axes of `frame` its right, away from the camera and up."""
     generated = Expr.of(bpy.types.ShaderNodeTexCoord, socket="Generated", socket_type=bpy.types.NodeSocketVector)
     light = sky_light(sky, vector_rotate(generated, (*frame.to_euler(),), None, inverted=True))
     return background(elementwise("MULTIPLY", light, (*sky.color, 1.0)), strength)
 
 
-def sky_light(sky: ClearSky | OvercastSky | PhotographedSky, ray: Expr, /, *, key: str = "sky") -> Expr:
-    """Returns the light a sky shows along a ray to the right, away from the camera and up, in the units of its `level`. Under the horizon it keeps the light it has there, and a picture its own ground.
+def sky_light(sky: ClearSky | OvercastSky | PhotographedSky | RoomSky, ray: Expr, /, *, key: str = "sky") -> Expr:
+    """Returns the light a sky shows along a ray to the right, away from the camera and up, in the units of its `level`. Under the horizon stands its ground, the light it has at the horizon where it states none, and that of a picture or a room its own.
 
     A clear sky is the Sky Texture without aerosols, whose one lobe is neither as wide nor as narrow as that of measured haze, with the light of the haze added. What changes with its sun stands in nodes of their own under `key`.
     """
     match sky:
         case OvercastSky(temperature=temperature):
-            return elementwise("MULTIPLY", tinted((1.0, 1.0, 1.0, 1.0), temperature), sky.gradation(values.math("MAXIMUM", ray["Z"], 0.002), array_api))
+            return elementwise("MULTIPLY", tinted((1.0, 1.0, 1.0, 1.0), temperature), _grounded(sky.gradation(values.math("MAXIMUM", ray["Z"], 0.002), array_api), sky, ray["Z"]))
         case ClearSky(sun=sun, altitude=altitude):
             along = vector_math("NORMALIZE", vector_math("MAXIMUM", ray, (-1.0, -1.0, 0.0)))
             toward, air, haze = (combine_xyz(*numbers.tolist()).keyed(item_key(key, name)) for name, numbers in zip(SUN_NUMBERS, sun_numbers(sky), strict=True))
             settings: dict[str, Value] = {"sun_disc": False, "sun_elevation": sun.elevation, "sun_rotation": math.pi - sun.azimuth, "altitude": max(altitude, 0.0), "aerosol_density": 0.0}
             drawn = sky_texture({"sky_type": "MULTIPLE_SCATTERING", **settings}, vector_math("MAXIMUM", along, (-1.0, -1.0, 0.002))).keyed(item_key(key, "source"))
-            return drawn * air + haze * haze_light(vector_math("DOT_PRODUCT", along, toward), along["Z"], array_api)
+            return _grounded(drawn * air + haze * haze_light(vector_math("DOT_PRODUCT", along, toward), along["Z"], array_api), sky, ray["Z"])
+        case RoomSky(room=room, turn=turn):
+            seen = vector_rotate(ray, -turn) if turn else ray
+            return reduce(add, (elementwise("MULTIPLY", (*color, 1.0), share) for color, share in room.light(seen["X"], seen["Z"], array_api)))
         case PhotographedSky(projection=projection, brightest=brightest):
             seen, path = vector_rotate(ray, -sky.turn), Path(bpy.path.abspath(sky.file))
             if projection == Equirectangular():
@@ -215,6 +219,14 @@ def sky_light(sky: ClearSky | OvercastSky | PhotographedSky, ray: Expr, /, *, ke
                 s, t, held = projection.to_image((seen["X"], seen["Z"], -seen["Y"], values.math("ADD", 1.0, 0.0)), array_api)
                 picture = pictured(bpy.types.ShaderNodeTexImage, path, combine_xyz(s, t), {"extension": "EXTEND"}) * held
             return (picture if brightest is None else elementwise("MINIMUM", picture, brightest)) * (*sky.balance.tolist(), 1.0)
+
+
+def _grounded(above: Expr, sky: ClearSky | OvercastSky, rise: Expr, /) -> Expr:
+    """Returns the light of a sky over what its ground gives back below the horizon."""
+    if sky.ground is None:
+        return above
+    red, green, blue = (sky.level / math.pi * share for share in sky.ground)
+    return mix(array_api.greater(rise, 0.0), (red, green, blue, 1.0), above, socket_type=bpy.types.NodeSocketColor)
 
 
 def sun_numbers(sky: ClearSky, /) -> NDArray[numpy.float64]:

@@ -10,7 +10,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.rasters.color.colorimetry import Rgb
-from rasm.records.fields import Bearing, Finite, Inclination, Positive, Unit
+from rasm.records.fields import Bearing, Finite, Inclination, NonNegative, Positive, Unit
 from rasm.records.structs import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -33,20 +33,29 @@ class Point(Case, frozen=True, kw_only=True):
 
 
 class Spot(Case, frozen=True, kw_only=True):
-    """Bulb whose light a cone of `beam` radians cuts off, `blend` the share of it that falls away."""
+    """Bulb whose light a cone of `beam` radians cuts off, `blend` the share of it that falls away, and `focus` the power of the cosine by which its light falls off the axis."""
 
     beam: Beam = math.pi / 4.0
     blend: Unit = 0.15
+    focus: NonNegative = 0.0
+
+    def kept(self, half: float, /) -> float:
+        """Returns the share of its light on the axis that the middle gets from all of a bulb of this half width at a meter."""
+        return float(SHARES @ (1.0 - PLACES * half**2 / (1.0 + half**2)) ** (self.focus / 2.0))
 
 
 class Area(Case, frozen=True, kw_only=True):
-    """Flat panel facing the target, `aspect` its width over its height, `spread` the angle Cycles opens its grid to, `edge` the light at its rim over that in the middle, 0.5 behind one cloth, and `fade` that at the upper end of its longer side, or at its own right, over the other end."""
+    """Flat panel facing the target, `aspect` its width over its height, `spread` the angle Cycles opens its grid to, `edge` the light at its rim over that in the middle, 0.5 behind one cloth, and `fade` that at the upper end of its longer side, or at its own right, over the other end.
+
+    Its light falls off the axis by the cosine of a matte face, and by that to the power of `focus` more.
+    """
 
     shape: Literal["ELLIPSE", "RECTANGLE"] = "ELLIPSE"
     aspect: Positive = 1.0
     spread: Beam = math.pi
     edge: Positive = 1.0
     fade: Positive = 1.0
+    focus: NonNegative = 0.0
 
     @property
     def mean(self) -> float:
@@ -66,7 +75,7 @@ class Area(Case, frozen=True, kw_only=True):
         edges = numpy.minimum(numpy.arctan(half / norm(x, y)), limit)
         angles = edges[..., None] * PLACES
         away = numpy.tan(angles) / half
-        light = self._light(away * x[..., None], away * y[..., None]) * (math.tan(limit) - numpy.tan(angles)) * numpy.sin(angles) * numpy.cos(angles)
+        light = self._light(away * x[..., None], away * y[..., None]) * (math.tan(limit) - numpy.tan(angles)) * numpy.sin(angles) * numpy.cos(angles) ** (1.0 + self.focus)
         delivered = 4.0 * float(spans @ (edges * (light @ SHARES)) @ SHARES) / (math.tan(limit) - limit)
         return math.pi * area * half**2 / self.aspect * self.mean / delivered
 
@@ -147,8 +156,10 @@ class Light(Angle, frozen=True, kw_only=True):
         match self.emitter:
             case Sun():
                 return 1.0
-            case Point() | Spot():
+            case Point():
                 return distance**2 * 4.0 * math.pi * (1.0 + half**2)
+            case Spot() as bulb:
+                return distance**2 * 4.0 * math.pi * (1.0 + half**2) / bulb.kept(half)
             case Area() as panel:
                 return distance**2 * panel.flux(half)
 

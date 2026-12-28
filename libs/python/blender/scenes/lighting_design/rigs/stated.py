@@ -15,7 +15,7 @@ from numpy.typing import ArrayLike, NDArray
 from rasm.lighting_design.looks import is_look, laid, named_looks
 from rasm.lighting_design.references.setups import Blinds, Dapples, Gel, Highlight, ReferenceLighting, Rim
 from rasm.lighting_design.rigs.emitters import Angle, LightRole
-from rasm.lighting_design.rigs.skies import ClearSky, Haze
+from rasm.lighting_design.rigs.skies import ClearSky, Haze, Room
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, BT709_XYZ_TO_RGB, Rgb, WhitePoint
 from rasm.records.faults import converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Finite, NonNegative, Positive, Unit
@@ -112,32 +112,6 @@ class StatedSky(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields
         return ClearSky(sun=_way(self.azimuth, self.elevation), haze=self.haze, altitude=self.altitude)
 
 
-class StatedRoom(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, omit_defaults=True):
-    """Surroundings of a rig without a sky, in light a white card shows as 1: that from above, of which `ground` is the share from below, a glow along the horizon and an upright strip."""
-
-    sky: Rgb
-    ground: Unit
-    horizon: Rgb = (0.0, 0.0, 0.0)
-    horizon_height: Finite = 0.0
-    softbox: Rgb = (0.0, 0.0, 0.0)
-    softbox_side: Finite = 0.0
-    horizon_width: NonNegative = 0.0
-    softbox_width: NonNegative = 0.0
-    gradation: NonNegative = 0.0
-
-    @property
-    def mean(self) -> NDArray[numpy.float64]:
-        """Light it shows on average over every direction, by primary."""
-
-        def band(center: float, width: float) -> float:
-            return width * (1.0 - (math.exp((center - 1.0) / width) + math.exp((-1.0 - center) / width)) / 2.0) if width else 0.0
-
-        above = 0.5 + (self.gradation - 1.0) * 0.238149 if self.gradation else 0.5
-        raised = 0.5 + 0.075 / (math.pi * max(math.sqrt(max(1.0 - self.softbox_side**2, 0.0)), 0.45))
-        shares = above + self.ground / 2.0, band(self.horizon_height, self.horizon_width), raised * band(self.softbox_side, self.softbox_width)
-        return numpy.asarray(numpy.asarray(shares) @ (self.sky, self.horizon, self.softbox), dtype=numpy.float64)
-
-
 class StatedRig(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, omit_defaults=True):
     """Lamps, cards and a sky around a target of any size, and what a picture of their light shows beside them. What it leaves out gives no light.
 
@@ -149,7 +123,7 @@ class StatedRig(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields
     sky: StatedSky
     illuminance: NonNegative
     mirrored: Literal[0, 1] = 0
-    room: StatedRoom | None = None
+    room: Room | None = None
     lamps: tuple[StatedLamp, ...] = ()
     cards: tuple[StatedCard, ...] = ()
     gradient: tuple[Finite, Finite] = (0.0, 0.0)
@@ -285,4 +259,4 @@ RIGS: Final[Mapping[str, StatedRig]] = MappingProxyType(named_looks("light_rig",
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RIGS", "StatedCard", "StatedLamp", "StatedRig", "StatedRoom", "StatedSky", "read_rig", "write_rig"]
+__all__ = ["RIGS", "StatedCard", "StatedLamp", "StatedRig", "StatedSky", "read_rig", "write_rig"]

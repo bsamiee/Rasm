@@ -15,8 +15,8 @@ from numpy.typing import ArrayLike, NDArray
 import PyOpenColorIO
 
 from rasm.lighting_design.rigs.emitters import Angle, Area, Card, Emitter, Light, LightRole, Point, Radii, Spot, Sun
-from rasm.lighting_design.rigs.skies import CLEAR_HAZE, ClearSky, Haze, OvercastSky, PhotographedSky, Sky, SkyPicture
-from rasm.lighting_design.rigs.stated import shining, StatedLamp, StatedRig, StatedRoom
+from rasm.lighting_design.rigs.skies import CLEAR_HAZE, ClearSky, Haze, OvercastSky, PhotographedSky, RoomSky, Sky, SkyPicture
+from rasm.lighting_design.rigs.stated import shining, StatedLamp, StatedRig
 from rasm.rasters.analysis.lighting import LightingReading
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, Rgb
@@ -88,18 +88,16 @@ class Rig(Case, frozen=True, kw_only=True):
 
     @staticmethod
     def of(stated: StatedRig, /) -> "Rig":
-        """Returns a rig in the form every host saves, with its lamps for the slope and the rim of its picture. A room is an even sky of its mean light."""
-        (level, _), sky, room = stated.open, stated.sky, stated.room
-        match room, sky.kind:
-            case _, "clear" if level:
-                held = sky.clear
-                around: Sky | None = msgspec.structs.replace(held, sun=held.sun.turned(0.0, side=stated.side), stops=math.log2(level), color=_level_color(sky.temperature, sky.gel.color))
-            case _, _ if level:
-                around = OvercastSky(horizon=sky.horizon, stops=math.log2(level), color=_level_color(0.0, sky.gel.color), temperature=sky.temperature or None)
-            case StatedRoom(mean=light), _ if light.any():
-                around = OvercastSky(horizon=1.0, stops=math.log2(float(light @ BT709_RGB_TO_XYZ[1])), color=_level_color(0.0, light))
-            case _:
-                around = None
+        """Returns a rig in the form every host saves, with its lamps for the slope and the rim of its picture."""
+        (level, _), sky = stated.open, stated.sky
+        if not level:
+            around = _room(stated)
+        elif sky.kind == "clear":
+            held, color, (sun, above) = sky.clear, _level_color(sky.temperature, sky.gel.color), stated.exposure[1]
+            red, green, blue = map(float, sky.ground * (above + math.sin(sky.elevation) * sun / numpy.maximum(color, 2.0**-20)) / level)
+            around = msgspec.structs.replace(held, sun=held.sun.turned(0.0, side=stated.side), stops=math.log2(level), color=color, ground=(red, green, blue))
+        else:
+            around = OvercastSky(horizon=sky.horizon, ground=_ground(stated), stops=math.log2(level), color=_level_color(0.0, sky.gel.color), temperature=sky.temperature or None)
         return _standing(stated, (*stated.lit, *stated.beside), around)
 
     @classmethod
@@ -152,11 +150,21 @@ class Rig(Case, frozen=True, kw_only=True):
     @property
     def outdoors(self) -> bool:
         """Whether its sky has a horizon, which lies level however a camera tilts."""
-        return self.sky is not None and not (isinstance(self.sky, OvercastSky) and self.sky.horizon == 1.0)
+        match self.sky:
+            case None | RoomSky() | OvercastSky(horizon=1.0, ground=None):
+                return False
+            case _:
+                return True
 
     def turned(self, angle: float, /, *, side: Literal[-1, 1] = 1) -> Self:
         """Turns the lamps, cards and sky about the target's vertical, toward the camera's right, from their places on the other side of the camera at a `side` of -1."""
-        sky = self.sky if self.sky is None or self.sky.sun is None else msgspec.structs.replace(self.sky, sun=self.sky.sun.turned(angle, side=side))
+        match self.sky:
+            case ClearSky(sun=sun) | PhotographedSky(sun=sun) as open_sky:
+                sky: Sky | None = msgspec.structs.replace(open_sky, sun=sun.turned(angle, side=side))
+            case RoomSky(turn=turn) as room:
+                sky = msgspec.structs.replace(room, turn=math.remainder(turn + angle, math.tau))
+            case still:
+                sky = still
         lights, cards = tuple(light.turned(angle, side=side) for light in self.lights), tuple(card.turned(angle, side=side) for card in self.cards)
         return msgspec.structs.replace(self, lights=lights, cards=cards, sky=sky)
 
@@ -237,7 +245,7 @@ class Matched(Case, frozen=True, kw_only=True):
         """Returns how a rig in the form every host saves follows a picture. The sun of its day is the key where no lamp is one."""
         keyed = any(lamp.role is LightRole.KEY for lamp in stated.lamps)
         lamps = stated.lit[len(stated.lit) - len(stated.lamps) if keyed else 0 :]
-        rig = _standing(stated, lamps, OvercastSky(horizon=stated.sky.horizon) if stated.sky.level else None)
+        rig = _standing(stated, lamps, OvercastSky(horizon=stated.sky.horizon, ground=_ground(stated)) if stated.sky.level else _room(stated))
         return cls(rig=msgspec.structs.replace(rig, color_strength=1.0 - stated.keeps_color), keeps_fill=stated.keeps_fill, tint=stated.tint if any(stated.tint) else (1.0, 1.0, 1.0))
 
     def arrange(self, reading: LightingReading) -> Outcome[Rig]:
@@ -290,7 +298,7 @@ class Matched(Case, frozen=True, kw_only=True):
                 if swatch.color.max() > 0.0
             )
             lights = (*(lamp for light in self.rig.lights for lamp in standing(light)), *accents)
-            around = None if sky is None else msgspec.structs.replace(sky, color=filtered(reading.ambient), stops=math.log2(luminance(reading.ambient)) - level)
+            around = sky if sky is None or isinstance(sky, RoomSky) else msgspec.structs.replace(sky, color=filtered(reading.ambient), stops=math.log2(luminance(reading.ambient)) - level)
             turn = key.azimuth - (stood[LightRole.KEY].azimuth if LightRole.KEY in stood else 0.0)
             return msgspec.structs.replace(self.rig, color_strength=1.0, lights=tuple(islice(lights, self.count)), sky=around, cards=tuple(card.turned(turn) for card in self.rig.cards))
 
@@ -321,20 +329,30 @@ def _standing(stated: StatedRig, lamps: Iterable[StatedLamp], sky: Sky | None, /
     )
 
 
+def _ground(stated: StatedRig, /) -> Rgb | None:
+    share, horizon = stated.sky.ground, stated.sky.horizon
+    return None if (share, horizon) == (1.0, 1.0) else (share, share, share)
+
+
+def _room(stated: StatedRig, /) -> RoomSky | None:
+    return None if stated.room is None else RoomSky(room=stated.room)
+
+
 def _level_color(temperature: float, gel: ArrayLike, /) -> Rgb:
     red, green, blue = map(float, shining(temperature, gel))
     return red, green, blue
 
 
 def _light(lamp: StatedLamp, /) -> Light:
-    spread, way = min(lamp.beam, math.pi), lamp.angle
+    """Returns a lamp by the kind Blender has. A bulb with a cone is a disc that faces the target, whose light falls off the axis by one cosine more than that of a ball."""
+    spread, way, focus = min(lamp.beam, math.pi), lamp.angle, max(lamp.focus, 0.0)
     match lamp.shape:
         case "distant":
             emitter: Emitter = Sun()
         case "sphere":
-            emitter = Point() if lamp.beam > 0.9999 * math.tau else Spot(beam=spread, blend=lamp.blend)
+            emitter = Point() if lamp.beam > 0.9999 * math.tau else Spot(beam=spread, blend=lamp.blend, focus=1.0 + focus)
         case "ellipse" | "rectangle" | "tube":
-            emitter = Area(shape="ELLIPSE" if lamp.shape == "ellipse" else "RECTANGLE", aspect=lamp.aspect, spread=spread, edge=lamp.edge, fade=lamp.fade)
+            emitter = Area(shape="ELLIPSE" if lamp.shape == "ellipse" else "RECTANGLE", aspect=lamp.aspect, spread=spread, edge=lamp.edge, fade=lamp.fade, focus=focus)
     return Light(
         role=lamp.role,
         emitter=emitter,

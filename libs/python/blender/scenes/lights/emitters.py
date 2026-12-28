@@ -3,8 +3,9 @@
 from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
 from enum import auto, StrEnum
-from functools import cache
+from functools import cache, reduce
 import math
+from operator import mul
 from types import MappingProxyType
 from typing import Final, Literal, TYPE_CHECKING
 
@@ -160,18 +161,26 @@ def _light_values(light: Light, width: float, /) -> tuple["rna_enums.LightTypeIt
 
 
 def _shape_beam(data: bpy.types.Light, light: Light, namespace: str, scope: ExitStack | None, /) -> Outcome[None]:
-    """Gives a Blender light the beam of a fixture's IES file and the uneven face of a panel, which Cycles renders, or an even one again. Nodes someone else made stay as they are."""
-    face = _face_strength(light.emitter) if isinstance(light.emitter, Area) and (light.emitter.edge, light.emitter.fade) != (1.0, 1.0) else None
-    profile = light.ies_profile
-    beam: Input = Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": profile}, socket="Fac") if profile is not None else 1.0
-    emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", (1.0, 1.0, 1.0, 1.0)), ("Strength", beam if face is None else face * beam)), socket="Emission")
+    """Gives a Blender light the beam of a fixture's IES file, its focus and the uneven face of a panel, or an even one again. Cycles renders them, and EEVEE reads no nodes of a light. Nodes someone else made stay as they are."""
+    emitter, profile = light.emitter, light.ies_profile
+    face = _face_strength(emitter) if isinstance(emitter, Area) and (emitter.edge, emitter.fade) != (1.0, 1.0) else None
+    aimed = _axis_cosine() ** emitter.focus if isinstance(emitter, Area | Spot) and emitter.focus else None
+    beam = None if profile is None else Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": profile}, socket="Fac")
+    shares = tuple(share for share in (face, aimed, beam) if share is not None)
+    emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", (1.0, 1.0, 1.0, 1.0)), ("Strength", reduce(mul, shares) if shares else 1.0)), socket="Emission")
     output = Expr(kind=bpy.types.ShaderNodeOutputLight, inputs=(("Surface", emission),), members={"is_active_output": True})
 
     def shape(tree: bpy.types.ShaderNodeTree) -> Outcome[bool]:
-        shaped = profile is not None or face is not None or bool(KeyedTree.of(tree, namespace).nodes)
+        shaped = bool(shares) or bool(KeyedTree.of(tree, namespace).nodes)
         return reconcile_tree(output, data, namespace, scope=scope) if shaped else Ok(False)
 
     return tree_of(data).bind(shape).map(lambda _: None)
+
+
+def _axis_cosine() -> Expr:
+    """Returns the cosine between the axis of a light, its own -Z, and the way from it to what it lights."""
+    toward = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Incoming", socket_type=bpy.types.NodeSocketVector)
+    return -Expr.of(bpy.types.ShaderNodeVectorTransform, toward, socket_type=bpy.types.NodeSocketVector, vector_type="NORMAL", convert_from="WORLD", convert_to="OBJECT")["Z"]
 
 
 def _face_strength(panel: Area, /) -> Expr:

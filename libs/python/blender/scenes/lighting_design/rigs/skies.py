@@ -1,4 +1,4 @@
-"""Skies by the light each puts on level ground: an overcast one, a clear one with its sun, and a photographed one."""
+"""What surrounds a rig: an overcast sky, a clear one with its sun and a photographed one, each by the light it puts on level ground, and a room."""
 
 from functools import reduce
 import math
@@ -13,14 +13,14 @@ import PyOpenColorIO
 
 from rasm.lighting_design.looks import laid
 from rasm.lighting_design.rigs.emitters import Angle, PLACES, SHARES
-from rasm.rasters.arithmetic import ARRAYS, Elementwise, Namespace
+from rasm.rasters.arithmetic import ARRAYS, Elementwise, Namespace, smoothstep
 from rasm.rasters.camera.panoramas import Equirectangular, FisheyeEquidistant, FisheyeEquisolid, MirrorBall
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, BT709_XYZ_TO_RGB, Rgb, WhitePoint
 from rasm.rasters.color.processors import luma, space_processor
 from rasm.rasters.files.buffers import fitted
 from rasm.rasters.files.images import read_file
 from rasm.records.faults import combined, Outcome
-from rasm.records.fields import Bearing, Finite, Positive
+from rasm.records.fields import Bearing, Finite, NonNegative, Positive, Unit
 from rasm.records.structs import ArrayRecord, Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -48,11 +48,15 @@ type Projection = Equirectangular | MirrorBall | FisheyeEquidistant | FisheyeEqu
 
 
 class OvercastSky(Case, frozen=True, kw_only=True):
-    """Clouds over the whole sky, `stops` the exposure they alone give a level card against the rig's, `horizon` the light there over that overhead: 1 for an even sky."""
+    """Clouds over the whole sky, `stops` the exposure they alone give a level card against the rig's, `horizon` the light there over that overhead: 1 for an even sky.
+
+    `ground` is what comes back from below by primary, over what the sky puts on a level card. Where it is left out, the light of the horizon goes on.
+    """
 
     file: ClassVar[None] = None
     sun: ClassVar[None] = None
     horizon: Positive = msgspec.convert(laid("light_sky", "overcast")["horizon"], float)
+    ground: Rgb | None = None
     temperature: Positive | None = None
     color: Rgb = (1.0, 1.0, 1.0)
     stops: Finite = 0.0
@@ -68,12 +72,16 @@ class OvercastSky(Case, frozen=True, kw_only=True):
 
 
 class ClearSky(Case, frozen=True, kw_only=True):
-    """Scattered light of a sun, `stops` the exposure it alone gives a level card against the rig's, `haze` the optical depth of dust and mist straight up, 0.02 on a high mountain, 0.15 on a summer day and 0.45 over a city, and `altitude` meters above the sea."""
+    """Scattered light of a sun, `stops` the exposure it alone gives a level card against the rig's, `haze` the optical depth of dust and mist straight up, 0.02 on a high mountain, 0.15 on a summer day and 0.45 over a city, and `altitude` meters above the sea.
+
+    `ground` is what comes back from below by primary, that of its sun too, over what the sky puts on a level card. Where it is left out, the light of the horizon goes on.
+    """
 
     file: ClassVar[None] = None
     sun: Angle = Angle(elevation=math.pi / 4.0)
     haze: Haze = CLEAR_HAZE
     altitude: Finite = 0.0
+    ground: Rgb | None = None
     color: Rgb = (1.0, 1.0, 1.0)
     stops: Finite = 0.0
 
@@ -143,7 +151,51 @@ class PhotographedSky(Case, frozen=True, kw_only=True):
         return combined(pixels.bind(lambda plane: fitted(plane, (2048, 2048), filtername="box")), luma(config)).map(seen)
 
 
-type Sky = OvercastSky | ClearSky | PhotographedSky
+class Room(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, omit_defaults=True):
+    """Light around a rig without a sky, a white card in it showing as 1: from above, of which `ground` is the share from below, along the horizon and from an upright strip.
+
+    The glow and the strip stand at the sine of a height and at the share of a direction to the right, and fall to a third over their widths. With a `gradation` the light from above is that of a sky with this horizon, and the ground lies even under it.
+    """
+
+    sky: Rgb
+    ground: Unit
+    horizon: Rgb = (0.0, 0.0, 0.0)
+    horizon_height: Finite = 0.0
+    softbox: Rgb = (0.0, 0.0, 0.0)
+    softbox_side: Finite = 0.0
+    horizon_width: NonNegative = 0.0
+    softbox_width: NonNegative = 0.0
+    gradation: NonNegative = 0.0
+
+    def light[V: Elementwise, B](self, right: V, rise: V, ns: Namespace[V, B], /) -> tuple[tuple[Rgb, V], ...]:
+        """Returns the color of each light it has and how much of it shows in a direction, by the share to the right and the sine of the height."""
+
+        def risen(least: float, most: float) -> V:
+            return smoothstep(ns.minimum(ns.maximum((rise - least) / (most - least), 0.0), 1.0))
+
+        def near(place: V, middle: float, width: float) -> V:
+            return ns.exp2(ns.abs(place - middle) * (-math.log2(math.e) / width))
+
+        graded = OvercastSky(horizon=self.gradation) if self.gradation else None
+        above = self.ground + (1.0 - self.ground) * risen(-0.75, 0.75) if graded is None else ns.where(ns.greater(rise, 0.0), graded.gradation(ns.maximum(rise, 0.002), ns), self.ground)
+        glow = ((self.horizon, near(rise, self.horizon_height, self.horizon_width)),) if self.horizon_width else ()
+        strip = ((self.softbox, near(right, self.softbox_side, self.softbox_width) * risen(-0.45, 0.3)),) if self.softbox_width else ()
+        return (self.sky, above), *glow, *strip
+
+
+class RoomSky(Case, frozen=True, kw_only=True):
+    """Room a rig stands in, `stops` the exposure over the light it states, and `turn` the angle its front turns by toward the camera's right."""
+
+    file: ClassVar[None] = None
+    sun: ClassVar[None] = None
+    level: ClassVar[float] = math.pi
+    room: Room
+    turn: Bearing = 0.0
+    color: Rgb = (1.0, 1.0, 1.0)
+    stops: Finite = 0.0
+
+
+type Sky = OvercastSky | ClearSky | PhotographedSky | RoomSky
 
 
 class SkyPicture(ArrayRecord, frozen=True, kw_only=True, eq=False):
@@ -194,4 +246,4 @@ def haze_light[V: Elementwise, B](toward: V, rise: V, ns: Namespace[V, B], /) ->
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CLEAR_HAZE", "ClearSky", "Haze", "OvercastSky", "PhotographedSky", "Projection", "Sky", "SkyPicture", "haze_light"]
+__all__ = ["CLEAR_HAZE", "ClearSky", "Haze", "OvercastSky", "PhotographedSky", "Projection", "Room", "RoomSky", "Sky", "SkyPicture", "haze_light"]
