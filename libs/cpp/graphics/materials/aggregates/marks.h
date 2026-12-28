@@ -287,7 +287,7 @@ template <typename Rich>
             const float power = 2.0F * depth * depth * easing;
             const Dual<2> slanted = hidden(plane_axis(at, heading), power * (1.0F + flatness - order)) + hidden(plane_axis(at, float2(-heading.y, heading.x)), power * (1.0F + flatness + order));
 
-            const auto one = [&](const thread Impression& before, const Boolean_element<2> mark) __attribute__((always_inline)) -> Impression {
+            const auto one = [&](const Impression& before, const Boolean_element<2> mark) __attribute__((always_inline)) -> Impression {
                 const float3 away = float3(mark.local.value() * -mark.radius, 0.0F) * float3(shortened * shortened, 1.0F, 1.0F);
                 const Surface_location middle = at.shifted(away * frame).widened(0.0F);
                 const auto lying = [&] {
@@ -317,7 +317,7 @@ template <typename Rich>
                 const Impression met = lands && touched ? sunk() : before;
                 return lands && open > 0.0F ? with<&Impression::wall>(met, min(before.wall, (sqrt(max(apart, faintest)) - metal::sqrt(open)) * (mark.radius / slender))) : met;
             };
-            const auto settled = [&](const thread Impression& before, const thread Impression& drawn, const Boolean_level level) __attribute__((always_inline)) -> Impression {
+            const auto settled = [&](const Impression& before, const Impression& drawn, const Boolean_level level) __attribute__((always_inline)) -> Impression {
                 const Dual<2> under = before.rise * nesting;
                 const Impression near = with<&Impression::rise, &Impression::wall>(
                     before.shown(drawn.pressed, drawn.tone), resolved_maximum(before.rise, under + drawn.rise, ridge, under.value), min(before.wall, drawn.wall));
@@ -406,10 +406,10 @@ template <typename Rich>
 
 MEANING("Opened to liquids over a share of the solid face, by pits as deep as the mean over the texel says") [[gnu::always_inline]] static inline auto hollowed(
     const Surface_state held, const Dual<2> share, const Dual<2> sunk) -> Surface_state {
-    const Dual<2> pores = mix(held.pores, 1.0F, share);
-    const Dual<2> left = held.pore_depth * held.pores * (1.0F - share);
-    const Dual<2> hollow = left + sunk;
-    return held.with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::pore_light>(pores, safe_div(hollow, pores), held.pore_light * safe_div(left.value, hollow.value));
+    const Dual<2> left = 1.0F - share;
+    const Dual<2> open = held.opened();
+    return held.with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::pore_light>(
+        mix(held.pores, 1.0F, share), safe_div(held.pore_depth * open * left + sunk, mix(open, 1.0F, share)), held.pore_light * left);
 }
 
 [[gnu::always_inline]] inline auto material_spots::settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude, const Dual<2> laid) const -> Surface_state {
