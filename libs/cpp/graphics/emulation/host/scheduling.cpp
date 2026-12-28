@@ -259,8 +259,13 @@ auto Queue::prepare(std::span<const Step> steps, const Submission& submission) c
     return each(passes_of(steps), [&](const Pass& pass) { return prepare(std::span{&pass.kernel, 1UZ}, borrowed(submission.cancelled)); }).and_then([&] { return demand(steps); });
 }
 
-auto Queue::encode(std::span<const Step>, scheduling_commands&, std::shared_ptr<const void>) const -> Lent {
-    return {.outcome = failure(Cause::unsupported, "work written into a command buffer needs a GPU")};
+auto Queue::encode(std::span<const Step> steps, scheduling_commands&, std::shared_ptr<const void>) const -> Lent {
+    const auto passes = passes_of(steps);
+    const auto missing = std::ranges::find_if(passes, [this](const Pass& pass) { return library(pass.kernel.name) == nullptr; });
+    return {
+        .outcome = failure(
+            Cause::unsupported, missing == passes.end() ? "work written into a command buffer needs a GPU" : missing->get().kernel.name + " has no processor kernel and a command buffer needs a GPU")
+    };
 }
 
 auto Queue::encode(std::span<const Operation>, scheduling_commands& commands) const -> Lent { return encode(std::span<const Step>{}, commands); }
