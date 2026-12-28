@@ -114,7 +114,10 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
         const included = cmakeLists.projectIncludeCalls.filter(active);
         const versioned = new Set(declarations.filter(({ name, words }) => name === 'project' && words.includes('VERSION')).map(Struct.get('root')));
         const keyed = ({ root, first }: (typeof declarations)[number]) => (first.includes('$') ? `${root} ${first}` : first);
-        const callsByTarget = Array.groupBy(declarations, keyed);
+        const callsByTarget = Array.groupBy(
+            declarations.filter(({ name }) => name !== 'project'),
+            keyed,
+        );
         const targets = Record.map(
             Array.groupBy(
                 declarations.filter(({ name }) => TARGET_COMMANDS.has(name)),
