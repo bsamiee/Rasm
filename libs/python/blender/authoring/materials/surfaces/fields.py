@@ -657,4 +657,4 @@ def _stated(path: Path, /) -> str:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["REFERENCE_WHITE", "Coat", "Haze", "SurfaceFields", "relief"]
+__all__ = ["Coat", "Haze", "SurfaceFields"]

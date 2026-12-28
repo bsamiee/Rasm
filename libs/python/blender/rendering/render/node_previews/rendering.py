@@ -18,7 +18,7 @@ from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
-from rasm.materials.overrides import Clay, shaded
+from rasm.materials.overrides import Clay
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.groups.graphs import Graph
 from rasm.nodes.trees.editing import active_output, group_tree, new_node, set_group_tree, tree_of
@@ -132,7 +132,7 @@ def _clayed(addon: Addon, copies: ExitStack, target: PreviewTarget) -> Outcome[b
             _exposed(addon, copies, target, group).bind(lambda socket: material_set(group, socket, material)),
         )).map(lambda _: copied)
 
-    clay = CLAY.acquire(addon.manifest.id, lambda: bpy_call("Clay", bpy.data.materials.new, "Clay")).bind(lambda mat: shaded(mat, Clay(), addon))
+    clay = CLAY.acquire(addon.manifest.id, lambda: bpy_call("Clay", bpy.data.materials.new, "Clay")).bind(lambda mat: Clay().install(addon.manifest.id, into=mat))
     return combined(editor.item.resolve().bind(lambda item: _copied(addon, item, copies)), editor.held().bind(lambda tree: _copied(addon, tree, copies)), clay).bind(prepared)
 
 

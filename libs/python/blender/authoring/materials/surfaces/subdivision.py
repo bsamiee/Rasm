@@ -74,4 +74,4 @@ def _marked(scope: ExitStack, owner: bpy.types.Object | bpy.types.Material, key:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["subdivided"]
+__all__ = ()

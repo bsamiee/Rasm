@@ -35,7 +35,7 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write, WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.materials.overrides import add_rest_positions, Clay, DataPass, material, ShadingSetup, Utility
+from rasm.materials.overrides import Clay, LayerMaterial, ShaderAovs
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.names import label
 from rasm.records.transactions import commit
@@ -158,7 +158,7 @@ def view_layer_tint(call: Call[Tinting]) -> Outcome[OperatorResult]:
     )
 
 
-def view_layer_override(setups: dict[str, ShadingSetup], call: Call[Overriding]) -> Outcome[OperatorResult]:
+def view_layer_override(setups: dict[str, LayerMaterial], call: Call[Overriding]) -> Outcome[OperatorResult]:
     """Render the active layer whole in one material, or in its own materials again. The data material also marks the layer as data."""
     setup = setups[call.properties.setup]
 
@@ -168,15 +168,11 @@ def view_layer_override(setups: dict[str, ShadingSetup], call: Call[Overriding])
             return write(layer, {"material_override": paint if enabled else None}).bind(lambda _: described(enabled=enabled))
 
         def described(*, enabled: bool) -> Outcome[None]:
-            match setup:
-                case Utility(passes=passes):
-                    role = LAYER_TAG.read(call.addon, layer).bind(lambda tag: write(tag, {"role": (Role.DATA if enabled else Role.BEAUTY).name}))
-                    rest = add_rest_positions(scene, call.context) if enabled and DataPass.REFERENCE in passes else Ok(())
-                    return combined(role, rest).map(lambda *_: None)
-                case _:
-                    return Ok(None)
+            role = (Role.DATA if enabled else Role.BEAUTY).name
+            tagged = LAYER_TAG.read(call.addon, layer).bind(lambda tag: write(tag, {"role": role})).map(lambda _: None) if isinstance(setup, ShaderAovs) else Ok(None)
+            return tagged.bind(lambda _: setup.prepare(scene, call.context).map(lambda _: None) if enabled else Ok(None))
 
-        return material(setup, call.addon).bind(toggled).map(lambda _: Finished())
+        return setup.install(call.addon.manifest.id).bind(toggled).map(lambda _: Finished())
 
     return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.ViewLayer)).bind(overridden)
 
@@ -316,7 +312,7 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     `materials` are the surfaces a button gives a whole layer, one button for each.
     """
 
-    materials: tuple[ShadingSetup, ...] = (Clay(), Utility())
+    materials: tuple[LayerMaterial, ...] = (Clay(), ShaderAovs())
     attachment: ClassVar[Attachment[LayerTag]] = LAYER_TAG
     prerequisites: ClassVar[tuple[Declaration, ...]] = (LAYER_TAG, LINE_STYLES)
 
