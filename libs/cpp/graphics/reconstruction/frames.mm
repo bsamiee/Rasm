@@ -64,12 +64,6 @@ struct Extent {
 
     static auto of(id<MTLTexture> _Nullable image) -> Extent { return {.width = image.width, .height = image.height}; }
 
-    static auto of(metal_grid_origin size) -> Extent { return {.width = size.x, .height = size.y}; }
-
-    auto within(Extent bounds, metal_grid_origin origin) const -> bool {
-        return width <= bounds.width && height <= bounds.height && origin.x <= bounds.width - width && origin.y <= bounds.height - height;
-    }
-
     auto operator==(const Extent&) const noexcept -> bool = default;
 };
 
@@ -195,7 +189,10 @@ struct Lens {
 
 constexpr auto factor_of(float stated) -> float { return stated != 0.0F ? stated : 1.0F; }
 
-auto filled_extent(const reconstruction_frame& frame, Extent whole) -> Extent { return frame.content_size.x != 0U ? Extent::of(frame.content_size) : whole; }
+auto content_of(const reconstruction_frame& frame, Extent whole) -> Extent {
+    const auto [x, y, width, height] = frame.content;
+    return width != 0U ? Extent{.width = width, .height = height} : whole;
+}
 
 constexpr auto place_frame = [](auto scaler, const reconstruction_frame& frame) static {
     scaler.jitterOffsetX = frame.jitter.x;
@@ -250,7 +247,7 @@ constexpr Form<MTLFXSpatialScalerDescriptor, id<MTLFXSpatialScalerBase>, 1UZ> sp
         },
     .configure =
         [](id<MTLFXSpatialScalerBase> scaler, const reconstruction_frame& frame, const Key& key, bool) static {
-            const auto content = filled_extent(frame, key.rendered);
+            const auto content = content_of(frame, key.rendered);
             scaler.inputContentWidth = content.width;
             scaler.inputContentHeight = content.height;
         },
@@ -278,8 +275,8 @@ constexpr Form<MTLFXTemporalScalerDescriptor, id<MTLFXTemporalScalerBase>, 5UZ> 
         },
     .configure =
         [](id<MTLFXTemporalScalerBase> scaler, const reconstruction_frame& frame, const Key& key, bool restarts) static {
-            const auto content = filled_extent(frame, key.rendered);
-            const auto [x, y] = frame.content_origin;
+            const auto content = content_of(frame, key.rendered);
+            const auto [x, y, width, height] = frame.content;
             place_frame(scaler, frame);
             scaler.reset = restarts;
             scaler.inputContentWidth = content.width;
@@ -348,14 +345,14 @@ constexpr Form<MTLFXFrameInterpolatorDescriptor, id<MTLFXFrameInterpolatorBase>,
         },
     .configure =
         [](id<MTLFXFrameInterpolatorBase> scaler, const reconstruction_frame& frame, const Key& key, bool restarts) static {
-            const auto content = filled_extent(frame, key.rendered);
+            const auto content = content_of(frame, key.rendered);
             const auto lens = Lens::of(frame);
             place_frame(scaler, frame);
             scaler.shouldResetHistory = restarts;
             scaler.contentWidth = content.width;
             scaler.contentHeight = content.height;
-            scaler.depthContentOffsetX = scaler.motionContentOffsetX = frame.content_origin.x;
-            scaler.depthContentOffsetY = scaler.motionContentOffsetY = frame.content_origin.y;
+            scaler.depthContentOffsetX = scaler.motionContentOffsetX = frame.content.x;
+            scaler.depthContentOffsetY = scaler.motionContentOffsetY = frame.content.y;
             scaler.distortionWidth = key.shown.width;
             scaler.distortionHeight = key.shown.height;
             scaler.deltaTime = frame.interval->seconds;
@@ -443,7 +440,8 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
     const auto shown = Extent::of(output);
     const auto rendered = Extent::of(effect == Effect::interpolated ? frame.depth : frame.color);
     const auto moved = Extent::of(frame.motion);
-    const auto content = filled_extent(frame, rendered);
+    const auto region = frame.content;
+    const auto content = content_of(frame, rendered);
     const bool enlarged_motion = effect == Effect::temporal && moved != rendered && moved == shown;
     const std::array sizes{rendered, enlarged_motion ? shown : rendered, shown, Extent{.width = 1U, .height = 1U}};
     return with_form(effect, [&](const auto& form) {
@@ -465,13 +463,12 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
         const auto arranged = [&] {
             return accepted(
                 {{.holds = !output.framebufferOnly, .field = "output", .reason = "can only be drawn to, as its layer has framebufferOnly on"},
-                    {.holds = (frame.content_size.x == 0U) == (frame.content_size.y == 0U) && content.within(rendered, frame.content_origin),
-                        .field = "content_size",
+                    {.holds = (region.width == 0U) == (region.height == 0U) && content.width <= rendered.width && content.height <= rendered.height && region.x <= rendered.width - content.width
+                              && region.y <= rendered.height - content.height,
+                        .field = "content",
                         .reason = "reaches past the textures it lies in"},
-                    {.holds = effect != Effect::denoised || content == rendered, .field = "content_size", .reason = "must cover its textures where noise guides are given"},
-                    {.holds = effect != Effect::spatial || (frame.content_origin.x == 0U && frame.content_origin.y == 0U),
-                        .field = "content_origin",
-                        .reason = "must be 0 for a picture without motion"},
+                    {.holds = effect != Effect::denoised || content == rendered, .field = "content", .reason = "must cover its textures where noise guides are given"},
+                    {.holds = effect != Effect::spatial || (region.x == 0U && region.y == 0U), .field = "content", .reason = "must begin at the first pixel of a picture without motion"},
                     {.holds = enlarges(support, content, shown), .field = "output", .reason = "enlarges the picture past the limits of the device, within which reconstruction_render_size stays"},
                     {.holds = exposure == nil || exposure.pixelFormat == MTLPixelFormatR16Float, .field = "exposure", .reason = "must hold its texel as R16Float"},
                     {.holds = frame.color_mode <= reconstruction_color_mode_hdr, .field = "color_mode", .reason = "names no encoding"},
@@ -489,7 +486,7 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
                 .mode = effect == Effect::spatial ? frame.color_mode : reconstruction_color_mode_perceptual,
                 .jittered_motion = frame.motion_jittered != 0U,
                 .enlarged_motion = enlarged_motion,
-                .resizes = effect == Effect::temporal && frame.content_size.x != 0U
+                .resizes = effect == Effect::temporal && region.width != 0U
             };
             std::ranges::transform(form.inputs, key.formats.begin(), [&](const auto& input) {
                 const id<MTLTexture> image = input.read(frame);
@@ -718,7 +715,7 @@ auto reconstruction_support_read(METAL_OBJECT(MTLDevice) device) noexcept -> rec
     };
 }
 
-auto reconstruction_render_size(METAL_OBJECT(MTLDevice) device, metal_grid_origin output, float enlargement) noexcept -> metal_grid_origin {
+auto reconstruction_render_size(METAL_OBJECT(MTLDevice) device, reconstruction_size output, float enlargement) noexcept -> reconstruction_size {
     const std::array supports{support_of(Effect::temporal, device), support_of(Effect::denoised, device)};
     const auto [least, most] = std::ranges::fold_left(supports, Limits{}, [](Limits held, const reconstruction_effect_support& support) static {
         const bool usable = support.metal3 != 0U || support.metal4 != 0U;
@@ -726,16 +723,16 @@ auto reconstruction_render_size(METAL_OBJECT(MTLDevice) device, metal_grid_origi
     });
     const auto growth = static_cast<double>(std::fmin(std::fmax(enlargement, least), most));
     const auto side = [&](std::uint32_t length) { return static_cast<std::uint32_t>(std::ceil(static_cast<double>(length) / growth)); };
-    return {.x = side(output.x), .y = side(output.y)};
+    return {.width = side(output.width), .height = side(output.height)};
 }
 
-auto reconstruction_jitter(uint32_t frame, metal_grid_origin color, metal_grid_origin output) noexcept -> packed_float2 {
+auto reconstruction_jitter(uint32_t frame, reconstruction_size color, reconstruction_size output) noexcept -> packed_float2 {
     constexpr auto inverse = [](this const auto& self, std::uint32_t index, std::uint32_t base) -> float {
         return index == 0U ? 0.0F : (static_cast<float>(index % base) + self(index / base, base)) / static_cast<float>(base);
     };
     constexpr auto samples_per_pixel = 8.0F;
     const auto growth = [](std::uint32_t from, std::uint32_t into) static { return static_cast<float>(std::max(into, 1U)) / static_cast<float>(std::max(from, 1U)); };
-    const auto phases = static_cast<std::uint32_t>(std::ceil(samples_per_pixel * std::max(growth(color.x, output.x) * growth(color.y, output.y), 1.0F)));
+    const auto phases = static_cast<std::uint32_t>(std::ceil(samples_per_pixel * std::max(growth(color.width, output.width) * growth(color.height, output.height), 1.0F)));
     const auto index = frame % phases + 1U;
     return {inverse(index, 2U) - 0.5F, inverse(index, 3U) - 0.5F};
 }

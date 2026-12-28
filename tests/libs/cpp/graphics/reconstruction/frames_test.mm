@@ -136,8 +136,8 @@ TEST_CASE("A view rendered at a third of its size is cleaned, enlarged and inter
                 Shown{.format = MTLPixelFormatRGBA32Float, .side = 128U, .cut = false}
             },
             [&](const Shown& shown) {
-                const auto rendered = reconstruction_render_size(stage.gpu.device(), {.x = shown.side, .y = shown.side}, 3.0F);
-                const auto plane = [&](MTLPixelFormat format, std::array<float, 4> value) { return stage.flat(rendered.x, format, read, value); };
+                const auto rendered = reconstruction_render_size(stage.gpu.device(), {.width = shown.side, .height = shown.side}, 3.0F);
+                const auto plane = [&](MTLPixelFormat format, std::array<float, 4> value) { return stage.flat(rendered.width, format, read, value); };
                 const Pictures pictures{
                     .color = plane(MTLPixelFormatRGBA32Float, {grey, grey, grey, 1}),
                     .depth = plane(MTLPixelFormatR32Float, {grey, 0, 0, 0}),
@@ -198,17 +198,18 @@ TEST_CASE("A refused frame names the field at fault", "[gpu][reconstruction]") {
 
 TEST_CASE("The size to render at stays within the enlargement asked for whatever the output", "[gpu][reconstruction]") {
     const auto gpu = checked(test::metal::Compute_harness::open({}));
-    const auto output = GENERATE(metal_grid_origin{.x = 2'560U, .y = 1'440U}, metal_grid_origin{.x = 1'919U, .y = 1'081U}, metal_grid_origin{.x = 3'008U, .y = 1'692U});
+    const auto output =
+        GENERATE(reconstruction_size{.width = 2'560U, .height = 1'440U}, reconstruction_size{.width = 1'919U, .height = 1'081U}, reconstruction_size{.width = 3'008U, .height = 1'692U});
     const auto rendered = reconstruction_render_size(gpu.device(), output, 3.0F);
-    CAPTURE(output.x, output.y, rendered.x, rendered.y);
-    CHECK((3U * rendered.x >= output.x && 3U * rendered.y >= output.y));
-    CHECK(reconstruction_render_size(gpu.device(), output, 1.0F).x == output.x);
+    CAPTURE(output.width, output.height, rendered.width, rendered.height);
+    CHECK((3U * rendered.width >= output.width && 3U * rendered.height >= output.height));
+    CHECK(reconstruction_render_size(gpu.device(), output, 1.0F).width == output.width);
 }
 
 TEST_CASE("The jitter of a frame centers on its pixel and repeats after eight samples for each output pixel", "[reconstruction]") {
     const auto growth = GENERATE(1U, 2U, 3U);
-    const metal_grid_origin color{.x = 100, .y = 100};
-    const metal_grid_origin output{.x = 100U * growth, .y = 100U * growth};
+    const reconstruction_size color{.width = 100, .height = 100};
+    const reconstruction_size output{.width = 100U * growth, .height = 100U * growth};
     const auto phases = 8U * growth * growth;
     const auto drawn = std::views::indices(phases) | std::views::transform([&](std::uint32_t frame) { return reconstruction_jitter(frame, color, output); }) | std::ranges::to<std::vector>();
     const auto mean = std::ranges::fold_left(drawn, 0.0F, [](float sum, packed_float2 offset) static { return sum + offset.x; }) / static_cast<float>(phases);
