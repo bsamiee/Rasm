@@ -13,7 +13,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { neighbor_grid_most_in_row = 128 };
+enum { neighbor_grid_most_in_row = 128, neighbor_grid_most_shells = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -41,6 +41,33 @@ static_assert(sizeof(neighbor_grid) == 32U && alignof(neighbor_grid) == 4U && __
 
 #ifdef __METAL_VERSION__
 
+template <uint Most>
+struct Nearest_points {
+    metal::array<float, Most> squared;
+    metal::array<uint, Most> places;
+    uint count = 0U;
+    float covered = 0.0F;
+
+    auto full(const uint wanted) const -> bool { return count >= wanted && squared[wanted - 1U] <= covered * covered; }
+
+    [[gnu::always_inline]] auto joined(const uint place, const float distance, const uint wanted) const -> Nearest_points {
+        const auto inserted = [&]() __attribute__((always_inline)) {
+            Nearest_points next = *this;
+            const uint last = metal::min(count, wanted - 1U);
+            const uint rank = fold(Steps<Most>(last), 0U, [&](const uint index, const uint held) { return held + uint(squared[index] <= distance); });
+            each(Steps<Most>(last - rank), [&](const uint back) {
+                next.squared[last - back] = squared[last - back - 1U];
+                next.places[last - back] = places[last - back - 1U];
+            });
+            next.squared[rank] = distance;
+            next.places[rank] = place;
+            next.count = last + 1U;
+            return next;
+        };
+        return metal::isfinite(distance) && (count < wanted || distance < squared[wanted - 1U]) ? inserted() : *this;
+    }
+};
+
 struct Neighbor_cells {
     neighbor_grid grid;
 
@@ -66,19 +93,53 @@ struct Neighbor_cells {
     }
 
     template <typename State, typename Step>
-    auto sampled(const device uint* const offsets, const float3 point, const uint draw, const State initial, const Step step) const -> State {
-        return rows(offsets, point, initial, [&](const uint row, const uint start, const uint end, const State held) {
-            const uint count = metal::subsat(end, start);
-            const uint width = count / neighbor_grid_most_in_row;
-            const uint extra = count % neighbor_grid_most_in_row;
-            const uint seed = branch(draw, row);
-            return fold(Steps<neighbor_grid_most_in_row>(metal::min(count, uint(neighbor_grid_most_in_row))), held, [&](const uint at, const State seen) {
-                const uint first = start + at * width + metal::min(at, extra);
-                const uint span = width + uint(at < extra);
-                const uint chosen = span > 1U ? branch(seed, at) % span : 0U;
-                return step(first + chosen, float(span), seen);
-            });
+    [[gnu::always_inline]] static auto drawn(const uint start, const uint end, const uint seed, const State initial, const Step step) -> State {
+        const uint count = metal::subsat(end, start);
+        const uint width = count / neighbor_grid_most_in_row;
+        const uint extra = count % neighbor_grid_most_in_row;
+        return fold(Steps<neighbor_grid_most_in_row>(metal::min(count, uint(neighbor_grid_most_in_row))), initial, [&](const uint at, const State seen) __attribute__((always_inline)) {
+            const uint first = start + at * width + metal::min(at, extra);
+            const uint span = width + uint(at < extra);
+            const uint chosen = span > 1U ? branch(seed, at) % span : 0U;
+            return step(first + chosen, float(span), seen);
         });
+    }
+
+    template <typename State, typename Step>
+    auto sampled(const device uint* const offsets, const float3 point, const uint draw, const State initial, const Step step) const -> State {
+        return rows(offsets, point, initial, [&](const uint row, const uint start, const uint end, const State held) { return drawn(start, end, branch(draw, row), held, step); });
+    }
+
+    MEANING("Nearest points within a reach of up to neighbor_grid_most_shells cells, by a distance squared that is infinite for one left out. Shells of cells are read until no nearer point can "
+            "follow, and a random part of a row too full to read") template <uint Most, typename Distance>
+    [[gnu::always_inline]] auto nearest(const device uint* const offsets, const float3 point, const float reach, const uint wanted, const uint draw, const Distance squared) const
+        -> Nearest_points<Most> {
+        constexpr uint widest = 2U * neighbor_grid_most_shells + 1U;
+        const int3 center = int3(at(point));
+        const int3 beyond = int3(last());
+        const Steps<neighbor_grid_most_shells + 1U> shells(metal::ceil(reach / grid.reach) + 1.0F);
+        return fold(
+            shells,
+            Nearest_points<Most>{},
+            [&](const uint shell, const Nearest_points<Most> found) __attribute__((always_inline)) {
+                const int out = int(shell);
+                const uint across = 2U * shell + 1U;
+                const auto row_read = [&](const uint row, const Nearest_points<Most> held) __attribute__((always_inline)) {
+                    const int2 offset = int2(uint2(row % across, row / across)) - out;
+                    const int2 beside = center.yz + offset;
+                    const bool rim = metal::any(metal::abs(offset) == out);
+                    return fold(Steps<2U>(rim ? 1U : 2U), held, [&](const uint side, const Nearest_points<Most> kept) __attribute__((always_inline)) {
+                        const int low = metal::max(center.x + (side == 0U ? -out : out), rim ? 0 : -1);
+                        const int high = metal::min(center.x + (side == 0U && !rim ? -out : out), beyond.x);
+                        const bool inside = metal::all(beside >= 0 && beside <= beyond.yz) && low >= 0 && low <= high;
+                        const uint first = bucket(uint3(int3(metal::max(low, 0), metal::clamp(beside, 0, beyond.yz))));
+                        const auto met = [&](const uint place, const float, const Nearest_points<Most> known) __attribute__((always_inline)) { return known.joined(place, squared(place), wanted); };
+                        return inside ? drawn(offsets[first], offsets[first + uint(high - low) + 1U], branch(draw, first), kept, met) : kept;
+                    });
+                };
+                return with<&Nearest_points<Most>::covered>(fold(Steps<widest * widest>(across * across), found, row_read), float(shell) * grid.reach);
+            },
+            [&](const Nearest_points<Most> found) { return !found.full(wanted); });
     }
 };
 

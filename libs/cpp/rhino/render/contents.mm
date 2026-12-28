@@ -167,10 +167,9 @@ extern "C" rhino_status rhino_content_data_remove(const CRhRdkContent* content, 
             return with_data(target, key, [&target](const Data_key&, auto prior) {
                 return prior
                     .transform([&target](const CRhRdkContent::ICustomUserData& data) {
-                        auto* const held = const_cast<CRhRdkContent::ICustomUserData*>(&data);
                         const auto edited = begin_content_change(target);
-                        return require(edited().DetachCustomUserData(held), values::Rhino_error::declined).transform([&] {
-                            const std::unique_ptr<CRhRdkContent::ICustomUserData> detached{held};
+                        return require(edited().DetachCustomUserData(const_cast<CRhRdkContent::ICustomUserData*>(&data)), values::Rhino_error::declined).transform([&] {
+                            const std::unique_ptr<const CRhRdkContent::ICustomUserData> detached{&data};
                             edited().Changed();
                         });
                     })

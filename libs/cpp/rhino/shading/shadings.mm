@@ -326,8 +326,8 @@ auto Visibility::of(const Engine& engine, std::shared_ptr<const View> view) -> s
     };
     return std::move(storing.outcome).transform_error(viewport::refusal_of).and_then([&] { return view->rows.empty() ? std::expected<void, values::Rhino_error>{} : found(); }).transform([&] {
         const auto counted = data::outcomes::borrowed(static_cast<const rhino_shading_bound*>(bounds.contents), scene.slots.size());
-        auto areas = std::views::zip_transform(area, scene.slots, counted) | std::ranges::to<std::vector>();
-        return std::make_shared<const Visibility>(Visibility{.view = std::move(view), .numbers = numbers, .depth = depth, .areas = std::move(areas)});
+        auto covered = std::views::zip_transform(area, scene.slots, counted) | std::ranges::to<std::vector>();
+        return std::make_shared<const Visibility>(Visibility{.view = std::move(view), .numbers = numbers, .depth = depth, .areas = std::move(covered)});
     });
 }
 
@@ -363,30 +363,30 @@ auto Visibility::read(const Engine& engine, const rhino_shading_pixels& wanted) 
 auto Material::of(std::shared_ptr<const Visibility> visibility, const rhino_shading_material& stated) -> std::expected<Material, values::Rhino_error> {
     const auto device = visibility->numbers.device;
     const auto made = [&](const material_texel& texel, std::span<const rhino_shading_map> rows) {
-        const auto maps = rows | std::views::transform([](const rhino_shading_map& row) static { return (__bridge id<MTLTexture>)row.texture; }) | std::ranges::to<std::vector>();
+        const auto textures = rows | std::views::transform([](const rhino_shading_map& row) static { return (__bridge id<MTLTexture>)row.texture; }) | std::ranges::to<std::vector>();
         const auto filters = [device](MTLPixelFormat format) {
             static constexpr std::array wide{MTLPixelFormatR32Float, MTLPixelFormatRG32Float, MTLPixelFormatRGBA32Float};
             return device.supports32BitFloatFiltering || !std::ranges::contains(wide, format);
         };
         const auto usable = [&](id<MTLTexture> map) {
             return map != nil && map.device == device && map.textureType == MTLTextureType2D && (map.usage & MTLTextureUsageShaderRead) != 0U && filters(map.pixelFormat)
-                   && map.width == maps.front().width && map.height == maps.front().height;
+                   && map.width == textures.front().width && map.height == textures.front().height;
         };
         const auto writes = [](const rhino_shading_map& row) static {
             return std::ranges::all_of(row.texel_float_of_lane, [](std::uint8_t channel) static { return channel == rhino_shading_unused_lane || channel < sizeof(material_texel) / sizeof(float); });
         };
-        std::array<std::uint32_t, rhino_shading_most_maps> channels{};
-        std::ranges::fill(channels, rhino_shading_absent);
+        std::array<std::uint32_t, rhino_shading_most_maps> lanes{};
+        std::ranges::fill(lanes, rhino_shading_absent);
         return all(require(stated.pixels_per_texel > 0U, values::Rhino_error::out_of_range),
-            require(rows.size() <= channels.size() && std::ranges::all_of(rows, writes), values::Rhino_error::out_of_range),
-            require(std::ranges::all_of(maps, usable), values::Rhino_error::mismatched))
+            require(rows.size() <= lanes.size() && std::ranges::all_of(rows, writes), values::Rhino_error::out_of_range),
+            require(std::ranges::all_of(textures, usable), values::Rhino_error::mismatched))
             .transform([&] {
-                std::ranges::transform(rows, channels.begin(), [](const rhino_shading_map& row) static { return std::bit_cast<std::uint32_t>(std::to_array(row.texel_float_of_lane)); });
+                std::ranges::transform(rows, lanes.begin(), [](const rhino_shading_map& row) static { return std::bit_cast<std::uint32_t>(std::to_array(row.texel_float_of_lane)); });
                 return Material{
                     .visibility = visibility,
-                    .maps = maps,
+                    .maps = textures,
                     .result = {.texel = texel, .grid = visibility->grid(stated.first_pixel_x, stated.first_pixel_y, stated.pixels_per_texel), .unlit = stated.unlit ? 1U : 0U},
-                    .channels = channels,
+                    .channels = lanes,
                     .slot = stated.slot
                 };
             });

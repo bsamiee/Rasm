@@ -164,10 +164,11 @@ auto batches_of(const simulation_particle_emission& emission, std::uint32_t sour
 // --- [LOWERING]
 
 auto company_of(const simulation_domain& domain, float reach, std::uint32_t capacity) -> neighbor_grid {
+    constexpr auto cheap = 1U << 18U;
     const std::array sizes{domain.size.x, domain.size.y, domain.size.z};
     const auto least = std::max(double{reach}, least_normal);
     const auto cells_of = [&](double side) { return sizes | std::views::transform([side](float size) { return std::max(std::ceil(double{size} / side), 1.0); }); };
-    const auto fits = [&](double side) { return std::ranges::fold_left(cells_of(side), 1.0, std::multiplies{}) <= capacity; };
+    const auto fits = [&](double side) { return std::ranges::fold_left(cells_of(side), 1.0, std::multiplies{}) <= std::max(capacity, cheap); };
     const auto widened = std::views::iota(0) | std::views::transform([least](int doublings) { return std::ldexp(least, doublings); });
     const auto side = *std::ranges::find_if(widened, fits);
     neighbor_grid grid{.lower = domain.origin, .reach = static_cast<float>(side), .cells = {}, .stride = sizeof(simulation_particle) / sizeof(float)};
@@ -180,7 +181,8 @@ auto forced(const simulation_particle_step& step, Lowered held, const field_node
         .and_then([&](std::size_t bytes) { return row_of(held.rows, graph_of(step, force), force, bytes, "forces", number); })
         .transform([&](std::size_t first) {
             const bool flocks = force.type == simulation_particle_force_flock;
-            const auto reach = flocks ? held.rows.at<simulation_particle_flock>(first).reach : 0.0F;
+            const auto cell = [](const simulation_particle_flock& flock) static { return flock.heeded > 0.0F ? flock.reach / static_cast<float>(neighbor_grid_most_shells) : flock.reach; };
+            const auto reach = flocks ? cell(held.rows.at<simulation_particle_flock>(first)) : 0.0F;
             held.frame.company.reach = std::max(held.frame.company.reach, reach);
             held.flocks = held.flocks || flocks;
             return std::move(held);

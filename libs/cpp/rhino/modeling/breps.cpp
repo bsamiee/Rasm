@@ -147,9 +147,8 @@ struct Following_geometry {
         indices.push_back(source);
     }
 
-    auto source_of(const Geometry* _Nullable flattened) const -> int {
-        return borrowed(flattened)
-            .and_then([](const Geometry& held) static { return borrowed(CUD_source_index::Cast(held.GetUserData(ON_CLASS_ID(CUD_source_index)))); })
+    auto source_of(std::optional<const Geometry&> flattened) const -> int {
+        return flattened.and_then([](const Geometry& held) static { return borrowed(CUD_source_index::Cast(held.GetUserData(ON_CLASS_ID(CUD_source_index)))); })
             .transform([this](const CUD_source_index& tag) { return tag.m_index >= 0 && std::cmp_less(tag.m_index, indices.size()) ? indices[static_cast<std::size_t>(tag.m_index)] : -1; })
             .value_or(-1);
     }
@@ -688,11 +687,11 @@ auto flattened_in(CRhinoUnroll& unroller, const Unroll_marks& marks) -> values::
             });
         };
         append(std::unique_ptr<ON_Geometry>{brep}, -1);
-        std::ranges::for_each(along, [&](ON_Curve* curve) { append(std::unique_ptr<ON_Geometry>{curve}, marks.curves.source_of(curve)); });
+        std::ranges::for_each(along, [&](ON_Curve* curve) { append(std::unique_ptr<ON_Geometry>{curve}, marks.curves.source_of(borrowed(curve))); });
         std::ranges::for_each(at, [&append](const ON_3dPoint& point) { append(std::make_unique<ON_Point>(point), -1); });
         std::ranges::for_each(labels, [&](ON_TextDot* label) {
             std::unique_ptr<ON_TextDot> dot{label};
-            const int source = marks.dots.source_of(label);
+            const int source = marks.dots.source_of(borrowed(label));
             append(source >= 0 && marks.is_point(source) ? std::unique_ptr<ON_Geometry>{std::make_unique<ON_Point>(dot->CenterPoint())} : std::move(dot), source);
         });
     });
@@ -764,6 +763,14 @@ extern "C" rhino_status rhino_unroll_create(const ON_Geometry* source,
 
 namespace {
 
+constexpr auto crossing_kinds = values::Correspondence{
+    values::Row{.encoded = ON_SSX_EVENT::TYPE::transverse, .decoded = rhino_surface_crossing_kind_transverse},
+    values::Row{.encoded = ON_SSX_EVENT::TYPE::tangent, .decoded = rhino_surface_crossing_kind_tangent},
+    values::Row{.encoded = ON_SSX_EVENT::TYPE::overlap, .decoded = rhino_surface_crossing_kind_overlap},
+    values::Row{.encoded = ON_SSX_EVENT::TYPE::transverse_point, .decoded = rhino_surface_crossing_kind_transverse_point},
+    values::Row{.encoded = ON_SSX_EVENT::TYPE::tangent_point, .decoded = rhino_surface_crossing_kind_tangent_point}
+};
+
 auto crossing_of(ON_SSX_EVENT& event, std::vector<std::unique_ptr<ON_Curve>>& curves) -> rhino_surface_crossing {
     const bool curved = event.IsCurveEvent() || event.IsOverlapEvent();
     const auto harvest = [&](ON_Curve*& slot) {
@@ -778,7 +785,7 @@ auto crossing_of(ON_SSX_EVENT& event, std::vector<std::unique_ptr<ON_Curve>>& cu
         .point = is_point ? std::bit_cast<rhino_point>(event.m_point3d) : rhino_point{},
         .uv_a = is_point ? rhino_vector2d{.x = event.m_pointA.x, .y = event.m_pointA.y} : rhino_vector2d{},
         .uv_b = is_point ? rhino_vector2d{.x = event.m_pointB.x, .y = event.m_pointB.y} : rhino_vector2d{},
-        .kind = values::enumerator_of(static_cast<rhino_surface_crossing_kind>(event.m_type)).value_or(rhino_surface_crossing_kind_unknown),
+        .kind = crossing_kinds.decode(event.m_type).value_or(rhino_surface_crossing_kind_unknown),
         .curve_3d = harvest(event.m_curve3d),
         .curve_a = harvest(event.m_curveA),
         .curve_b = harvest(event.m_curveB)
