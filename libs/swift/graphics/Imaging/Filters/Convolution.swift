@@ -91,30 +91,6 @@ public struct ImageConvolution: Sendable {
 
     static func halvings(for sigma: Double, in image: any MTLTexture) -> Int { sigma > 4 ? min(max(1, Int(log2(sigma / 3))), max(0, Int(log2(Double(min(image.width, image.height)))) - 5)) : 0 }
 
-    static func smooth(_ sigma: Double, in image: any MTLTexture, border: metal_wrap_mode_code = .clamp) throws(RenderingError) -> [Pass] {
-        try RenderingError.require(sigma.isFinite && sigma >= 0, .parameters)
-        let halvings = border == .clamp ? halvings(for: sigma, in: image) : 0
-        let reduced: (passes: [Pass], texture: any MTLTexture) = halvings > 0 ? try ImagePyramid.level(halvings, of: image, reduction: .average, format: image.pixelFormat) : ([], image)
-        func weights(_ extent: Int, _ held: Int) throws(RenderingError) -> [Float] {
-            let scale = Double(extent) / Double(held)
-            let resampling = halvings > 0 ? (5 * scale * scale - 1) / 12 : 0
-            let spread = max(0, sigma * sigma - resampling).squareRoot() / scale
-            try RenderingError.require(spread <= Double((Convolution.tapLimit - 1) / 6), .parameters)
-            return gaussianWeights(sigma: spread, reach: Int(ceil(3 * spread)))
-        }
-        switch sigma {
-        case 0: return []
-        default:
-            let scratch = try ImageGPU.surface(reduced.texture, format: image.pixelFormat)
-            let row = try weights(image.width, reduced.texture.width)
-            let column = try weights(image.height, reduced.texture.height)
-            let across = try Self(size: SIMD2(Int32(row.count), 1), weights: row, across: border, down: border)
-            let down = try Self(size: SIMD2(1, Int32(column.count)), weights: column, across: border, down: border)
-            let enlarged = halvings > 0 ? [ImageGPU.kernel("imaging_cubic_upsample", into: image, reading: [reduced.texture])] : []
-            return try reduced.passes + across.passes(from: reduced.texture, into: scratch) + down.passes(from: scratch, into: reduced.texture) + enlarged
-        }
-    }
-
     public static func restoringDetail(
         of source: any MTLTexture, from reference: any MTLTexture, to estimate: any MTLTexture, into target: any MTLTexture, isDenoised: Bool = false
     ) throws(RenderingError) -> [Pass] {
