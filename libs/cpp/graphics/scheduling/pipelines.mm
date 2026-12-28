@@ -16,6 +16,7 @@
 #include <system_error>
 #include <tuple>
 #include <utility>
+#include <variant>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
@@ -33,7 +34,6 @@ namespace {
 
 constexpr std::string_view archive_suffix = ".mtl4archive";
 constexpr auto archive_limit = 8UZ;
-constexpr std::chrono::seconds compilation_timeout{120};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -572,19 +572,16 @@ auto Pipelines::built(std::span<const Kernel> kernels, std::optional<const std::
     const auto compilation = compilation_;
     std::unique_lock held{compilation->lock};
     const auto finished = [&] { return std::ranges::all_of(kernels, [&](const Kernel& kernel) { return !compilation->pending.contains(kernel) || std::invoke(enough, *compilation, kernel); }); };
-    const auto wait = [&](std::chrono::duration<double> waited) -> std::expected<std::optional<std::chrono::duration<double>>, Failure> {
-        const std::chrono::duration<double> slice{scheduling_pace_shared.command};
-        const bool done = compilation->finished.wait_for(held, slice, finished);
-        return done                            ? std::expected<std::optional<std::chrono::duration<double>>, Failure>{std::nullopt}
-               : stopped(cancelled)            ? failure(Cause::cancelled, "the caller stopped waiting for the shader compiler")
-               : waited >= compilation_timeout ? failure(Cause::failed, std::format("the shader compiler has not answered after {}", compilation_timeout))
-                                               : std::expected<std::optional<std::chrono::duration<double>>, Failure>{waited + slice};
+    const auto wait = [&](std::monostate asked) -> std::expected<std::optional<std::monostate>, Failure> {
+        const bool done = compilation->finished.wait_for(held, std::chrono::duration<double>{scheduling_pace_shared.command}, finished);
+        return !done && stopped(cancelled) ? failure(Cause::cancelled, "the caller stopped waiting for the shader compiler")
+                                           : std::expected<std::optional<std::monostate>, Failure>{done ? std::nullopt : std::optional{asked}};
     };
     const auto outcome = [&](const Kernel& kernel) -> std::expected<void, Failure> {
         const auto refusal = compilation->refused.find(kernel);
         return refusal != compilation->refused.end() && !std::invoke(enough, *compilation, kernel) ? std::unexpected{refusal->second} : std::expected<void, Failure>{};
     };
-    return data::outcomes::iterate(std::chrono::duration<double>{}, wait).and_then([&](std::chrono::duration<double>) { return data::outcomes::each(kernels, outcome); });
+    return data::outcomes::iterate(std::monostate{}, wait).and_then([&](std::monostate) { return data::outcomes::each(kernels, outcome); });
 }
 
 auto Pipelines::ready(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) -> std::expected<void, Failure> {
