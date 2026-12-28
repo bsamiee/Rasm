@@ -5,7 +5,7 @@ import enum
 from functools import cache, reduce
 import inspect
 from types import MappingProxyType
-from typing import get_args, get_origin, overload, TypeAliasType
+from typing import get_args, get_origin, overload, override, Self, TypeAliasType
 import zlib
 
 import bpy
@@ -19,6 +19,27 @@ from rasm.records.structs import Case
 type EnumItem = tuple[str, str, str, str, int]
 type IconedItem = tuple[str, str, str, int, int]
 type EnumRow = tuple[str, str, str] | tuple[str, str, str, int] | EnumItem | IconedItem | None
+
+
+class DescribedEnum(enum.StrEnum):
+    """Enum whose members state a description beside their value, `WORLD = auto(), "Width in world units"`.
+
+    `auto()` takes the member name as value. The value is the item identifier and what a codec stores, so rewording a description keeps saved settings.
+    """
+
+    description: str
+
+    @staticmethod
+    @override
+    def _generate_next_value_(name: str, start: int, count: int, last_values: list[str]) -> str:
+        return name
+
+    def __new__(cls, value: str, description: str = "", /) -> Self:
+        """Keys the member by its value alone."""
+        member = str.__new__(cls, value)
+        member._value_, member.description = value, description
+        return member
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -104,14 +125,14 @@ def case_choices(union: TypeAliasType) -> tuple[EnumItem, ...]:
 
 
 def enum_choices(kind: type[enum.Enum], /) -> tuple[EnumItem, ...]:
-    """Give each enum identifier a stable number representable exactly in a single-precision float."""
+    """Returns an item per member, a `DescribedEnum` member by its value with its description, any other by its name."""
     return (
         tuple((name, label(name.lower()), "", "NONE", member.value) for member in kind for name in (str(member.name),))
         if issubclass(kind, enum.Flag)
-        else choices((member.name, label(member.name.lower()), "") for member in kind)
+        else choices((member.value, label(member.name.lower()), member.description) if isinstance(member, DescribedEnum) else (member.name, label(member.name.lower()), "") for member in kind)
     )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["EnumItem", "EnumRow", "IconedItem", "case_choices", "case_types", "choices", "enum_choices", "flagged", "offered", "titled"]
+__all__ = ["DescribedEnum", "EnumItem", "EnumRow", "IconedItem", "case_choices", "case_types", "choices", "enum_choices", "flagged", "offered", "titled"]
