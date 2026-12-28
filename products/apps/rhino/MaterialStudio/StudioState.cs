@@ -50,12 +50,14 @@ internal sealed record SelectedSurface(
     SurfaceTarget Target, HashMap<ComponentIndex, Guid> Materials, BoundingBox Bounds, Guid Layer, string LayerName, Option<string> Block) {
     internal Option<Guid> Material => Materials.Find(Target.Face);
     internal bool IsFormed { get; private init; }
-    internal uint Revision { get; private init; }
+    internal (uint Shape, Seq<UInt128> Lying) Revision { get; private init; }
 
     internal static IO<SelectedSurface> Read(RhinoDoc doc, SurfaceTarget target)
         => (from materials in target.Materials(doc)
             from owner in Calls.Of(() => doc.Objects.FindId(target.Object))
             from face in use(() => target.Face.IsSet ? new ObjRef(doc, target.Object, target.Face) : new ObjRef(doc, target.Object))
+            from laid in TexturePlacement.Read(owner)
+            from lying in laid.MapM(static placement => placement.Digest)
             let layer = doc.Layers[owner.Attributes.LayerIndex]
             let whole = owner.Geometry.GetBoundingBox(accurate: false)
             let bounds = Optional(face.Geometry()).Filter(_ => target.Face.IsSet).Map(static part => part.GetBoundingBox(accurate: false))
@@ -63,12 +65,14 @@ internal sealed record SelectedSurface(
             let formed = toHashMap(toSeq(materials.AsIterable()).Choose(row => Optional(doc.RenderMaterials.Find(row.Value)).Filter(ObjectForming.IsFormed)
                 .Map(held => (row.Key, Design: Optional(held as IAppearanceContent).Bind(static content => content.Follows)))))
             select new SelectedSurface(target, materials.Map((face, id) => formed.Find(face).Bind(identity).IfNone(id)), bounds, layer.Id, layer.Name,
-                Optional(owner as InstanceObject).Map(static instance => instance.InstanceDefinition.Name)) { IsFormed = formed.ContainsKey(target.Face), Revision = owner.RuntimeSerialNumber }).Bracket();
+                Optional(owner as InstanceObject).Map(static instance => instance.InstanceDefinition.Name)) { IsFormed = formed.ContainsKey(target.Face), Revision = (owner.RuntimeSerialNumber, lying) }).Bracket();
 }
 
 internal closed record Subject(Guid Id) {
     internal sealed record Stored(Guid Id) : Subject(Id);
-    internal sealed record Draft(Guid Id, MaterialAppearance Appearance, Option<string> Name) : Subject(Id);
+    internal sealed record Draft(Guid Id, MaterialAppearance Appearance, Option<string> Name) : Subject(Id) {
+        public Option<uint> Hash { get; init; }
+    }
 }
 
 internal sealed record Candidate(Option<Subject> Subject = default) {
@@ -408,9 +412,9 @@ internal sealed record StudioState {
     internal static IO<Unit> Draft(RhinoDoc doc, MaterialAppearance appearance, Option<string> name = default)
         => IO.lift(Guid.NewGuid).Bind(id => Open(doc, new Subject.Draft(id, appearance, name)));
 
-    internal static IO<Unit> Open(RhinoDoc doc, Subject subject)
+    internal static IO<Unit> Open(RhinoDoc doc, Subject subject, Option<string> sought = default)
         => Take(doc, $"Open {(subject is Subject.Draft { Name: var name, Appearance: var appearance } ? name.IfNone(appearance.Title) : "Material")}", subject)
-            >> StudioPanel.Open(doc, StudioTools.Edit);
+            >> StudioPanel.Open(doc, StudioTools.Edit, sought);
 
     // --- [DOCUMENT]
 
@@ -423,8 +427,9 @@ internal sealed record StudioState {
             target.Assign(Document, appearance, placement, candidate.Name).Bind(material => Take(candidate.Title, new Subject.Stored(material.Id)))));
 
     internal Subject Known(Subject subject)
-        => subject is Subject.Draft { Appearance: MaterialFinish finish, Name: var name }
-            ? Materials.Find(entry => name == Some(entry.Name) && entry.Finish == Some(finish)).Map<Subject>(static entry => new Subject.Stored(entry.Id)).IfNone(subject) : subject;
+        => subject is Subject.Draft { Appearance: var appearance, Name: var name, Hash: var hash }
+            ? Materials.Find(entry => name == Some(entry.Name) && (appearance is MaterialFinish finish ? entry.Finish == Some(finish) : hash == Some(entry.Hash)))
+                .Map<Subject>(static entry => new Subject.Stored(entry.Id)).IfNone(subject) : subject;
 
     internal IO<Unit> Keep
         => (from appearance in Held.Wearable(Document)

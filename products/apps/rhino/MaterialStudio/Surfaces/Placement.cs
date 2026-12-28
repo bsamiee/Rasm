@@ -8,7 +8,6 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Materials.Designs;
-using Rasm.Materials.Layouts;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -132,10 +131,6 @@ internal static class Placement {
 
     internal static IO<LaidRun> Laid(StudioState state, MaterialFinish finish, Seq<ReachedSurface> reached, Option<UnitsNet.Length> detail = default)
         => Surface(state, finish, reached, Some(detail.IfNone(() => finish.Width / Fine))).Bind(surface => LaidRun.Read(finish, surface));
-
-    internal static IO<Seq<MaterialOrder>> Ordered(StudioState state)
-        => state.Finish.Filter(_ => !state.Selected.IsEmpty).Traverse(finish => new MaterialTarget.Surfaces(state.Targets).Reached(state.Document)
-            .Bind(reached => Laid(state, finish, reached))).As().Map(static run => run.Map(static laid => laid.Orders).IfNone([]));
 
     private static string Counted(StudioState state, SettingOut held)
         => state.Shown.Finish.Match(

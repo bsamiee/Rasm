@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Globalization;
 using System.Text.Json.Nodes;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -280,10 +279,5 @@ internal static class MaterialLinks {
 
     [Description("A name for each place, like the one wanted there and unlike every one taken")]
     private static HashMap<string, string> Renamed(Seq<(string Place, string Wanted)> places, Func<string, bool> taken)
-        => places.Fold(HashMap<string, string>(), (names, at) => names.Add(at.Place, Unused(at.Wanted, name => taken(name) || names.Exists(held => string.Equals(held, name, StringComparison.Ordinal)))));
-
-    internal static string Unused(string wanted, Func<string, bool> taken) {
-        string name = wanted.Replace('.', ' ').Replace('[', ' ').Replace(']', ' ').Trim();
-        return Enumerable.InfiniteSequence(2, 1).Select(number => string.Create(CultureInfo.InvariantCulture, $"{name} {number}")).Prepend(name).First(free => !taken(free));
-    }
+        => places.Fold(HashMap<string, string>(), (names, at) => names.Add(at.Place, MaterialDesign.Unused(at.Wanted, name => taken(name) || names.Exists(held => string.Equals(held, name, StringComparison.Ordinal)))));
 }

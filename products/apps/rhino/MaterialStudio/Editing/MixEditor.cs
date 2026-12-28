@@ -26,15 +26,17 @@ namespace MaterialStudio.Editing;
 
 internal sealed record LotColors(MaterialDesign Design, HashMap<Key, Unicolour> Colors);
 
-internal sealed record WallOrder(OrderedWalls Of, Fin<Seq<MaterialOrder>> Orders) {
-    internal Seq<(Option<string> Lot, int Count)> Lots
-        => toSeq(Orders.IfFail([]).Bind(static order => order.Bought).GroupBy(static bought => bought.Lot.Bind(static lot => lot.Name))
-            .Select(static lot => (lot.Key, lot.Sum(static bought => bought.Count)))).Strict();
+internal sealed record SelectedWalls(
+    MaterialFinish Finish, Seq<(SurfaceTarget Target, bool IsFormed, (uint Shape, Seq<UInt128> Lying) Revision)> Surfaces, Seq<MaterialOverrides> Stated, Option<(double Along, double Up, double Return)> Start) {
+    internal static SelectedWalls Of(StudioState state, MaterialFinish finish)
+        => new(finish, state.Selected.Map(static row => (row.Target, row.IsFormed, row.Revision)).Strict(), state.Laid.Map(static wall => wall.Overrides).Strict(),
+            state.Bench.SettingOut.Map(static held => (held.Along, held.Up, held.Return)));
 }
 
-internal sealed record OrderedWalls(MaterialDesign Design, UnitsNet.Length Formed, Seq<(SurfaceTarget Target, uint Revision)> Walls, Option<(double Along, double Up, double Return)> Start) {
-    internal static OrderedWalls Of(StudioState state, MaterialFinish finish)
-        => new(finish.Design, finish.Formed, state.Selected.Map(static row => (row.Target, row.Revision)).Strict(), state.Bench.SettingOut.Map(static held => (held.Along, held.Up, held.Return)));
+internal sealed record WallOrder(SelectedWalls Of, Fin<(Seq<MaterialOrder> Orders, int Left)> Found) {
+    internal Seq<(Option<string> Lot, int Count)> Lots
+        => toSeq(Found.Map(static found => found.Orders).IfFail([]).Bind(static order => order.Bought).GroupBy(static bought => bought.Lot.Bind(static lot => lot.Name))
+            .Select(static lot => (lot.Key, lot.Sum(static bought => bought.Count)))).Strict();
 }
 
 internal sealed record PackOrder {
@@ -70,11 +72,11 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
     private MaterialControl<Vector2> Pack { get; } = Units.Control(static (ref material_units units) => ref units.gathering.pack);
     private MaterialControl<uint> Open { get; } = Units.Control(static (ref material_units units) => ref units.gathering.open);
 
-    internal static Seq<Blend> Of(MaterialDesign design)
-        => design.Controls<material_units>()
+    internal static Func<MaterialDesign, Seq<Blend>> Of { get; } = memo<MaterialDesign, Seq<Blend>>(static design =>
+        design.Controls<material_units>()
             .Map(units => new Blend(units, Fired(design, units.Step), units.Rows(static (ref material_units held) => ref held.lots).In<material_lot>(design).Map(static (lot, index) => lot.Name.Map(static name => (name, LocalText.Culture.TextInfo.ToTitleCase(name)))
                 .IfNone(() => (string.Create(CultureInfo.InvariantCulture, $"[{index}]"), LocalText.Write("Lot {number, number}", ("number", index + 1))))).Strict()))
-            .Filter(static blend => !blend.Names.IsEmpty).Strict();
+            .Filter(static blend => !blend.Names.IsEmpty).Strict());
 
     private static Option<(MaterialRows Lots, MaterialRows Clays)> Fired(MaterialDesign design, string step)
         => Some(design.Control<material_fired_clay>(step)).Filter(fired => fired.Read(design).IsSome).Map(static fired =>
@@ -184,37 +186,47 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
            from shares in held.Added(Started)
            let named = clays.In<material_clay>(finish.Design).Choose(static row => row.Name).Strict()
            let dug = named.Find(name => clays.Row<material_clay>(name).Base(finish.Design) == Some(clay))
-           let earth = dug.IfNone(() => Unused(named, clay.Title))
-           let lot = Unused(Names.Map(static name => name.Entry) + fired.In<material_fired_lot>(finish.Design).Choose(static row => row.Name), clay.Title)
+           let earth = dug.IfNone(() => MaterialDesign.Unused(clay.Title, Among(named)))
+           let lot = MaterialDesign.Unused(clay.Title, Among(Names.Map(static name => name.Entry) + fired.In<material_fired_lot>(finish.Design).Choose(static row => row.Name)))
            from next in StudioState.Designed.Changed(state, design => design.Edit((dug.IsSome ? MaterialEdit.Empty : clays.Add(earth, clay))
                + fired.Add(lot, new material_fired_lot()) + fired.Row<material_fired_lot>(lot).Control(static (ref material_fired_lot made) => ref made.clay).Set(earth)
                + Lots.Add(lot, new material_lot { gathered = Sorted(state) ? 1f : 0f }) + Lots.Weigh(shares)))
            select next;
 
-    private static string Unused(Seq<string> taken, string wanted)
-        => toSeq(Range(1, taken.Count + 1)).Map(number => number is 1 ? wanted : string.Create(CultureInfo.InvariantCulture, $"{wanted} {number}"))
-            .Find(name => !taken.Exists(held => string.Equals(held, name, StringComparison.OrdinalIgnoreCase))).IfNone(wanted);
+    private static Func<string, bool> Among(Seq<string> taken) => name => taken.Exists(held => string.Equals(held, name, StringComparison.OrdinalIgnoreCase));
 
-    // --- [ORDER]
+    // --- [PACKS]
 
     private MaterialControl<float> Gathered(int index) => Lots.Row<material_lot>(Names[index].Entry).Control(static (ref material_lot lot) => ref lot.gathered);
 
-    private bool Sorted(StudioState state) => state.Finish.Exists(finish => Pack.Origin(finish.Design) == Some(MaterialOrigin.Author));
+    private bool Sorted(MaterialDesign design) => Pack.Origin(design) == Some(MaterialOrigin.Author);
 
-    private double PerSquareMeter(MaterialDesign design) => new UnitLayout(design, Units).Numbers switch { var (length, height, beside, above) => 1d / ((length + beside) * (height + above)) };
+    private bool Sorted(StudioState state) => state.Finish.Exists(finish => Sorted(finish.Design));
 
-    private PackOrder Packs(StudioState state)
-        => (from finish in state.Finish.Filter(_ => Sorted(state))
-            from pack in Pack.Read(finish.Design)
-            from held in Open.Read(finish.Design)
+    private Option<double> PerSquareMeter(MaterialDesign design)
+        => (UnitLayout.Of(design).Find(layout => layout.Units.Property.Key == Units.Property.Key) || UnitLayout.Of(design).Last)
+            .Map(static layout => layout.Numbers switch { var (length, height, beside, above) => 1d / ((length + beside) * (height + above)) });
+
+    private PackOrder Packs(StudioState state) => state.Finish.Map(finish => Packs(finish.Design, state.Bench.Packs)).IfNone(state.Bench.Packs);
+
+    private PackOrder Packs(MaterialDesign design, PackOrder usual)
+        => (from pack in Pack.Read(design).Filter(_ => Sorted(design))
+            from held in Open.Read(design)
+            from laid in PerSquareMeter(design)
             let open = int.Max(1, (int)held)
-            select state.Bench.Packs with { Open = open, Size = int.Max(1, (int)double.Round((double)pack.X * pack.Y * PerSquareMeter(finish.Design) / open)) }).IfNone(state.Bench.Packs);
+            select usual with { Open = open, Size = int.Max(1, (int)double.Round((double)pack.X * pack.Y * laid / open)) }).IfNone(usual);
 
-    private Fin<StudioState> Laid(StudioState state, PackOrder order, bool sorted) {
-        (UnitsNet.Length along, UnitsNet.Length up) = state.Finish.Map(finish => order.Reach(PerSquareMeter(finish.Design))).IfNone((UnitsNet.Length.Zero, UnitsNet.Length.Zero));
-        return StudioState.Designed.Changed(state.With(bench => bench with { Packs = order }), design => design.Edit(Names.Map((_, index) => sorted ? Gathered(index).Set(1f) : Gathered(index).Reset())
-            .Fold(sorted ? Pack.Set(new Vector2((float)along.Meters.ToDouble(), (float)up.Meters.ToDouble())) + Open.Set((uint)order.Open) : Pack.Reset() + Open.Reset(), static (held, edit) => held + edit)));
-    }
+    private MaterialEdit Packed(MaterialDesign design, PackOrder order)
+        => PerSquareMeter(design).Map(order.Reach).Map(reach => Pack.Set(new Vector2((float)reach.Along.Meters.ToDouble(), (float)reach.Up.Meters.ToDouble())) + Open.Set((uint)order.Open)).IfNone(MaterialEdit.Empty);
+
+    internal static Fin<MaterialDesign> Refilled(MaterialDesign design, MaterialDesign resized)
+        => Of(design).Filter(blend => blend.Sorted(design)).FoldM(resized, (held, blend) => held.Edit(blend.Packed(held, blend.Packs(design, new PackOrder())))).As();
+
+    private Fin<StudioState> Laid(StudioState state, PackOrder order, bool sorted)
+        => StudioState.Designed.Changed(state.With(bench => bench with { Packs = order }), design => design.Edit(Names.Map((_, index) => sorted ? Gathered(index).Set(1f) : Gathered(index).Reset())
+            .Fold(sorted ? Packed(design, order) : Pack.Reset() + Open.Reset(), static (held, edit) => held + edit)));
+
+    // --- [ORDER]
 
     private static Seq<(Option<string> Lot, int Count)> Counts(StudioState state) => state.Bench.Order.ToSeq().Bind(static held => held.Lots);
 
@@ -223,12 +235,15 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
     private Fin<(Seq<int> Packs, Shares Mix, int Spare)> Bought(StudioState state)
         => Read(state).ToFin(Fault.Of(RhinoReason.Missing, Lots.Step)).Bind(shares => Packs(state).Sorted(shares, Count(state)));
 
-    private string Told(StudioState state)
-        => (state.Bench.Order.Bind(static held => held.Orders.Match(Succ: static _ => Option<string>.None, Fail: static error => Some(error.Message))), Count(state)) switch {
-            ( { IsSome: true } refusal, _) => refusal.IfNone(""),
-            (_, 0) => "Select flat walls to see what to buy for them.",
-            (_, var count) => LocalText.Write("{count, number} for the selected walls: {lots}.", ("count", count), ("lots", Listed(Counts(state).Map(static lot => (lot.Lot.IfNone("of no lot"), lot.Count))))),
-        };
+    private static string Told(StudioState state)
+        => state.Bench.Order.Map(static held => held.Found.Match(
+            Succ: found => LaidSurface.Told(found.Left, "nothing says how the bond runs over it"),
+            Fail: static error => $" {error.Message}")).IfNone("") switch {
+                var left when Count(state) is > 0 and var count => LocalText.Write("{count, number} for the selected walls: {lots}.",
+                    ("count", count), ("lots", Listed(Counts(state).Map(static lot => (lot.Lot.IfNone("of no lot"), lot.Count))))) + left,
+                "" => "Select walls to see what to buy for them.",
+                var left => left.TrimStart(),
+            };
 
     private string Packed(StudioState state) {
         PackOrder order = Packs(state);
@@ -246,7 +261,7 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
         => string.Join(", ", lots.Filter(static lot => lot.Count > 0).Map(static lot => LocalText.Write("{count, number} {name}", ("count", lot.Count), ("name", lot.Name))));
 
     private Group<StudioState> Order => new(
-        StudioTools.Note("Count", state => Told(state)),
+        StudioTools.Note("Count", static state => Told(state)),
         Row.Of<StudioState, bool>("Packs of one lot", state => Some(Sorted(state)), (state, sorted) => Laid(state, Packs(state), sorted), key: Some(KeyOf(nameof(material_units.gathering)))) with {
             Help = "On, each pack holds one lot, and lots come out in patches, fainter the more packs stand open. Off, the maker blended the mix into every pack. Patches show on walls with maps of their own, which Lay Again and Form on These Walls give them.",
         },
@@ -262,12 +277,13 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
         },
         Row.Of(Property.Of(static (StudioState state) => state.Bench.Packs.Breakage) with { Domain = static _ => new Domain<double>.Measured(Scale.Percent.Below(0.5d)) }) with { Name = "For breakage" },
         StudioTools.Note("Packs", state => Count(state) > 0 ? Some(Packed(state)) : None),
-        Row.Change<StudioState>("Round to Whole Packs", state => Bought(state).Bind(bought => Weighed(state, bought.Mix))) with {
+        Row.Change<StudioState>("Round to Whole Packs", state => Bought(state).Bind(bought => StudioState.Designed.Changed(state, design => Lots.Weights.Written(design, bought.Mix)))) with {
             Shown = state => Count(state) > 0 && Sorted(state),
             Help = "Moves the shares to those of the packs. Every lot keeps at least one.",
         }) {
         Name = "To buy",
         Folded = true,
+        Shown = state => state.Finish.Exists(finish => PerSquareMeter(finish.Design).IsSome),
     };
 }
 
@@ -298,9 +314,10 @@ internal static class MixEditor {
                 (bench, colors) => bench with { Colors = Some(new LotColors(even, colors)) })).IfNone(Widget.Empty);
 
     private static Widget Ordered(StudioState state, MaterialFinish finish) {
-        OrderedWalls walls = OrderedWalls.Of(state, finish);
+        SelectedWalls walls = SelectedWalls.Of(state, finish);
         return state.Bench.Order.Exists(held => held.Of == walls) ? Widget.Empty : state.Brought(walls,
-            Placement.Ordered(state).Map(static orders => Fin.Succ(orders)) | @catch(static error => !error.IsCancellation, static error => IO.pure(Fin.Fail<Seq<MaterialOrder>>(error))),
-            (bench, orders) => bench with { Order = Some(new WallOrder(walls, orders)) });
+            new MaterialTarget.Surfaces(state.Targets).Reached(state.Document).Bind(reached => Placement.Laid(state, finish, reached)).Map(static run => Fin.Succ((run.Orders, run.Left)))
+                | @catch(static error => !error.IsCancellation, static error => IO.pure(Fin.Fail<(Seq<MaterialOrder> Orders, int Left)>(error))),
+            (bench, found) => bench with { Order = Some(new WallOrder(walls, found)) });
     }
 }
