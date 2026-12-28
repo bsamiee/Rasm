@@ -257,7 +257,7 @@ public static class StateSource {
         => Of(read.Map(static value => Seq(value)), changed, write);
 
     public static StateSource<T> Of<T>(IO<Seq<T>> read, Source<Unit> changed, Func<Commit<T>, IO<Unit>> write) where T : notnull {
-        IO<Seq<Entry<T>>> targets = read.Map(static values => values.Map(static (value, index) => new Entry<T>(new Key.Ordinal((uint)index), value)).Strict());
+        IO<Seq<Entry<T>>> targets = read.Map(Entries.Of);
         return new(
             targets,
             changed,

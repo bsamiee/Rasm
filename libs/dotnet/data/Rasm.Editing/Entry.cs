@@ -9,7 +9,7 @@ public sealed record Entry<T>([property: KeyAttribute] Key Key, T Value) where T
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Entries {
-    public static Seq<Entry<T>> Of<T>(Seq<T> values) where T : notnull => Seq<Entry<T>>().Renewed(values);
+    public static Seq<Entry<T>> Of<T>(Seq<T> values) where T : notnull => values.Map(static (value, index) => new Entry<T>(new Key.Ordinal((uint)index), value)).Strict();
 
     extension<T>(Seq<Entry<T>> entries) where T : notnull {
         public Seq<T> Values => entries.Map(static entry => entry.Value);

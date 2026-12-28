@@ -86,8 +86,9 @@ public sealed record StateMember<TOwner, T> : StateMember, IMember<TOwner> where
         Func<Option<T>> fallback) : base(key, StateShape.Titled(attributes, name), shape) {
         _fallback = new(fallback);
         Help = StateShape.Stated<DescriptionAttribute>(attributes).Map(static held => held.Description);
-        Range = StateShape.Stated<RangeAttribute>(attributes).Bind(static held => Try.lift(() => (End(held.Minimum), End(held.Maximum))).Run().ToOption());
-        Excluded = StateShape.Stated<RangeAttribute>(attributes).Map(static held => (held.MinimumIsExclusive, held.MaximumIsExclusive)).IfNone((false, false));
+        Option<RangeAttribute> range = StateShape.Stated<RangeAttribute>(attributes);
+        Range = range.Bind(static held => Try.lift(() => (End(held.Minimum), End(held.Maximum))).Run().ToOption());
+        Excluded = range.Map(static held => (held.MinimumIsExclusive, held.MaximumIsExclusive)).IfNone((false, false));
         Usual = StateShape.Stated<UsualAttribute>(attributes).Map(static held => (held.Low, held.High));
         Step = StateShape.Stated<StepAttribute>(attributes).Map(static held => held.Size);
         Unit = StateShape.Stated<UnitAttribute>(attributes).Map(static held => held.Key);

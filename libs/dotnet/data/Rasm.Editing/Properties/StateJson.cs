@@ -99,10 +99,12 @@ public static class StateJson {
             return (read.State, read.Left.Map(static row => (row.Row.Key, row.Reason)).Strict(), Unknown(options, whole));
         }
 
-        public Fin<(TState State, Seq<(Key Setting, Error Reason)> Refused, Seq<Key> Unknown)> Restored<TState>(JsonNode? stored) where TState : notnull
-            => Deserialized<TState>(Lenient(options), stored)
-                .BindFail(error => Deserialized<TState>(Lenient(options), Parts(Lenient(options), new Row([], [], stored, typeof(TState))).Core).MapFail(_ => error))
+        public Fin<(TState State, Seq<(Key Setting, Error Reason)> Refused, Seq<Key> Unknown)> Restored<TState>(JsonNode? stored) where TState : notnull {
+            JsonSerializerOptions lenient = Lenient(options);
+            return Deserialized<TState>(lenient, stored)
+                .BindFail(error => Deserialized<TState>(lenient, Parts(lenient, new Row([], [], stored, typeof(TState))).Core).MapFail(_ => error))
                 .Map(start => options.Restored(stored, start));
+        }
     }
 
     private static JsonSerializerOptions Lenient(JsonSerializerOptions options)
@@ -125,15 +127,21 @@ public static class StateJson {
             : [row];
 
     private static JsonNode? Over(JsonNode? held, Seq<(Seq<string> Path, JsonNode? Value)> rows) {
-        JsonObject kept = held as JsonObject ?? [];
         return rows switch {
             [] => held?.DeepClone(),
             [{ Path.IsEmpty: true, Value: var value }] => value?.DeepClone(),
-            _ when held is JsonArray items => new JsonArray([.. items.Select((item, index) => Over(item, Under(Placed(index)))), .. Under(AfterLast).Map(static row => row.Value?.DeepClone())]),
-            _ => new JsonObject(kept.Select(static entry => entry.Key).Union(rows.Map(static row => row.Path[0]), StringComparer.Ordinal).Select(name => KeyValuePair.Create(name, Over(kept[name], Under(name))))),
+            _ => Nested(),
         };
 
-        Seq<(Seq<string> Path, JsonNode? Value)> Under(string name) => rows.Filter(row => string.Equals(row.Path[0], name, StringComparison.Ordinal)).Map(static row => (row.Path.Tail, row.Value)).Strict();
+        JsonNode Nested() {
+            ILookup<string, (Seq<string> Path, JsonNode? Value)> children = rows.ToLookup(static row => row.Path[0], static row => (Path: row.Path.Tail, row.Value), StringComparer.Ordinal);
+            JsonNode? Child(JsonNode? item, string name) => Over(item, toSeq(children[name]));
+            JsonObject kept = held as JsonObject ?? [];
+            return held is JsonArray items
+                ? new JsonArray([.. items.Select((item, index) => Child(item, Placed(index))), .. children[AfterLast].Select(static row => row.Value?.DeepClone())])
+                : new JsonObject(kept.Select(static entry => entry.Key).Union(children.Select(static group => group.Key), StringComparer.Ordinal)
+                    .Select(name => KeyValuePair.Create(name, Child(kept[name], name))));
+        }
     }
 
     private static string Placed(int index) => string.Create(CultureInfo.InvariantCulture, $"{index}");
