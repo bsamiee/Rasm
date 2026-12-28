@@ -11,7 +11,7 @@ namespace Rasm.Imaging.Files;
 public sealed class ChannelNaming(string beautyLayer, Func<GuideRole, string> guideName, string positionLayer, string inverseDepthLayer, Matrix4x4 fromZUp, Matrix4x4 viewAxes) {
     public Func<GuideRole, string> MatteLayer { get; init; } = static role => role.ToString();
 
-    public ExrLayer<PixelFrame> Beauty(PixelFrame beauty, bool alpha) => new(beautyLayer, beauty, alpha ? ExrChannels.Rgba : ExrChannels.Rgb);
+    public ExrLayer<TPixels> Beauty<TPixels>(TPixels beauty, bool alpha) where TPixels : notnull => new(beautyLayer, beauty, alpha ? ExrChannels.Rgba : ExrChannels.Rgb);
 
     public static ExrChannels Layout(GuideRole role)
         => role.Map(depth: ExrChannels.Z, normal: ExrChannels.Xyz, albedo: ExrChannels.Rgb, objectId: ExrChannels.V, materialId: ExrChannels.V);

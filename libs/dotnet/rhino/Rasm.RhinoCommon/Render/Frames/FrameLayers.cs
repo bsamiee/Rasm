@@ -1,7 +1,7 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Helpers;
 using Rasm.Imaging;
@@ -32,7 +32,7 @@ public enum FramePlaneKind {
 
 public sealed record FramePlane<T>(FramePlaneKind Kind, ExrLayer<T> Layer) where T : notnull;
 
-public sealed record FrameChannelLayers(RenderChannel.Standard Source, Seq<FramePlane<PixelFrame>> Planes, Seq<ExrLayer<PixelFrame>> Mattes);
+public sealed record FrameChannelLayers(RenderChannel.Standard Source, Seq<FramePlane<PixelStream>> Planes, Seq<ExrLayer<PixelStream>> Mattes);
 
 public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
     internal readonly union Owner(RhinoObject, RenderMaterial, Guid) {
@@ -48,50 +48,59 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
 
     // --- [READING]
 
+    [Description("Layers of each channel, read a part at a time and placed where they lie in the whole picture")]
     public IO<Seq<FrameChannelLayers>> Read(IRenderedFrame frame, Option<Seq<RenderChannel>> channels = default,
         Func<RenderChannel.Standard, FramePlaneKind, bool>? includes = null)
         => from source in IO.lift(() => frame.Source)
            from held in source.Channels
            from size in source.Size
-           from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            from window in IO.lift(RenderRegion.Within(size, Region))
-           from cropped in IO.lift(PixelExtent.Validated(window.Width, window.Height))
            from read in IO.lift(Requested(held, channels))
-           from registration in IO.lift(Registered(frame.View, window, size, read))
-           let meters = (float)LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters)
-           from objects in IO.lift(() => source is not FrameSource && read.Exists(channel => Mattes.Exists(matte => matte == channel.Channel))
+           from view in IO.lift(Registered(frame.View, size, read))
+           from objects in IO.lift(() => source is not (FrameSource or FrameArchive) && read.Exists(channel => Mattes.Exists(matte => matte == channel.Channel))
                ? SceneMember.Placed(Document) : Seq<RhinoObject>()).OnMainThread
-           from rendered in read.MapM(channel => ReadChannel(source, channel, (window, cropped, extent), registration, meters, objects, includes))
+           from rendered in read.MapM(channel => ReadChannel(source, channel, window, Camera with { Pixels = size }, view, objects, includes))
            select rendered;
 
-    private IO<FrameChannelLayers> ReadChannel(IRenderedFrame frame, RenderChannel.Standard channel,
-        (Rectangle Window, PixelExtent Cropped, PixelExtent Extent) area, (Option<Camera> View, Option<Camera> Position) registration,
-        float meters, Seq<RhinoObject> objects, Func<RenderChannel.Standard, FramePlaneKind, bool>? includes)
-        => from picture in ReadPlane(frame, channel, channel.Wireframe || channel.Channel is RenderWindow.StandardChannels.AlbedoRGB ? Light(Working) : new PixelContent.Values(),
-               area.Cropped, area.Extent, area.Window)
-           let present = Mattes.Exists(matte => matte == channel.Channel) ? Some(Present(picture.View)) : None
-           from identities in present.Match(
-               Some: ids => IO.lift(() => Identified(channel.Channel, frame is FrameSource held
-                   ? held.CapturedOwnerIds.Filter(row => row.Channel == channel.Channel).Bind(row => row.Owners.Map<(ushort Id, Owner Owner)>(id => (row.Id, id)))
-                   : Owners(Document, objects, channel.Channel), ids)).OnMainThread,
-               None: static () => IO.pure(Seq<(ushort Id, Option<string> Name, Vector3 Color)>()))
-           from layers in IO.lift(Planes(channel, picture, meters, identities, registration.View, registration.Position))
-           from samples in layers.Planes.Filter(plane => includes?.Invoke(channel, plane.Kind) ?? true)
-               .MapM(plane => Rendered(plane.Layer, picture).Map(layer => new FramePlane<PixelFrame>(plane.Kind, layer)))
-           from mattes in layers.Mattes.MapM(layer => Rendered(layer, picture))
-           select new FrameChannelLayers(channel, samples, mattes);
+    private IO<FrameChannelLayers> ReadChannel(IRenderedFrame frame, RenderChannel.Standard channel, Rectangle window, CameraView full, Option<Camera> view,
+        Seq<RhinoObject> objects, Func<RenderChannel.Standard, FramePlaneKind, bool>? includes) {
+        PixelContent content = channel.Wireframe || channel.Channel is RenderWindow.StandardChannels.AlbedoRGB ? FramePlanes.Light(Working) : new PixelContent.Values();
+        float meters = (float)LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters);
+        Option<Seq<RenderOwnerId>> captured = frame switch {
+            FrameSource source => source.CapturedOwnerIds,
+            FrameArchive archive => RenderOwnerId.Of(archive.Owners),
+            _ => None,
+        };
+        return from stream in frame.Stream(channel, content)
+               let plane = PixelStream.Together(stream.Extent, window, [content], region => stream.Read(region).Map(static part => Seq(part)))[0]
+               from identities in Mattes.Exists(matte => matte == channel.Channel)
+                   ? Present(plane).Bind(present => IO.lift(() => Identified(channel.Channel, captured
+                       .Map(rows => rows.Filter(row => row.Channel == channel.Channel).Bind(static row => row.Owners.Map<(ushort Id, Owner Owner)>(id => (row.Id, id))))
+                       .IfNone(() => Owners(Document, objects, channel.Channel)), present)).OnMainThread)
+                   : IO.pure(Seq<(ushort Id, Option<string> Name, Vector3 Color)>())
+               from single in IO.lift(PixelExtent.Validated(1, 1))
+               from named in IO.lift(At(new PixelFrame(window.Location, single, plane.Extent, content, static block => block.Clear()), identities))
+               select new FrameChannelLayers(channel,
+                   named.Planes.Map((row, index) => (Plane: row, Index: index)).Filter(row => includes?.Invoke(channel, row.Plane.Kind) ?? true)
+                       .Map(row => new FramePlane<PixelStream>(row.Plane.Kind, Streamed(plane, row.Plane.Layer, part => At(part, identities).Map(layers => layers.Planes[row.Index].Layer.Pixels)))).Strict(),
+                   named.Mattes.Map((layer, index) => Streamed(plane, layer, part => At(part, identities).Map(layers => layers.Mattes[index].Pixels))).Strict());
 
-    internal static IO<PixelFrame> ReadPlane(IRenderedFrame frame, RenderChannel.Standard channel, PixelContent content,
-        PixelExtent size, PixelExtent extent, Rectangle region) {
-        System.Drawing.Point origin = size == extent ? default : region.Location;
-        return frame is FrameSource source
-            ? IO.lift(source.Plane(channel.Channel).Map(plane => region == plane.Window && extent == plane.Extent ? plane.As(content)
-                : new PixelFrame(origin, size, extent, content, pixels => plane.View.Span
-                    .Slice(region.Y, region.X, region.Height, region.Width).CopyTo(MemoryMarshal.Cast<float, Vector4>(pixels)))))
-            : from pixels in frame.Read(channel.Channel, region)
-              from aligned in guard<Error>(pixels.Height == size.Height && pixels.Width == size.Width * 4,
-                  () => Fault.Of(RhinoReason.Mismatched, (channel, size, pixels.Width, pixels.Height)))
-              select Framed(pixels, content, size, extent, origin);
+        Fin<(Seq<FramePlane<Picture>> Planes, Seq<ExrLayer<Picture>> Mattes)> At(PixelFrame part, Seq<(ushort Id, Option<string> Name, Vector3 Color)> identities)
+            => (Position ? full.Cropped(part.Window).Bind(static camera => camera.Imaging).Map(Some) : Option<Camera>.None)
+                .Bind(registration => Planes(channel, part, meters, identities, view, registration));
+    }
+
+    private ExrLayer<PixelStream> Streamed(PixelStream plane, ExrLayer<Picture> layer, Func<PixelFrame, Fin<Picture>> picture) {
+        bool unchanged = layer.Pixels is Picture.Image;
+        PixelContent content = unchanged ? plane.Content : layer.Pixels.Content.Encoded(new ColorEncoding(Working, new Transfer.Linear()));
+        return layer.Map(_ => unchanged ? plane : plane with {
+            Content = content,
+            Read = region => from part in plane.Read(region)
+                             from pass in IO.lift(picture(part))
+                             from renderer in MetalRenderer.Default
+                             from rendered in renderer.Rendered(pass, part.Size)
+                             select new PixelFrame(part.Origin, part.Size, part.Extent, content, block => rendered.Block.CopyTo(block)),
+        });
     }
 
     private Fin<Seq<RenderChannel.Standard>> Requested(FrameChannels frame, Option<Seq<RenderChannel>> channels) {
@@ -111,15 +120,13 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
                select read;
     }
 
-    private Fin<(Option<Camera> View, Option<Camera> Position)> Registered(
-        Option<CameraView> frame, Rectangle window, Size size, Seq<RenderChannel.Standard> channels) {
+    private Fin<Option<Camera>> Registered(Option<CameraView> frame, Size size, Seq<RenderChannel.Standard> channels) {
         bool normals = ViewSpace && channels.Exists(static channel => channel.Channel is RenderWindow.StandardChannels.NormalXYZ);
         CameraView full = Camera with { Pixels = size };
         return from matched in Fault.Unless(!(normals || Position) || frame.ForAll(held => held.SameProjection(full.In(held.Unit))),
                    RhinoReason.Mismatched, (Camera, size))
                from view in normals ? full.Imaging.Map(Some) : Option<Camera>.None
-               from position in Position ? full.Cropped(window).Bind(static camera => camera.Imaging).Map(Some) : Option<Camera>.None
-               select (view, position);
+               select view;
     }
 
     private Fin<(Seq<FramePlane<Picture>> Planes, Seq<ExrLayer<Picture>> Mattes)> Planes(
@@ -136,20 +143,6 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
             : []);
         return role.Traverse(guide => Naming.Mattes(guide, plane, owners)).As().Map(mattes => (named, mattes.IfNone([])));
     }
-
-    private IO<ExrLayer<PixelFrame>> Rendered(ExrLayer<Picture> layer, PixelFrame registered)
-        => (layer.Pixels is Picture.Image
-                ? IO.pure(registered)
-                : MetalRenderer.Default.Bind(renderer => renderer.Rendered(layer.Pixels, registered.Size)).Map(rendered => new PixelFrame(registered.Origin, registered.Size, registered.Extent,
-                    rendered.Content.Encoded(new ColorEncoding(Working, new Transfer.Linear())), block => rendered.Block.CopyTo(block))))
-            .Map(frame => new ExrLayer<PixelFrame>(layer.Name, frame, layer.Channels));
-
-    // --- [PIXELS]
-
-    internal static PixelContent Light(Gamut working) => new PixelContent.Colors(AlphaConvention.Associated, new ColorEncoding(working, new Transfer.Linear()));
-
-    internal static PixelFrame Framed(Memory2D<float> read, PixelContent content, PixelExtent size, PixelExtent extent, System.Drawing.Point origin = default)
-        => new(origin, size, extent, content, block => read.Span.CopyTo(block));
 
     // --- [IDENTITIES]
 
@@ -194,10 +187,14 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
         return (Conversions.Present(material.Name), simulated.DiffuseColor);
     }
 
-    private static bool[] Present(ReadOnlyMemory2D<Vector4> ids) {
-        bool[] present = new bool[ushort.MaxValue + 1];
-        ParallelHelper.For2D(..ids.Height, ..ids.Width, new Marking(ids, id => !Volatile.Read(ref present[id]), id => Volatile.Write(ref present[id], true)));
-        return present;
+    private static IO<bool[]> Present(PixelStream ids) {
+        int rows = int.Max(1, (1 << 24) / ids.Window.Width);
+        return IO.lift(static () => new bool[ushort.MaxValue + 1]).Bind(present =>
+            Enumerable.Sequence(ids.Window.Top, ids.Window.Bottom - 1, rows).IterM(top =>
+                ids.Read(Rectangle.Intersect(ids.Window, ids.Window with { Y = top, Height = rows })).Bind(part => IO.lift(() => {
+                    ReadOnlyMemory2D<Vector4> view = part.View;
+                    ParallelHelper.For2D(..view.Height, ..view.Width, new Marking(view, id => !Volatile.Read(ref present[id]), id => Volatile.Write(ref present[id], true)));
+                }))).Map(_ => present));
     }
 
     private readonly struct Marking(ReadOnlyMemory2D<Vector4> ids, Func<ushort, bool> missing, Action<ushort> mark) : IAction2D {

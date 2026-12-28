@@ -11,7 +11,7 @@ namespace Rasm.Imaging.Files;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class StreamReduction {
+public static class PixelStreams {
     private readonly struct Averaging(PixelFrame source, PixelExtent size, Rectangle region, Memory2D<Vector4> pixels) : IAction {
         public void Invoke(int i) {
             PixelExtent full = source.Extent;
@@ -52,6 +52,21 @@ public static class StreamReduction {
         => content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque ? alpha : AlphaConvention.Associated;
 
     extension(PixelStream stream) {
+        [Description("The part of the picture its window holds, as a picture of its own")]
+        public Fin<PixelStream> Rebased() {
+            Rectangle window = stream.Window;
+            return window == new Rectangle(Point.Empty, new Size(stream.Extent.Width, stream.Extent.Height)) ? stream :
+                PixelExtent.Validated(window.Width, window.Height).Map(extent => PixelStream.Declared(extent, stream.Content) with {
+                    Integers = stream.Integers,
+                    Read = region => stream.Read(region with { X = region.X + window.X, Y = region.Y + window.Y }).Bind(frame => {
+                        Point origin = new(frame.Origin.X - window.X, frame.Origin.Y - window.Y);
+                        return IO.lift(frame.UInt32Samples.Match(
+                            Some: samples => PixelFrame.Integers(samples, extent, origin),
+                            None: Fin<PixelFrame> () => new PixelFrame(origin, frame.Size, extent, frame.Content, block => frame.Block.CopyTo(block))));
+                    }),
+                });
+        }
+
         [Description("The same picture at a smaller size, read a strip at a time. A pixel is the mean of what it covers, or the one in its middle where values must not mix")]
         public Fin<PixelStream> Reduced(PixelExtent size, bool averaged = true) {
             PixelExtent full = stream.Extent;

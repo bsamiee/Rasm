@@ -17,7 +17,6 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Reconstruction;
 using Rasm.Metal;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Textures;
@@ -108,7 +107,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         (_scope, _closed, _renderer, Stamp, _current) = (scope, scope.Token, renderer, stamp, current);
         _clean = new(() => run.Rendering || run.SourceDenoise.IsNone
             ? Task.FromResult(Option<PixelFrame>.None)
-            : clean.Match(Some: Task.FromResult, None: () => Denoised(Source).RunAsync(_closed).AsTask()), joinableTaskFactory: null);
+            : clean.Match(Some: Task.FromResult, None: () => _run.Cleaned(Source).RunAsync(_closed).AsTask()), joinableTaskFactory: null);
     }
 
     private Exposure Current => Volatile.Read(ref _current);
@@ -321,11 +320,8 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
            select reduced;
 
     public IO<Unit> Keep(TimeProvider clock, FilePath layers, int longSide, Option<DocumentStamp> stamp = default, params Seq<(FilePath Layers, int LongSide)> variants)
-        => IO.lift(() => Source).Bind(source => (Layers: layers, LongSide: longSide).Cons(variants).IterM(output =>
-            from size in IO.lift(source.Fitted(output.LongSide))
-            from pixels in source.Resized(size)
-            from written in pixels.Keep(clock, output.Layers, _run, Camera, stamp || Stamp)
-            select unit));
+        => IO.lift(() => Rendered).Bind(view => FrameArchive.Keep(view, Working, clock,
+            (Layers: layers, LongSide: longSide).Cons(variants).Map(static file => (file.Layers, Some(file.LongSide))), stamp || Stamp));
 
     // --- [SAMPLES]
 
@@ -370,28 +366,12 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     // --- [GRAPHS]
 
     private IO<EffectGraph> Graph(Exposure frame, StackRun run, PixelExtent size, EffectNeeds? needs = null, Option<Rectangle> window = default)
-        => (!run.Rendering && run.Stack.Effects.Exists(static effect => effect.Runs)
-               && !run.Stack.Effects.Exists(static effect => effect is Effect<Denoise>)
+        => (run.Cleans
                ? Cleaned.Map(static frame => frame.Map(Picture.Of))
                : IO.pure(Option<Picture>.None))
            .Bind(scene => (run with { OwnerIds = Some(frame.Source.RenderIds) }).Graph(Extent, size, frame.Source.Roles, ForegroundMask.Read(frame.Source.Light), needs, window, scene));
 
     private IO<Option<PixelFrame>> Cleaned => IO.liftAsync(caller => _clean.GetValueAsync(caller.Token));
-
-    private IO<Option<PixelFrame>> Denoised(FrameSource source)
-        => _run.SourceDenoise.Filter(_ => !_run.Rendering).Traverse(denoise => Denoised(source, denoise)).As().Map(static frame => frame.Flatten())
-            | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled),
-                error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<PixelFrame>.None));
-
-    private IO<Option<PixelFrame>> Denoised(FrameSource source, Denoise denoise)
-        => from guides in IO.pure(source.Guides.Filter(guide => denoise.Guides.Roles.Exists(role => role == guide.Role)).Strict())
-           let context = new EffectContext(Extent, Working, _run.Display) {
-               Guides = toHashMap(guides.Map(guide => (guide.Role, guide.Role.Measured(new Picture.Guide(guide.Role), Extent, None)))),
-           }
-           from result in IO.lift(denoise.Pass(new Picture.Frame(), context))
-           from filtered in result.Bind(static effect => effect is EffectResult.Replacement picture ? Some(picture.Pass) : None)
-               .Traverse(pass => _renderer.Rendered(pass, source.Pixels(Extent)).Map(frame => frame.As(frame.Content.Encoded(source.Light.Content.Encoding)))).As()
-           select filtered;
 
     private IO<Picture> Pictured(Exposure frame, FramePicture picture, PixelExtent size, Option<ColorEncoding> output = default)
         => picture switch {

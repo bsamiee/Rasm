@@ -1,9 +1,11 @@
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using System.Runtime.Versioning;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using CommunityToolkit.HighPerformance;
+using Foundation;
 using Metal;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
@@ -26,9 +28,10 @@ public record EffectDefinition<TState>(TState Default) where TState : notnull {
         init => _start = Some(value);
     }
 
+    [Description("Draws on the GPU, finishes before it answers, and answers whether it drew")]
     [SupportedOSPlatform("macos")]
     [field: MaybeNull]
-    public Fin<Func<TState, EffectFrame, EffectChannels<IMTLTexture>, IO<Option<IMTLCommandBuffer>>>> Gpu {
+    public Fin<Func<TState, EffectFrame, EffectChannels<IMTLTexture>, IO<bool>>> Gpu {
         get => field ?? Fault.Of(RhinoReason.Unsupported, typeof(TState));
         init;
     }
@@ -68,4 +71,15 @@ public sealed record EffectFrame(Rectangle Region, Size Extent, PipelinePosition
     public Func<double, IO<Unit>> Report { get; init; } = static _ => IO.pure(unit);
 
     void IProgress<double>.Report(double value) => ignore(Report(value).RunSafe());
+
+    [Description("Commits a command buffer unless it is committed already, waits for it, and refuses one the GPU gave up on")]
+    [SupportedOSPlatform("macos")]
+    public IO<bool> Finished(IMTLCommandBuffer command)
+        => IO.lift(() => {
+            using NSAutoreleasePool pool = new();
+            ignore(command.Status is MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued ? fun(command.Commit)() : unit);
+            command.WaitUntilCompleted();
+            return Fault.Unless(command.Status is MTLCommandBufferStatus.Completed, RhinoReason.Unfinished,
+                (Session, command.Status, Optional(command.Error).Map(static error => error.LocalizedDescription))).Map(static _ => true);
+        });
 }

@@ -11,7 +11,7 @@ namespace Rasm.Imaging.Tests.Files;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class StreamReductionTests {
+public sealed class PixelStreamsTests {
     private static readonly PixelContent s_light = new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Linear(Gamut.StandardRgb));
 
     private static readonly Gen<(PixelExtent Full, PixelExtent Size, Rectangle Region)> s_reductions =
@@ -66,4 +66,17 @@ public sealed class StreamReductionTests {
     [Fact]
     public void AStreamIsNotEnlarged()
         => Expect.FailedReason(Stream(Frame(PixelExtent.Validated(4, 4).ThrowIfFail(), s_light)).Reduced(PixelExtent.Validated(5, 4).ThrowIfFail()), ImagingReason.Range);
+
+    [Fact]
+    public void AWindowReadsAsAPictureOfItsOwn()
+        => s_reductions.Sample(static cut => {
+            PixelFrame full = Frame(cut.Full, s_light);
+            Rectangle part = Rectangle.Intersect(cut.Region, new Rectangle(0, 0, 3, 3)) is { Width: > 0, Height: > 0 } held ? held with { X = 0, Y = 0 } : new Rectangle(0, 0, 1, 1);
+            PixelStream window = (Stream(full) with { Window = cut.Region }).Rebased().ThrowIfFail();
+            PixelFrame read = window.Read(part).RunSafe().ThrowIfFail();
+
+            Assert.Equal((cut.Region.Width, cut.Region.Height), (window.Extent.Width, window.Extent.Height));
+            Assert.Equal((part, window.Extent), (read.Window, read.Extent));
+            Assert.Equal(full.View.Span[cut.Region.Y + part.Bottom - 1, cut.Region.X + part.Right - 1], read.View.Span[part.Height - 1, part.Width - 1]);
+        });
 }

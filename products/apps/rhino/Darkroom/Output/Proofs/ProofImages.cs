@@ -39,11 +39,16 @@ internal static class ProofImages {
 
     internal static ItemPicture.Live Print(RhinoDoc doc, PlannedFile.Print print, EffectChain stack, LayerKey layer,
         Option<DifferenceGain> difference = default, float exposure = 0f, Option<(UnitPoint At, double Scale)> detail = default)
-        => new((print.Identity, print.LegacyTime, stack, print.Output, layer, difference, exposure, detail), size => PictureCache.Of(doc).Kept(doc, print.Source,
-            detail.IsSome ? KeptSize.Print : KeptSize.Picture, frame => IO.lift(frame.Rendered).Bind(output => Mapped(print.Output.Proof(output with {
-                Time = output.Time || print.LegacyTime,
-                Window = detail.Map(place => Around(output.Window.IfNone(new Rectangle(Point.Empty, output.Camera.Pixels)), place.At, size, place.Scale)) || output.Window,
-            }, stack, print.PaperWidth, layer, difference), size, difference.IsSome ? None : Mapping(print.Output, layer), exposure))));
+        => new((print.Identity, print.LegacyTime, stack, print.Output, layer, difference, exposure, detail), size => {
+            return detail.Match(
+                Some: place => KeptFrames.Reading(doc, print.Source, KeptSize.Print, kept =>
+                    Shown(kept with { Window = Around(kept.Window.IfNone(new Rectangle(Point.Empty, kept.Camera.Pixels)), place.At, size, place.Scale) })),
+                None: () => PictureCache.Of(doc).Kept(doc, print.Source, KeptSize.Picture, frame => IO.lift(frame.Rendered).Bind(Shown)));
+
+            IO<Rasm.Skia.Media.ImageSource> Shown(RenderedView kept)
+                => Mapped(print.Output.Proof(kept with { Time = kept.Time || print.LegacyTime }, stack, print.PaperWidth, layer, difference), size,
+                    difference.IsSome ? None : Mapping(print.Output, layer), exposure);
+        });
 
     private static Rectangle Around(Rectangle sheet, UnitPoint at, SKSizeI shown, double scale) {
         (int left, int width) = Part(sheet.Width, at.Vector.X, shown.Width);

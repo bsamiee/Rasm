@@ -48,6 +48,12 @@ public sealed record RenderOwnerId(RenderWindow.StandardChannels Channel, ushort
                 .Select(static matches => (matches.Key, toSeq(matches.Distinct()).Strict())));
         }).OnMainThread, None: static () => IO.pure(HashMap<(RenderWindow.StandardChannels, ushort), Seq<Guid>>()));
     }
+
+    internal static HashMap<Guid, ushort> Unique(HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> owners)
+        => toHashMap(Of(owners).Filter(static row => row.Owners.Count is 1).Map(static row => (row.Owners[0], row.Id)));
+
+    internal static Seq<RenderOwnerId> Of(HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> owners)
+        => toSeq(owners.AsIterable()).Map(static row => new RenderOwnerId(row.Key.Channel, row.Key.Id, row.Value));
 }
 
 public sealed record FrameSample(Unicolour Color, float Stops, Option<UnitsNet.Length> Distance, Option<Guid> Object, Option<Guid> Material) {
@@ -136,9 +142,8 @@ public sealed class FrameSource : IRenderedFrame {
     private FrameSource(PixelFrame light, Seq<(GuideRole Role, PixelFrame Frame)> guides, Rectangle window,
         HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> owners) {
         (Light, Guides, Window, Owners, Planes) = (light, guides, window, owners, toHashMap(guides));
-        Seq<RenderOwnerId> unique = CapturedOwnerIds.Filter(static row => row.Owners.Count is 1).Strict();
-        RenderIds = toHashMap(unique.Map(static row => (row.Owners[0], row.Id)));
-        Identifiable = toHashSet(unique.Map(static row => row.Channel));
+        RenderIds = RenderOwnerId.Unique(owners);
+        Identifiable = toHashSet(CapturedOwnerIds.Filter(static row => row.Owners.Count is 1).Map(static row => row.Channel));
     }
 
     public PixelFrame Light { get; }
@@ -146,7 +151,7 @@ public sealed class FrameSource : IRenderedFrame {
     public HashMap<GuideRole, PixelFrame> Planes { get; }
     public Seq<GuideRole> Roles => Guides.Map(static guide => guide.Role);
     public Gamut Working => Light.Content.Encoding.Map(static encoding => encoding.Gamut).IfNone(Gamut.StandardRgb);
-    public Seq<RenderOwnerId> CapturedOwnerIds => toSeq(Owners.AsIterable()).Map(static row => new RenderOwnerId(row.Key.Channel, row.Key.Id, row.Value));
+    public Seq<RenderOwnerId> CapturedOwnerIds => RenderOwnerId.Of(Owners);
     public Seq<RenderChannel> Channels => ChannelsFor(Roles);
     public static Seq<RenderChannel> ChannelsFor(Seq<GuideRole> roles) => RenderChannel.Rgba.Cons(roles.Map<RenderChannel>(static role => role.Channel));
     internal Seq<(GuideRole Role, PixelFrame Frame)> Guides { get; }
@@ -176,23 +181,25 @@ public sealed class FrameSource : IRenderedFrame {
         => IO.lift(() => frame.Source).Bind(held => {
             Seq<GuideRole> roles = requested.IfNone(static () => toSeq(GuideRole.Items)).Distinct().Strict();
             return held is FrameSource captured ? IO.lift(captured.Selected(roles, window)) :
-                from pixels in Read(held, FrameLayers.Light(working), roles)
-                from owners in RenderOwnerId.Capture(document, pixels.Guides.Map(static guide => guide.Role))
+                from pixels in Read(held, FramePlanes.Light(held.Working.IfNone(working)), roles)
+                from owners in held is FrameArchive archive ? IO.pure(archive.Owners) : RenderOwnerId.Capture(document, pixels.Guides.Map(static guide => guide.Role))
                 from opened in IO.lift(Of(pixels.Light, pixels.Guides, window, owners))
                 select opened;
         });
 
     private static IO<(PixelFrame Light, Seq<(GuideRole Role, PixelFrame Frame)> Guides)> Read(IRenderedFrame frame, PixelContent content, Seq<GuideRole> roles,
         Option<Rectangle> region = default)
-        => frame is RenderFrame live ? live.Capture(content, roles, region) :
-           from size in frame.Size
-           from area in IO.lift(RenderRegion.Within(size, region))
-           from extent in IO.lift(PixelExtent.Validated(area.Width, area.Height))
+        => frame is RenderFrame live ? live.Read(reader =>
+               from area in RenderRegion.Within(reader.Size, region)
+               from light in reader.Plane(RenderChannel.Rgba, content, area)
+               from guides in roles.Filter(role => reader.Holds(role.Channel)).Traverse(role =>
+                   reader.Plane(role.Channel, new PixelContent.Values(), area).Map(guide => (role, guide.Rebased()))).As()
+               select (light.Rebased(), guides)) :
            from channels in frame.Channels
-           from light in FrameLayers.ReadPlane(frame, RenderChannel.Rgba, content, extent, extent, area)
+           from light in frame.Plane(RenderChannel.Rgba, content, region)
            from guides in roles.Filter(role => channels.Holds(role.Channel)).MapM(role =>
-               FrameLayers.ReadPlane(frame, role.Channel, new PixelContent.Values(), extent, extent, area).Map(guide => (role, guide)))
-           select (light, guides);
+               frame.Plane(role.Channel, new PixelContent.Values(), region).Map(guide => (role, guide.Rebased())))
+           select (light.Rebased(), guides);
 
     private Fin<FrameSource> Selected(Seq<GuideRole> roles, Option<Rectangle> window) {
         Seq<(GuideRole Role, PixelFrame Frame)> guides = roles.Choose(role => Planes.Find(role).Map(frame => (role, frame))).Strict();
@@ -257,10 +264,7 @@ public sealed class FrameSource : IRenderedFrame {
         => size == Light.Size ? IO.pure(this) :
            from light in Scaled(Light, size, Sampling.Lanczos)
            from guides in Guides.MapM(guide => Scaled(guide.Frame, size, StackRun.Sampled(guide.Role)).Map(frame => (guide.Role, frame)))
-           let extent = Light.Size
-           select new FrameSource(light, guides, Rectangle.FromLTRB(
-               (int)((long)Window.Left * size.Width / extent.Width), (int)((long)Window.Top * size.Height / extent.Height),
-               (int)(((long)Window.Right * size.Width + extent.Width - 1) / extent.Width), (int)(((long)Window.Bottom * size.Height + extent.Height - 1) / extent.Height)), Owners);
+           select new FrameSource(light, guides, FrameArchive.Placed(Window, Light.Size, size), Owners);
 
     internal static IO<PixelFrame> Scaled(PixelFrame frame, PixelExtent size, Sampling sampling)
         => frame.Size == size ? IO.pure(frame) : MetalRenderer.Default.Bind(renderer => renderer.Rendered(StackRun.Scaled(Picture.Of(frame), frame.Size, size, sampling), size))
@@ -318,38 +322,10 @@ public sealed class FrameSource : IRenderedFrame {
     // --- [ARCHIVES]
 
     public static IO<(StackRun Run, CameraView Camera, FrameSource Source, Option<DocumentStamp> Stamp)> Open(StackRun run, FilePath layers)
-        => from metadata in FrameMetadata.Read(layers, run.Camera)
-           from camera in IO.lift(metadata.Camera.ToFin(Fault.Of(RhinoReason.Missing, (layers, nameof(CameraView)))))
-           from roles in IO.lift(metadata.Guides.ToFin(Fault.Of(RhinoReason.Missing, (layers, nameof(GuideRole)))))
-           from window in IO.lift(metadata.Region.ToFin(Fault.Of(RhinoReason.Missing, (layers, nameof(RenderSession.DataWindow)))))
-           from stamp in IO.lift(metadata.Stamp)
-           from previous in IO.lift(metadata.PreviousCamera)
-           from time in IO.lift(metadata.Time)
-           from owners in IO.lift(metadata.OwnerIds)
-           from light in Imaging.Files.ImageFile.Read(layers, Some(RenderChannel.Rgba.Channel.ToString()))
-           from working in IO.lift(light.Content.Encoding.Map(static encoding => encoding.Gamut).ToFin(Fault.Of(RhinoReason.Missing, (layers, nameof(StackRun.Working)))))
-           from guides in roles.MapM(role => Imaging.Files.ImageFile.Read(layers, Some(role.Channel.Channel.ToString())).Map(frame => (role, frame)))
-           from ids in owners.Match(Some: static rows => IO.pure(toHashMap(rows.Map(static row => ((row.Channel, row.Id), row.Owners)))),
-               None: () => RenderOwnerId.Capture(run.Document, roles))
-           from source in IO.lift(Of(light, guides, window, ids))
-           select (run with { Camera = Some(camera), Working = working, Time = run.Time || time, PreviousCamera = run.PreviousCamera || previous }, camera, source, stamp);
-
-    public IO<Unit> Keep(TimeProvider clock, FilePath layers, StackRun run, CameraView camera, Option<DocumentStamp> stamp = default)
-        => from software in IO.lift(static () => Session.PlugIn.Map(static plugIn => plugIn.Name))
-           from density in run.Document.Map(static doc => RenderSettingsSource.Read(doc, static settings => IO.lift(() => settings.ImageDpi)))
-               .IfNone(static () => use(static () => new RenderSettings()).Map(static settings => settings.ImageDpi).Bracket())
-           from fields in IO.lift(Seq(
-               Encoded(nameof(CameraView), Some(camera with { Pixels = Light.Window.Size })), Encoded(nameof(GuideRole), Some(Roles)),
-               Encoded(nameof(RenderSession.DataWindow), Some(Window)), Encoded(nameof(CapturedOwnerIds), Some(CapturedOwnerIds.Strict())),
-               Encoded(nameof(DocumentStamp), stamp), Encoded(nameof(StackRun.PreviousCamera), run.PreviousCamera), Encoded(nameof(StackRun.Time), run.Time))
-               .Traverse(identity).As().Map(static entries => toMap(entries.Somes())))
-           let metadata = new FileMetadata(software, clock.GetUtcNow(), density, fields)
-           let color = new ExrLayer<PixelStream>(RenderChannel.Rgba.Channel.ToString(), Light, ExrChannels.Rgba)
-           let planes = Guides.Map(static guide => new ExrLayer<PixelStream>(guide.Role.Channel.Channel.ToString(), guide.Frame, ChannelNaming.Layout(guide.Role)))
-           let file = new Imaging.Files.ImageFile.Exr(color.Cons(planes), OutputDepth.Float32, ExrCompression.Zip, Multipart: !planes.IsEmpty)
-           from written in FilePublication.Write(layers, stream => file.Write(metadata, stream))
-           select unit;
-
-    private static Fin<Option<(string, string)>> Encoded<T>(string name, Option<T> value)
-        => value.Traverse(held => new StoreCodec<T>.Json(DictionaryCodec.Info<T>()).Encode(held).Map(encoded => (name, Encoding.UTF8.GetString(encoded.Bytes.Span)))).As();
+        => FrameArchive.Open(layers, archive => Capture(archive, archive.Working, Some(archive.Guides), Some(archive.Window)).Map(source => (run with {
+            Camera = Some(archive.Camera),
+            Working = archive.Working,
+            Time = run.Time || archive.Time,
+            PreviousCamera = run.PreviousCamera || archive.PreviousCamera,
+        }, archive.Camera, source, archive.Stamp)), run.Camera, run.Document);
 }
