@@ -41,7 +41,7 @@ public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, Color
             ]));
     }
 
-    public static LutSpace AgX(Lut3D compensation)
+    internal static LutSpace AgX(Lut3D compensation)
         => new(
             ColorEncoding.Linear(Gamut.EGamut),
             ColorTransform.Of([Filmic.Into, new ColorTransform.Cube(compensation), Filmic.Back, s_formed]),

@@ -57,7 +57,7 @@ public closed record LutInput {
 [SmartEnum<string>]
 public sealed partial class GradingLog {
     public static readonly GradingLog AgXAllocation = new("agx-allocation", LutSpace.AgXLog);
-    public static readonly GradingLog AgXLog = new("agx-log", AgXBase.Log);
+    public static readonly GradingLog AgXLog = new("agx-log", ViewTransform.AgXLog());
     public static readonly GradingLog FilmicLog = new("filmic-log", LutSpace.Filmic);
 
     public Fin<LutSpace> Space { get; }

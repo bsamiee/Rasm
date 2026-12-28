@@ -91,7 +91,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, sample => new Vector4(new Vector3(exposures[sample.X]), 1f));
         ColorEncoding target = new(Gamut.Rec2020, new Transfer.Linear());
         DisplayDevice device = new(target, Luminance.FromNits(peakNits), target.Gamut);
-        ColorTransform forward = ViewTransform.Aces(device).ThrowIfFail().Formed(new ColorEncoding(Gamut.Acescg, new Transfer.Linear()), target);
+        ColorTransform forward = new ToneMapping.AcesOutput().Transform(Gamut.Acescg, device).ThrowIfFail().Formed(new ColorEncoding(Gamut.Acescg, new Transfer.Linear()), target);
 
         PixelFrame rendered = TestHost.Renderer.Rendered(new Picture.Point(TextureSamples.Pass(source, extent), forward), extent).Run();
         Vector4[] pixels = [.. rendered.View.Span];

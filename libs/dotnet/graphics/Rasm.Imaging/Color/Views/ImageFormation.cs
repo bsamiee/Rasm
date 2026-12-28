@@ -97,8 +97,6 @@ public sealed record CurveControls(
     [property: Range(0d, 0.9d)] Vector3 Inset = default,
     [property: Range(-0.785d, 0.785d)] Vector3 Rotation = default) : IDomains<CurveControls> {
     public static Seq<DomainRule<CurveControls>> Domains { get; } = [DomainRule.Of(static (CurveControls state) => state.Basis, static _ => Gamut.Known)];
-
-    public Fin<ViewTransform> Applied(Gamut working, ToneCurveShape shape) => ViewTransform.Curve(Basis.IfNone(working), shape, PreserveHue, Purity, Inset, Rotation);
 }
 
 public closed record ToneMapping {
@@ -193,18 +191,19 @@ public closed record ToneMapping {
 
     public Fin<ViewTransform> Transform(Gamut working, DisplayDevice display)
         => this switch {
-            AgXView { Look: var look } => AgXBase.Of(display).View(look),
-            AgXFalseColor { Look: var look } => AgXBase.FalseColor(look),
+            AgXView { Look: var look } => ViewTransform.AgX(display, look),
+            AgXFalseColor { Look: var look } => ViewTransform.AgXFalseColor(look),
             AcesOutput => ViewTransform.Aces(display),
             AcesFitted => ViewTransform.AcesFitted,
             FilmicView { Look: var look } => look.View(),
             FilmPrint { Process: var process } => process.Developed(),
             TonyMcMapface => ViewTransform.TonyMcMapface(),
-            Sigmoid curve => ToneCurveShape.Fitted(curve.Contrast, curve.Skew, curve.Black, display.Peak).Bind(shape => curve.Controls.Applied(working, shape)),
-            DisplayPeak curve => curve.Controls.Applied(working, ToneCurveShape.Held(curve.Contrast, (float)(display.Peak.Nits.ToDouble() / DisplayDevice.Srgb.Peak.Nits.ToDouble()))),
-            HablePiecewise curve => curve.Controls.Applied(
-                working, ToneCurveShape.Piecewise(curve.ToeStrength, curve.ToeLength, curve.ShoulderAngle, curve.Gamma, curve.ShoulderStrength, curve.ShoulderLength)),
-            Logarithmic curve => ToneCurveShape.Biased(curve.Bias, Whitened(curve.White), display.Peak).Bind(shape => curve.Controls.Applied(working, shape)),
+            Sigmoid curve => ToneCurveShape.Fitted(curve.Contrast, curve.Skew, curve.Black, display.Peak).Bind(shape => ViewTransform.Curve(working, shape, curve.Controls)),
+            DisplayPeak curve => ViewTransform.Curve(
+                working, ToneCurveShape.Held(curve.Contrast, (float)(display.Peak.Nits.ToDouble() / DisplayDevice.Srgb.Peak.Nits.ToDouble())), curve.Controls),
+            HablePiecewise curve => ViewTransform.Curve(
+                working, ToneCurveShape.Piecewise(curve.ToeStrength, curve.ToeLength, curve.ShoulderAngle, curve.Gamma, curve.ShoulderStrength, curve.ShoulderLength), curve.Controls),
+            Logarithmic curve => ToneCurveShape.Biased(curve.Bias, Whitened(curve.White), display.Peak).Bind(shape => ViewTransform.Curve(working, shape, curve.Controls)),
             Photoreceptor eye => ViewTransform.Photoreceptor(working, eye.Intensity, eye.Contrast, eye.LightAdaptation, eye.ChromaticAdaptation),
             Reinhard => ViewTransform.Curve(working, ToneCurveShape.Reinhard.Unbounded),
             ReinhardExtended curve => ViewTransform.Curve(working, new ToneCurveShape.Reinhard(Whitened(curve.White))),
@@ -241,7 +240,7 @@ public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Devi
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         DisplayDevice device = Shown(context.Display);
         return context.DisplayReferred
-            ? EffectResult.Graded(input, context.Encoding.To(device.Encoding))
+            ? EffectResult.Graded(input, device.From(context.Encoding, context.Display.Peak))
             : View.Transform(context.Working, device).Map(view => EffectResult.Graded(input, view.Formed(context.Encoding, device.Encoding)));
     }
 

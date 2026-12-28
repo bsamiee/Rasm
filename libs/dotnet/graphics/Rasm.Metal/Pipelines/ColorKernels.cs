@@ -245,7 +245,7 @@ internal static class ColorKernels {
             ColorTransform.ToneCurve curve => [Shaped(curve, input)],
             ColorTransform.Aces aces => [AcesTables.Encode(aces)],
             ColorTransform.Eetf eetf => Call(KernelRecord.Of(new Eetf_parameters {
-                source = (float)eetf.Source.Nits, peak = (float)eetf.Peak.Nits, black = eetf.Black, knee_offset = eetf.KneeOffset, signal = eetf.Signal.Parameters(Gamut.Rec2020).range,
+                source = (float)eetf.Source.Nits, peak = (float)eetf.Peak.Nits, black = eetf.Black, knee_offset = eetf.KneeOffset, signal = new() { white = (float)eetf.White.Nits },
             })),
             ColorTransform.Photoreceptor receptor => Call(KernelRecord.Of(bind => {
                 Seq<FrameStatistic> statistics = receptor.Statistics;

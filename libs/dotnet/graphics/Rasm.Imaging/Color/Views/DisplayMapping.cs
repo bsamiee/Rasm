@@ -93,12 +93,10 @@ public closed record DisplayMapping {
         bool same = frame.Extent == extent && image.Exposure is 0f && image.Formation.IsNone;
         Picture pixels = Picture.Of(frame);
         return same ? pixels.Converted(source, ColorEncoding.Srgb)
-            : Extent(pixels.Converted(source, linear), frame.Extent, extent).Exposed(image.Exposure).Graded(image.Formation
+            : (frame.Extent == extent ? pixels.Converted(source, linear) : new Picture.Filtered(pixels.Converted(source, linear), new ImageFilter.Scale(extent, Sampling.Lanczos)))
+                .Exposed(image.Exposure).Graded(image.Formation
                 .Map(view => view.Formed(linear, ColorEncoding.Srgb)).IfNone(() => linear.To(ColorEncoding.Srgb)));
     }
-
-    private static Picture Extent(Picture pass, PixelExtent source, PixelExtent target)
-        => source == target ? pass : new Picture.Filtered(pass, new ImageFilter.Scale(target, Sampling.Lanczos));
 
     private static Vector4 NormalSignal(Vector3 normal)
         => Finite(normal) && normal != Vector3.Zero

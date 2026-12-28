@@ -251,7 +251,8 @@ public closed record ColorTransform {
     [Description("ACES 2 output transform for a display's peak and the gamut it shows")]
     public sealed record Aces(Luminance Peak, Gamut LimitingGamut, bool Inverted = false) : ColorTransform;
 
-    public sealed record Eetf(Luminance Source, Luminance Peak, float Black, float KneeOffset, Color.Transfer.Pq Signal) : ColorTransform;
+    [Description("BT.2390 roll-off of light mastered to one peak and shown at another, over the luminance of a level of 1")]
+    public sealed record Eetf(Luminance Source, Luminance Peak, Luminance White, float Black, float KneeOffset) : ColorTransform;
 
     public sealed record Photoreceptor(float Intensity, Option<float> Contrast, float Light, float Chromatic, Gamut Working) : ColorTransform;
 

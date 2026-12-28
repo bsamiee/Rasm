@@ -1,9 +1,11 @@
+using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using TinyEXR;
+using UnitsNet;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Color.Views;
@@ -30,37 +32,6 @@ public sealed partial class AgXLook {
         => [new ColorTransform.Cdl(new Vector3(contrast), new Vector3(0.4f * (1f - contrast)), Vector3.One, saturation)];
 }
 
-[SmartEnum]
-public sealed partial class AgXBase {
-    public static readonly AgXBase Rec1886 = new("AgX_Base_sRGB.cube", new ColorEncoding(Gamut.StandardRgb, Transfer.Gamma.Rec1886));
-    public static readonly AgXBase DisplayP3 = new("AgX_Base_P3.cube", new ColorEncoding(Gamut.DisplayP3, Transfer.Gamma.Rec1886));
-    public static readonly AgXBase Rec2020 = new("AgX_Base_Rec2020.cube", new ColorEncoding(Gamut.Rec2020, Transfer.Gamma.Rec1886));
-    public static readonly AgXBase Rec2100Hlg = new("AgX_Rec2100-HLG_p3_lim.cube", new ColorEncoding(
-        Gamut.Rec2020, Transfer.Hlg.Of(new(DynamicRange.Standard.WhiteLuminance, DynamicRange.High.MaxLuminance, DynamicRange.High.MinLuminance)).ThrowIfFail()));
-
-    public static Fin<LutSpace> Log { get; } = ViewTables.Lattice("luminance_compensation_bt2020.cube").Map(LutSpace.AgX);
-
-    private readonly string _table;
-
-    public ColorEncoding Signal { get; }
-
-    public static AgXBase Of(DisplayDevice device)
-        => (device.Encoding, device.Peak > DisplayDevice.Srgb.Peak) switch {
-            ( { Transfer: Transfer.Pq or Transfer.Hlg }, true) => Rec2100Hlg,
-            ( { Transfer: Transfer.Pq or Transfer.Hlg }, false) => DisplayP3,
-            var (encoding, _) when encoding.Gamut == Gamut.Rec2020 => Rec2020,
-            var (encoding, _) when encoding.Gamut == Gamut.DisplayP3 => DisplayP3,
-            _ => Rec1886,
-        };
-
-    public Fin<ViewTransform> View(Option<AgXLook> look = default)
-        => (Log, ViewTables.Table((_table, LutFormat.Cube))).Apply((space, table) => ViewTransform.AgX(space, look.ToSeq().Bind(static held => held.Steps), table, Signal)).As();
-
-    public static Fin<ViewTransform> FalseColor(Option<AgXLook> look = default)
-        => (Log, ViewTables.Table((Rec2020._table, LutFormat.Cube)), ViewTables.Curve("AgX_False_Color.spi1d"))
-            .Apply((space, table, key) => ViewTransform.FalseColor(space, look.ToSeq().Bind(static held => held.Steps), table, key)).As();
-}
-
 [SmartEnum<string>]
 public sealed partial class FilmicLook {
     public static readonly FilmicLook VeryHighContrast = new("very-high-contrast", Some("filmic_to_1.20_1-00.spi1d"));
@@ -74,14 +45,41 @@ public sealed partial class FilmicLook {
 
     private readonly Option<string> _table;
 
-    public Fin<ViewTransform> View()
-        => (ViewTables.Lattice("filmic_desat_33.cube"), _table.Traverse(ViewTables.Curve).As()).Apply(static (desaturation, curve) => ViewTransform.Filmic(desaturation, curve)).As();
+    internal Fin<ViewTransform> View()
+        => (ViewTables.Lattice("filmic_desat_33.cube"), _table.Traverse(ViewTables.Curve).As()).Apply(static (desaturation, curve) => new ViewTransform(LutSpace.Filmic.Encoding, [
+            LutSpace.Filmic.Into,
+            new ColorTransform.Cube(desaturation),
+            new ColorTransform.Range(Some((0f, 0f)), Some((0.66f, 1f)), Clamps: false),
+            .. curve.Map<ColorTransform>(static table => new ColorTransform.ChannelCurve(table)).ToSeq(),
+        ], curve.Map(static _ => DisplayDevice.Srgb.Encoding))).As();
 }
 
+public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut LimitingGamut) {
+    public static DisplayDevice Srgb { get; } = Of(ColorEncoding.Srgb);
+    public static DisplayDevice DisplayP3 { get; } = Of(new(Gamut.DisplayP3, Transfer.Gamma.Srgb));
+    public static DisplayDevice Rec1886 { get; } = Of(new(Gamut.StandardRgb, Transfer.Gamma.Rec1886));
+    public static DisplayDevice Rec2020 { get; } = Of(new(Gamut.Rec2020, Transfer.Gamma.Rec1886), Gamut.DisplayP3);
+    public static DisplayDevice Rec2100PqHdr { get; } = Of(new(Gamut.Rec2020, Transfer.Pq.High));
+    public static DisplayDevice Rec2100PqSdr { get; } = Of(new(Gamut.Rec2020, Transfer.Pq.Standard), Gamut.StandardRgb);
+    public static DisplayDevice Rec2100HlgHdr { get; } = Of(new(Gamut.Rec2020, Transfer.Hlg.High));
+    public static DisplayDevice Rec2100HlgSdr { get; } = Of(new(Gamut.Rec2020, Transfer.Hlg.Standard), Gamut.StandardRgb);
+
+    public static Seq<DisplayDevice> Items { get; } = [Srgb, DisplayP3, Rec1886, Rec2020, Rec2100PqHdr, Rec2100PqSdr, Rec2100HlgHdr, Rec2100HlgSdr];
+
+    public static DisplayDevice Of(ColorEncoding encoding, Option<Gamut> limitingGamut = default)
+        => new(encoding, Luminance.FromNits(encoding.Transfer.Range.MaxLuminance), limitingGamut.IfNone(encoding.Gamut));
+
+    [Description("A signal mastered to a peak as this display's own, its light kept and what lies past this peak rolled off by BT.2390")]
+    public ColorTransform From(ColorEncoding signal, Luminance peak, float black = 0f, float kneeOffset = 0.5f)
+        => ColorTransform.Of([
+            signal.To(Encoding),
+            .. peak > Peak || black is not 0f
+                ? Seq(Encoding.Decode, new ColorTransform.Eetf(peak, Peak, Luminance.FromNits(Encoding.Transfer.Range.WhiteLuminance), black, kneeOffset), Encoding.Encode) : [],
+        ]);
+}
+
+[Description("A picture made from scene light, as the steps between two encodings. ToneMapping gives one for a display")]
 public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Steps, Option<ColorEncoding> Signal) {
-
-    private static readonly ColorEncoding s_agXScene = ColorEncoding.Linear(Gamut.EGamut);
-
     // --- [FORMATION]
 
     public ColorTransform Formed(ColorEncoding source, ColorEncoding target) => ColorTransform.Of([source.To(Scene), .. Steps, .. Signal.Map(signal => signal.To(target)).ToSeq()]);
@@ -108,35 +106,37 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
 
     // --- [TABLES]
 
-    public static ColorTransform AgXGreyscale { get; } =
+    internal static ColorTransform AgXGreyscale { get; } =
         new ColorTransform.Affine(Gamut.Columns(static rgb => new Vector3(Vector3.Dot(new(0.2589235355689848f, 0.6104985346066525f, 0.13057792982436284f), rgb))));
 
-    public static ViewTransform AgX(LutSpace space, Seq<ColorTransform> looks, ColorTransform table, ColorEncoding signal)
-        => new(s_agXScene, [.. looks.IsEmpty ? [] : Seq(space.Around(s_agXScene, ColorTransform.Of(looks))), LutSpace.Filmic.Into, table], Some(signal));
+    internal static Fin<LutSpace> AgXLog() => ViewTables.Lattice("luminance_compensation_bt2020.cube").Map(LutSpace.AgX);
 
-    public static ViewTransform FalseColor(LutSpace space, Seq<ColorTransform> looks, ColorTransform table, Lut1D key) {
-        ViewTransform view = AgX(space, looks, table, DisplayDevice.Rec1886.Encoding);
-        return view with {
+    internal static Fin<ViewTransform> AgX(DisplayDevice device, Option<AgXLook> look) {
+        (string name, ColorEncoding signal) = (device.Encoding.Transfer is Transfer.Pq or Transfer.Hlg, device.Encoding.Gamut) switch {
+            (true, _) when device.Peak > DisplayDevice.Srgb.Peak => ("AgX_Rec2100-HLG_p3_lim.cube", new ColorEncoding(
+                Gamut.Rec2020, Transfer.Hlg.Of(new(DynamicRange.Standard.WhiteLuminance, DynamicRange.High.MaxLuminance, DynamicRange.High.MinLuminance)).ThrowIfFail())),
+            (false, var gamut) when gamut == Gamut.Rec2020 => ("AgX_Base_Rec2020.cube", DisplayDevice.Rec2020.Encoding),
+            (var absolute, var gamut) when absolute || gamut == Gamut.DisplayP3 => ("AgX_Base_P3.cube", new ColorEncoding(Gamut.DisplayP3, Transfer.Gamma.Rec1886)),
+            _ => ("AgX_Base_sRGB.cube", DisplayDevice.Rec1886.Encoding),
+        };
+        ColorEncoding scene = ColorEncoding.Linear(Gamut.EGamut);
+        return (AgXLog(), ViewTables.Table((name, LutFormat.Cube))).Apply((space, table) => new ViewTransform(
+            scene, [.. look.Map(held => space.Around(scene, ColorTransform.Of(held.Steps))).ToSeq(), LutSpace.Filmic.Into, table], Some(signal))).As();
+    }
+
+    internal static Fin<ViewTransform> AgXFalseColor(Option<AgXLook> look)
+        => (AgX(DisplayDevice.Rec2020, look), ViewTables.Curve("AgX_False_Color.spi1d")).Apply(static (view, key) => view with {
             Steps = [
                 .. view.Steps, DisplayDevice.Rec1886.Encoding.Transfer.Decode, AgXGreyscale,
                 new ColorTransform.Exponent(ExponentStyle.Basic, new Vector3(2.5f), Inverted: true), new ColorTransform.ChannelCurve(key),
             ],
-        };
-    }
+            Signal = Some(DisplayDevice.Rec1886.Encoding),
+        }).As();
 
-    public static ViewTransform Filmic(Lut3D desaturation, Option<Lut1D> look)
-        => new(LutSpace.Filmic.Encoding, [
-            LutSpace.Filmic.Into,
-            new ColorTransform.Cube(desaturation),
-            new ColorTransform.Range(Some((0f, 0f)), Some((0.66f, 1f)), Clamps: false),
-            .. look.Map<ColorTransform>(static curve => new ColorTransform.ChannelCurve(curve)).ToSeq(),
-        ], look.Map(static _ => DisplayDevice.Srgb.Encoding));
-
-    public static ViewTransform Lattice(LutSpace shaper, ColorTransform table, ColorEncoding signal) => new(shaper.Encoding, [shaper.Into, table], Some(signal));
-
-    public static Fin<ViewTransform> TonyMcMapface()
-        => ViewTables.Table(("tony_mc_mapface.dds", LutFormat.DirectDrawSurface))
-            .Map(static table => Lattice(LutSpace.Rational(Gamut.StandardRgb), table, ColorEncoding.Linear(Gamut.StandardRgb)));
+    internal static Fin<ViewTransform> TonyMcMapface()
+        => from table in ViewTables.Table(("tony_mc_mapface.dds", LutFormat.DirectDrawSurface))
+           let shaper = LutSpace.Rational(Gamut.StandardRgb)
+           select new ViewTransform(shaper.Encoding, [shaper.Into, table], Some(shaper.Encoding));
 
     // --- [CURVES]
 
@@ -144,20 +144,22 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
 
     public static ViewTransform AcesFitted { get; } = Of(ColorEncoding.Linear(Gamut.StandardRgb), new ColorTransform.FixedFunction(FixedFunctionStyle.AcesFitted));
 
-    public static Fin<ViewTransform> Aces(DisplayDevice device)
+    internal static Fin<ViewTransform> Aces(DisplayDevice device)
         => Fault.Unless(device.Peak.Nits.ToDouble() is >= 100d and <= 10_000d, ImagingReason.Range, device.Peak).Map(_ => new ViewTransform(
             ColorEncoding.Linear(Gamut.Acescg), [new ColorTransform.Aces(device.Peak, device.LimitingGamut)], Some(ColorEncoding.Linear(device.LimitingGamut))));
 
-    public static Fin<ViewTransform> Curve(Gamut basis, ToneCurveShape shape, float preserveHue = 1f, float purity = 0f, Vector3 inset = default, Vector3 rotation = default)
-        => from valid in shape.Validated()
-           from controls in Fault.Unless(preserveHue is >= 0f and <= 1f && purity is >= 0f and <= 1f, ImagingReason.Range, (preserveHue, purity))
-           from rendering in basis.Inset(inset, rotation)
-           let restored = purity * inset
-           from recovery in restored == inset ? rendering : basis.Inset(restored, rotation)
-           let linear = ColorEncoding.Linear(basis)
-           select Of(linear, (linear with { Gamut = rendering }).To(linear), new ColorTransform.ToneCurve(shape, preserveHue, rendering), linear.To(linear with { Gamut = recovery }));
+    public static Fin<ViewTransform> Curve(Gamut working, ToneCurveShape shape, Option<CurveControls> controls = default) {
+        CurveControls held = controls.IfNone(new CurveControls());
+        ColorEncoding linear = ColorEncoding.Linear(held.Basis.IfNone(working));
+        return from valid in shape.Validated()
+               from shares in Fault.Unless(held.PreserveHue is >= 0f and <= 1f && held.Purity is >= 0f and <= 1f, ImagingReason.Range, (held.PreserveHue, held.Purity))
+               from rendering in linear.Gamut.Inset(held.Inset, held.Rotation)
+               let restored = held.Purity * held.Inset
+               from recovery in restored == held.Inset ? rendering : linear.Gamut.Inset(restored, held.Rotation)
+               select Of(linear, (linear with { Gamut = rendering }).To(linear), new ColorTransform.ToneCurve(shape, held.PreserveHue, rendering), linear.To(linear with { Gamut = recovery }));
+    }
 
-    public static ViewTransform Photoreceptor(Gamut working, float intensity, Option<float> contrast, float light, float chromatic)
+    internal static ViewTransform Photoreceptor(Gamut working, float intensity, Option<float> contrast, float light, float chromatic)
         => Of(ColorEncoding.Linear(working), new ColorTransform.Photoreceptor(intensity, contrast, light, chromatic, working));
 
     private static ViewTransform Of(ColorEncoding linear, params ReadOnlySpan<ColorTransform> steps) => new(linear, [new ColorTransform.FixedFunction(FixedFunctionStyle.NegativeDesaturation), .. steps], Some(linear));
