@@ -155,10 +155,10 @@ public sealed partial class StyleLength {
 }
 
 [SmartEnum]
-public sealed partial class Channel {
-    public static readonly Channel Fill = new(static style => toSeq(style.Fills.IfNone([]).AsEnumerable().OfType<Paint.Solid>().Select(static solid => solid.Color)));
-    public static readonly Channel Stroke = new(static style => style.Strokes.IfNone([]).Map(static stroke => stroke.Color));
-    public static readonly Channel Text = new(static style => style.Text.ToSeq());
+public sealed partial class ContextColor {
+    public static readonly ContextColor Fill = new(static style => toSeq(style.Fills.IfNone([]).AsEnumerable().OfType<Paint.Solid>().Select(static solid => solid.Color)));
+    public static readonly ContextColor Stroke = new(static style => style.Strokes.IfNone([]).Map(static stroke => stroke.Color));
+    public static readonly ContextColor Text = new(static style => style.Text.ToSeq());
 
     [UseDelegateFromConstructor]
     internal partial Seq<ColorValue> Colors(ViewStyle style);

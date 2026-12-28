@@ -226,7 +226,7 @@ public static class ImageBacking {
             return half4(c.rgb * c.a, c.a);
         }
         """,
-        colors: [("light", new ColorValue.Current(Channel.Text)), ("dark", new ColorValue.Data())],
+        colors: [("light", new ColorValue.Current(ContextColor.Text)), ("dark", new ColorValue.Data())],
         lengths: [("cell", StyleLength.Spacing)]).ThrowIfFail()];
 
     public static Look Well { get; } = new(StyleRole.Well);

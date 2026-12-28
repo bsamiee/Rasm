@@ -13,7 +13,7 @@ namespace Rasm.Skia.Styling;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record RoleStyle {
-    private static readonly ColorValue s_inherited = new ColorValue.Current(Channel.Text);
+    private static readonly ColorValue s_inherited = new ColorValue.Current(ContextColor.Text);
     private static readonly Shape s_rounded = new Shape.Rounded();
     private static readonly ConditionalWeakTable<RoleStyle, FastConcurrentLru<(ColorValue Ink, Option<ColorValue> Data), Option<(Unicolour Pigment, Lazy<SKColorF> Color)>>> s_inks = [];
 
@@ -76,7 +76,7 @@ internal sealed record RoleStyle {
             .Union(Cascaded.Lengths, Merge: static (_, _, over) => over);
         Face = enclosing.Map(static held => held.Face).IfNone(TextFace.Empty).Combine(Cascaded.Face);
         Type = ((type || Cascaded.Type).Map(theme.Typed) || enclosing.Map(static held => held.Type)).IfNone(() => theme.Typed(TypeRole.Body));
-        Solid = Channel.Fill.Colors(Cascaded).Head;
+        Solid = ContextColor.Fill.Colors(Cascaded).Head;
         HalfStroke = Strokes.IsEmpty ? 0f : this[StyleLength.Stroke] / 2f;
         FilterInputs = PaintInputs.Of(Filters.Map(static filter => filter.Inputs));
         BackdropInputs = PaintInputs.Of(Backdrop.Map(static held => held.Effects).IfNone([]).Map(static filter => filter.Inputs));
@@ -166,24 +166,24 @@ internal sealed record RoleStyle {
             candidate => Pigment(candidate, data, next, phase),
             Context,
             over => over.Blend(Background.ToUnicolour(over.Configuration).WithAlpha(1d), BlendMode.Normal),
-            value is ColorValue.Current { Channel: var channel } && channel == Channel.Text ? Some(Beneath.Inked(Type.Ink)) : None);
+            value is ColorValue.Current { Of: var source } && source == ContextColor.Text ? Some(Beneath.Inked(Type.Ink)) : None);
 
         Option<Unicolour> Context(ColorValue source) => source switch {
             ColorValue.Ground => Some(Colors.Ground.WithAlpha(phase.Has(StyleState.LessTransparency) ? 1d : (float)Colors.Opacity)),
             ColorValue.Ink { Level: var level } => Some(Colors.Inked(level)),
             ColorValue.Fill { Tone: var tone } => Some(Colors.Fill(tone.IfNone(phase.Tone))),
             ColorValue.Hue hue => Some(hue.Of.Resolved(Colors, Solved.Theme.Palette, Accent)),
-            ColorValue.Current current => CurrentColor(current.Channel, current.State, data, next, phase),
+            ColorValue.Current current => CurrentColor(current.Of, current.State, data, next, phase),
             ColorValue.Data => data.Bind(color => Pigment(color, None, next, phase)),
             ColorValue.Fixed or ColorValue.Mixed or ColorValue.Contrasting or ColorValue.Relative => None,
         };
     }
 
-    private Option<Unicolour> CurrentColor(Channel channel, Option<StyleState> state, Option<ColorValue> data, Seq<ColorValue> path, Phase phase) {
+    private Option<Unicolour> CurrentColor(ContextColor source, Option<StyleState> state, Option<ColorValue> data, Seq<ColorValue> path, Phase phase) {
         Phase active = state.Fold(phase, static (held, mark) => held.With(mark));
-        return channel.Colors(active == Shown ? Cascaded : Accessible(Basis.For(active).Style))
+        return source.Colors(active == Shown ? Cascaded : Accessible(Basis.For(active).Style))
             .Choose(candidate => Pigment(candidate, data, path, active)).Head
-            || Enclosing.Filter(_ => channel == Channel.Text).Bind(enclosing => enclosing.CurrentColor(channel, state, data, [], enclosing.Shown));
+            || Enclosing.Filter(_ => source == ContextColor.Text).Bind(enclosing => enclosing.CurrentColor(source, state, data, [], enclosing.Shown));
     }
 }
 
@@ -229,7 +229,7 @@ internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet 
             HashMap<StyleRole, ViewStyle> within = style.Cascaded.Within;
             Configuration gamut = scope.Theme.Theme.Palette.Gamut;
             (PaneColors colors, SKColorF background) = entry.Surface.Filter(_ => style.Covers)
-                .Map(amount => Channel.Fill.Colors(style.Cascaded).Choose(style.Color).Map(pigment => pigment.WithAlpha(pigment.Alpha * (float)amount * style.Opacity).ToUnicolour(gamut)))
+                .Map(amount => ContextColor.Fill.Colors(style.Cascaded).Choose(style.Color).Map(pigment => pigment.WithAlpha(pigment.Alpha * (float)amount * style.Opacity).ToUnicolour(gamut)))
                 .IfNone([])
                 .Fold((scope.Colors, scope.Background), (under, fill)
                     => (under.Colors.On(fill), fill.Blend(under.Background.ToUnicolour(gamut), BlendMode.Normal).ToSKColorF()));

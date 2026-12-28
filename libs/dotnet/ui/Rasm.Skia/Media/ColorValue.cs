@@ -18,7 +18,7 @@ public closed record ColorValue {
 
     public sealed record Hue(PaletteHue Of) : ColorValue;
 
-    public sealed record Current(Channel Channel) : ColorValue {
+    public sealed record Current(ContextColor Of) : ColorValue {
         public Option<StyleState> State { get; init; }
     }
 
