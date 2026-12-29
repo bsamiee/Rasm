@@ -530,9 +530,10 @@ struct Level {
 
     const float3 wind = read_or(held[plane_wind], pixel, float4(0.0F)).xyz;
     const float2 before = float2(level.borders.place(texel).texel) - wind.xy * step_length() / float2(domain->texel_size);
-    const float airborne = averaged(upwind, before, level.borders.extent, float4(wind.z)).r;
+    const float airborne = averaged(upwind, before, level.borders.extent, float4(0.0F)).r;
     const float steady = 0.5F * limit * bed.repose * travel;
-    const float blown = metal::clamp(dose.x * (wind.z - airborne) * run_share(bed.settling, travel), -steady, metal::min(steady, brought.x));
+    const float blown =
+        metal::is_null_texture(made[plane_airborne]) ? -dose.x * airborne : metal::clamp(dose.x * (wind.z - airborne) * run_share(bed.settling, travel), -steady, metal::min(steady, brought.x));
     const float3 carried = brought - float3(blown, 0.0F, 0.0F);
     const float channeled = exchange.runoff.z > 0.0F ? metal::powr(safe_div(exchange.runoff.z, fallen), bed.gathering / (1.0F + bed.gathering)) : 0.0F;
     const float suspended = dose.x * carried.z;
