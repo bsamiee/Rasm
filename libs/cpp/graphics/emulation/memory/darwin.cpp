@@ -19,10 +19,9 @@ namespace graphics::emulation {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto available_memory() -> std::uint64_t {
-    std::array<std::remove_pointer_t<host_info64_t>, HOST_VM_INFO64_COUNT> info{};
-    mach_msg_type_number_t words{info.size()};
-    const auto read = host_statistics64(mach_host_self(), HOST_VM_INFO64, info.data(), &words);
-    const auto pages = std::bit_cast<vm_statistics64_data_t>(info);
+    vm_statistics64_data_t pages{};
+    mach_msg_type_number_t words = HOST_VM_INFO64_COUNT;
+    const auto read = host_statistics64(mach_host_self(), HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&pages), &words);
     const auto unused = std::uint64_t{pages.free_count} + pages.inactive_count + pages.purgeable_count;
     return read == KERN_SUCCESS ? unused * vm_kernel_page_size : std::numeric_limits<std::uint64_t>::max();
 }

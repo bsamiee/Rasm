@@ -53,21 +53,21 @@ struct Layer {
 };
 
 constexpr std::array layers{
-    Layer{simulation_fluid_role_velocity, MTLPixelFormatRGBA16Float, {"face_velocity", "velocity_weight"}, true},
-    Layer{simulation_fluid_role_pressure, MTLPixelFormatR32Float, {"pressure"}},
-    Layer{simulation_fluid_role_matter, MTLPixelFormatRGBA16Float, {"temperature", "fuel", "density", "products"}},
-    Layer{simulation_fluid_role_air, MTLPixelFormatR32Float, {"reference_temperature"}},
-    Layer{simulation_fluid_role_color, MTLPixelFormatRGBA16Float, {"color", "color_weight"}, true},
-    Layer{simulation_fluid_role_age, MTLPixelFormatRG16Float, {"age", "age_weight"}},
-    Layer{simulation_fluid_role_faces, MTLPixelFormatRGBA16Float, {"open_faces", "openness"}, true},
-    Layer{simulation_fluid_role_walls, MTLPixelFormatRGBA16Float, {"wall_velocity", "resistance"}, true},
-    Layer{simulation_fluid_role_burning, MTLPixelFormatRG16Float, {"expansion", "burning"}},
-    Layer{simulation_fluid_role_motion, MTLPixelFormatRGBA16Float, {"velocity", "divergence"}, true},
-    Layer{simulation_fluid_role_picture, MTLPixelFormatRG16Float, {"motion_x", "motion_y"}},
-    Layer{simulation_fluid_role_vorticity, MTLPixelFormatRGBA16Float, {"vorticity", "spin"}, true},
-    Layer{simulation_fluid_role_origin, MTLPixelFormatRGBA16Float, {"origin", "origin_weight"}, true},
-    Layer{simulation_fluid_role_alternate, MTLPixelFormatRGBA16Float, {"alternate", "alternate_weight"}, true},
-    Layer{simulation_fluid_role_mixture, MTLPixelFormatRG32Float, {"mixture", "skin"}}
+    Layer{.role = simulation_fluid_role_velocity, .format = MTLPixelFormatRGBA16Float, .names = {"face_velocity", "velocity_weight"}, .vector = true},
+    Layer{.role = simulation_fluid_role_pressure, .format = MTLPixelFormatR32Float, .names = {"pressure"}},
+    Layer{.role = simulation_fluid_role_matter, .format = MTLPixelFormatRGBA16Float, .names = {"temperature", "fuel", "density", "products"}},
+    Layer{.role = simulation_fluid_role_air, .format = MTLPixelFormatR32Float, .names = {"reference_temperature"}},
+    Layer{.role = simulation_fluid_role_color, .format = MTLPixelFormatRGBA16Float, .names = {"color", "color_weight"}, .vector = true},
+    Layer{.role = simulation_fluid_role_age, .format = MTLPixelFormatRG16Float, .names = {"age", "age_weight"}},
+    Layer{.role = simulation_fluid_role_faces, .format = MTLPixelFormatRGBA16Float, .names = {"open_faces", "openness"}, .vector = true},
+    Layer{.role = simulation_fluid_role_walls, .format = MTLPixelFormatRGBA16Float, .names = {"wall_velocity", "resistance"}, .vector = true},
+    Layer{.role = simulation_fluid_role_burning, .format = MTLPixelFormatRG16Float, .names = {"expansion", "burning"}},
+    Layer{.role = simulation_fluid_role_motion, .format = MTLPixelFormatRGBA16Float, .names = {"velocity", "divergence"}, .vector = true},
+    Layer{.role = simulation_fluid_role_picture, .format = MTLPixelFormatRG16Float, .names = {"motion_x", "motion_y"}},
+    Layer{.role = simulation_fluid_role_vorticity, .format = MTLPixelFormatRGBA16Float, .names = {"vorticity", "spin"}, .vector = true},
+    Layer{.role = simulation_fluid_role_origin, .format = MTLPixelFormatRGBA16Float, .names = {"origin", "origin_weight"}, .vector = true},
+    Layer{.role = simulation_fluid_role_alternate, .format = MTLPixelFormatRGBA16Float, .names = {"alternate", "alternate_weight"}, .vector = true},
+    Layer{.role = simulation_fluid_role_mixture, .format = MTLPixelFormatRG32Float, .names = {"mixture", "skin"}}
 };
 
 struct Snapshot {
@@ -77,7 +77,7 @@ struct Snapshot {
 
 auto lanes(packed_float3 value) -> openvdb::Vec3s { return {value.x, value.y, value.z}; }
 
-auto packed(const openvdb::Vec3s& value) -> packed_float3 { return {value.x(), value.y(), value.z()}; }
+auto packed(const openvdb::Vec3s& value) -> packed_float3 { return {.x = value.x(), .y = value.y(), .z = value.z()}; }
 
 auto cells(MTLSize size) -> openvdb::Vec3i { return {static_cast<int>(size.width), static_cast<int>(size.height), static_cast<int>(size.depth)}; }
 
@@ -89,10 +89,10 @@ auto coordinates(MTLSize size) {
 }
 
 template <typename Grid>
-auto written(const Snapshot& snapshot, const Layer& layer, MTLSize size, const char* name, typename Grid::ValueType outside, auto sample) -> openvdb::GridBase::Ptr {
+auto written(const Snapshot& snapshot, const Layer& layer, MTLSize size, const std::string& name, typename Grid::ValueType outside, auto sample) -> openvdb::GridBase::Ptr {
     const auto& box = snapshot.record.domain;
     const openvdb::Vec3d spacing = openvdb::Vec3d{lanes(box.size)} / openvdb::Vec3d{cells(size)};
-    auto transform = openvdb::math::Transform::createLinearTransform(1.0);
+    const auto transform = openvdb::math::Transform::createLinearTransform(1.0);
     transform->preScale({spacing.x(), spacing.y(), spacing.z() > 0.0 ? spacing.z() : 1.0});
     transform->postTranslate(openvdb::Vec3d{lanes(box.origin)} + 0.5 * spacing);
     auto grid = Grid::create(outside);
@@ -128,7 +128,7 @@ auto transferred(const Queue& queue, const Layer& layer, id<MTLTexture> texture,
     });
 }
 
-auto keep(const Queue& queue, const char* path, const Snapshot& snapshot) -> std::expected<void, Failure> {
+auto keep(const Queue& queue, const std::string& path, const Snapshot& snapshot) -> std::expected<void, Failure> {
     openvdb::initialize();
     const auto& record = snapshot.record;
     openvdb::MetaMap metadata;
@@ -170,16 +170,13 @@ auto keep(const Queue& queue, const char* path, const Snapshot& snapshot) -> std
 }
 
 template <typename Grid>
-auto named(openvdb::io::File& file, const char* name) -> typename Grid::Ptr {
-    auto grid = openvdb::gridPtrCast<Grid>(file.readGrid(name));
-    return grid ? grid : throw openvdb::TypeError{name};
+auto read_grid(openvdb::io::File& file, const std::string& name, auto read) -> std::expected<void, Failure> {
+    const auto grid = openvdb::gridPtrCast<Grid>(file.readGrid(name));
+    return valid({{.holds = grid != nullptr, .cause = Cause::failed, .reason = "recorded grid has the wrong type", .control = name}}).transform([&] { read(grid->getConstAccessor()); });
 }
 
-auto opened(const Queue& queue, const char* path) -> std::expected<Snapshot, Failure> {
-    openvdb::initialize();
-    openvdb::io::File file{path};
-    file.open();
-    const auto metadata = file.hasGrid("face_velocity") && file.hasGrid("density") ? file.getMetadata() : throw openvdb::TypeError{"the file lacks the grids of a recorded flow"};
+auto loaded(const Queue& queue, openvdb::io::File& file) -> std::expected<Snapshot, Failure> {
+    const auto metadata = file.getMetadata();
     const auto lower = metadata->metaValue<openvdb::Vec3i>("lower");
     const auto upper = metadata->metaValue<openvdb::Vec3i>("upper");
     Snapshot snapshot{
@@ -204,18 +201,15 @@ auto opened(const Queue& queue, const char* path) -> std::expected<Snapshot, Fai
             snapshot.textures[layer.role] = texture;
             return transferred(queue, layer, texture, true, [&]<typename Value>(MTLSize shape, std::span<Value> data) -> std::expected<void, Failure> {
                 const auto scalar = [&](std::size_t lane) {
-                    const auto grid = named<openvdb::FloatGrid>(file, layer.names[layer.vector ? 1U : lane]);
-                    auto access = grid->getConstAccessor();
                     const float outside = layer.role == simulation_fluid_role_matter && lane == 0U ? snapshot.record.temperature : 0.0F;
-                    std::ranges::for_each(coordinates(shape), [&](const auto& item) {
-                        const auto& [index, coordinate] = item;
-                        data[index * layer.lanes() + lane] = static_cast<Value>(access.getValue(coordinate) - outside);
+                    return read_grid<openvdb::FloatGrid>(file, layer.names[layer.vector ? 1U : lane], [&](const auto& access) {
+                        std::ranges::for_each(coordinates(shape), [&](const auto& item) {
+                            const auto& [index, coordinate] = item;
+                            data[index * layer.lanes() + lane] = static_cast<Value>(access.getValue(coordinate) - outside);
+                        });
                     });
                 };
-                std::ranges::for_each(std::views::iota(layer.vector ? 3UZ : 0UZ, layer.lanes()), scalar);
-                std::ranges::for_each(std::views::repeat(layer.names.front(), layer.vector ? 1 : 0), [&](const char* name) {
-                    const auto grid = named<openvdb::Vec3SGrid>(file, name);
-                    auto access = grid->getConstAccessor();
+                const auto vector = [&](const auto& access) {
                     std::ranges::for_each(coordinates(shape), [&](const auto& item) {
                         const auto& [index, coordinate] = item;
                         const auto at = index * layer.lanes();
@@ -224,11 +218,22 @@ auto opened(const Queue& queue, const char* path) -> std::expected<Snapshot, Fai
                         data[at + 1U] = static_cast<Value>(value.y());
                         data[at + 2U] = static_cast<Value>(value.z());
                     });
+                };
+                return each(std::views::iota(layer.vector ? 3UZ : 0UZ, layer.lanes()), scalar).and_then([&] {
+                    return layer.vector ? read_grid<openvdb::Vec3SGrid>(file, layer.names.front(), vector) : std::expected<void, Failure>{};
                 });
-                return {};
             });
         });
     }).transform([&] { return std::move(snapshot); });
+}
+
+auto opened(const Queue& queue, const std::string& path) -> std::expected<Snapshot, Failure> {
+    openvdb::initialize();
+    openvdb::io::File file{path};
+    file.open();
+    return valid({{.holds = file.hasGrid("face_velocity") && file.hasGrid("density"), .cause = Cause::failed, .reason = "the file lacks the grids of a recorded flow"}}).and_then([&] {
+        return loaded(queue, file);
+    });
 }
 
 }
@@ -240,7 +245,7 @@ auto simulation_fluid_keep(const simulation_fluid* fluid, const simulation_frame
         const auto& flow = fluid->held;
         return flow.state(*frame).and_then([&](const Fluid::State& state) {
             Snapshot snapshot{.record = graphics::simulation::conditions_of(flow.track->solver().stated(state))};
-            snapshot.record.seconds = frame->held->time();
+            snapshot.record.seconds = frame->held->seconds;
             std::ranges::for_each(layers, [&](const Layer& layer) { snapshot.textures[layer.role] = state.made.at(layer.role); });
             return keep(flow.world->queue(), path, snapshot);
         });
@@ -256,19 +261,15 @@ auto simulation_fluid_open(const simulation_fluid* fluid, const char* path, simu
             return valid(
                 {{.holds = lanes(box.origin) == lanes(record.domain.origin) && lanes(box.size) == lanes(record.domain.size), .reason = "recording belongs to a different box", .control = "domain"}})
                 .transform([&] {
-                    using graphics::simulation::Frame;
-                    auto state = std::make_shared<Fluid::State>();
-                    state->time = record.seconds - record.step;
-                    state->interval = record.step;
-                    state->scene.air.temperature = record.temperature;
-                    state->scene.air.density = record.density;
-                    state->scene.fuel.heat = record.heat;
-                    state->made.made.resize(simulation_fluid_role_measures);
-                    std::ranges::for_each(layers, [&](const Layer& layer) { state->made.made[layer.role].resource = snapshot.textures[layer.role]; });
-                    *frame = std::make_unique<simulation_frame>(
-                        simulation_frame{
-                            .held = std::make_shared<const Frame>(Frame{.clock = flow.world->clock(), .seconds = record.seconds, .states = {{flow.track->order(), std::move(state)}}})
-                        }).release();
+                    Fluid::State state{};
+                    state.time = record.seconds - record.step;
+                    state.interval = record.step;
+                    state.scene.air.temperature = record.temperature;
+                    state.scene.air.density = record.density;
+                    state.scene.fuel.heat = record.heat;
+                    state.made.made.resize(simulation_fluid_role_measures);
+                    std::ranges::for_each(layers, [&](const Layer& layer) { state.made.made[layer.role].resource = snapshot.textures[layer.role]; });
+                    *frame = flow.snapshot(record.seconds, std::move(state)).release();
                 });
         });
     });

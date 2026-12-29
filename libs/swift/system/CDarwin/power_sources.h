@@ -2,11 +2,8 @@
 
 #include <CoreFoundation/CFBase.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#pragma clang assume_nonnull begin
+CF_EXTERN_C_BEGIN
+CF_ASSUME_NONNULL_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,8 +19,5 @@ typedef enum [[clang::enum_extensibility(closed)]] iops_source_scope : int {
 
 [[clang::weak_import, gnu::nothrow]] CFTypeRef _Nullable IOPSCopyPowerSourcesByType(iops_source_scope scope) CF_RETURNS_RETAINED;
 
-#pragma clang assume_nonnull end
-
-#ifdef __cplusplus
-}
-#endif
+CF_ASSUME_NONNULL_END
+CF_EXTERN_C_END

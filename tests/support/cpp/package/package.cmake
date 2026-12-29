@@ -56,6 +56,7 @@ function(test_package target)
     set(imported "${package}::${target}")
     set(CMAKE_TOOLCHAIN_FILE "${VCPKG_CHAINLOAD_TOOLCHAIN_FILE}")
     set(CMAKE_PREFIX_PATH "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
+    set(dialects "${CMAKE_SOURCE_DIR}/.config/cmake/dialects.cmake")
     set(settings "")
     foreach(
         variable
@@ -65,6 +66,7 @@ function(test_package target)
             CMAKE_CXX_COMPILER
             CMAKE_CXX_STANDARD
             CMAKE_C_COMPILER
+            CMAKE_C_STANDARD
             CMAKE_OSX_ARCHITECTURES
             CMAKE_OSX_DEPLOYMENT_TARGET
             CMAKE_OSX_SYSROOT
@@ -74,6 +76,7 @@ function(test_package target)
             client
             client_libraries
             client_options
+            dialects
             imported
             package
             trees

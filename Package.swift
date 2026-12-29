@@ -16,12 +16,12 @@ let disabledClangWarnings = [
 ]
 let cSettings: [CSetting] =
     [.unsafeFlags([cDialect]), .treatAllWarnings(as: .error), .enableWarning("everything")] + (disabledClangWarnings + ["c99-extensions", "declaration-after-statement"]).map { .disableWarning($0) }
-let cxxSettings: [CXXSetting] = [.unsafeFlags(["-std=c++2d"]), .treatAllWarnings(as: .error), .enableWarning("everything")] + disabledClangWarnings.map { .disableWarning($0) }
+let cxxSettings: [CXXSetting] = [.unsafeFlags(["-std=c++2d", "-fobjc-arc"]), .treatAllWarnings(as: .error), .enableWarning("everything")] + disabledClangWarnings.map { .disableWarning($0) }
 let libcxx = Context.environment["LIBCXX_HEADERS"].map { headers in
     ["-nostdinc++", "-fexperimental-library", "-isystem", headers, "-imacros", "c++/v1/__config_site", "-D_LIBCPP_ASSERTION_SEMANTIC=_LIBCPP_ASSERTION_SEMANTIC_ENFORCE"]
 }
 let layoutSettings: [CXXSetting] =
-    cxxSettings + [.unsafeFlags([nativeInclude, "-fno-cxx-modules", "-fobjc-arc"] + (libcxx ?? [])), .disableWarning("nullability-extension"), .disableWarning("unused-command-line-argument")]
+    cxxSettings + [.unsafeFlags([nativeInclude, "-fno-cxx-modules"] + (libcxx ?? [])), .disableWarning("nullability-extension"), .disableWarning("unused-command-line-argument")]
 let linkerSettings: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warnings"])]
 
 let languageSwiftSettings: [SwiftSetting] = [
@@ -168,14 +168,16 @@ func layouts() throws -> [Target] {
             case nil: fatalError("Missing module in \(map)")
             }
         let members = files.filter { $0.hasPrefix("\(folder)/") }.map { String($0.dropFirst(folder.count + 1)) }
-        let linksFrameworks = declarations.contains(/\blink\s+framework\b/)
-        let compiled = members.contains { $0.contains(/\.(?:c|cpp|m)$/) || (linksFrameworks && $0.hasSuffix(".mm")) }
+        let frameworks = declarations.matches(of: /\blink\s+framework\s+"([^"]+)"/).map { LinkerSetting.linkedFramework(String($0.output.1)) }
+        let excluded = members.filter { $0.hasPrefix("processor/") || $0.contains(/\.(?:cmake|in|jq|json|metal|sh|txt)$/) || ($0.hasSuffix(".mm") && frameworks.isEmpty) }
+        let sources = Set(members).subtracting(excluded).filter { $0.contains(/\.(?:c|cpp|m|mm)$/) }
         let dependencies = declarations.matches(of: /\buse\s+(\w+)/).map { Target.Dependency.target(name: String($0.output.1)) }
-        let excluded = members.filter { $0.hasPrefix("processor/") || $0.contains(/\.(?:cmake|in|jq|json|metal|sh|txt)$/) || ($0.hasSuffix(".mm") && !linksFrameworks) }
-        let settings = members.contains { $0.contains(/\.[cm]$/) } ? cSettings + [.unsafeFlags([nativeInclude])] : nil
-        return compiled && !["MaterialsLayout", "Meshes"].contains(name)
-            ? .target(name: name, dependencies: dependencies, path: path, exclude: excluded, publicHeadersPath: ".", cSettings: settings, cxxSettings: layoutSettings, plugins: ["PresetsPlugin"])
-            : .systemLibrary(name: name, path: path)
+        let settings = sources.contains { $0.contains(/\.[cm]$/) } ? cSettings + [.unsafeFlags([nativeInclude, "-fobjc-arc"])] : nil
+        return sources.isEmpty || ["MaterialsLayout", "Meshes"].contains(name)
+            ? .systemLibrary(name: name, path: path)
+            : .target(
+                name: name, dependencies: dependencies, path: path, exclude: excluded, publicHeadersPath: ".", cSettings: settings, cxxSettings: layoutSettings, linkerSettings: frameworks,
+                plugins: ["PresetsPlugin"])
     }
 }
 
@@ -431,12 +433,10 @@ let exported: [(target: Target, suite: Suite?)] = try [
 ]
 
 let nativeTargets = try layouts()
-let headerPath = "libs/swift/graphics/NativeHeaders"
 let nativeHeaders = Target.target(
-    name: "NativeHeaders", path: headerPath,
-    exclude: try FileManager.default.contentsOfDirectory(at: root.appending(path: "\(headerPath)/include"), includingPropertiesForKeys: [.isSymbolicLinkKey]).filter { entry in
-        try entry.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true
-    }.map { "include/\($0.lastPathComponent)" }.sorted())
+    name: "NativeHeaders", path: "libs/swift/graphics/NativeHeaders",
+    exclude: Set(nativeTargets.compactMap(\.path).map { $0.dropFirst(nativeRoot.count + 1).prefix { $0 != "/" } }).sorted().map { "include/\($0)" },
+    cSettings: [.unsafeFlags([cDialect])])
 
 let plugins: [Target] = [
     .plugin(name: "InterfaceDigestPlugin", capability: .buildTool(), path: "libs/swift/system/InterfaceDigestPlugin"),
@@ -461,10 +461,10 @@ let internalTargets: [Target] = [
 
     .systemLibrary(name: "CDarwin", path: "libs/swift/system/CDarwin"),
     .target(
-        name: "MacOSSPI", path: "libs/swift/macos/MacOSSPI", cSettings: cSettings, cxxSettings: cxxSettings,
+        name: "MacOSSPI", path: "libs/swift/macos/MacOSSPI", cSettings: cSettings, cxxSettings: cxxSettings + [.unsafeFlags(["-fno-cxx-modules"])],
         linkerSettings: [
-            .linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("CoreServices"), .linkedFramework("IOKit"), .linkedFramework("QuartzCore"),
-            .linkedFramework("CoreGraphics"),
+            .linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("CoreFoundation"), .linkedFramework("CoreGraphics"), .linkedFramework("CoreServices"),
+            .linkedFramework("Foundation"), .linkedFramework("IOKit"), .linkedFramework("QuartzCore"),
             .unsafeFlags(
                 ["-Xlinker", "-F/System/Library/PrivateFrameworks"]
                     + ["SkyLight", "TCC", "MultitouchSupport", "WindowManagement", "DisplayServices", "CoreBrightness"].flatMap { ["-Xlinker", "-weak_framework", "-Xlinker", $0] })
@@ -480,4 +480,4 @@ let package = Package(
     products: (exported.map(\.target) + nativeTargets).map { .library(name: $0.name, targets: [$0.name] + ($0.type == .system ? [] : [nativeHeaders.name])) }
         + plugins.map { .plugin(name: $0.name, targets: [$0.name]) }, dependencies: catalog.map(\.dependency),
     targets: exported.map(\.target) + nativeTargets + [nativeHeaders] + plugins + internalTargets + suites(of: testSupport, at: "tests/support/swift/TestSupportTests", Suite([], metal: []))
-        + exported.flatMap { module in module.suite.map { suites(of: module.target, $0) } ?? [] }, cLanguageStandard: .c2x, cxxLanguageStandard: .cxx2b)
+        + exported.flatMap { module in module.suite.map { suites(of: module.target, $0) } ?? [] })

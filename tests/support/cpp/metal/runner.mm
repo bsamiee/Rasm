@@ -1,6 +1,7 @@
 #include "runner.hxx"
 
 #include <CoreFoundation/CoreFoundation.h>
+#import <Foundation/Foundation.h>
 #include <IOKit/IOKitLib.h>
 #import <Metal/Metal.h>
 #include <benchmark/benchmark_api.h>
@@ -282,7 +283,7 @@ auto run_plan(benchmark::State& state, Extent extent, const Work& work, std::fil
         const id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         const id<MTL4CommandQueue> commands = [device newMTL4CommandQueue];
         const auto& folder = Measurement::capture_directory();
-        NSString* const script = test::metal::pipeline_script(folder ? test::metal::ns_string(folder->native()) : nil);
+        NS_VALID_UNTIL_END_OF_SCOPE NSString* const script = test::metal::pipeline_script(folder ? test::metal::ns_string(folder->native()) : nil);
         const scheduling_opening opening{.script = script.fileSystemRepresentation, .kept = work.renewed ? 1U : 0U};
         std::unique_ptr<graphics_session, std::constant_wrapper<graphics_session_destroy>> session{};
         const auto opened =

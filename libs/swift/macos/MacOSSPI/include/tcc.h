@@ -10,11 +10,8 @@
 
 #include "weak_symbol.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#pragma clang assume_nonnull begin
+CF_EXTERN_C_BEGIN
+CF_ASSUME_NONNULL_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -56,7 +53,7 @@ typedef enum [[clang::enum_extensibility(open)]] tcc_service_identifier : int32_
     TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_SYMBOL)
 #undef TCC_SERVICE_SYMBOL
 
-#define TCC_SERVICE_NAME(identifier, symbol) [tcc_service_identifier_##identifier] = &kTCCService##symbol,
+#define TCC_SERVICE_NAME(identifier, symbol) &kTCCService##symbol,
     const CFStringRef* const _Nullable names[] = {TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_NAME)};
 #undef TCC_SERVICE_NAME
 
@@ -77,8 +74,5 @@ SPI_WEAK_SYMBOL(int32_t,
     char* __counted_by_or_null(size) _Nullable CF_NOESCAPE name,
     size_t size);
 
-#pragma clang assume_nonnull end
-
-#ifdef __cplusplus
-}
-#endif
+CF_ASSUME_NONNULL_END
+CF_EXTERN_C_END

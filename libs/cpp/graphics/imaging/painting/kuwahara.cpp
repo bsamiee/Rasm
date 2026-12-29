@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <utility>
+#include <optional>
 
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hxx"
@@ -33,11 +33,9 @@ auto halvings(const imaging_kuwahara& kuwahara, const scheduling_request& reques
     return static_cast<std::uint32_t>(std::clamp(std::floor(std::log2(std::max(kuwahara.radius * side / finest, 1.0F))), 0.0F, most));
 }
 
-auto carried(const imaging_kuwahara& kuwahara) -> std::expected<void, scheduling_refusal> { return within_limits(kuwahara, kuwahara.radius, kuwahara.eccentricity, kuwahara.sharpness); }
-
 auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    Plan plan{request, imaging_kuwahara_role_finished};
-    return carried(kuwahara).transform([&] {
+    return within_limits(kuwahara, kuwahara.radius, kuwahara.eccentricity, kuwahara.sharpness).transform([&] {
+        Plan plan{request, imaging_kuwahara_role_finished};
         const auto picture = plan.supplied(imaging_kuwahara_role_picture);
         const auto labels = plan.supplied(imaging_kuwahara_role_labels);
         const auto numbers = plan.supplied(imaging_kuwahara_role_numbers);
@@ -53,8 +51,9 @@ auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request
         const auto flat = plan.run({.function = "imaging_kuwahara_flatten"},
             whole ? finished : content,
             {.resources = {read, along, plan.supplied(imaging_kuwahara_role_radii), labels, numbers}, .records = {Record{kuwahara}}});
-        plan.output({.function = "imaging_kuwahara_widen"}, whole ? full : finished, {.resources = {picture, flat}, .records = {Record{kuwahara}}});
-        return std::move(plan);
+        std::ranges::for_each(whole ? std::nullopt : std::optional{flat},
+            [&](Resource reduced_picture) { plan.output({.function = "imaging_kuwahara_widen"}, finished, {.resources = {picture, reduced_picture}, .records = {Record{kuwahara}}}); });
+        return plan;
     });
 }
 

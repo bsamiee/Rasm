@@ -133,7 +133,7 @@ Family toolchains:
 - Lint and fix presets pass `-p .` to clang-tidy, which reads each file's compiler and libc++ headers from the compilation database
 - The `win-arm64` and `win-x64` presets inherit `release` and build the libraries without their suites. In `flakenv exec --dev-shell windows -- nx build rasm-materials -c win-arm64`, the host compiler runs the generators and the cross-compiler writes the Windows DLLs
 - The MinGW triplet builds Embree with its internal task system. On ARM64 the toolchain reads the Windows declarations before switching Embree's intrinsics to Clang vector indexing. Meshes use oneTBB directly
-- With `BUILD_TESTING=OFF`, the non-Apple build and Unreal select the library ports before vcpkg runs. This leaves out suite, benchmark and Apple-only dependencies
+- With `BUILD_TESTING=OFF`, CMake removes the suite and benchmark features from the manifest defaults. Unreal also omits the single-architecture Apple libraries and the picture encoder
 - `xcode.cmake` includes `llvm.cmake` and links the macOS libc++ in place of a hidden copy, as Rhino passes C++ types across its SDK
 - `xcode.cmake` reads the SDK’s libc++ `__config_site` with `-imacros` for the system library’s ABI and availability annotations
 - `CMAKE_LINK_WARNING_AS_ERROR` makes driver and linker warnings fatal, and CMake passes `-fatal_warnings` to LLD and Apple `ld` on macOS
@@ -151,7 +151,7 @@ Family toolchains:
 `vcpkg.json` is the one port catalog:
 - Each feature names a capability. Keep ports required together in one feature, including the benchmark harness and its dependencies
 - `default-features` selects features for ordinary builds. A dependency’s `platform` limits it to a system
-- Preset `unreal` takes no default feature and names the ports of the packages every system builds, without those of their suites
+- The Apple Silicon dependencies of Rhino, simulation and denoising use the same platform constraint
 - `configuration` names the overlay roots, and root `CMakeLists.txt` makes every file under them a configure input
 - Overlay port `cavalier-contours` publishes the `cavc` headers as a CMake interface target
 - Overlay port `oidn` builds Open Image Denoise's Metal device alone, dynamic and unversioned as `liboidn-metal`
@@ -265,14 +265,14 @@ Shared libraries serve runtimes outside C++ and Swift, which load one file:
 
 ## [04]-[SETTINGS]
 
-CMake publishes C23 and C++26 feature requirements. Member builds select `-std=c2y` for C and Objective-C from Clang 19. Clang 23 adds `-std=c++2d` for C++ and Objective-C++. The compilers bundled with Unreal use the newest C++ standard they support.
+CMake publishes C23 and C++26 feature requirements. Member builds and installed-package clients share `.config/cmake/dialects.cmake`. It selects `-std=c2y` for C and Objective-C from Clang 19. Clang 23 adds `-std=c++2d` for C++ and Objective-C++. The compilers bundled with Unreal use the newest C++ standard they support.
 
 Settings in force beyond tool defaults:
 
 | [INDEX] | [SETTING]                                      | [FILE]                       | [ENABLES]                                              |
 | :-----: | :--------------------------------------------- | :--------------------------- | :----------------------------------------------------- |
 |  [01]   | `CMAKE_{C,CXX}_STANDARD` newest                | `CMakePresets.json` `tree`   | C23 and C++26 as public build requirements             |
-|  [02]   | `CMAKE_<LANG>_{STANDARD_REQUIRED,EXTENSIONS}`  | Root `CMakeLists.txt`        | No fallback standard, no GNU dialect                   |
+|  [02]   | `CMAKE_<LANG>_{STANDARD_REQUIRED,EXTENSIONS}`  | `dialects.cmake`             | No fallback standard, no GNU dialect                   |
 |  [03]   | `CMAKE_CXX_SCAN_FOR_MODULES` off               | `CMakePresets.json` `tree`   | No module scan while no member declares a named module |
 |  [04]   | `-fexperimental-library`                       | `llvm.cmake`                 | Experimental libc++ features                           |
 |  [05]   | `_LIBCPP_ASSERTION_SEMANTIC_ENFORCE`           | `xcode.cmake`                | Hardening assertions that report and abort             |
@@ -354,7 +354,7 @@ Clang tooling:
 - VS Code uses clangd’s default worker count and lowers the priority of background indexing. Nx reuses up to `parallel` single-worker clangd processes with background indexing off. Both keep preambles in memory
 - Standalone sources take their language and dialect from the `compile_flags.txt` beside them. `.clangd` supplies it for SwiftPM headers
 - Headers used for their template specializations alone open with `// IWYU pragma: always_keep`, which clangd and clang-tidy read. Background indexing skips `.hxx`
-- The shading tests share `probes.h` and `fields/samples.h` between Objective-C++ and Metal. Both suites also compile `math.metal` and `fields/noise.metal` as C with `-Wpadded` so the C and Metal compilers read the same layout assertions
+- The shading suites and kernels share their input layouts in `probes.h` and `fields/noise_inputs.h`. CMake verifies both headers as C2y and publishes their compilation commands to clangd
 - It reports nothing on Metal code that C++ suites compile after `lower.sed` rewrites it, in `libs/cpp/graphics/emulation`, `products/cli/mahak` and `limits`
 - `.clangd` and `.clang-tidy` leave Rhino SDK headers out of include analysis, as SDK names arrive through its precompile headers
 - `gersemi` reads the definitions of vcpkg, Catch2 and each list file of the tree declaring a function or macro, and formats their keyword arguments
@@ -616,6 +616,6 @@ Cases that cost sessions time:
 - Missing editor command -> list the header in the owning target’s file set. For a standalone file use the flags of its actual consumer
 - Editor misses every header, `interface_digest.h`, a `.metallib` or generated cases -> run `dev-setup clangd`, which prepares the lint tree
 - New `add_custom_command` whose output a source includes -> mark it `CODEGEN` and `DEPENDS_EXPLICIT_ONLY`, so configuring a lint preset writes it and compiles no library the target links
-- Metal source errors -> use metal-analyzer for shader bodies and clangd for shared C2y headers and layout assertions
+- Metal source errors -> use metal-analyzer for shader bodies and clangd for the C2y layout headers beside them
 - `unreal` absent from `cmake --list-presets` -> set `UNREAL_ENGINE_ROOT`, which `@rasm/nx-unreal` sets for its runs
 - Moved native outputs -> update `NativeOutputRoot` in `Directory.Build.props`

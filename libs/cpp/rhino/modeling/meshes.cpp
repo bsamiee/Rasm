@@ -280,10 +280,10 @@ auto meshes_of(Boolean_output& output, bool accepted) -> values::Geometry_rows<r
     auto meshes = accepted ? output.meshes.take() : std::vector<std::unique_ptr<ON_Mesh>>{};
     auto rows = std::views::indices(static_cast<int>(meshes.size())) | std::views::transform([&output](int index) {
         const auto sources = borrowed(output.sources.At(index));
-        return rhino_mesh_boolean_result{
-            .sources = sources ? sources->Array() : nullptr, .source_count = sources ? sources->UnsignedCount() : 0U, .open = std::ranges::contains(output.open, index), .reserved = {}
-        };
+        return rhino_mesh_boolean_result{.sources = sources ? sources->Array() : nullptr, .source_count = sources ? sources->UnsignedCount() : 0U, .open = false, .reserved = {}};
     }) | std::ranges::to<std::vector>();
+    std::ranges::for_each(output.open,
+        [&rows](int index) { std::ranges::for_each(data::outcomes::at(std::span{rows}, static_cast<std::size_t>(index)), [](rhino_mesh_boolean_result& row) static { row.open = true; }); });
     return {.rows = std::move(rows), .geometry = std::move(meshes)};
 }
 

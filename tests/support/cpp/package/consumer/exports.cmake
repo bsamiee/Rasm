@@ -8,7 +8,7 @@ if(library MATCHES "[.]dylib$")
     set(language objective-c-header)
 endif()
 execute_process(
-    COMMAND "${compiler}" -extract-api -x ${language} -std=c2y ${sysroot} -I "${include}" --product-name=interface ${headers} -o -
+    COMMAND "${compiler}" -extract-api -x ${language} ${standard} ${sysroot} -I "${include}" --product-name=interface ${headers} -o -
     OUTPUT_VARIABLE interface
     COMMAND_ERROR_IS_FATAL ANY
 )

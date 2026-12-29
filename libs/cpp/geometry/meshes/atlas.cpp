@@ -188,7 +188,7 @@ auto celled(const Atlas& atlas, std::span<const std::uint32_t> items, const Prog
             std::ranges::for_each(cells, std::ref(visit));
         });
     };
-    return binned(std::size_t{atlas.columns()} * atlas.rows(), items.size(), progress, [&](std::size_t index) { return items[index]; }, each_cell);
+    return binned(std::size_t{atlas.columns()} * atlas.rows(), items, progress, each_cell);
 }
 
 auto laid(const std::shared_ptr<const Shape>& shape, const mesh_raster& raster, const Progress& progress) -> std::expected<std::unique_ptr<mesh_atlas>, mesh_status> {

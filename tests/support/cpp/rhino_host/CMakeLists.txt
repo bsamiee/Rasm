@@ -2,20 +2,10 @@ project(rasm-rhino-bench LANGUAGES CXX OBJCXX)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-function(reuse_rhino_headers target)
-    get_target_property(disabled rasm-rhino-objects DISABLE_PRECOMPILE_HEADERS)
-    if(NOT disabled)
-        get_target_property(portable ${target} SOURCES)
-        list(FILTER portable INCLUDE REGEX "[.]cpp$")
-        set_property(SOURCE ${portable} PROPERTY SKIP_PRECOMPILE_HEADERS ON)
-        target_precompile_headers(${target} REUSE_FROM rasm-rhino-objects)
-    endif()
-endfunction()
-
 function(add_rhino_suite target)
     add_folder_executable(${target} ${ARGN})
     target_link_libraries(${target} PRIVATE rasm-rhino-suite rhino_sdk_cpp::OpenImageIO)
-    reuse_rhino_headers(${target})
+    reuse_objcxx_headers(${target} rasm-rhino-objects)
     discover_cases(
         ${target}
         SPEC "[isolated]"
@@ -56,7 +46,7 @@ endfunction()
 function(add_rhino_benchmark target)
     add_folder_executable(${target} ${ARGN})
     target_link_libraries(${target} PRIVATE rasm-rhino-bench)
-    reuse_rhino_headers(${target})
+    reuse_objcxx_headers(${target} rasm-rhino-objects)
 endfunction()
 
 # --- [TARGETS] --------------------------------------------------------------------------
@@ -104,7 +94,7 @@ target_sources(rasm-rhino-document-fixture PUBLIC FILE_SET HEADERS BASE_DIRS .. 
 target_link_libraries(rasm-rhino-document-fixture PUBLIC "$<COMPILE_ONLY:rasm-rhino-objects>" rhino_sdk_cpp::RhCore Boost::scope PRIVATE rasm-background)
 target_frameworks(rasm-rhino-document-fixture PUBLIC CoreFoundation)
 target_frameworks(rasm-rhino-document-fixture PRIVATE Foundation)
-reuse_rhino_headers(rasm-rhino-document-fixture)
+reuse_objcxx_headers(rasm-rhino-document-fixture rasm-rhino-objects)
 
 # --- [SCENES]
 
@@ -117,7 +107,7 @@ target_frameworks(rasm-rhino-scene-fixture INTERFACE Foundation)
 
 add_library(rasm-rhino-suite OBJECT geometry_kernel_run.mm)
 target_link_libraries(rasm-rhino-suite PRIVATE Catch2::Catch2 PUBLIC rasm-rhino-document-fixture)
-reuse_rhino_headers(rasm-rhino-suite)
+reuse_objcxx_headers(rasm-rhino-suite rasm-rhino-objects)
 
 add_library(rasm-rhino-bench INTERFACE)
 target_sources(rasm-rhino-bench INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES runtime.hxx)

@@ -61,8 +61,18 @@ struct Stages {
     const Domain& domain;
     const Environment& environment;
     const Surveys& surveys;
-    std::shared_ptr<const Program> program{};
     Evaluations evaluations{recorder, domain};
+    std::shared_ptr<const Program> program{};
+    std::optional<Placement_maps> placement{};
+    std::uint32_t side{};
+    std::uint32_t parts MEANING("Times smaller a tile beside a cut is, whose surface is formed four times"){1U};
+    bool keeping MEANING("Forms the finished surface, which the next call can go on from"){};
+    bool bare MEANING("Forms it for the search of a cut, which reads nothing measured of its relief"){};
+    bool pricing MEANING("States passes alone, without room for what they write"){};
+    bool sampling{};
+    bool identifying{};
+    bool sampled{};
+    bool losing{};
 
     // --- [PLANS]
 
@@ -80,16 +90,6 @@ struct Stages {
     std::vector<Surface_cut> cuts MEANING("Steps after which tiles are kept, the fewest first"){};
     Cut_place cut_place MEANING("What those tiles are of, by the tiles it is formed in"){};
     std::vector<Pending_tile> unsettled MEANING("Tiles kept by passes the GPU has not ended"){};
-    std::optional<Placement_maps> placement{};
-    std::uint32_t side{};
-    std::uint32_t parts MEANING("Times smaller a tile beside a cut is, whose surface is formed four times"){1U};
-    bool keeping MEANING("Forms the finished surface, which the next call can go on from"){};
-    bool bare MEANING("Forms it for the search of a cut, which reads nothing measured of its relief"){};
-    bool pricing MEANING("States passes alone, without room for what they write"){};
-    bool sampling{};
-    bool identifying{};
-    bool losing{};
-    bool sampled{};
 
     // --- [OPENING]
 

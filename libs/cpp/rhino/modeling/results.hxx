@@ -5,14 +5,12 @@
 #include <expected>
 #include <functional>
 #include <memory>
-#include <ranges>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
-#include "data/outcomes/traversal.hxx"
 #include "rhino/errors.hxx"
 #include "rhino/geometry.hxx"
 
@@ -55,9 +53,7 @@ auto piece_of(const ON_Geometry* _Nullable lent [[clang::lifetimebound]]) -> std
 
 template <std::derived_from<ON_Geometry> Geometry>
 auto pieces_of(std::span<const ON_Geometry* const> lent [[clang::lifetimebound]]) -> std::expected<ON_SimpleArray<const Geometry*>, values::Rhino_error> {
-    return data::outcomes::traverse(lent, piece_of<Geometry>).and_then([](const std::vector<std::reference_wrapper<const Geometry>>& held) static {
-        return values::simple_array_of(held, [](std::reference_wrapper<const Geometry> piece) static { return &piece.get(); });
-    });
+    return values::simple_array_of(lent, [](const ON_Geometry* piece) static { return piece_of<Geometry>(piece).transform([](const Geometry& held) static { return &held; }); });
 }
 
 }

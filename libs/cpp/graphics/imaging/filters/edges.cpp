@@ -9,6 +9,7 @@
 #include <functional>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -56,6 +57,7 @@ using scheduling::within_limits;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto contour_kinds = std::size_t{imaging_contour_kind_silhouette} + 1UZ;
+constexpr auto guides = std::numeric_limits<std::uint64_t>::digits - imaging_contour_role_guide;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -158,7 +160,6 @@ auto planned(const imaging_coherent_lines& stated, const scheduling_request& req
 
 auto carried(const imaging_contours& contours, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr double longest = std::numeric_limits<std::int16_t>::max();
-    constexpr double guides = std::numeric_limits<std::uint64_t>::digits - imaging_contour_role_guide;
     const auto strokes = borrowed(contours.strokes, contours.stroke_count);
     const auto marks = borrowed(contours.marks, contours.mark_count);
     const auto marked = std::ranges::fold_left(strokes | std::views::transform(&imaging_contour_stroke::marks), 0UZ, std::plus{});
@@ -197,15 +198,23 @@ auto line_reach(const imaging_contour_stroke& stroke, float widest) -> std::opti
     return follows && widest <= 0.0F ? std::nullopt : std::optional{Line_reach{.stray = texels(stray), .site = texels(width + beside)}};
 }
 
-auto searched(Plan& plan, const imaging_contours& contours, Resource depth, const Drawn& held, std::uint32_t stroke) -> Resource {
-    const auto count = borrowed(contours.strokes, contours.stroke_count)[stroke].marks;
-    const auto marks = borrowed(contours.marks, contours.mark_count).subspan(held.mark, count);
-    const auto turn_of = [&](std::uint32_t at) { return std::ranges::count(marks.first(at), marks[at].kind, &imaging_contour_mark::kind); };
-    const auto turns = std::ranges::max(std::views::indices(count) | std::views::transform(turn_of)) + 1;
-    return std::ranges::fold_left(std::views::indices(turns), held.marks, [&](Resource prior, std::ptrdiff_t turn) {
+auto searched(Plan& plan, std::span<const imaging_contour_mark> marks, Resource depth, const Drawn& held, std::uint32_t stroke, bool orthographic) -> Resource {
+    struct Turn {
+        std::array<std::uint32_t, contour_kinds> marks{};
+        std::size_t count{};
+    };
+
+    std::array<Turn, guides> turns{};
+    std::array<std::size_t, contour_kinds> counts{};
+    std::ranges::for_each(std::views::enumerate(marks), [&](const auto& entry) {
+        const auto& [at, mark] = entry;
+        auto& turn = turns[counts[mark.kind]++];
+        turn.marks[turn.count++] = static_cast<std::uint32_t>(at);
+    });
+    return std::ranges::fold_left(std::span{turns}.first(std::ranges::max(counts)), held.marks, [&](Resource prior, const Turn& turn) {
         std::array<float, contour_kinds> limits{};
         std::array<Resource, contour_kinds + 2UZ> reads{depth, prior};
-        std::ranges::for_each(std::views::indices(count) | std::views::filter([&](std::uint32_t at) { return turn_of(at) == turn; }), [&](std::uint32_t at) {
+        std::ranges::for_each(std::span{turn.marks}.first(turn.count), [&](std::uint32_t at) {
             const auto& mark = marks[at];
             limits[mark.kind] = mark.limit;
             reads[mark.kind + 2UZ] = plan.supplied(imaging_contour_role_guide + held.mark + at);
@@ -214,7 +223,7 @@ auto searched(Plan& plan, const imaging_contours& contours, Resource depth, cons
             .light = limits[imaging_contour_kind_mask],
             .crease = std::cos(limits[imaging_contour_kind_crease]),
             .bend = limits[imaging_contour_kind_silhouette],
-            .orthographic = contours.sheet.lens.kind == shading_camera_projection_orthographic ? 1U : 0U,
+            .orthographic = orthographic ? 1U : 0U,
             .stroke = stroke + 1U
         };
         return plan.run({.function = "imaging_contour_marks", .cut = scheduling_axis_flags_all},
@@ -234,7 +243,7 @@ auto drawn(const imaging_contours& contours, const scheduling_request& request) 
         const bool last = index + 1U == strokes.size();
         const auto own = borrowed(contours.marks, contours.mark_count).subspan(held.mark, stroke.marks);
         const bool sided = !std::ranges::all_of(own, [](const imaging_contour_mark& mark) static { return mark.kind == imaging_contour_kind_mask; });
-        const auto marks = searched(plan, contours, depth, held, index);
+        const auto marks = searched(plan, own, depth, held, index, contours.sheet.lens.kind == shading_camera_projection_orthographic);
         const imaging_distance_transform sought{
             .threshold = 0.0F, .first = 0b0001U, .second = sided ? 0b0010U : 0U, .complement = 0U, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp, .texel_size = {1.0F, 1.0F}
         };
@@ -247,15 +256,13 @@ auto drawn(const imaging_contours& contours, const scheduling_request& request) 
         sheet.paper = last ? contours.sheet.paper : packed_float4{};
         sheet.widest = stroke.fields != nullptr ? contours.sheet.widest : 0.0F;
         sheet.whole = whole_of(sheet, request);
-        const auto read =
-            reach.transform([](const Line_reach& texels) static { return std::vector{around(texels.stray), around(static_cast<std::uint16_t>(texels.stray + texels.site)), Reach{}, Reach{}}; });
         const auto layer = plan.run({.function = "imaging_contour_drawn", .cut = scheduling_axis_flags_all},
             plan.picture(last ? scheduling_format_any : scheduling_format_rgba16_float),
             {.resources = {labels, marks, held.layer, last ? under : Resource::none},
                 .records = {Record{stroke.line}, Record{sheet}, Record{chain.bytes}},
                 .constants = {chain.form, chain.kinds},
                 .handles = chain.handles(plan, held.picture, 2U),
-                .reach = read.value_or(std::vector<Reach>{})});
+                .reach = reach ? std::vector{around(reach->stray), around(std::saturating_add(reach->stray, reach->site)), Reach{}, Reach{}} : std::vector<Reach>{}});
         return Drawn{.marks = marks, .layer = layer, .mark = held.mark + stroke.marks, .picture = held.picture + chain.pictures};
     };
     plan.deliver(imaging_contour_role_drawing, std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(strokes.size())), Drawn{.picture = first_picture}, over).layer);

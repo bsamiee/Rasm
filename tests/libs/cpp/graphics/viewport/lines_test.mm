@@ -1,7 +1,4 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
+#import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -93,9 +90,9 @@ auto drawn_length(const Scene& scene, const Study& study) -> float {
         .pens = &pen,
         .levels = levels.data()
     };
-    const auto joints = stage.buffer(std::vector<vector_joint>(room));
-    const auto paths = stage.buffer(std::vector<vector_ribbon_path>(room));
-    const auto ribbons = stage.buffer(std::vector<vector_ribbon>(room));
+    NS_VALID_UNTIL_END_OF_SCOPE const id<MTLBuffer> joints = stage.buffer(std::vector<vector_joint>(room));
+    NS_VALID_UNTIL_END_OF_SCOPE const id<MTLBuffer> paths = stage.buffer(std::vector<vector_ribbon_path>(room));
+    NS_VALID_UNTIL_END_OF_SCOPE const id<MTLBuffer> ribbons = stage.buffer(std::vector<vector_ribbon>(room));
     const auto counts = stage.buffer(std::array{viewport_line_counts{}});
     stage.run(viewport_drawing_plan,
         drawing,

@@ -3,7 +3,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Bindings">
-        <_InterfaceDigestScript>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'cmake', 'digest.cmake'))</_InterfaceDigestScript>
+        <InterfaceDigestScript>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'cmake', 'digest.cmake'))</InterfaceDigestScript>
         <_BindingOutputDir Condition="'$(IntermediateOutputPath)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'bindings'))</_BindingOutputDir>
         <_BindingGenerators Condition="'$(DesignTimeBuild)' != 'true'">GenerateBindings;WriteInterfaceDigest</_BindingGenerators>
     </PropertyGroup>
@@ -21,19 +21,14 @@
 
     <ItemGroup Label="Generator" Condition="'@(BindingHeader)' != ''">
         <NxRuntimeInput Include="ClangSharpPInvokeGenerator --version;clang++ -dumpversion" />
+        <UpToDateCheckInput Include="@(InterfaceHeader)" />
         <_BindingTool Include="ClangSharpPInvokeGenerator;ClangSharpPInvokeGenerator.exe;clang++;clang++.exe" />
         <_BindingOption Include="--language=c;--std=c2y;--additional=-Werror;--additional=-ffreestanding;--additional=--target=arm64-apple-macos" />
-        <_BindingOption Include="--config=types=unix;--generate=generated-code=type;--generate=enum-member-type-name=false;--generate=funcs-with-body=false;--generate=file-scoped-namespaces;--with-constant-folded-value=%2a;--log=exclusions" />
+        <_BindingOption Include="--config=types=unix;--generate=generated-code=type;--generate=enum-member-type-name=false;--generate=file-scoped-namespaces;--with-constant-folded-value=%2a;--log=exclusions" />
         <_BindingOption Include="--additional=-Denum_extensibility(...)=;--additional=-Dswift_attr(...)=;--additional=-Dlifetimebound=;--additional=-Dswift_name(...)=" />
-    </ItemGroup>
-
-    <ItemGroup Label="Remappings" Condition="'@(BindingHeader)' != ''">
         <BindingRemap Update="@(BindingRemap)">
             <Declaration Condition="'%(Declaration)' == ''">%(DeclarationPrefix)$([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '(?&lt;=[a-z0-9])(?=[A-Z])', '_').ToLowerInvariant())</Declaration>
         </BindingRemap>
-    </ItemGroup>
-
-    <ItemGroup Label="Declared Types" Condition="'@(BindingHeader)' != ''">
         <_BindingType Include="System.Numerics.Vector2" Declaration="packed_float2" />
         <_BindingType Include="System.Numerics.Vector3" Declaration="packed_float3" />
         <_BindingType Include="System.Numerics.Vector4" Declaration="packed_float4" />
@@ -62,7 +57,7 @@
         <_BindingFunction Include="Round" Declaration="roundevenf" />
         <_BindingFunction Include="ScaleB" Declaration="ldexpf" />
         <_BindingFunction Include="Truncate" Declaration="truncf" />
-        <_BindingBody Include="--generate=funcs-with-body=true;--with-using=%2a=System.Runtime.Intrinsics;--remap=packed_float2.x=X;--remap=packed_float2.y=Y;--remap=packed_float3.x=X;--remap=packed_float3.y=Y;--remap=packed_float3.z=Z;--remap=packed_float4.x=X;--remap=packed_float4.y=Y;--remap=packed_float4.z=Z;--remap=packed_float4.w=W;--remap=simd_float2.x=GetElement(0);--remap=simd_float2.y=GetElement(1);--remap=simd_uint2.x=GetElement(0);--remap=simd_uint2.y=GetElement(1);--remap=simd_float3.x=GetElement(0);--remap=simd_float3.y=GetElement(1);--remap=simd_float3.z=GetElement(2);--remap=simd_float4.x=GetElement(0);--remap=simd_float4.y=GetElement(1);--remap=simd_float4.z=GetElement(2);--remap=simd_float4.w=GetElement(3);--remap=packed_float4x4.rows=GetRow;--remap=__builtin_inff=float.PositiveInfinity;@(_BindingFunction->'--remap=__builtin_%(Declaration)=float.%(Identity)')" />
+        <_BindingBody Include="--with-using=%2a=System.Runtime.Intrinsics;--remap=packed_float2.x=X;--remap=packed_float2.y=Y;--remap=packed_float3.x=X;--remap=packed_float3.y=Y;--remap=packed_float3.z=Z;--remap=packed_float4.x=X;--remap=packed_float4.y=Y;--remap=packed_float4.z=Z;--remap=packed_float4.w=W;--remap=simd_float2.x=GetElement(0);--remap=simd_float2.y=GetElement(1);--remap=simd_uint2.x=GetElement(0);--remap=simd_uint2.y=GetElement(1);--remap=simd_float3.x=GetElement(0);--remap=simd_float3.y=GetElement(1);--remap=simd_float3.z=GetElement(2);--remap=simd_float4.x=GetElement(0);--remap=simd_float4.y=GetElement(1);--remap=simd_float4.z=GetElement(2);--remap=simd_float4.w=GetElement(3);--remap=packed_float4x4.rows=GetRow;--remap=__builtin_inff=float.PositiveInfinity;@(_BindingFunction->'--remap=__builtin_%(Declaration)=float.%(Identity)')" />
     </ItemGroup>
 
     <ItemGroup Label="Bundled Libraries" Condition="'@(BindingHeader->HasMetadata('LibraryPath')->WithoutMetadataValue(`LibraryScope`, `System`))' != ''">
@@ -109,7 +104,7 @@
             <_PublishedHeader Include="@(BindingHeader->WithMetadataValue('MethodClassName', '$(_BindingClass)'))" Condition="'@(_PublishedHeader)' == ''" />
         </ItemGroup>
         <PropertyGroup>
-            <_InterfaceDigestCommand Condition="'@(_BindingLibrary)' != ''">cmake -Dinterface_headers:STRING=&quot;@(_PublishedHeader->'%(FullPath)')&quot; @(_BindingLibrary->'-Dinterface_root:PATH=&quot;%(IncludeDirectory)&quot; -Dinterface_output:STRING=%(Identity).interface') &quot;-Dinterface_content:STRING=@digest@\n@header_lines@&quot; -P &quot;$(_InterfaceDigestScript)&quot;</_InterfaceDigestCommand>
+            <_InterfaceDigestCommand>cmake -Dinterface_headers:STRING=&quot;@(_PublishedHeader->'%(FullPath)')&quot; @(_BindingLibrary->'-Dinterface_root:PATH=&quot;%(IncludeDirectory)&quot; -Dinterface_output:STRING=%(Identity).interface') &quot;-Dinterface_content:STRING=@digest@\n@header_lines@&quot; -P &quot;$(InterfaceDigestScript)&quot;</_InterfaceDigestCommand>
             <_InterfaceDigestCommand Condition="$([MSBuild]::IsOSUnixLike())">$(_InterfaceDigestCommand.Replace('$', '\$'))</_InterfaceDigestCommand>
         </PropertyGroup>
         <ItemGroup>
@@ -139,6 +134,7 @@
             <_BindingToolFile Include="$([Microsoft.Build.Utilities.ToolLocationHelper]::FindRootFolderWhereAllFilesExist('$(_BindingToolFolders)', '%(_BindingTool.Identity)'))/%(_BindingTool.Identity)" />
             <_BindingToolBuild Include="$([MSBuild]::ValueOrDefault('$([System.IO.FileInfo]::new(`%(_BindingToolFile.FullPath)`).LinkTarget)', '%(_BindingToolFile.FullPath) %(_BindingToolFile.ModifiedTime)'))" Condition="Exists('%(_BindingToolFile.FullPath)')" /> <!-- Package stores link each build of a tool from a path of its own -->
             <_BindingArgument Include="@(_BindingToolBuild->'# %(Identity)');@(_BindingOption)" MethodClassName="%(_BindingSet.Identity)" />
+            <_BindingArgument Include="--generate=funcs-with-body=%(_BindingSet.Bodies)" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="@(_BindingBody)" MethodClassName="%(_BindingSet.Identity)" Condition="'%(_BindingSet.Bodies)' == 'true'" />
             <_BindingArgument Include="@(BindingAccess->'--with-access-specifier=%(Identity)=%(Access)')" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="--namespace=%(_BindingSet.Namespace);--method-class-name=%(_BindingSet.Identity);--with-access-specifier=%2a=%(_BindingSet.Access);--output=%(_BindingSet.Identity)/source" MethodClassName="%(_BindingSet.Identity)" />
@@ -249,7 +245,7 @@
     </Target>
 
     <Target Name="WriteInterfaceDigest" DependsOnTargets="ListInterfaceHeaders" Condition="'@(_InterfaceJob)' != ''"
-            Inputs="@(_PublishedHeader);@(_InterfaceHeader);@(_InterfaceJob->'$(_BindingOutputDir)%(Identity).inputs');$(_BindingOutputDir)%(MethodClassName).interface;$(_BindingOutputDir)%(MethodClassName).InterfaceDigest.g.cs;$(MSBuildThisFileFullPath);$(_InterfaceDigestScript)"
+            Inputs="@(_PublishedHeader);@(_InterfaceHeader);@(_InterfaceJob->'$(_BindingOutputDir)%(Identity).inputs');$(_BindingOutputDir)%(MethodClassName).interface;$(_BindingOutputDir)%(MethodClassName).InterfaceDigest.g.cs;$(MSBuildThisFileFullPath);$(InterfaceDigestScript)"
             Outputs="$(_BindingOutputDir)%(MethodClassName).digest">
         <Error Condition="'@(_InterfaceJob->WithMetadataValue(`IncludeDirectory`, ``))' != ''" Text="$(MSBuildProjectName) binds library set @(_InterfaceJob) without IncludeDirectory, which must equal the HEADERS file set BASE_DIRS of its native library for its interface digest to match that library" />
         <Exec Command="%(_InterfaceJob.Command)" WorkingDirectory="$(_BindingOutputDir)" StandardOutputImportance="low" />
@@ -339,7 +335,7 @@
             <_MissingBinding Remove="@(_CompiledBinding)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" Condition="'@(_MissingBinding)' != '' and '@(_CompiledBinding)' != ''" />
             <Compile Include="@(_CompiledBinding)" />
             <FileWrites Include="@(_ExpectedBinding);@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).digest');@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).interface');@(_BindingInputs);@(_BindingSet->'$(_BindingOutputDir)%(Identity).headers')" />
-            <_StaleBinding Include="$(_BindingOutputDir)*.g.cs;$(_BindingOutputDir)*.inputs;$(_BindingOutputDir)*.headers;$(_BindingOutputDir)*.digest" Condition="'$(DesignTimeBuild)' != 'true'" />
+            <_StaleBinding Include="$(_BindingOutputDir)*.g.cs;$(_BindingOutputDir)*.inputs;$(_BindingOutputDir)*.headers;$(_BindingOutputDir)*.digest;$(_BindingOutputDir)*.interface" Condition="'$(DesignTimeBuild)' != 'true'" />
             <_StaleBinding Remove="@(FileWrites)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" Condition="'@(_StaleBinding)' != ''" />
         </ItemGroup>
         <Error Condition="'@(_MissingBinding)' != ''" Text="$(MSBuildProjectName) lacks generated binding files: @(_MissingBinding, ', ')" />

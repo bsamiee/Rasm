@@ -3,12 +3,8 @@
 #ifdef __APPLE__
 #include <os/clock.h>
 #include <os/os_sync_wait_on_address.h>
-#elifdef _WIN32
-#include <condition_variable>
 #else
-#include <pthread.h>
-
-#include <ctime>
+#include <condition_variable>
 #endif
 
 #include <algorithm>
@@ -40,7 +36,7 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto nanoseconds = 1.0e9;
+constexpr auto nanoseconds = static_cast<double>(std::chrono::nanoseconds::period::den);
 constexpr auto most_timings = 64UZ;
 constexpr auto unproven_share = 0.125;
 constexpr auto trial_spare = 4.0;
@@ -71,36 +67,19 @@ auto wake(std::int64_t& place) -> void { os_sync_wake_by_address_all(&place, siz
 #else
 struct Clock_changes {
     mutable std::mutex lock{};
-#ifdef _WIN32
     mutable std::condition_variable changed{};
-#else
-    mutable pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
-#endif
 };
 
-constinit const Clock_changes clocks{};
+[[clang::no_destroy]] constinit const Clock_changes clocks{};
 
 auto wait(std::int64_t& place, std::int64_t held, std::chrono::steady_clock::time_point now, std::int64_t most) -> void {
-    const auto deadline = now + std::chrono::nanoseconds{most};
-#ifdef _WIN32
     std::unique_lock guard{clocks.lock};
-    clocks.changed.wait_until(guard, deadline, [&] { return read(place) != held; });
-#else
-    const std::scoped_lock guard{clocks.lock};
-    const auto end = read(place) == held ? deadline : std::chrono::steady_clock::time_point{};
-    const auto seconds = std::chrono::floor<std::chrono::seconds>(end);
-    const timespec until{.tv_sec = seconds.time_since_epoch().count(), .tv_nsec = std::chrono::duration_cast<std::chrono::nanoseconds>(end - seconds).count()};
-    pthread_cond_clockwait(&clocks.changed, clocks.lock.native_handle(), CLOCK_MONOTONIC, &until);
-#endif
+    clocks.changed.wait_until(guard, now + std::chrono::nanoseconds{most}, [&] { return read(place) != held; });
 }
 
 auto wake(std::int64_t&) -> void {
     const std::unique_lock guard{clocks.lock};
-#ifdef _WIN32
     clocks.changed.notify_all();
-#else
-    pthread_cond_broadcast(&clocks.changed);
-#endif
 }
 #endif
 
@@ -148,9 +127,10 @@ auto Turn::acquire(bool committing) -> std::expected<void, Failure> {
     }).transform([](bool) static {});
 }
 
-auto Turn::land(std::chrono::steady_clock::time_point ended, double measured) -> Taken {
-    const auto occupied = scheduling_clock_occupied(clock_.get(), committed_, stamp(ended), &measured);
-    scheduling_clock_land(clock_.get(), pace_, stamp(ended), std::exchange(claim_, 0), occupied);
+auto Turn::land(double measured) -> Taken {
+    const auto at = stamp(now_());
+    const auto occupied = scheduling_clock_occupied(clock_.get(), committed_, at, &measured);
+    scheduling_clock_land(clock_.get(), pace_, at, std::exchange(claim_, 0), occupied);
     return {.occupied = occupied, .measured = measured > 0.0 ? std::optional{measured} : std::nullopt};
 }
 

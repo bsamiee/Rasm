@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Metal/Metal.h>
+#import <Metal/Metal.h>
 
 #include <functional>
 #include <memory>

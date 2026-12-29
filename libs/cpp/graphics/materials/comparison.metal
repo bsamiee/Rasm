@@ -1,5 +1,5 @@
 #include "bake.h"
-#include "baking/region.h"
+#include "graphics/materials/baking/region.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/properties.h"

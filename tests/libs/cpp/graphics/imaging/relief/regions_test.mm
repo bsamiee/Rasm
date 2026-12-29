@@ -189,7 +189,7 @@ TEST_CASE("Regions match a flood fill on a sheet and a torus in membership, key,
         const Supplied elements{.role = imaging_region_role_elements, .object = stage.numbered([&](std::uint32_t x, std::uint32_t y) { return field.elements[y * stage.size.width + x]; })};
         const auto named = stage.target(MTLPixelFormatRGBA32Uint);
         stage.run(imaging_regions_plan, asked, {.role = imaging_region_role_numbers, .object = named}, {values, elements});
-        const auto numbers = stage.texels<std::array<std::uint32_t, 4>>(named);
+        const auto numbers = test::metal::Operation_stage::texels<std::array<std::uint32_t, 4>>(named);
         const auto regions = stage.items<imaging_region>(imaging_regions_plan, asked, imaging_region_role_regions, capacity, {values, elements});
         const auto placed = stage.picture(imaging_regions_plan, asked, imaging_region_role_places, {values, elements});
         const auto entry = [](const std::array<std::uint32_t, 4>& number) static { return number[0]; };
@@ -260,10 +260,10 @@ TEST_CASE("Regions past the capacity are counted, leave their texels empty and w
     const auto asked = search(shading_texture_wrap_clamp, false, capacity);
     const auto regions = stage.items<imaging_region>(imaging_regions_plan, asked, imaging_region_role_regions, capacity + 1U, {values});
     const auto held = std::views::indices(width * height) | std::views::transform([](std::uint32_t at) static { return at < width && at % 2U == 0U ? at / 2U + 1U : 0U; });
-    CHECK(stage.items<std::uint32_t>(imaging_regions_plan, asked, imaging_region_role_counts, 2U * height, {values})[height] == 16U);
+    CHECK(stage.items<std::uint32_t>(imaging_regions_plan, asked, imaging_region_role_counts, 2UZ * height, {values})[height] == 16U);
     const auto entries = stage.target(MTLPixelFormatR32Uint);
     stage.run(imaging_regions_plan, asked, {.role = imaging_region_role_entries, .object = entries}, {values});
-    CHECK(std::ranges::equal(stage.texels<std::uint32_t>(entries), held));
+    CHECK(std::ranges::equal(test::metal::Operation_stage::texels<std::uint32_t>(entries), held));
     CHECK(regions[capacity - 1U].key == width - 2U);
     CHECK(regions[capacity].key == 0U);
 }

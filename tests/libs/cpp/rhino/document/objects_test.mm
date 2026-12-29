@@ -77,8 +77,8 @@ TEST_CASE("An unreadable archive and a different object type have distinct refus
     const auto version = ON_BinaryArchive::CurrentArchiveVersion();
     ON_Write3dmBufferArchive archive{0U, 0U, version, ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(version), ON::Version())};
     REQUIRE(archive.WriteObject(ON_Point{ON_3dPoint::Origin}));
-    const auto [count, expected] =
-        GENERATE_COPY(table<std::size_t, rhino::values::Rhino_error>({{archive.SizeOfArchive(), rhino::values::Rhino_error::mismatched}, {1UZ, rhino::values::Rhino_error::invalid}}));
+    const auto size = archive.SizeOfArchive();
+    const auto [count, expected] = GENERATE_COPY(table<std::size_t, rhino::values::Rhino_error>({{size, rhino::values::Rhino_error::mismatched}, {1UZ, rhino::values::Rhino_error::invalid}}));
     CAPTURE(count);
     const auto read = rhino::values::archived<ON_3dmObjectAttributes>(
         {.data = static_cast<const std::uint8_t*>(archive.Buffer()), .count = count, .version = archive.Archive3dmVersion(), .opennurbs = archive.ArchiveOpenNURBSVersion()});

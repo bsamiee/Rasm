@@ -12,7 +12,6 @@
 #include <functional>
 #include <memory>
 #include <optional>
-#include <ranges>
 #include <span>
 #include <stop_token>
 #include <utility>
@@ -295,8 +294,7 @@ extern "C" rhino_status rhino_viewport_settings_add(rhino_session* session, cons
 
 extern "C" rhino_status rhino_display_list_add(
     rhino_session* session, const rhino_display_list* list, rhino_display_callbacks callbacks, rhino_handle* handle, rhino_refused_row* _Nullable refused) noexcept {
-    const auto detail = borrowed(refused);
-    std::ranges::fill(detail, rhino_refused_row{});
+    const auto detail = values::cleared(refused);
     return entry<&Session::widgets, &widgets::State::scene>(
         session,
         borrowed(handle),
@@ -307,8 +305,7 @@ extern "C" rhino_status rhino_display_list_add(
 }
 
 extern "C" rhino_status rhino_display_list_define(rhino_session* session, rhino_handle handle, const rhino_display_list* list, rhino_refused_row* _Nullable refused) noexcept {
-    const auto detail = borrowed(refused);
-    std::ranges::fill(detail, rhino_refused_row{});
+    const auto detail = values::cleared(refused);
     return entry<&Session::widgets, &widgets::State::scene>(
         session, [handle, detail](widgets::Scene& held, const rhino_display_list& spec) { return widgets::define_list(held, handle, spec, widgets::Clock::now(), detail); }, borrowed(list));
 }

@@ -363,15 +363,14 @@ auto add_localizer(ON_MorphControl& control, const rhino_localizer& localizer) -
                     return values::line_of(shape.axis).transform([&](ON_Line axis) { return control.AddCylinderLocalizer(axis, support, falloff); });
                 },
                 [&](magic_enum::enum_constant<rhino_localizer_kind_box>) -> std::expected<bool, values::Rhino_error> {
-                    return values::check(std::bit_cast<ON_BoundingBox>(shape.box)).transform([&](ON_BoundingBox box) { return control.AddBoxLocalizer(box, support, falloff); });
+                    return values::bounding_box_of(shape.box).transform([&](const ON_BoundingBox& box) { return control.AddBoxLocalizer(box, support, falloff); });
                 },
                 [&](magic_enum::enum_constant<rhino_localizer_kind_plane>) -> std::expected<bool, values::Rhino_error> {
                     return values::plane_of(shape.plane).transform([&](const ON_Plane& plane) { return control.AddPlaneLocalizer(plane, support, falloff); });
                 },
                 [&](magic_enum::enum_constant<rhino_localizer_kind_convex>) -> std::expected<bool, values::Rhino_error> {
                     return values::elements_of(shape.convex.planes, shape.convex.count)
-                        .and_then([](std::span<const rhino_plane> planes) static { return traverse(planes, values::plane_of); })
-                        .and_then([](const std::vector<ON_Plane>& planes) static { return values::simple_array_of(planes); })
+                        .and_then([](std::span<const rhino_plane> planes) static { return values::simple_array_of(planes, values::plane_of); })
                         .transform([&](const ON_SimpleArray<ON_Plane>& planes) { return planes.Count() > 0 && control.AddConvexPolygonLocalizer(planes, support, falloff); });
                 }
             });
@@ -459,7 +458,6 @@ auto answer_pair(rhino_control_definition definition, const Geometry& origin, co
 }
 
 auto answer_cage(rhino_control_definition definition, const Lattice& lattice, const rhino_rows& receiver, const rhino_rows& guides) -> std::expected<void, values::Rhino_error> {
-    definition.kind = rhino_control_kind_cage;
     definition.shape.cage = {
         .cage = lattice.cage, .homogeneous_points = lattice.points.data(), .coordinate_count = lattice.points.size(), .knots = lattice.knots.data(), .knot_count = lattice.knots.size()
     };
@@ -512,7 +510,7 @@ extern "C" rhino_status rhino_morph_control_read(const ON_Geometry* geometry, rh
             const auto held = borrowed(ON_MorphControl::Cast(&lent));
             return held ? read_control(*held, receiver, guides) : values::as<ON_NurbsCage>(lent).and_then([&](const ON_NurbsCage& cage) {
                 return frame_of(cage).and_then([&cage](const ON_Xform& world_to_parameter) { return read_cage(cage, world_to_parameter); }).and_then([&](const Lattice& lattice) {
-                    return answer_cage({}, lattice, receiver, guides);
+                    return answer_cage({.kind = rhino_control_kind_cage}, lattice, receiver, guides);
                 });
             });
         },

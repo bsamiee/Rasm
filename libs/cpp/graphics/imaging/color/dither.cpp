@@ -40,7 +40,7 @@ auto carried(const imaging_dither& dither, const scheduling_request& request) ->
         const bool reads = threshold.source == imaging_threshold_screen || threshold.source == imaging_threshold_picture;
         const double least = threshold.source == imaging_threshold_masks && !includes(request.held, imaging_dither_role_thresholds) ? 1.0 : 0.0;
         return every(supplies(request, imaging_dither_role_thresholds, "thresholds", reads), within("mask.frames", dither.mask.frames, least, imaging_noise_mask_limit_texels)).and_then([&] {
-            const auto texels = std::uint64_t{dither.mask_side} * dither.mask_side * dither.mask.frames;
+            const auto texels = static_cast<double>(dither.mask_side) * dither.mask_side * dither.mask.frames;
             return within("mask_side", texels, least, imaging_noise_mask_limit_texels);
         });
     };
@@ -93,12 +93,10 @@ auto dithered(Plan& plan, const imaging_dither& dither, Resource scene, Resource
     };
     const auto thresholds = masks ? plan.prepared(imaging_dither_role_thresholds, content, made) : plan.supplied(imaging_dither_role_thresholds, plane(scheduling_format_any, 0U, 0U));
     rounding.dither.frames = masks && !plan.holds(imaging_dither_role_thresholds) ? dither.mask.frames : rounding.dither.frames;
-    const auto handles = std::views::single(Handle{.record = 0U, .offset = offsetof(imaging_quantized, dither) + offsetof(imaging_dither_thresholds, thresholds), .texture = thresholds})
-                         | std::views::filter([](const Handle& handle) static { return handle.texture != Resource::none; })
-                         | std::ranges::to<std::vector>();
+    const Handle handle{.record = 0U, .offset = offsetof(imaging_quantized, dither) + offsetof(imaging_dither_thresholds, thresholds), .texture = thresholds};
     plan.output({.function = "imaging_dithered", .weight = 1.0F + static_cast<float>(rounding.mixture)},
         picture,
-        {.resources = {scene, palette}, .records = {Record{rounding}}, .handles = handles, .reach = {Reach{}, Reach{}}});
+        {.resources = {scene, palette}, .records = {Record{rounding}}, .handles = std::vector(thresholds == Resource::none ? 0UZ : 1UZ, handle), .reach = {Reach{}, Reach{}}});
 }
 
 auto planned(const imaging_dither& dither, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

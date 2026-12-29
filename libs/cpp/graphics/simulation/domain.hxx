@@ -12,6 +12,7 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "domain.h"
+#include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/pictures.h"
@@ -38,14 +39,14 @@ struct Fourier_grid {
     std::uint32_t radix{16U};
     std::uint32_t samples{32U * radix};
 
-    auto transform(scheduling::Plan& plan, const std::string& function, scheduling::Resource into, scheduling::Resource from, const scheduling::Reads& reads) const -> void {
+    auto transform(scheduling::Plan& plan, scheduling::Control_name function, scheduling::Resource into, scheduling::Resource from, const scheduling::Reads& reads) const -> void {
         const auto lanes = std::max(length / radix, 1U);
         const auto lines = std::clamp(samples / std::max(length, radix), 1U, rows);
         const auto cut = planes > 1U ? static_cast<scheduling_axis_flags>(scheduling_axis_flags_y | scheduling_axis_flags_z) : scheduling_axis_flags_y;
         const auto inplace = into == from;
         const auto target = scheduling::texture(0U, into, inplace ? scheduling_access_updated : scheduling_access_written);
         const auto scratch = scheduling::memory(0U, std::uint64_t{2U} * length * lines * sizeof(packed_float4));
-        plan.add({.function = function.c_str(), .grid = {lanes, rows, planes}, .group = {lanes, lines, 1U}, .cut = cut},
+        plan.add({.function = function.text, .grid = {lanes, rows, planes}, .group = {lanes, lines, 1U}, .cut = cut},
             inplace ? std::vector{target, scratch} : std::vector{target, scheduling::texture(1U, from), scratch},
             reads);
     }

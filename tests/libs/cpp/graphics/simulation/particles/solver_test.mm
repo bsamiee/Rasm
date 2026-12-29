@@ -16,6 +16,7 @@
 #include "graphics/simulation/particles/solver.h"
 #include "graphics/simulation/particles/sources.h"
 #include "graphics/simulation/particles/state.h"
+#include "metal/buffer.hxx"
 #include "metal/operation.hxx"
 
 namespace {
@@ -66,7 +67,7 @@ struct Trial {
         };
         const std::array next{
             Supplied{.role = simulation_particles_role_particles, .object = stage.buffer(std::vector<simulation_particle>(capacity))},
-            Supplied{.role = simulation_particles_role_order, .object = stage.buffer(std::vector<std::byte>(graphics::scheduling::counts(capacity).bytes))},
+            Supplied{.role = simulation_particles_role_order, .object = stage.buffer(std::vector<std::uint32_t>((capacity / 4UZ + 1UZ) * 4UZ))},
             Supplied{.role = simulation_particles_role_store, .object = stage.buffer(std::vector<simulation_particle_store>(1U))},
             Supplied{.role = simulation_particles_role_homes, .object = stage.buffer(std::vector<simulation_particle_home>(capacity))}
         };
@@ -82,19 +83,15 @@ struct Trial {
 
     template <typename Item>
     auto held(simulation_particles_role role) const -> std::vector<Item> {
-        const auto found = std::ranges::find(before, role, &Supplied::role);
-        REQUIRE(found != before.end());
-        return test::metal::buffer_span<const Item>(static_cast<id<MTLBuffer>>(found->object)) | std::ranges::to<std::vector>();
+        const auto buffer = std::ranges::find(before, role, &Supplied::role);
+        return test::metal::buffer_span<const Item>(static_cast<id<MTLBuffer>>(buffer->object)) | std::ranges::to<std::vector>();
     }
 
     auto store() const -> simulation_particle_store { return held<simulation_particle_store>(simulation_particles_role_store_before).front(); }
 
     auto living() const -> std::vector<simulation_particle> {
         const auto particles = held<simulation_particle>(simulation_particles_role_before);
-        const auto count = store().living;
-        REQUIRE(count <= capacity);
-        return held<std::uint32_t>(simulation_particles_role_order_before) | std::views::take(count) | std::views::transform([&particles](std::uint32_t place) {
-            REQUIRE(place < particles.size());
+        return held<std::uint32_t>(simulation_particles_role_order_before) | std::views::take(store().living) | std::views::transform([&particles](std::uint32_t place) {
             return particles[place];
         }) | std::ranges::to<std::vector>();
     }

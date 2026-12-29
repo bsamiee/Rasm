@@ -46,11 +46,10 @@ TEST_CASE("A normal map gives back the heights it was made from, on a tile of an
     const auto found = stage.picture(imaging_relief_plan, relief, imaging_relief_role_heights, {{.role = imaging_relief_role_normals, .object = normals}});
     const auto mean = std::ranges::fold_left(found | std::views::transform([](const auto& texel) static { return double{texel[0]}; }), 0.0, std::plus{}) / (width * height);
     std::ranges::for_each(std::views::indices(width * height), [&](std::uint32_t at) {
-        const auto x = at % width;
-        const auto y = at / width;
-        const double u = turn * x / width;
-        const double v = turn * y / height;
-        CAPTURE(x, y);
+        const double u = turn * (at % width) / width;
+        const auto row = at / width;
+        const double v = turn * row / height;
+        CAPTURE(at % width, row);
         CHECK(std::abs(double{found[at][0]} - mean - amplitude * (std::sin(u + v) + 0.5 * std::cos(2.0 * u - v) + 0.25 * std::sin(3.0 * v))) < 0.02 * amplitude);
     });
 }
@@ -66,7 +65,7 @@ TEST_CASE("A mip level of normals keeps the mean slope, and states how the slope
         std::array{Supplied{.role = imaging_relief_role_normal_levels, .object = normals}, Supplied{.role = imaging_relief_role_spread_levels, .object = spreads}},
         std::array{Supplied{.role = imaging_relief_role_heights, .object = ridged}});
     const auto holds = [&](id<MTLTexture> levels, const std::array<double, 4>& expected) {
-        std::ranges::for_each(stage.texels<std::array<float, 4>>(levels, 2U) | std::views::drop(4) | std::views::take(8),
+        std::ranges::for_each(test::metal::Operation_stage::texels<std::array<float, 4>>(levels, 2U) | std::views::drop(4) | std::views::take(8),
             [&](const auto& texel) { CHECK_THAT(texel, Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-3})); });
     };
     holds(normals, {0.0, 0.5 / std::hypot(0.5, 1.0), 1.0 / std::hypot(0.5, 1.0), 1.0});
@@ -87,7 +86,7 @@ TEST_CASE("A hole in a slope counts for nothing far off, and beside it normals a
     const auto normals = stage.picture(imaging_relief_plan, relief, imaging_relief_role_normals, {heights});
     const auto downhill = stage.picture(imaging_relief_plan, relief, imaging_relief_role_flow, {heights});
     const double length = std::hypot(rise, 1.0);
-    CHECK_THAT(stage.texels<float>(levels, 3U), Catch::Matchers::RangeEquals(std::array{3.3 * rise, 11.7 * rise, 3.3 * rise, 11.7 * rise}, test::Tolerance{1e-3}));
+    CHECK_THAT(test::metal::Operation_stage::texels<float>(levels, 3U), Catch::Matchers::RangeEquals(std::array{3.3 * rise, 11.7 * rise, 3.3 * rise, 11.7 * rise}, test::Tolerance{1e-3}));
     std::ranges::for_each(std::views::indices(side * side), [&](std::uint32_t at) {
         const auto x = at % side;
         const auto y = at / side;
@@ -137,8 +136,8 @@ TEST_CASE("Levels of an uneven field are the mean of the heights under them, a h
         {{.role = imaging_relief_role_heights, .object = field}});
     const auto held = std::views::indices(count) | std::views::filter([&](std::uint32_t at) { return at != hole; }) | std::views::transform(signal) | std::ranges::to<std::vector>();
     CAPTURE(hole);
-    CHECK_THAT(
-        double{stage.texels<float>(levels, levels.mipmapLevelCount - 1U).front()}, Catch::Matchers::WithinAbs(std::ranges::fold_left(held, 0.0, std::plus{}) / static_cast<double>(held.size()), 2e-3));
+    CHECK_THAT(double{test::metal::Operation_stage::texels<float>(levels, levels.mipmapLevelCount - 1U).front()},
+        Catch::Matchers::WithinAbs(std::ranges::fold_left(held, 0.0, std::plus{}) / static_cast<double>(held.size()), 2e-3));
 }
 
 TEST_CASE("Principal curvatures of a quadric come back in order and point along the most convex", "[gpu][relief]") {

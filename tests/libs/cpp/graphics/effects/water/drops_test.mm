@@ -1,3 +1,5 @@
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -51,7 +53,7 @@ auto drops_after(std::size_t steps) -> std::vector<double> {
     });
     const auto held = (__bridge id<MTLBuffer>)graphics_stream_resource_read(stream, effect_drops_role_drops);
     REQUIRE(held != nil);
-    const id<MTLBuffer> read = [stage.device newBufferWithLength:held.length options:MTLResourceStorageModeShared];
+    NS_VALID_UNTIL_END_OF_SCOPE const id<MTLBuffer> read = [stage.device newBufferWithLength:held.length options:MTLResourceStorageModeShared];
     REQUIRE(read != nil);
     const id<MTLCommandBuffer> commands = [[stage.device newCommandQueue] commandBuffer];
     const id<MTLBlitCommandEncoder> copy = [commands blitCommandEncoder];

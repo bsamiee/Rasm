@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Metal/MTLPixelFormat.h>
+#include <simd/vector_types.h>
 
 #include <bit>
 #include <cstddef>
@@ -55,17 +56,22 @@ inline auto argb_of(const ON_Color& color) -> std::uint32_t { return std::bytesw
 
 // --- [PIXELS]
 
+inline auto fits(const rhino_region& region, ON_2iSize extent) -> bool {
+    const auto [left, top, width, height] = region;
+    return left >= 0 && top >= 0 && width > 0 && height > 0 && std::int64_t{left} + width <= extent.cx && std::int64_t{top} + height <= extent.cy;
+}
+
 constexpr auto layout_of(rhino_pixel_format format) noexcept -> std::expected<Pixel_layout, Rhino_error> {
     using enum CRhinoDisplayEngine::PixelFormat;
     switch (format) {
     case rhino_pixel_format_rgba32f:
-        return Pixel_layout{.metal = MTLPixelFormatRGBA32Float, .engine = RGBA32F, .bytes = 16U};
+        return Pixel_layout{.metal = MTLPixelFormatRGBA32Float, .engine = RGBA32F, .bytes = sizeof(simd_float4)};
     case rhino_pixel_format_rgba16f:
-        return Pixel_layout{.metal = MTLPixelFormatRGBA16Float, .engine = RGBA16F, .bytes = 8U};
+        return Pixel_layout{.metal = MTLPixelFormatRGBA16Float, .engine = RGBA16F, .bytes = sizeof(simd_half4)};
     case rhino_pixel_format_rgba8:
-        return Pixel_layout{.metal = MTLPixelFormatRGBA8Unorm, .engine = RGBA8, .bytes = 4U};
+        return Pixel_layout{.metal = MTLPixelFormatRGBA8Unorm, .engine = RGBA8, .bytes = sizeof(simd_uchar4)};
     case rhino_pixel_format_bgra8:
-        return Pixel_layout{.metal = MTLPixelFormatBGRA8Unorm, .engine = BGRA8, .bytes = 4U};
+        return Pixel_layout{.metal = MTLPixelFormatBGRA8Unorm, .engine = BGRA8, .bytes = sizeof(simd_uchar4)};
     }
     return std::unexpected{Rhino_error::invalid};
 }

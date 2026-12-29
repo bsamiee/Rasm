@@ -31,13 +31,8 @@
 namespace rhino::viewport {
 
 struct Displays;
-struct Side;
-
-}
-
-namespace rhino::viewport {
-
 struct Pick_filters;
+struct Side;
 
 }
 
@@ -131,17 +126,6 @@ struct State {
     std::unique_ptr<viewport::Pick_filters> filters;
 };
 
-struct Idle_work {
-    Idle_work() = default;
-    Idle_work(const Idle_work&) = delete;
-    auto operator=(const Idle_work&) -> Idle_work& = delete;
-    Idle_work(Idle_work&&) = delete;
-    auto operator=(Idle_work&&) -> Idle_work& = delete;
-    virtual ~Idle_work();
-
-    virtual auto perform(Clock::time_point now) -> bool = 0;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [SCENES]
@@ -227,21 +211,12 @@ inline auto object_ids(std::span<const rhino_uuid> ids) -> ON_UuidList {
     return objects;
 }
 
-auto when_idle(const ON_UUID& product, std::unique_ptr<Idle_work> work) -> void;
+auto when_idle(const ON_UUID& product, std::function<bool(Clock::time_point)> work) -> void;
 
-template <typename Work>
-    requires std::invocable<Work&, Clock::time_point> && std::same_as<std::invoke_result_t<Work&, Clock::time_point>, bool>
+template <std::move_constructible Work>
+    requires(!std::copy_constructible<Work>) && std::invocable<Work&, Clock::time_point>
 auto when_idle(const ON_UUID& product, Work work) -> void {
-    struct Pending final : Idle_work {
-        explicit Pending(Work operation)
-            : work{std::move(operation)} {}
-
-        auto perform(Clock::time_point now) -> bool override { return std::invoke(work, now); }
-
-        Work work;
-    };
-
-    when_idle(product, std::make_unique<Pending>(std::move(work)));
+    when_idle(product, [task = std::make_shared<Work>(std::move(work))](Clock::time_point now) { return std::invoke(*task, now); });
 }
 
 auto add(State& state, const rhino_host& host, Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;

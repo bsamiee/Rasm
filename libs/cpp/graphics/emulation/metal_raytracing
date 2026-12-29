@@ -5,15 +5,25 @@
 namespace metal::raytracing {
 
 struct instancing {};
+
 struct triangle_data {};
+
 struct curve_data {};
+
 struct world_space_data {};
+
 struct primitive_motion {};
+
 struct instance_motion {};
+
 struct extended_limits {};
+
 struct intersection_function_buffer {};
+
 struct user_data {};
+
 struct opaque_primitive {};
+
 struct intersection_function_buffer_arguments {
     const void* intersection_function_buffer;
     std::size_t intersection_function_buffer_size;

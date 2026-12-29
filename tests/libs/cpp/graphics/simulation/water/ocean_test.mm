@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -15,14 +11,15 @@
 #include <ranges>
 #include <vector>
 
-#include "../library.hxx"
+#include "graphics/simulation/library.hxx"
 #include "graphics/simulation/water/ocean.h"
+#include "metal/operation.hxx"
 
 namespace {
 
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
-using test::simulation::done;
+using test::metal::done;
 using test::simulation::Library;
 using test::simulation::made;
 using test::simulation::World;
@@ -69,7 +66,7 @@ TEST_CASE_METHOD(Library, "a wind that has blown long enough raises the sea meas
         grown.fetch = 1e7F;
         grown.seed = seed;
         const World world{*this, {.frame = 1.0 / 60.0, .history = 0U}};
-        const auto ocean = made(simulation_ocean_create, simulation_ocean_destroy, world.held.get(), &grown, side);
+        const auto ocean = made<simulation_ocean_destroy>(simulation_ocean_create, world.held.get(), &grown, side);
         world.reach(1.0);
         const auto frame = world.frame();
         simulation_ocean_planes planes{};
@@ -85,9 +82,9 @@ TEST_CASE_METHOD(Library, "a wind that has blown long enough raises the sea meas
 TEST_CASE_METHOD(Library, "foam that drifts is the same played to and returned to, across a cut of its half life, and halves in it once the sea is still", "[native][gpu][simulation]") {
     const World world{*this, {.frame = 1.0 / 60.0, .history = 1ULL << 22U}};
     auto sea = blown(12.0F);
-    const auto ocean = made(simulation_ocean_create, simulation_ocean_destroy, world.held.get(), &sea, side);
+    const auto ocean = made<simulation_ocean_destroy>(simulation_ocean_create, world.held.get(), &sea, side);
     simulation_foam_scene scene{.ocean = ocean.get(), .foam = {.window = {.size = 60.0F, .rings = 2U}, .breaking = {0.05F, 0.4F}, .drift = {0.7F, -0.3F}, .half_life = 0.25F}};
-    const auto foams = made(simulation_foams_create, simulation_foams_destroy, world.held.get(), &scene, 64U);
+    const auto foams = made<simulation_foams_destroy>(simulation_foams_create, world.held.get(), &scene, 64U);
     const auto age_at = [&](double time) {
         world.reach(time);
         const auto frame = world.frame();

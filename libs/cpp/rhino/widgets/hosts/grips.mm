@@ -406,15 +406,9 @@ private:
                      : motion.kind == rhino_motion_kind_outward                    ? station_of(reader, motion)
                                                                                    : frame_at(reader, motion);
         const auto align = [&] {
-            std::array<ON_3dPoint, 1> points{};
-            std::array<ON_3dVector, 1> tangents{};
-            sample(reader, motion.track, std::array{reader.value(motion.components.first)}, points, tangents);
-            const auto rotate = [&] {
-                ON_Xform adapted;
-                adapted.Rotation(plane.xaxis, tangents.front(), plane.origin);
-                return plane.Transform(adapted);
-            };
-            return tangents.front().IsNotZero() && rotate();
+            return along_track(reader.in_world(), motion, plane, reader.value(motion.components.first), true)
+                .transform([&](const ON_Xform& transform) { return plane.Transform(transform); })
+                .value_or(false);
         };
         return plane.IsValid() && (motion.kind != rhino_motion_kind_along || align()) ? std::optional{plane} : std::nullopt;
     }

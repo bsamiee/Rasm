@@ -9,7 +9,6 @@
 #include <numeric>
 #include <ranges>
 #include <span>
-#include <vector>
 
 #include "data/parameters/vectors.h"
 
@@ -76,8 +75,8 @@ auto eased(const imaging_zone_curve mode, const float low, const float high, con
 }
 
 auto value_at(const Curve& curve, const float at) -> float {
+    const auto knots = curve.knots();
     const auto solved = [&] {
-        const auto knots = curve.knots();
         const bool forward = curve.forward();
         const auto place = [&](const packed_float4 knot) { return forward ? knot.x : knot.y; };
         const auto after = static_cast<std::size_t>(std::ranges::distance(knots.begin(), std::ranges::find_if(knots, [&](const packed_float4 knot) { return place(knot) > at; })));
@@ -88,7 +87,7 @@ auto value_at(const Curve& curve, const float at) -> float {
         const float steepness = near.z + std::sqrt(std::max((near.z * near.z) + (4.0F * curvature * past), 0.0F));
         return forward ? near.y + (past * (near.z + (past * curvature))) : near.x + (steepness > 0.0F ? 2.0F * past / steepness : 0.0F);
     };
-    return curve.knots().empty() ? at : solved();
+    return knots.empty() ? at : solved();
 }
 
 // --- [ZONES]
@@ -172,10 +171,12 @@ auto contrast_of(const float value, const Span span) -> Zone {
     });
 }
 
-auto zones_of(const imaging_tone_zones& zones, const Span span) -> std::array<Zone, imaging_tone_table_rows / 4> {
+auto zones_of(const imaging_tone_zones& zones, const Span span) {
     const Zone highlights = highlights_of(zones.highlights);
     const Zone shadows = shadows_of(zones.shadows);
-    return {midtones_of(zones.midtones, span), highlights, whites_of(zones.whites, highlights.lanes[3]), shadows, blacks_of(zones.blacks, shadows.lanes[3]), contrast_of(zones.contrast, span)};
+    return std::array{
+        midtones_of(zones.midtones, span), highlights, whites_of(zones.whites, highlights.lanes.back()), shadows, blacks_of(zones.blacks, shadows.lanes.back()), contrast_of(zones.contrast, span)
+    };
 }
 
 }
@@ -185,10 +186,10 @@ auto zones_of(const imaging_tone_zones& zones, const Span span) -> std::array<Zo
 extern "C" auto imaging_tone_zones_table(const imaging_tone_zones zones, const imaging_grading_style style, packed_float4* const texels) noexcept -> std::uint32_t {
     const auto stated = zones_of(zones, span_of(style));
     const auto acts = [](const Zone& zone) { return std::ranges::any_of(zone.lanes, [](const Curve& curve) { return !curve.knots().empty(); }); };
-    const auto rows =
-        stated | std::views::filter(acts) | std::views::transform(&Zone::lanes) | std::views::join | std::views::transform(&Curve::texels) | std::views::join | std::ranges::to<std::vector>();
-    std::ranges::copy(rows, texels);
-    return static_cast<std::uint32_t>(rows.size() / (4UZ * imaging_tone_table_width));
+    auto rows = stated | std::views::filter(acts) | std::views::transform(&Zone::lanes) | std::views::join | std::views::transform(&Curve::texels) | std::views::join;
+    const auto end = std::ranges::copy(rows, texels).out;
+    const auto written = static_cast<std::size_t>(std::ranges::distance(texels, end));
+    return static_cast<std::uint32_t>(written / (stated.front().lanes.size() * imaging_tone_table_width));
 }
 
 }

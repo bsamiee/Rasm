@@ -35,7 +35,7 @@ template <typename Report>
     requires std::is_trivially_copyable_v<Report>
 auto cleared(Report* _Nullable slot [[clang::lifetimebound]], std::type_identity_t<Report> blank = {}) noexcept -> std::optional<Report&> {
     const auto held = data::outcomes::borrowed(slot);
-    std::ranges::for_each(held, [&blank](Report& report) noexcept { report = blank; });
+    std::ranges::fill(held, blank);
     return held;
 }
 

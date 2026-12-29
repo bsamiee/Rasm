@@ -132,7 +132,12 @@ auto Pass_pipelines::prepare(const Pass::Format& format, std::span<const Stage> 
     });
     gate_.run([&] {
         std::erase_if(compiled_, [](const Compiled& row) static { return row.vertex == nil || row.fragment == nil; });
-        compiled_.append_range(compiled_now);
+        std::ranges::for_each(std::views::zip(sources, rows), [&](auto entry) {
+            auto& [stage, row] = entry;
+            const bool fresh = row.state != nil && std::ranges::none_of(compiled_, [&](const Compiled& cached) { return cached.draws(format, stage); });
+            const auto pending = fresh ? std::optional<Compiled&>{row} : std::nullopt;
+            compiled_.append_range(pending | std::views::as_rvalue);
+        });
     });
 }
 
@@ -140,9 +145,13 @@ auto Pass_pipelines::bind(const Pass& pass, const Stage& stage, Depth_test depth
     const bool reads_depth = depth.shown != Depth_test::Shown::always || depth.written;
     return require(pass.encoder.device == device_ && (!reads_depth || pass.format.depth != MTLPixelFormatInvalid), values::Rhino_error::unsupported)
         .and_then([&] {
-            prepare(pass.format, std::span{&stage, 1UZ});
-            const auto state = find(pass.format, stage).value_or(nil);
-            return require(state != nil, values::Rhino_error::failed).transform([&] { [pass.encoder setRenderPipelineState:state]; });
+            const auto missing = [&] {
+                prepare(pass.format, std::span{&stage, 1UZ});
+                return find(pass.format, stage);
+            };
+            return data::outcomes::present(find(pass.format, stage).or_else(missing), values::Rhino_error::failed).transform([&](id<MTLRenderPipelineState> state) {
+                [pass.encoder setRenderPipelineState:state];
+            });
         })
         .transform([&] {
             [pass.encoder setDepthStencilState:depths_[std::to_underlying(depth.shown)][depth.written ? 1UZ : 0UZ]];

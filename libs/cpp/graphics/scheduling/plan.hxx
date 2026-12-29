@@ -99,7 +99,17 @@ inline constexpr auto spelled = [](const char* _Nullable text) static {
     return data::outcomes::borrowed(text).transform([](const char& first) static { return std::string{&first}; }).value_or(std::string{});
 };
 
-constexpr auto includes(std::uint64_t roles, std::uint32_t role) -> bool { return (roles >> role & 1U) != 0U; }
+constexpr auto role_mask(std::convertible_to<std::uint64_t> auto... roles) -> std::uint64_t {
+    const auto bit = [](std::uint64_t role) static { return role < std::numeric_limits<std::uint64_t>::digits ? std::uint64_t{1U} << role : 0U; };
+    return (std::uint64_t{} | ... | bit(static_cast<std::uint64_t>(roles)));
+}
+
+constexpr auto includes(std::uint64_t roles, std::uint32_t role) -> bool { return (roles & role_mask(role)) != 0U; }
+
+constexpr auto step_at(const scheduling_resource& content, std::uint32_t level) -> std::uint32_t {
+    const auto step = std::max(content.step, 1U);
+    return level <= static_cast<std::uint32_t>(std::countl_zero(step)) ? step << level : stands_whole;
+}
 
 class Digest {
 public:
@@ -127,7 +137,7 @@ class Plan {
 public:
     Plan(const scheduling_request& request, std::uint32_t finished)
         : request_{request}, finishes_{request.wanted == 0U || includes(request.wanted, finished)} {
-        request_.wanted = request.wanted != 0U ? request.wanted : bit(finished);
+        request_.wanted = request.wanted != 0U ? request.wanted : role_mask(finished);
     }
 
     Plan(Plan&&) = default;
@@ -397,8 +407,6 @@ private:
         return pass;
     }
 
-    static constexpr auto bit(std::uint32_t place) -> std::uint64_t { return std::uint64_t{1} << place; }
-
     static auto taken(std::span<const scheduling_argument> arguments, scheduling_argument_kind kind) -> std::uint32_t {
         return static_cast<std::uint32_t>(std::ranges::count(arguments, kind, &scheduling_argument::kind));
     }
@@ -458,7 +466,7 @@ private:
 
     template <std::invocable<Plan&> Make>
     auto made_apart(std::uint32_t role, scheduling_resource content, Make make) -> Resource {
-        Plan apart{scheduling_request{.width = request_.width, .height = request_.height, .held = request_.held, .wanted = bit(role)}, role};
+        Plan apart{scheduling_request{.width = request_.width, .height = request_.height, .held = request_.held, .wanted = role_mask(role)}, role};
         std::invoke(make, apart);
         content.source = scheduling_source_prepared;
         content.role = role;
@@ -504,7 +512,7 @@ private:
     static constexpr auto counted_from_one(std::uint16_t texels) -> std::uint16_t { return static_cast<std::uint16_t>(texels + 1U); }
 
     static constexpr auto spacing(const scheduling_resource& resource, std::uint32_t level = 1U) -> std::uint32_t {
-        return resource.step == stands_whole ? 1U : std::max(resource.step, 1U) << (std::max(level, 1U) - 1U);
+        return resource.step == stands_whole ? 1U : step_at(resource, std::max(level, 1U) - 1U);
     }
 
     static constexpr auto framed(const scheduling_resource& resource) -> bool {
@@ -608,7 +616,7 @@ private:
     auto carried(const Selection& selection) const -> std::uint64_t {
         return std::ranges::fold_left(std::views::indices(resources_.size()), std::uint64_t{}, [&](std::uint64_t held, std::size_t index) {
             const auto& resource = resources_[index];
-            return resource.source == scheduling_source_previous && resource.earlier == hands_on && selection.places[index + 1U] != 0U ? held | bit(resource.pair) : held;
+            return resource.source == scheduling_source_previous && resource.earlier == hands_on && selection.places[index + 1U] != 0U ? held | role_mask(resource.pair) : held;
         });
     }
 
@@ -637,14 +645,13 @@ private:
             const bool split = found != regions_.end() && pass.cut == scheduling_axis_flags_all && pass.unit == scheduling_unit_threads && pass.counted == 0U && pass.draw == nullptr
                                && std::ranges::all_of(pass.origin, [](std::uint32_t value) static { return value == 0U; })
                                && std::ranges::all_of(pass.group, [](std::uint32_t value) static { return value == 0U; });
-            const auto blocks = split ? std::span<const scheduling_region>{found->second} : std::span<const scheduling_region>{};
-            passes.append_range(std::views::repeat(pass, blocks.empty() ? 1 : 0));
-            std::ranges::transform(blocks, std::back_inserter(passes), [&](const scheduling_region& region) {
+            const auto over = [&](const scheduling_region& region) {
                 auto part = pass;
                 std::ranges::copy(region.origin, std::begin(part.origin));
                 std::ranges::copy(region.extent, std::begin(part.grid));
                 return part;
-            });
+            };
+            split && !found->second.empty() ? passes.append_range(found->second | std::views::transform(over)) : passes.push_back(pass);
         });
         const auto [reach, spacing] = window(selection);
         return {
@@ -727,12 +734,10 @@ constexpr auto any_size(scheduling_resource content) -> scheduling_resource {
     return content;
 }
 
-constexpr auto step_at(const scheduling_resource& content, std::uint32_t level) -> std::uint32_t { return content.step == stands_whole ? content.step : std::max(content.step, 1U) << level; }
-
 constexpr auto halved(scheduling_resource content, std::uint32_t times = 1U) -> scheduling_resource {
-    const auto last = (1U << times) - 1U;
-    content.extent[0] = (content.extent[0] + last) >> times;
-    content.extent[1] = (content.extent[1] + last) >> times;
+    const auto reduced = [times](std::uint32_t value) { return value == 0U ? 0U : times >= std::numeric_limits<std::uint32_t>::digits ? 1U : 1U + ((value - 1U) >> times); };
+    content.extent[0] = reduced(content.extent[0]);
+    content.extent[1] = reduced(content.extent[1]);
     content.step = step_at(content, times);
     return content;
 }
@@ -817,11 +822,15 @@ struct Field_chain {
     }
 };
 
-inline constexpr auto chain_of = [](const void* _Nullable fields) static {
-    const auto stated = [fields](std::size_t length) { return data::outcomes::borrowed(static_cast<const std::byte*>(fields), length); };
+inline auto header_of(const void* _Nullable fields) -> field_chain_header {
     field_chain_header header{};
-    std::ranges::copy(stated(sizeof(header)), std::as_writable_bytes(std::span{&header, 1UZ}).begin());
-    std::vector<std::byte> bytes(std::from_range, stated(header.bytes));
+    std::ranges::copy(data::outcomes::borrowed(static_cast<const std::byte*>(fields), sizeof(header)), std::as_writable_bytes(std::span{&header, 1UZ}).begin());
+    return header;
+}
+
+inline constexpr auto chain_of = [](const void* _Nullable fields) static {
+    const auto header = header_of(fields);
+    std::vector<std::byte> bytes(std::from_range, data::outcomes::borrowed(static_cast<const std::byte*>(fields), header.bytes));
     bytes.resize(std::max(bytes.size(), sizeof(header)) + header.pictures * sizeof(std::uint64_t));
     const auto form = header.steps == 0U ? field_chain_form_none : header.form;
     struct Steps {

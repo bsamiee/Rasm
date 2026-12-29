@@ -1,9 +1,5 @@
 #pragma once
 
-#if !__has_feature(objc_arc)
-#error "Metal benchmark runner requires Objective-C ARC"
-#endif
-
 #import <Metal/Metal.h>
 #include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>

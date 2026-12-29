@@ -165,7 +165,7 @@
             Outputs="$(IntermediateOutputPath)libbackground.dylib"
             Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoPlatform)' == '' and '$(DesignTimeBuild)' != 'true'">
         <MakeDir Directories="$(IntermediateOutputPath)" />
-        <Exec Command="xcrun clang @compile_flags.txt -dynamiclib -framework AppKit -framework ApplicationServices -o &quot;$(IntermediateOutputPath)libbackground.dylib&quot; background.m" />
+        <Exec Command="xcrun clang @compile_flags.txt -dynamiclib -framework AppKit -framework ApplicationServices -framework CoreFoundation -framework Foundation -o &quot;$(IntermediateOutputPath)libbackground.dylib&quot; background.m" />
         <ItemGroup>
             <FileWrites Include="$(IntermediateOutputPath)libbackground.dylib" />
         </ItemGroup>

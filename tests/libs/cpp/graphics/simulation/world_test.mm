@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -39,9 +35,9 @@ TEST_CASE_METHOD(Library, "a scene keeps the picture of a frame it names after t
     fluid.world.reach(0.1);
     const auto [followed, waves] = [&] {
         const auto shown = fluid.world.frame();
-        const id<MTLTexture> smoke = (__bridge id<MTLTexture>)fluid.volume(*shown, simulation_quantity_smoke).picture.texture;
+        const id<MTLTexture> smoke = (__bridge id<MTLTexture>)test::simulation::World::volume(simulation_fluid_field_read, fluid.held, *shown, simulation_quantity_smoke).picture.texture;
         const simulation_wave_scene scene{.speed = 1.0F, .forcing = smoke};
-        return std::pair{smoke, made(simulation_waves_create, simulation_waves_destroy, fluid.world.held.get(), &setting.domain, setting.resolution.cell, &scene)};
+        return std::pair{smoke, made<simulation_waves_destroy>(simulation_waves_create, fluid.world.held.get(), &setting.domain, setting.resolution.cell, &scene)};
     }();
     const auto first = read(followed);
     fluid.world.reach(0.4);

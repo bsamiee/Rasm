@@ -23,8 +23,7 @@
 #include "data/parameters/vectors.h"
 #include "graphics/shading/dispatch.hxx"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/probes.h"
-#include "samples.h"
+#include "noise_inputs.h"
 #include "testing/tolerance.hxx"
 
 namespace {

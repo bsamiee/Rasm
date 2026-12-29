@@ -338,6 +338,16 @@ struct Cubic {
         return {.controls = {wide(curve.start), wide(curve.start_control), wide(curve.end_control), wide(curve.end)}, .weights = {1, weight, weight, 1}};
     }
 
+    auto leaving() const -> simd_double2 {
+        const auto& [start, first, last, end] = controls;
+        return (!met(first, start) ? first : !met(last, start) ? last : end) - start;
+    }
+
+    auto arriving() const -> simd_double2 {
+        const auto& [start, first, last, end] = controls;
+        return end - (!met(last, end) ? last : !met(first, end) ? first : start);
+    }
+
     auto placed(const Projective& space) const -> Cubic {
         auto made = *this;
         std::ranges::for_each(std::views::zip(made.controls, made.weights), [&](auto row) {
@@ -437,6 +447,20 @@ inline auto outlined(const vector_paths& paths) -> Outlined_paths {
     const auto drawn = vector_paths_outline(paths, made.curves.data(), made.contours.data(), made.before.data());
     made.curves.resize(drawn.curve_count);
     return made;
+}
+
+MEANING("Channels each piece of a contour counts in, one bit each. All between two corners share a pair, and pieces that meet at a corner share one channel") auto channels_of(
+    std::size_t count, std::predicate<std::size_t> auto turns) -> std::vector<std::uint32_t> {
+    constexpr std::array pairs{0b011U, 0b110U, 0b101U};
+    std::vector<std::uint32_t> passed(count + 1UZ);
+    const auto indices = std::views::indices(count);
+    std::transform_inclusive_scan(indices.begin(), indices.end(), std::next(passed.begin()), std::plus{}, [&](std::size_t at) { return turns(at) ? 1U : 0U; });
+    const auto corners = passed.back();
+    passed.pop_back();
+    const auto last = corners > 0U ? (corners - 1U) % pairs.size() : 0UZ;
+    const auto seam = corners < 2U ? 0b111U : pairs[last == 0UZ ? 1UZ : last];
+    std::ranges::transform(passed, passed.begin(), [&](std::uint32_t turned) { return turned == 0U || turned == corners ? seam : pairs[(turned - 1U) % pairs.size()]; });
+    return passed;
 }
 
 inline auto closed_pieces(std::span<const vector_curve> contour, double flatness) -> std::vector<Quadratic> {

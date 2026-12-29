@@ -75,7 +75,9 @@ struct Raster_key {
     ON_4iRect region;
     std::vector<Placed_glyph> glyphs;
 
-    auto operator==(const Raster_key& other) const -> bool { return ink == other.ink && accent == other.accent && std::is_eq(angle <=> other.angle) && region == other.region && glyphs == other.glyphs; }
+    auto operator==(const Raster_key& other) const -> bool {
+        return ink == other.ink && accent == other.accent && std::is_eq(angle <=> other.angle) && region == other.region && glyphs == other.glyphs;
+    }
 };
 
 struct Raster {

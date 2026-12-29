@@ -76,6 +76,8 @@ struct Delivery {
     id<MTLBuffer> _Nullable range{};
     id<MTLTexture> held_rows MEANING("Rows of one tile on their way into planes, as many as any output has read"){};
 
+    auto fit(double budget, std::uint32_t reduction, std::uint64_t rows = 0U) -> void;
+
     auto begin(const Output& output) -> void;
 
     MEANING("Writes one formed tile into all an output holds") auto write(const Output& output, id<MTLBuffer> state, const Tile& tile) -> void;
@@ -91,6 +93,8 @@ struct Delivery {
     auto forget() -> void { held_rows = nil; }
 
 private:
+    std::uint64_t read_{};
+
     auto pads(const Output& output) const -> bool;
     auto widened(const Output& output) const -> Window;
     auto row_tile(std::uint64_t mask, std::uint32_t step) -> id<MTLTexture>;

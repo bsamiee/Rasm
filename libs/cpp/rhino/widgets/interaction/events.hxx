@@ -17,6 +17,7 @@
 #include <span>
 #include <vector>
 
+#include "data/outcomes/borrowed.hxx"
 #include "rhino/errors.hxx"
 #include "rhino/identities.h"
 #include "rhino/viewport/displays.hxx"
@@ -158,13 +159,11 @@ auto scrub(const List& list, std::uint32_t part, double initial, const ON_2dVect
 
 template <std::invocable<Interaction&> Change>
 auto interact(List& list, Clock::time_point now, Change change) -> void {
-    const auto changed = [&] -> std::optional<Interaction> {
-        Interaction next = list.interaction;
-        std::invoke(change, next);
-        return next == list.interaction ? std::nullopt : std::optional{next};
-    };
-    std::ranges::for_each(changed(), [&](const Interaction& next) {
-        const auto prior = list.interaction;
+    const auto prior = list.interaction;
+    auto proposed = prior;
+    std::invoke(change, proposed);
+    const auto changed = data::outcomes::borrowed(proposed == prior ? nullptr : &proposed);
+    std::ranges::for_each(changed, [&](const Interaction& next) {
         const auto entered = [&](rhino_display_event_kind kind, auto part, auto viewport) -> std::optional<Event> {
             const auto& current = list.interaction;
             const bool moved = prior.*part != next.*part || prior.*viewport != next.*viewport;

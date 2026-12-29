@@ -14,12 +14,12 @@
 #include <vector>
 
 #include "bake.h"
-#include "baking/delivery.hxx"
-#include "baking/domain.hxx"
-#include "baking/seams.hxx"
-#include "baking/stages.hxx"
-#include "baking/steps.hxx"
-#include "baking/surveys.hxx"
+#include "graphics/materials/baking/delivery.hxx"
+#include "graphics/materials/baking/domain.hxx"
+#include "graphics/materials/baking/seams.hxx"
+#include "graphics/materials/baking/stages.hxx"
+#include "graphics/materials/baking/steps.hxx"
+#include "graphics/materials/baking/surveys.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/pace.h"
 #include "library.hxx"
@@ -37,7 +37,7 @@ struct Unchanged {
 };
 
 struct Formation {
-    Formation(std::shared_ptr<Recorder> into, std::shared_ptr<const Program> stated, const Domain& over, Environment around);
+    Formation(std::shared_ptr<Recorder> into, std::shared_ptr<const Program> stated, Domain over, Environment around);
 
     Formation(const Formation&) = delete;
 
@@ -57,9 +57,7 @@ struct Formation {
 
     MEANING("Fields, guides and what lies on the domain before the first stage, where they are not there yet") auto laying_tasks() -> std::vector<Task>;
 
-    MEANING("Runs the tasks added so far, in batches the size of a few tiles") auto run(Progress progress) -> std::expected<void, scheduling::Failure>;
-
-    MEANING("Has more of the relief measured from now on, and lets go of what was formed without it. Answers whether it measured less before") auto ask(Wanted_measures more) -> bool;
+    MEANING("Runs the tasks added so far, in batches the size of a few tiles") auto run(Progress progress) const -> std::expected<void, scheduling::Failure>;
 
     auto change(std::shared_ptr<const Program> stated, Host_object owner, std::optional<Environment> around) -> Unchanged;
 
@@ -76,7 +74,7 @@ struct Memory_plan {
 
 class Bake : public Formation {
 public:
-    Bake(std::shared_ptr<Recorder> into, std::shared_ptr<const Program> stated, const Domain& over, Environment around, double bytes, bool crosses = true);
+    Bake(std::shared_ptr<Recorder> into, std::shared_ptr<const Program> stated, Domain over, Environment around, double bytes, bool crosses = true);
 
     static auto create(const material_program& program,
         std::optional<const material_instance&> instance,

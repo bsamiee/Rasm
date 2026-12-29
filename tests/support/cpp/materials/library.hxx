@@ -1,9 +1,5 @@
 #pragma once
 
-#if !__has_feature(objc_arc)
-#error "Material baking requires Objective-C ARC"
-#endif
-
 #import <Metal/Metal.h>
 
 #include <array>
@@ -91,17 +87,9 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Item>
-auto span_of(const Item* _Nullable first, std::size_t count) -> std::span<const Item> {
-#pragma clang unsafe_buffer_usage begin
-    return {first, count};
-#pragma clang unsafe_buffer_usage end
-}
-
 auto answer(std::invocable<void* _Nullable* _Nonnull> auto call) -> Answer {
-    void* error = nullptr;
-    const scheduling_status status = std::invoke(call, &error);
-    const std::unique_ptr<void, std::constant_wrapper<material_error_destroy>> held{error};
+    std::unique_ptr<void, std::constant_wrapper<material_error_destroy>> held;
+    const scheduling_status status = call(std::out_ptr(held));
     return {.status = status, .message = held ? material_error_read(held.get()).message : ""};
 }
 
@@ -109,8 +97,8 @@ auto accepted(const Answer& given) -> std::expected<void, metal::Compute_error>;
 
 template <typename Made, auto Destroy>
 auto made(auto create) -> std::expected<std::shared_ptr<Made>, metal::Compute_error> {
-    Made* value = nullptr;
-    return accepted(answer([&](void* _Nullable* _Nonnull error) { return create(&value, error); })).transform([&] { return std::shared_ptr<Made>{value, Destroy}; });
+    std::shared_ptr<Made> value;
+    return accepted(answer([&](void* _Nullable* _Nonnull error) { return create(std::out_ptr(value, Destroy), error); })).transform([&] { return std::move(value); });
 }
 
 auto node_of(const material_stage& stage, const material_preset& preset, std::string_view rest = {}) -> Node;

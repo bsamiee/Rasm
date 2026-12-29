@@ -1,9 +1,5 @@
 #pragma once
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_test_macros.hpp>
 #include <simd/simd.h>
 
 #include <algorithm>
@@ -20,7 +16,6 @@
 #include <vector>
 
 #include "data/parameters/vectors.h"
-#include "graphics/scheduling/queue.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/vector/drawings.h"
@@ -195,11 +190,6 @@ private:
     }
 };
 
-struct Answer {
-    scheduling_status status{};
-    NSError* error;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline constexpr auto cubic_at = [](const auto& controls, double t) static {
@@ -209,50 +199,22 @@ inline constexpr auto cubic_at = [](const auto& controls, double t) static {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-inline auto answered(std::invocable<void**> auto call) -> Answer {
-    void* error = nullptr;
-    const auto status = std::invoke(call, &error);
-    return {.status = status, .error = (__bridge_transfer NSError*)error};
-}
-
-inline auto done(std::invocable<void**> auto call) -> void {
-    const auto [status, error] = answered(call);
-    INFO(([NSString stringWithFormat:@"%@", error].UTF8String));
-    REQUIRE(status == scheduling_status_done);
-}
-
 struct Canvas : metal::Operation_stage {
     using Operation_stage::Operation_stage;
 
     auto picture(const Drawing& drawing) const -> std::unique_ptr<vector_picture, std::constant_wrapper<vector_picture_destroy>> {
         std::unique_ptr<vector_picture, std::constant_wrapper<vector_picture_destroy>> held{};
         const auto stated = drawing.stated();
-        done([&](void** error) { return vector_picture_create(session.get(), &stated, std::out_ptr(held), error); });
-        return held;
-    }
-
-    auto target(MTLPixelFormat format = MTLPixelFormatRGBA32Float) const -> id<MTLTexture> {
-        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:size.width height:size.height mipmapped:NO];
-        descriptor.storageMode = MTLStorageModeShared;
-        descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget;
-        return [device newTextureWithDescriptor:descriptor];
-    }
-
-    template <typename Item = std::array<float, 4>>
-    static auto texels(id<MTLTexture> texture) -> std::vector<Item> {
-        std::vector<Item> held(texture.width * texture.height);
-        [texture getBytes:held.data() bytesPerRow:texture.width * sizeof(Item) fromRegion:MTLRegionMake2D(0U, 0U, texture.width, texture.height) mipmapLevel:0U];
+        metal::done(vector_picture_create, session.get(), &stated, std::out_ptr(held));
         return held;
     }
 
     static auto prepare(vector_picture& picture, std::span<const vector_view> views) -> void {
         const vector_preparation preparation{.picture = &picture, .views = views.data(), .view_count = views.size()};
-        done([&](void** error) { return vector_picture_prepare(&preparation, 1U, error); });
+        metal::done(vector_picture_prepare, &preparation, 1UZ);
     }
 
-    static auto draw(vector_picture& picture, const vector_results& results) -> void {
-        done([&](void** error) { return vector_picture_draw(&picture, &results, nullptr, nullptr, error); });
-    }
+    static auto draw(vector_picture& picture, const vector_results& results) -> void { metal::done(vector_picture_draw, &picture, &results, nullptr, nullptr); }
 };
 
 inline auto rendered(const Drawing& drawing, std::span<const vector_view> views) -> std::vector<std::array<float, 4>> {

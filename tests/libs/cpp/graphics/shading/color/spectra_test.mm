@@ -76,7 +76,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A brightened sheet glows by the ult
     static constexpr shading_fluorescence brightener{.color = {.x = 0.0F, .y = 0.1F, .z = 1.0F}, .yield = 1.0F, .center = 0.375F, .width = 0.02F};
     constexpr packed_float3 white{.x = 1.0F, .y = 1.0F, .z = 1.0F};
     const std::array lamps{
-        Lamp{.emitter = shading_lamp_daylight, .radiance = white, .glow = 1.0F, .tolerance = 0.0F},
+        Lamp{.emitter = {.spectrum = shading_lamp_spectrum_daylight, .temperature = 6504.0F, .sampled = {}}, .radiance = white, .glow = 1.0F, .tolerance = 0.0F},
         Lamp{.emitter = {.spectrum = shading_lamp_spectrum_color, .temperature = 0.0F, .sampled = {}}, .radiance = {.x = 1.0F, .y = 0.0F, .z = 0.0F}, .glow = 0.05F, .tolerance = 0.05F},
         Lamp{.emitter = {.spectrum = shading_lamp_spectrum_thermal, .temperature = 2856.0F, .sampled = {}}, .radiance = white, .glow = 0.168F, .tolerance = 0.025F}
     };

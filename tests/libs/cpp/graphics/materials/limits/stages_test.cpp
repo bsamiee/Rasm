@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -83,18 +84,11 @@ constexpr std::array sites{
 
 // --- [INTERFACE]
 
-template <typename Item>
-auto span_of(const Item* first, std::size_t count) -> std::span<const Item> {
-#pragma clang unsafe_buffer_usage begin
-    return {first, count};
-#pragma clang unsafe_buffer_usage end
-}
-
 template <auto Read, typename Item>
 auto listed() -> std::span<const Item> {
     const Item* first{};
     const auto count = Read(&library(), &first);
-    return span_of(first, count);
+    return data::outcomes::borrowed(first, count);
 }
 
 auto stage_named(std::string_view name) -> const material_stage& {
@@ -109,7 +103,7 @@ auto controls_of(const material_stage& record, std::span<const std::byte> held, 
         const auto name = [&](std::size_t index, bool counted) { return prefix + (counted ? std::format("{}[{}]", parameter.name, index) : std::string{parameter.name}); };
         const auto inside = [&](const Rows& rows, bool counted) {
             const auto nested = [&](const material_stage& part) {
-                const auto entries = span_of(rows.first, std::size_t{rows.count} * part.size);
+                const auto entries = data::outcomes::borrowed(rows.first, std::size_t{rows.count} * part.size);
                 const auto used = [&] {
                     const auto last = std::ranges::find_last_if(entries, [](std::byte value) static { return value != std::byte{}; });
                     return last.empty() ? 0UZ : 1UZ + static_cast<std::size_t>(last.begin() - entries.begin()) / part.size;
@@ -153,7 +147,7 @@ auto controls_of(const material_stage& record, std::span<const std::byte> held, 
         }
         std::unreachable();
     };
-    return span_of(record.parameters, record.parameter_count)
+    return data::outcomes::borrowed(record.parameters, record.parameter_count)
            | std::views::filter([](const material_parameter& parameter) static { return (parameter.flags & material_parameter_flags_supplied) == 0U; })
            | std::views::transform(controls_in)
            | std::views::join
@@ -163,12 +157,13 @@ auto controls_of(const material_stage& record, std::span<const std::byte> held, 
 auto settings(const material_parameter& parameter) -> std::vector<double> {
     const bool shared = (parameter.flags & material_parameter_flags_share) != 0U;
     const std::array numbers{parameter.least, parameter.usual_least, parameter.usual_most, shared ? 1.0 : parameter.most};
-    const auto choices = span_of(parameter.cases, parameter.case_count) | std::views::transform([](const material_case& choice) static { return static_cast<double>(choice.value); });
+    const auto choices = data::outcomes::borrowed(parameter.cases, parameter.case_count) | std::views::transform([](const material_case& choice) static { return static_cast<double>(choice.value); });
     auto values =
         parameter.case_count > 0U ? choices | std::ranges::to<std::vector>() : numbers | std::views::filter([](double value) static { return std::isfinite(value); }) | std::ranges::to<std::vector>();
     const bool flags = (parameter.flags & material_parameter_flags_combined) != 0U;
-    const auto mask = std::ranges::fold_left(
-        span_of(parameter.cases, parameter.case_count), std::uint32_t{}, [](std::uint32_t bits, const material_case& entry) static { return bits | static_cast<std::uint32_t>(entry.value); });
+    const auto mask = std::ranges::fold_left(data::outcomes::borrowed(parameter.cases, parameter.case_count), std::uint32_t{}, [](std::uint32_t bits, const material_case& entry) static {
+        return bits | static_cast<std::uint32_t>(entry.value);
+    });
     values.append_range(std::array{0.0, static_cast<double>(mask)} | std::views::take(flags ? 2 : 0));
     std::ranges::sort(values);
     values.erase(std::ranges::unique(values).begin(), values.end());
@@ -192,11 +187,13 @@ auto past(const material_parameter& parameter) -> std::vector<double> {
 
 auto subject_of(std::string_view look, std::unique_ptr<material_design, std::constant_wrapper<material_design_destroy>> design, const material_node& node) -> Subject {
     const char* const place = node.place;
-    return {.look = look, .design = std::move(design), .place = place, .controls = controls_of(stage_named(node.stage), span_of(static_cast<const std::byte*>(node.record), node.size))};
+    return {
+        .look = look, .design = std::move(design), .place = place, .controls = controls_of(stage_named(node.stage), data::outcomes::borrowed(static_cast<const std::byte*>(node.record), node.size))
+    };
 }
 
 auto look_of(const material_stage& stage, std::size_t index = 0U) -> Subject {
-    const auto preset = stage.preset_count > 0U ? std::string_view{span_of(stage.presets, stage.preset_count)[index].name} : std::string_view{};
+    const auto preset = stage.preset_count > 0U ? std::string_view{data::outcomes::borrowed(stage.presets, stage.preset_count)[index].name} : std::string_view{};
     const auto stages = listed<material_library_stages_read, material_stage>();
     const auto& ground =
         *std::ranges::find_if(stages, [](const material_stage& held) static { return held.role == material_role_substance && held.preset_count > 0U && held.presets->field_count == 0U; });
@@ -206,7 +203,7 @@ auto look_of(const material_stage& stage, std::size_t index = 0U) -> Subject {
     CAPTURE(stage.name, preset);
     auto design = design_of(std::format(R"({{"formed": [{}]}})", steps));
     const auto& read = *material_design_graph_read(design.get());
-    return subject_of(preset, std::move(design), span_of(read.nodes, read.count).back());
+    return subject_of(preset, std::move(design), data::outcomes::borrowed(read.nodes, read.count).back());
 }
 
 auto looks(const material_stage& stage) -> std::vector<Subject> {
@@ -216,7 +213,7 @@ auto looks(const material_stage& stage) -> std::vector<Subject> {
 auto laid_in(const material_stage& stage, const material_chain& chain) -> std::optional<Subject> {
     auto design = design_of(chain.text);
     const auto& graph = *material_design_graph_read(design.get());
-    const auto nodes = span_of(graph.nodes, graph.count);
+    const auto nodes = data::outcomes::borrowed(graph.nodes, graph.count);
     const auto node = std::ranges::find(nodes, std::string_view{stage.name}, [](const material_node& held) static { return std::string_view{held.stage}; });
     return graph.image_count == 0U && node != nodes.end() ? std::optional{subject_of(chain.name, std::move(design), *node)} : std::nullopt;
 }
@@ -224,9 +221,9 @@ auto laid_in(const material_stage& stage, const material_chain& chain) -> std::o
 auto edited(const Subject& subject, const Control& control, material_edit edit) -> Changed {
     const auto place = std::format("{}.{}", subject.place, control.path);
     edit.place = place.c_str();
-    material_design* changed{};
-    auto answer = answered([&](void** error) { return material_design_edit(subject.design.get(), &edit, 1U, &changed, error); });
-    return {.design{changed}, .answer = std::move(answer)};
+    Changed changed{};
+    changed.answer = answered([&](void** error) { return material_design_edit(subject.design.get(), &edit, 1U, std::out_ptr(changed.design), error); });
+    return changed;
 }
 
 auto with(const Subject& subject, const Control& control, double value) -> Changed {
@@ -372,8 +369,8 @@ auto limits::expect_controls_shown(std::string_view stage, std::initializer_list
                 const auto same = [&](const material_node& node) {
                     return stage == node.stage && data::outcomes::borrowed(node.place).transform([&](const char& first) { return subject.place == &first; }).value_or(false);
                 };
-                return std::ranges::any_of(span_of(graph.nodes, graph.count) | std::views::filter(same), [&](const material_node& node) {
-                    const auto controls = controls_of(record, span_of(static_cast<const std::byte*>(node.record), node.size));
+                return std::ranges::any_of(data::outcomes::borrowed(graph.nodes, graph.count) | std::views::filter(same), [&](const material_node& node) {
+                    const auto controls = controls_of(record, data::outcomes::borrowed(static_cast<const std::byte*>(node.record), node.size));
                     const auto own = std::ranges::find(controls, control.path, &Control::path);
                     return own != controls.end() && !std::ranges::equal(own->bytes, control.bytes);
                 });

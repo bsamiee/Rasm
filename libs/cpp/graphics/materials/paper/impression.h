@@ -42,14 +42,15 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(light) material_printed_sheet {
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/surfaces/sheets.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto glowing(const shading_surface_properties printed, const imaging_ink_fluorescence glow, const float share) -> shading_surface_properties {
+[[gnu::always_inline]] static inline auto glowing(const shading_surface_properties& printed, const imaging_ink_fluorescence& glow, const float share) -> shading_surface_properties {
     return by_reference([&]() __attribute__((always_inline)) -> shading_surface_properties {
-        constexpr uint samples = sizeof(glow.excitation.values) / sizeof(float);
+        constexpr uint samples = sizeof(glow.excitation.values) / sizeof(glow.excitation.values[0]);
         constexpr float half_height = 2.3548F;
         const auto lit = [&]() __attribute__((always_inline)) {
             const float3 moments = fold(Steps<samples>(), float3(0.0F), [&](const uint index, const float3 sum) {
@@ -66,7 +67,7 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(light) material_printed_sheet {
     });
 }
 
-[[gnu::always_inline]] static inline auto metallized(const shading_surface_properties printed, const imaging_ink_metal leaf, const float share) -> shading_surface_properties {
+[[gnu::always_inline]] static inline auto metallized(const shading_surface_properties& printed, const imaging_ink_metal leaf, const float share) -> shading_surface_properties {
     const auto flaked = [&]() __attribute__((always_inline)) {
         const float3 facing = metal::max(flakes_reflectance(leaf, 1.0F).color(), 0.0F);
         const float3 along = metal::max(flakes_reflectance(leaf, least_binder_cosine).color(), 0.0F);
@@ -83,27 +84,30 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(light) material_printed_sheet {
 [[gnu::always_inline]] inline auto material_impression::operator()(const Surface_state held) const -> Surface_state {
     const Ink_layer film = filmed(ink_layer(ink, thickness), 1.0F, load);
     const float3 turned = metal::saturate(film.reflected.color());
-    const float3 passed = metal::max(metal::min(metal::sqrt(metal::max((film.passed * film.passed).color(), 0.0F)), 1.0F - turned), FLT_MIN);
+    const auto crossed = film.passed * film.passed;
+    const float3 passed = metal::max(metal::min(metal::sqrt(metal::max(crossed.color(), 0.0F)), 1.0F - turned), FLT_MIN);
     const float soaked = soaking * held.pores.value;
     const graphics::shading::Sheet bare = graphics::shading::sheet_light(held.surface);
     const graphics::shading::Sheet stained =
         graphics::shading::layer_light(graphics::shading::layer_of(bare, held.surface.metamerism)
                                        + Pigment{Band_spectrum::reflecting(passed).mapped([&](const float4 band) { return -metal::log(metal::max(band, FLT_MIN)) * soaked; }), 0.0F});
-    const float laid = thickness * load * (1.0F - soaked);
-    const float kept = behind == 0U ? 1.0F - held.surroundings.bared(laid) : 1.0F;
+    const bool front = behind == 0U;
+    const float applied = thickness * load;
+    const float laid = applied * (1.0F - soaked);
+    const float kept = front ? 1.0F - held.surroundings.bared(laid) : 1.0F;
     const float standing = (1.0F - soaked) * kept;
     const graphics::shading::Sheet left{turned * standing, metal::powr(passed, float3(standing))};
-    const graphics::shading::Sheet inked = behind != 0U ? laid_over(stained, left) : laid_over(left, stained);
-    const Dual<2> met = (behind == 0U ? reached(held.height, reach) : Dual<2>(1.0F)) * cover;
-    const float seen = met.value * kept * float(behind == 0U && thickness * load > 0.0F);
+    const graphics::shading::Sheet inked = front ? laid_over(left, stained) : laid_over(stained, left);
+    const Dual<2> met = (front ? reached(held.height, reach) : Dual<2>(1.0F)) * cover;
+    const float seen = met.value * kept * float(front && applied > 0.0F);
     const Band_spectrum paper = Band_spectrum::reflecting(bare.reflected, held.surface.metamerism);
     const auto printed = with<&shading_surface_properties::roughness, &shading_surface_properties::anisotropy, &shading_surface_properties::metamerism, &shading_surface_properties::fluorescence>(
         graphics::shading::lit_through(held.surface, bare * (1.0F - met.value) + inked * met.value),
         metal::mix(held.surface.roughness, roughness, seen),
         held.surface.anisotropy * (1.0F - seen),
-        mix(paper, film.reflected + film.passed * film.passed * paper, seen).metamerism(),
+        mix(paper, film.reflected + crossed * paper, seen).metamerism(),
         held.surface.fluorescence * float4(float3(1.0F), metal::mix(1.0F, passed.b, seen)));
-    const float rise = behind != 0U ? bite : laid * kept - bite;
+    const float rise = front ? laid * kept - bite : bite;
     return held.with<&Surface_state::surface>(metallized(glowing(printed, ink.fluorescence, seen), ink.metal, seen)).raised(met * rise);
 }
 

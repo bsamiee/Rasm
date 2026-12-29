@@ -95,8 +95,4 @@
         <RecordEnumeration Include="Rasm.Imaging.VectorUnit" Declaration="vector_unit" />
         <RecordEnumeration Include="Rasm.Imaging.VectorVerb" Declaration="vector_verb" />
     </ItemGroup>
-
-    <ItemGroup Label="Material Interface">
-        <MaterialInterface Include="$(NativeSources)materials/bake.h;$(NativeSources)materials/design.h;$(NativeSources)materials/interface.h;$(NativeSources)materials/library.h;$(NativeSources)materials/sampler.h;$(NativeSources)materials/scene.h;$(NativeSources)materials/search.h;$(NativeSources)materials/spacings.h;$(NativeSources)materials/unit_lists.h" />
-    </ItemGroup>
 </Project>

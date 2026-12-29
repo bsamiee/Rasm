@@ -65,28 +65,34 @@ auto native_beside(std::string_view stated) -> std::optional<std::string> {
 #endif
     const std::filesystem::path path{std::u8string{std::from_range, stated}};
     const auto stem = path.stem().string();
-    const auto files = forms | std::views::transform([&](std::string_view form) { return path.parent_path() / std::vformat(form, std::make_format_args(stem)); }) | std::ranges::to<std::vector>();
-    const auto found = std::ranges::find_if(files, [](const std::filesystem::path& file) static {
+    const auto folder = path.parent_path();
+    auto files = forms | std::views::transform([&](std::string_view form) {
+        const auto file = folder / std::vformat(form, std::make_format_args(stem));
         std::error_code fault{};
-        return std::filesystem::is_regular_file(file, fault);
-    });
-    return found != files.end() ? std::optional{found->string()} : std::nullopt;
+        return std::filesystem::is_regular_file(file, fault) ? std::optional{file.string()} : std::nullopt;
+    }) | std::views::join;
+    auto first = files.begin();
+    return first == files.end() ? std::nullopt : std::optional{std::move(*first)};
 }
 
 auto matched(std::span<const id<MTLLibrary>> before, const id<MTLLibrary>& holder, const Listed& listed, bool same) -> std::expected<void, Failure> {
     const auto stage = [&](const Definition* held) -> std::expected<void, Failure> {
-        const bool earlier = kernel_named(held->name) || std::ranges::any_of(before, [&](const id<MTLLibrary>& other) { return other.object()->kernel(held->name).has_value(); });
+        const auto earlier = [&] { return kernel_named(held->name) || std::ranges::any_of(before, [&](const id<MTLLibrary>& other) { return other.object()->kernel(held->name).has_value(); }); };
         return !holder.object()->kernel(held->name) ? failure(Cause::missing, held->name + " is listed and absent from its native library")
-               : earlier && !same                   ? failure(Cause::invalid, held->name + " already denotes a kernel in another library")
+               : !same && earlier()                 ? failure(Cause::invalid, held->name + " already denotes a kernel in another library")
                                                     : std::expected<void, Failure>{};
     };
     return each(listed.stages | std::views::filter([](const Definition* held) static { return held->role != material_role_field; }), stage);
 }
 
-auto level_rows(id<MTLTexture> texture, std::size_t length) {
+template <typename Byte>
+auto transfer(id<MTLTexture> texture, std::span<Byte> texels, std::size_t from, auto copy) -> void {
     const auto& level = *texture.object()->image().level;
-    const auto bytes = data::outcomes::borrowed(static_cast<std::byte*>(level.first), texture.object()->occupied().length);
-    return std::views::indices(level.height) | std::views::transform([bytes, stride = level.row, length](std::uint32_t row) { return bytes.subspan(row * stride, length); });
+    const auto occupied = texture.object()->occupied();
+    const auto bytes = data::outcomes::borrowed(static_cast<std::byte*>(level.first), occupied.length);
+    const auto length = occupied.width;
+    const auto rows = from < level.height && length > 0U ? std::min(level.height - from, texels.size() / length) : 0UZ;
+    std::ranges::for_each(std::views::indices(rows), [&](std::size_t row) { copy(bytes.subspan((from + row) * level.row, length), texels.subspan(row * length, length)); });
 }
 
 }
@@ -172,19 +178,11 @@ auto levels_of(id<MTLTexture> _Nullable texture, std::size_t first, std::size_t 
 }
 
 auto fill(id<MTLTexture> texture, std::span<const std::byte> texels, std::size_t from) -> void {
-    const auto length = texture.object()->occupied().width;
-    std::ranges::for_each(std::views::enumerate(level_rows(texture, length) | std::views::drop(from) | std::views::take(length > 0UZ ? texels.size() / length : 0UZ)), [&](const auto& entry) {
-        const auto& [row, into] = entry;
-        std::ranges::copy(texels.subspan(static_cast<std::size_t>(row) * length, length), into.begin());
-    });
+    transfer(texture, texels, from, [](auto into, auto source) static { std::ranges::copy(source, into.begin()); });
 }
 
 auto read(id<MTLTexture> texture, std::span<std::byte> texels) -> void {
-    const auto length = texture.object()->occupied().width;
-    std::ranges::for_each(std::views::enumerate(level_rows(texture, length) | std::views::take(length > 0UZ ? texels.size() / length : 0UZ)), [&](const auto& entry) {
-        const auto& [row, from] = entry;
-        std::ranges::copy(from, texels.subspan(static_cast<std::size_t>(row) * length).begin());
-    });
+    transfer(texture, texels, 0U, [](auto source, auto into) static { std::ranges::copy(source, into.begin()); });
 }
 
 }

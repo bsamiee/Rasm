@@ -12,6 +12,7 @@
 #include "graphics/emulation/image.hxx"
 #include "graphics/emulation/raster.hxx"
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hxx"
 
 #pragma clang assume_nonnull begin
 
@@ -28,7 +29,7 @@ struct Supplied {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto role_mask(std::ranges::input_range auto&& roles) -> std::uint64_t {
-    return std::ranges::fold_left(roles, std::uint64_t{}, [](std::uint64_t mask, std::uint32_t role) static { return mask | std::uint64_t{1U} << role; });
+    return std::ranges::fold_left(roles, std::uint64_t{}, [](std::uint64_t mask, std::uint32_t role) static { return mask | role_mask(role); });
 }
 
 auto with_plan(const auto& job, const scheduling_request& request, auto make, auto refused, auto use) {

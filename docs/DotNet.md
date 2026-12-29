@@ -31,7 +31,7 @@ Files of the .NET workspace and the change each owns:
 |  [21]   | `.config/licenses/sixlabors.lic`                           | ImageSharp license `Rasm.Imaging` names in its project file                |
 |  [22]   | `libs/dotnet/Directory.Build.props`                        | Packability, tags, `NativeSources`, row of the C library, `messages/`      |
 |  [23]   | `libs/dotnet/Directory.Build.targets`                      | Exact versions among packages that bind C headers                          |
-|  [24]   | `libs/dotnet/graphics/Directory.Build.props`               | Embedded metallib, image plans, shared records and material headers        |
+|  [24]   | `libs/dotnet/graphics/Directory.Build.props`               | Embedded metallib, image plans and shared records                          |
 |  [25]   | `libs/dotnet/rhino/Directory.Build.props`                  | `RhinoHost`, the Rhino C library, its headers and renamed declarations     |
 |  [26]   | `products/apps/rhino/Directory.Build.{props,targets}`      | Plug-ins: `.rhp`, publishable, license, macOS, toolbars, Yak folder        |
 |  [27]   | `products/developer/roslyn/taraz/Directory.Build.*`        | Roslyn props, packability, linked engine, rule pages, package folders      |

@@ -158,7 +158,7 @@ TEST_CASE("Blocks and strips fall alike and move as far at every size of the pic
             const auto x = at % side;
             const auto y = at / side;
             CAPTURE(x, y);
-            const auto& move = large[(y * 4U * side) + (2U * x)];
+            const auto& move = large[(std::size_t{y} * 4U * side) + (2UZ * x)];
             CHECK_THAT(small[at], RangeEquals(std::array{move[0] / 2.0F, move[1] / 2.0F, move[2], move[3]}, test::Tolerance{1e-4}));
         });
     }

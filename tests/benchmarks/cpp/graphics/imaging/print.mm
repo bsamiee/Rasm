@@ -8,6 +8,7 @@
 #include <span>
 #include <vector>
 
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/presets.h"
 #include "graphics/imaging/print/proof.h"
 #include "metal/runner.hxx"
@@ -65,7 +66,7 @@ auto separated(const benchmark::State& state) -> Work {
 
     const auto count = static_cast<std::uint32_t>(state.range(2));
     const auto proof = offset(extent_of(state));
-    const auto inks = std::span{proof.plates.first, proof.plates.count};
+    const auto inks = data::outcomes::borrowed(proof.plates.first, proof.plates.count);
     const auto plate = [inks](std::uint32_t at) { return inks[at % inks.size()]; };
     const auto job = std::make_shared<Job>(Job{.plates = std::views::indices(count) | std::views::transform(plate) | std::ranges::to<std::vector>(), .proof = proof});
     job->proof.plates = {.first = job->plates.data(), .count = count};

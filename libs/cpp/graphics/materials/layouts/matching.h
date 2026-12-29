@@ -24,6 +24,11 @@ struct Matched_piece {
     float2 facing MEANING("-1 where it is laid the other way round along that side. One such side turns it over, two spin it in its plane");
     float2 seat MEANING("Cell its own place counts from");
 
+    static auto period(const material_match match) -> float2 {
+        const bool boxed = match == material_match_box;
+        return float2(boxed ? 2.0F : 1.0F, boxed || match == material_match_book ? 2.0F : 1.0F);
+    }
+
     static auto of(const material_match match, const float2 cell, const uint rows) -> Matched_piece {
         const bool drawn = match == material_match_random;
         const bool boxed = match == material_match_box;

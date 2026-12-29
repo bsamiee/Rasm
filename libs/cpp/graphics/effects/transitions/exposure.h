@@ -1,5 +1,31 @@
 #pragma once
 
+#ifdef __cplusplus
+
+#ifndef __METAL_VERSION__
+#include <stdint.h>
+#endif
+
+#include "scene.h"
+
+template <typename Geometry>
+static inline auto transition_visits(const effect_transition_scene& scene, bool depth) -> uint32_t {
+    const effect_transition_camera& camera = scene.camera;
+    const bool marched = camera.parallax.x != 0.0F || camera.parallax.y != 0.0F || (camera.defocus > 0.0F && depth);
+    const uint32_t steps = camera.steps < effect_transition_limit_steps ? camera.steps : uint32_t{effect_transition_limit_steps};
+    return uint32_t{Geometry::visits} + (scene.front_count > 0U ? uint32_t{effect_transition_scene::visits} : 0U) + (marched ? 2U * (steps + 1U) : 0U);
+}
+
+template <typename Geometry>
+static inline auto transition_taps(uint32_t asked, uint32_t channels, uint32_t visits) -> uint32_t {
+    const uint32_t available = uint32_t{effect_transition_limit_visits} / (channels * visits);
+    const uint32_t most = available < effect_transition_limit_taps ? available : uint32_t{effect_transition_limit_taps};
+    const uint32_t taps = asked < Geometry::least_taps ? uint32_t{Geometry::least_taps} : asked;
+    return taps < most ? taps : most;
+}
+
+#endif
+
 #ifdef __METAL_VERSION__
 
 #include "data/parameters/vectors.h"
@@ -7,7 +33,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/lobes.h"
-#include "scene.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -131,10 +156,11 @@ struct Exposures {
     uint channels;
     uint taps;
 
-    static auto of(const effect_transition_scene& scene, const Transition_location at, const uint least, const uint affordable) -> Exposures {
+    template <typename Geometry>
+    static auto of(const effect_transition_scene& scene, const Transition_location at, const uint visits) -> Exposures {
         const float3 times = channel_times(scene.timing);
         const uint channels = metal::any(times != times.x) ? uint(most_channels) : 1U;
-        const uint taps = metal::min(metal::clamp(scene.frame.taps, least, uint(effect_transition_limit_taps)), metal::max(affordable / channels, 1U));
+        const uint taps = transition_taps<Geometry>(scene.frame.taps, channels, visits);
         return {scene, at, sample_sequence(uint2(at.uv * at.extent / at.pixel), scene.frame.index, scene.frame.seed, taps), times, channels, taps};
     }
 
@@ -172,13 +198,9 @@ struct Exposures {
 
 template <typename Geometry, typename Pictures>
 [[gnu::always_inline]] static inline auto transition_drawn(const effect_transition_scene& scene, const Geometry& geometry, const Transition_location at, const Pictures pictures) -> float4 {
-    const effect_transition_camera& camera = scene.camera;
-    const uint depths = metal::any(float2(camera.parallax) != 0.0F) || (camera.defocus > 0.0F && (pictures.has_depth(false) || pictures.has_depth(true)))
-                            ? 2U * (metal::min(camera.steps, uint(effect_transition_limit_steps)) + 1U)
-                            : 0U;
-    const uint reads = uint(Geometry::visits) + (scene.front_count > 0U ? uint(effect_transition_scene::visits) : 0U) + depths;
+    const uint reads = transition_visits<Geometry>(scene, pictures.has_depth(false) || pictures.has_depth(true));
     const auto shown = [&](const Transition_location moment) __attribute__((always_inline)) { return drawn(scene, geometry, moment, pictures); };
-    return Exposures::of(scene, located(scene, at), uint(Geometry::least_taps), uint(effect_transition_limit_visits) / reads).gathered(shown);
+    return Exposures::of<Geometry>(scene, located(scene, at), reads).gathered(shown);
 }
 
 template <typename Endpoint, typename Apply>

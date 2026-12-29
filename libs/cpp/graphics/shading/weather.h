@@ -12,6 +12,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+CONSTANT float shading_weather_wind_height = 10.0F;
 CONSTANT float shading_weather_surface_layer = 100.0F;
 CONSTANT float shading_weather_air_heat_capacity = 1004.0F;
 
@@ -110,7 +111,7 @@ shading_weather_wind_from(const float speed, const float bearing, const float no
 
 static inline packed_float3 shading_weather_wind_at(const shading_weather_wind wind, const float height) {
     const float above = height > 0.0F ? height : 0.0F;
-    const float share = PRECISE(log)(1.0F + above / wind.roughness) / PRECISE(log)(1.0F + 10.0F / wind.roughness);
+    const float share = PRECISE(log)(1.0F + above / wind.roughness) / PRECISE(log)(1.0F + shading_weather_wind_height / wind.roughness);
     const packed_float3 found = {share * wind.velocity.x, share * wind.velocity.y, share * wind.velocity.z};
     return found;
 }

@@ -1,5 +1,7 @@
 #pragma once
 
+#ifdef __METAL_VERSION__
+
 #include <SwiftUI/SwiftUI_Metal.h>
 
 #include <metal_stdlib>
@@ -81,3 +83,5 @@ template <typename Effect, bool Varied>
     INSTANTIATE(name "_varied", stitchable, effect_view, __VA_ARGS__, true)
 
 #define INSTANTIATE_VIEW(record) INSTANTIATE_NAMED_VIEW(#record "_view", record)
+
+#endif

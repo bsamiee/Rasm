@@ -49,8 +49,8 @@ TEST_CASE("A window on hue covers the primaries inside it and every hue across a
         const Operation_stage stage{hue_wheel.size(), 1U};
         const auto wheel = row(stage, hue_wheel);
         const auto key = window_key(1U, imaging_measure_hue, low, high);
-        CHECK_THAT(matte(stage, chained(picture_field(wheel), key), {{imaging_selection_role_followed, wheel}}), Catch::Matchers::RangeEquals(kept));
-        CHECK_THAT(matte(stage, chained(picture_field(nil), key), {{imaging_selection_role_picture, wheel}}), Catch::Matchers::RangeEquals(kept));
+        CHECK_THAT(matte(stage, chained(picture_field(wheel), key), {{.role = imaging_selection_role_followed, .object = wheel}}), Catch::Matchers::RangeEquals(kept));
+        CHECK_THAT(matte(stage, chained(picture_field(nil), key), {{.role = imaging_selection_role_picture, .object = wheel}}), Catch::Matchers::RangeEquals(kept));
     }
 }
 
@@ -72,7 +72,11 @@ TEST_CASE("A hue, a depth and a painted holdout, each a picture of its own size,
             field_combination{.operation = field_operation_product, .first = 2U, .second = 4U, .share = 1.0F},
             picture_field(holdout),
             field_combination{.operation = field_operation_over, .first = 5U, .second = 0U, .mask = 6U, .share = 1.0F});
-        const auto held = matte(stage, chain, {{imaging_selection_role_followed, light}, {imaging_selection_role_followed + 1U, meters}, {imaging_selection_role_followed + 2U, holdout}});
+        const auto held = matte(stage,
+            chain,
+            {{.role = imaging_selection_role_followed, .object = light},
+                {.role = imaging_selection_role_followed + 1U, .object = meters},
+                {.role = imaging_selection_role_followed + 2U, .object = holdout}});
         CHECK_THAT(held, Catch::Matchers::RangeEquals(std::array{0.25F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F}, test::Tolerance{1.0 / 65535}));
     }
 }
@@ -102,7 +106,8 @@ TEST_CASE("A key answers for the light a pixel holds, however much of it is cove
         auto key = window_key(1U, measure, low, high, 0.0F, alpha);
         key.answer = answer;
         key.stops = stops;
-        CHECK_THAT(matte(stage, chained(picture_field(pixel), key), {{imaging_selection_role_followed, pixel}}), Catch::Matchers::RangeEquals(std::array{kept}, test::Tolerance{1.0 / 65535}));
+        CHECK_THAT(matte(stage, chained(picture_field(pixel), key), {{.role = imaging_selection_role_followed, .object = pixel}}),
+            Catch::Matchers::RangeEquals(std::array{kept}, test::Tolerance{1.0 / 65535}));
     }
 }
 

@@ -17,7 +17,7 @@
         <RecordUpright>simulation_particle_air.wind;simulation_particle_gravity.acceleration</RecordUpright>
         <RecordNamespace>$(RootNamespace).Pipelines</RecordNamespace>
         <RecordUsings>Rasm.Imaging.Media;Rasm.Imaging.Patterns;Rasm.Imaging.Relief;Rasm.Imaging.Shading;Rasm.Imaging.Skies;Rasm.Imaging.Volumes;$(RootNamespace).Commands</RecordUsings>
-        <TargetsForTfmSpecificContentInPackage>PackMetalFlags</TargetsForTfmSpecificContentInPackage>
+        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackMetalFlags</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -55,29 +55,29 @@
     <ItemGroup Label="Typed Records">
         <RecordSpace Include="$(MetalResource)" Form="Followed" Usings="Rasm.Imaging.Shading;$(RootNamespace).Pipelines" />
         <RecordHeader Include="$(NativeSources)simulation/domain.h;$(NativeSources)simulation/fluids/combustion.h;$(NativeSources)simulation/fluids/flow.h;$(NativeSources)simulation/fluids/mixture.h;$(NativeSources)simulation/growth/crystals.h;$(NativeSources)simulation/growth/reaction.h;$(NativeSources)simulation/particles/forces.h;$(NativeSources)simulation/particles/look.h;$(NativeSources)simulation/particles/sources.h;$(NativeSources)simulation/particles/state.h;$(NativeSources)simulation/water/ocean.h;$(NativeSources)simulation/water/shallow_water.h;$(NativeSources)simulation/water/liquid.h;$(NativeSources)simulation/waves.h" Namespace="$(MetalResource)" />
-        <RecordType Include="$(RootNamespace).Simulation.FluidScene" Declaration="simulation_fluid_parameters" />
-        <RecordType Include="$(RootNamespace).Simulation.FluidScene" Declaration="simulation_fluid_scene" />
-        <RecordType Include="$(RootNamespace).Simulation.FluidSource" Declaration="simulation_fluid_source" />
-        <RecordType Include="$(RootNamespace).Simulation.AmbientFluid" Declaration="simulation_medium" />
-        <RecordType Include="$(RootNamespace).Simulation.OceanFoam" Declaration="simulation_foam" />
-        <RecordType Include="$(RootNamespace).Simulation.ParticleSource.Children" Declaration="simulation_particle_child_source" Looks="true" />
-        <RecordType Include="$(RootNamespace).Simulation.ParticleSource.Grid" Declaration="simulation_particle_grid_source" />
-        <RecordType Include="$(RootNamespace).Simulation.SimulationBody" Declaration="simulation_body" />
-        <RecordType Include="$(RootNamespace).Simulation.SimulationShape" Declaration="simulation_shape" />
+        <RecordType Include="$(MetalResource).FluidScene" Declaration="simulation_fluid_parameters" />
+        <RecordType Include="$(MetalResource).FluidScene" Declaration="simulation_fluid_scene" />
+        <RecordType Include="$(MetalResource).FluidSource" Declaration="simulation_fluid_source" />
+        <RecordType Include="$(MetalResource).AmbientFluid" Declaration="simulation_medium" />
+        <RecordType Include="$(MetalResource).OceanFoam" Declaration="simulation_foam" />
+        <RecordType Include="$(MetalResource).ParticleSource.Children" Declaration="simulation_particle_child_source" Looks="true" />
+        <RecordType Include="$(MetalResource).ParticleSource.Grid" Declaration="simulation_particle_grid_source" />
+        <RecordType Include="$(MetalResource).SimulationBody" Declaration="simulation_body" />
+        <RecordType Include="$(MetalResource).SimulationShape" Declaration="simulation_shape" />
         <RecordType Include="Rasm.Imaging.Volumes.Steam" Space="$(MetalResource)" Declaration="effect_steam" />
         <RecordType Include="Rasm.Imaging.Patterns.Sprites" Space="$(MetalResource)" Declaration="effect_sprites" />
         <RecordType Include="Rasm.Imaging.Skies.WeatherWind" Space="$(MetalResource)" Declaration="shading_weather_wind" />
-        <RecordEnumeration Include="$(RootNamespace).Simulation.DomainSide" Declaration="simulation_side" />
-        <RecordEnumeration Include="$(RootNamespace).Simulation.FluidScheme" Declaration="simulation_scheme" />
-        <RecordEnumeration Include="$(RootNamespace).Simulation.FluidQuantity" Declaration="simulation_quantity" />
-        <RecordEnumeration Include="$(RootNamespace).Simulation.ParticleOverflow" Declaration="simulation_particle_overflow" />
-        <RecordEnumeration Include="$(RootNamespace).Simulation.ParticleQuantity" Declaration="simulation_particle_quantity" />
-        <RecordEnumeration Include="$(RootNamespace).Simulation.PressureSolver" Declaration="simulation_solver" />
-        <RecordEnumeration Include="$(RootNamespace).Simulation.ReactionQuantity" Declaration="simulation_reaction_quantity" />
-        <RecordEnumeration Include="$(RootNamespace).Simulation.ShallowQuantity" Declaration="simulation_shallow_quantity" />
-        <RecordEnumeration Include="$(RootNamespace).Simulation.LiquidQuantity" Declaration="simulation_liquid_quantity" />
-        <RecordEnumeration Include="$(RootNamespace).Simulation.SpriteShape" Declaration="effect_sprite_shape" />
-        <RecordEnumeration Include="$(RootNamespace).Simulation.WaveQuantity" Declaration="simulation_wave_quantity" />
+        <RecordEnumeration Include="$(MetalResource).DomainSide" Declaration="simulation_side" />
+        <RecordEnumeration Include="$(MetalResource).FluidScheme" Declaration="simulation_scheme" />
+        <RecordEnumeration Include="$(MetalResource).FluidQuantity" Declaration="simulation_quantity" />
+        <RecordEnumeration Include="$(MetalResource).ParticleOverflow" Declaration="simulation_particle_overflow" />
+        <RecordEnumeration Include="$(MetalResource).ParticleQuantity" Declaration="simulation_particle_quantity" />
+        <RecordEnumeration Include="$(MetalResource).PressureSolver" Declaration="simulation_solver" />
+        <RecordEnumeration Include="$(MetalResource).ReactionQuantity" Declaration="simulation_reaction_quantity" />
+        <RecordEnumeration Include="$(MetalResource).ShallowQuantity" Declaration="simulation_shallow_quantity" />
+        <RecordEnumeration Include="$(MetalResource).LiquidQuantity" Declaration="simulation_liquid_quantity" />
+        <RecordEnumeration Include="$(MetalResource).SpriteShape" Declaration="effect_sprite_shape" />
+        <RecordEnumeration Include="$(MetalResource).WaveQuantity" Declaration="simulation_wave_quantity" />
     </ItemGroup>
 
     <ItemGroup Label="Metal">
@@ -104,16 +104,15 @@
             MethodClassName="InternalMetalTypes" Layout="true" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Skies;Rasm.Imaging.Media;Rasm.Imaging.Patterns;Rasm.Imaging.Relief;Rasm.Imaging.Shading;$(RootNamespace).Commands" Presets="false" Plans="exclude" />
         <BindingHeader Include="@(BindingHeader->WithMetadataValue('Plans', 'exclude'));@(ImageRecord);$(NativeSources)scheduling/plan.h" MethodClassName="Planners" Access="Internal" Layout="false" Presets="true" Plans="include" Namespace="$(RootNamespace).Commands"
             Using="Rasm.Imaging.Skies;Rasm.Imaging.Media;Rasm.Imaging.Patterns;Rasm.Imaging.Relief;Rasm.Imaging.Shading;$(RootNamespace).Pipelines" />
-        <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'FilmTypes'))" Layout="true" Bodies="true" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Shading;static Rasm.Imaging.Shading.ShadingTypes" Presets="false" Plans="exclude" />
-        <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'ToneTypes'))" Layout="true" Bodies="true" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Shading;static Rasm.Imaging.Shading.ShadingTypes" Presets="false" Plans="exclude" />
+        <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'FilmTypes'));@(ImageRecord->WithMetadataValue('MethodClassName', 'ToneTypes'))" Layout="true" Bodies="true" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Shading;static Rasm.Imaging.Shading.ShadingTypes" Presets="false" Plans="exclude" />
     </ItemGroup>
 
     <ItemGroup Label="Simulation">
         <InterfaceHeader Include="$(NativeSources)simulation/**/*.h" MethodClassName="SimulationNative" />
         <BindingHeader Include="$(NativeSources)simulation/particles/neighbors.h;$(NativeSources)simulation/particles/state.h" Namespace="$(MetalResource)" MethodClassName="ParticleTypes" ImportLibrary="$(MetalLibrary)" Access="Public" Plans="exclude" />
-        <BindingHeader Include="$(NativeSources)simulation/particles/neighbors.h" Namespace="$(MetalResource)" MethodClassName="SimulationPlans" ImportLibrary="$(MetalLibrary)" Access="Internal" Layout="false" Plans="include" Using="Rasm.Metal.Commands" />
-        <BindingHeader Include="$(NativeSources)simulation/**/*.h;$(NativeSources)shading/fields/lowering.h" Exclude="$(NativeSources)simulation/particles/neighbors.h;$(NativeSources)simulation/particles/state.h" Namespace="$(MetalResource)" MethodClassName="SimulationNative" LibraryPath="$(MetalLibrary)"
-            Using="Rasm.Imaging;Rasm.Imaging.Shading;Rasm.Imaging.Skies;Rasm.Metal.Commands;Rasm.Metal.Pipelines" Presets="false" />
+        <BindingHeader Include="$(NativeSources)simulation/particles/neighbors.h" Namespace="$(MetalResource)" MethodClassName="SimulationPlans" ImportLibrary="$(MetalLibrary)" Plans="include" Using="$(RootNamespace).Commands" />
+        <BindingHeader Include="@(InterfaceHeader->WithMetadataValue('MethodClassName', 'SimulationNative'));$(NativeSources)shading/fields/lowering.h" Exclude="@(BindingHeader->WithMetadataValue('MethodClassName', 'ParticleTypes'))" Namespace="$(MetalResource)" MethodClassName="SimulationNative" LibraryPath="$(MetalLibrary)"
+            Using="Rasm.Imaging;Rasm.Imaging.Shading;Rasm.Imaging.Skies;$(RootNamespace).Commands;$(RootNamespace).Pipelines" Presets="false" />
         <BindingHeader Update="$(NativeSources)simulation/growth/branching.h" Presets="true" />
     </ItemGroup>
 
@@ -122,9 +121,9 @@
     </ItemGroup>
 
     <ItemGroup Label="Package Files">
-        <None Include="@(MetalHeader)" Pack="true" PackagePath="include/$([MSBuild]::MakeRelative('$(NativeIncludeRoot)', '%(RootDir)%(Directory)'))" />
+        <None Include="@(MetalHeader)" Pack="true" PackagePath="include/$([MSBuild]::MakeRelative('$(NativeIncludeRoot)', '%(FullPath)'))" />
         <None Include="$(RepositoryRoot).config/dotnet/ClangSharp.*;$(RepositoryRoot).config/dotnet/ConsumerItems.targets" Pack="true" PackagePath="buildTransitive/" />
-        <None Include="$(RepositoryRoot).config/cmake/digest.cmake" Pack="true" PackagePath="cmake/" />
+        <None Include="$(InterfaceDigestScript)" Pack="true" PackagePath="cmake/" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

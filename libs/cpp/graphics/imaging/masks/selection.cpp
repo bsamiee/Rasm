@@ -2,8 +2,9 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
-#include <ranges>
+#include <limits>
 #include <utility>
 
 #include "graphics/scheduling/plan.h"
@@ -27,22 +28,12 @@ using scheduling::within_limits;
 
 constexpr std::array key_members{field_member{.kind = field_member_kind_field, .offset = __builtin_offsetof(imaging_key, source), .size = 0U}};
 
-constexpr field_type key_type{
-    .name = "imaging_key",
-    .size = sizeof(imaging_key),
-    .derived = 1U,
-    .members = key_members.data(),
-    .member_count = key_members.size(),
-    .constant = nullptr,
-    .moving = nullptr,
-    .reach = nullptr,
-    .made = nullptr
-};
+constexpr field_type key_type{.name = "imaging_key", .size = sizeof(imaging_key), .derived = 1U, .members = key_members.data(), .member_count = key_members.size()};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto planned(const imaging_selection& selection, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    constexpr auto roles = 64U;
+    constexpr auto roles = std::numeric_limits<std::uint64_t>::digits;
     const auto chain = scheduling::chain_of(selection.fields);
     return every(within_limits(selection, selection.canvas.shutter), within("fields.pictures", chain.pictures, 0.0, roles - imaging_selection_role_followed)).transform([&] {
         Plan plan{request, imaging_selection_role_matte};

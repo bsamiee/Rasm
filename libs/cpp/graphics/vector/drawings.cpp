@@ -42,6 +42,9 @@ using graphics::scheduling::greatest_finite;
 using graphics::scheduling::within;
 using graphics::vector::Block;
 using graphics::vector::Box;
+using graphics::vector::channels_of;
+using graphics::vector::Cubic;
+using graphics::vector::met;
 using graphics::vector::outlined;
 using graphics::vector::Outlined_paths;
 using graphics::vector::Projective;
@@ -390,6 +393,24 @@ MEANING("Area of all that is not in both in one order") auto differing(std::span
 
 // --- [BLOCK]
 
+auto color_contour(std::span<const vector_curve> curves, std::span<vector_span> spans, const vector_contour& contour) -> void {
+    const auto own = spans.subspan(contour.first_curve, contour.curve_count);
+    const auto start = own.front().next != vector_none && met(Cubic::of(curves[contour.first_curve]).leaving(), simd_double2{}) ? own.front().next : contour.first_curve;
+    const auto closing = graphics::vector::wide(curves[contour.first_curve].start) - graphics::vector::wide(curves[contour.first_curve + contour.curve_count - 1U].end);
+    const bool closes = !met(closing, simd_double2{});
+    const auto turns = [&](std::size_t index) {
+        const bool seam = index == own.size();
+        const auto next = seam ? start : own[index].next;
+        const auto arriving = seam ? closing : Cubic::of(curves[contour.first_curve + index]).arriving();
+        const auto leaving = next == vector_none && closes ? closing : Cubic::of(curves[next == vector_none ? start : next]).leaving();
+        const auto along = simd_dot(arriving, leaving);
+        return std::abs(arriving.x * leaving.y - arriving.y * leaving.x) > double{std::numeric_limits<float>::epsilon()} * along;
+    };
+    const auto channels = channels_of(own.size() + (closes ? 1UZ : 0UZ), turns);
+    std::ranges::for_each(std::views::indices(own.size()), [&](std::size_t index) { own[index].channels = static_cast<std::uint16_t>(channels[index]); });
+    own.back().closing = static_cast<std::uint16_t>(channels.back());
+}
+
 class Preparation {
 public:
     Preparation(Drawing_rows rows, std::optional<Block> previous, std::span<vector_change> changed [[clang::lifetimebound]])
@@ -455,6 +476,7 @@ public:
         const auto& [curves, contours, openings] = rows_.outlines;
         std::vector<vector_span> spans(curves.size());
         graphics::vector::measure(curves, contours, 0U, {}, spans);
+        std::ranges::for_each(contours, [&](const vector_contour& contour) { color_contour(curves, spans, contour); });
         Rows_writer writer{room, sizeof(vector_block), vector_block_alignment};
         const auto stored = [&](const auto& rows) {
             const auto first = static_cast<std::uint32_t>(writer.used() / vector_block_alignment);

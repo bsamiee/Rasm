@@ -95,8 +95,7 @@ inline auto material_sheet_contact::met(const Surface_state& held, const Surface
     const float laid = thickness > 0.0F ? thickness : second.surface.thickness;
     const bool shaped = outline.field != 0U;
     const Dual<2> inside = shaped ? ragged_edge(held.site, raggedness, branch(seed, 1U)) - outline.edge(held.site) : Dual<2>(INFINITY);
-    const auto turned = [&] { return laid * (sqrt(domed(inside / laid)) - smoothstep(roll, roll + 2.0F * laid, inside)); };
-    const Dual<2> rim = shaped && roll * laid > 0.0F ? turned() : Dual<2>();
+    const Dual<2> rim = shaped && roll * laid > 0.0F ? laid * (sqrt(domed(inside / laid)) - smoothstep(roll, roll + 2.0F * laid, inside)) : Dual<2>();
     const graphics::shading::Sheet behind = graphics::shading::sheet_light(held.surface);
     const float backing = held.surface.opacity;
     const graphics::shading::Sheet below{behind.reflected * (returning * backing), metal::mix(float3(1.0F), behind.transmitted, backing)};

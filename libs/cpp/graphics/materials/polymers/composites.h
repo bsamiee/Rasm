@@ -291,27 +291,35 @@ inline auto material_composite::spacings() const -> metal::array<shading_pattern
         };
         return fiber.diameter > 0.0F ? by_reference(filled) : dry;
     };
-    const auto reinforce = [&](thread Cloth_layer& laid, const Laid_ply ply) __attribute__((noinline)) {
-        const float scale = metal::exp2(ply.ply.coarsening);
-        const float count = clear ? chopped.chips.density : -metal::log(metal::max(1.0F - fiber_volume / packing, loosest));
-        const auto bundles = with<&material_strands::length, &material_strands::width, &material_strands::density, &material_strands::seed>(
-            chopped.chips, chopped.chips.length * scale, chopped.chips.width * scale, count, ply.index > 0U ? laid.state.element : chopped.chips.seed);
-        laid = ply.ply.body == material_ply_body_sheet ? cloth.woven<true>(laid.state) : with<&material_chips::chips>(chopped, bundles).pressed(laid.state);
+
+    struct Reinforcement {
+        Cloth_layer layer;
+        Dual<2> depth;
     };
-    const auto sunken = [&](thread Cloth_layer& laid, const Laid_ply ply) -> Dual<2> {
-        const bool sheet = ply.ply.body == material_ply_body_sheet && spun;
-        const bool mat = ply.ply.body == material_ply_body_mat && chopped.chips.active();
-        const float crown = sheet ? tows.crown : mat ? chopped.crown() : 0.0F;
-        const Dual<2> ground = laid.state.height;
-        sheet || mat ? reinforce(laid, ply) : void();
-        const Dual<2> rise = laid.state.height - ground;
-        return crown - (sheet ? mix(Dual<2>(-crown), rise, laid.opacity, 1.0F) : rise);
+
+    const auto reinforced = [&](const Surface_state& ground, const Laid_ply& ply) __attribute__((always_inline)) {
+        return by_reference<true>([&]() __attribute__((always_inline)) -> Reinforcement {
+            const bool sheet = ply.ply.body == material_ply_body_sheet && spun;
+            const bool mat = ply.ply.body == material_ply_body_mat && chopped.chips.active();
+            const auto pressed = [&]() __attribute__((always_inline)) {
+                const float scale = metal::exp2(ply.ply.coarsening);
+                const float count = clear ? chopped.chips.density : -metal::log(metal::max(1.0F - fiber_volume / packing, loosest));
+                const auto bundles = with<&material_strands::length, &material_strands::width, &material_strands::density, &material_strands::seed>(
+                    chopped.chips, chopped.chips.length * scale, chopped.chips.width * scale, count, ply.index > 0U ? ground.element : chopped.chips.seed);
+                return with<&material_chips::chips>(chopped, bundles).pressed(ground);
+            };
+            const Cloth_layer layer = sheet ? cloth.woven<true>(ground) : mat ? pressed() : Cloth_layer{ground, 0.0F};
+            const float crown = sheet ? tows.crown : mat ? chopped.crown() : 0.0F;
+            const Dual<2> rise = layer.state.height - ground.height;
+            return {layer, crown - (sheet ? mix(Dual<2>(-crown), rise, layer.opacity, 1.0F) : rise)};
+        });
     };
 
     // --- [PLIES]
 
-    const Packed pore = aired && !molded && !clear ? air.pores(at) : Packed{};
-    const Dual<2> open = aired && !molded && !clear ? pore.occupied_share() : Dual<2>();
+    const bool exposed = aired && !molded && !clear;
+    const Packed pore = exposed ? air.pores(at) : Packed{};
+    const Dual<2> open = exposed ? pore.occupied_share() : Dual<2>();
     const auto stacked = [&](const Laid_ply ply, const Surface_state& before) __attribute__((always_inline)) -> Surface_state {
         const Surface_state body = before.with<&Surface_state::surface, &Surface_state::constituent>(matrix, uint(material_composite_constituent_resin));
         const float2 repeat = ply.index > 0U ? (tows.pitch + float2(chopped.chips.length, chopped.chips.width)) * unit_draws(before.element, 4U).xy : float2(0.0F);
@@ -319,8 +327,8 @@ inline auto material_composite::spacings() const -> metal::array<shading_pattern
         const Dual<2> above = seat.along(outward);
         const auto overlooked = [&]() __attribute__((always_inline)) {
             return by_reference([&]() __attribute__((always_inline)) {
-                Cloth_layer layer{body.with<&Surface_state::stock>(seat), 0.0F};
-                const Dual<2> depth = above + sunken(layer, ply);
+                const auto [layer, sunk] = reinforced(body.with<&Surface_state::stock>(seat), ply);
+                const Dual<2> depth = above + sunk;
                 const Dual<2> filled = shape_coverage(-depth);
                 const Dual<2> cut = molded ? depth : max(depth, 0.0F);
                 const float share = layer.opacity.value;
@@ -382,10 +390,9 @@ inline auto material_composite::spacings() const -> metal::array<shading_pattern
     const Dual<2> pooled = cured && cover * unevenness * reach > 0.0F ? undulation(site, float3(reach), branch(held.element ^ layup.seed, ~1U)) * (cover * unevenness) + holes.rise : holes.rise;
     const auto printed = [&]() -> Dual<2> {
         const Laid_ply bearing = layup.laid(first.ply.plies(), stack);
-        Cloth_layer layer{held.with<&Surface_state::stock>(bearing.seat(at)), 0.0F};
         const float rate = safe_div(math_tau, bearing.ply.body == material_ply_body_sheet ? metal::min(tows.pitch.x, tows.pitch.y) : 2.0F * chopped.chips.width);
         const float power = -expm1(-2.0F * rate * bearing.ply.thickness);
-        return power > 0.0F ? sunken(layer, bearing) * (-shrinkage * metal::exp(-rate * first.ply.depth()) * metal::rsqrt(power)) : Dual<2>();
+        return power > 0.0F ? reinforced(held.with<&Surface_state::stock>(bearing.seat(at)), bearing).depth * (-shrinkage * metal::exp(-rate * first.ply.depth()) * metal::rsqrt(power)) : Dual<2>();
     };
     const Dual<2> through = molded && first.ply.body == material_ply_body_fill && shrinkage > 0.0F && stack.count > first.ply.plies() ? printed() : Dual<2>();
     const Dual<2> dimples = molded && first.ply.body != material_ply_body_core && layup.holds(material_ply_body_core) ? core.dimpled(at, held.period) : Dual<2>();

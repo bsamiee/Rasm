@@ -34,7 +34,7 @@ typedef enum __attribute__((enum_extensibility(open))) effect_transition_limit :
     effect_transition_limit_folds = 64U,
     effect_transition_limit_prisms = 512U,
     effect_transition_limit_shards = 1024U,
-    effect_transition_limit_sites = 682U,
+    effect_transition_limit_sites = 2U * effect_transition_limit_shards / 3U,
     effect_transition_limit_parts = 3U,
     effect_transition_limit_corners = 8U,
     effect_transition_limit_visits = 32768U,
@@ -383,17 +383,13 @@ static_assert(sizeof(effect_transition_melt) == 16U && alignof(effect_transition
 static_assert(sizeof(effect_transition_genie) == 40U && alignof(effect_transition_genie) == 4U);
 static_assert(sizeof(effect_transition_container) == 64U && alignof(effect_transition_container) == 16U);
 static_assert(sizeof(effect_transition_shatter) == 140U && alignof(effect_transition_shatter) == 4U);
-static_assert(sizeof(effect_transition) == 1088U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == 944U);
+static_assert(sizeof(effect_transition) == 1088U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == sizeof(effect_transition_scene) + 16U);
 
 #undef COSTS
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline float effect_transition_stepped(const float share, const uint32_t steps) {
-    const float scaled = share * STATIC_CAST(float, steps);
-    const uint32_t passed = STATIC_CAST(uint32_t, scaled);
-    return steps > 0U ? STATIC_CAST(float, passed + (scaled > STATIC_CAST(float, passed) ? 1U : 0U)) / STATIC_CAST(float, steps) : share;
-}
+static inline float effect_transition_stepped(const float share, const uint32_t steps) { return steps > 0U ? SCALAR(ceil)(share * STATIC_CAST(float, steps)) / STATIC_CAST(float, steps) : share; }
 
 #ifndef __METAL_VERSION__
 
@@ -429,23 +425,27 @@ effect_transition_footprint(const effect_transition* _Nonnull transition, const 
     const float progress = scene->timing.progress;
     const float middle = 4.0F * progress * (1.0F - progress);
     const float side = scene->frame.side > 0.0F ? scene->frame.side : 1.0F;
-    const float unit = __builtin_fminf(extent.x, extent.y) / side;
-    const float taps = __builtin_fmaxf(STATIC_CAST(float, scene->frame.taps), 1.0F);
-    const float blurred = unit * __builtin_fmaxf(camera->mosaic * effect_transition_stepped(middle, camera->mosaic_steps), camera->defocus * middle * __builtin_sqrtf(3.1415927F / taps));
-    const float zoomed = __builtin_exp2f(__builtin_fmaxf(-camera->zoom * progress, camera->zoom * (1.0F - progress)));
-    const float across = transition->container.from_rect.z + (transition->container.to_rect.z - transition->container.from_rect.z) * progress;
-    const float down = transition->container.from_rect.w + (transition->container.to_rect.w - transition->container.from_rect.w) * progress;
-    const effect_transition_genie* const genie = &transition->genie;
-    const bool sideways = genie->edge == effect_transition_edge_left || genie->edge == effect_transition_edge_right;
-    const float narrowed = 1.0F + ((sideways ? genie->into.w : genie->into.z) - 1.0F) * progress;
-    const float shortened = genie->kept > 0.0F ? 1.0F + (genie->kept * (sideways ? genie->into.z : genie->into.w) - 1.0F) * progress : 1.0F;
+    const float smallest = 1.0F / __builtin_fmaxf(extent.x, extent.y);
     switch (transition->geometry) {
-    case effect_transition_geometry_flat:
-        return __builtin_fmaxf(blurred, 1.0F) * zoomed;
-    case effect_transition_geometry_genie:
-        return 1.0F / __builtin_fmaxf(__builtin_fminf(narrowed, shortened), 1.0F / __builtin_fmaxf(extent.x, extent.y));
-    case effect_transition_geometry_container:
-        return 1.0F / __builtin_fmaxf(__builtin_fmaxf(across, down), 1.0F / __builtin_fmaxf(extent.x, extent.y));
+    case effect_transition_geometry_flat: {
+        const float unit = __builtin_fminf(extent.x, extent.y) / side;
+        const float taps = __builtin_fmaxf(STATIC_CAST(float, scene->frame.taps), 1.0F);
+        const float blurred = unit * __builtin_fmaxf(camera->mosaic * effect_transition_stepped(middle, camera->mosaic_steps), camera->defocus * middle * __builtin_sqrtf(3.1415927F / taps));
+        return __builtin_fmaxf(blurred, 1.0F) * __builtin_exp2f(__builtin_fmaxf(-camera->zoom * progress, camera->zoom * (1.0F - progress)));
+    }
+    case effect_transition_geometry_genie: {
+        const effect_transition_genie* const genie = &transition->genie;
+        const bool sideways = genie->edge == effect_transition_edge_left || genie->edge == effect_transition_edge_right;
+        const float narrowed = 1.0F + ((sideways ? genie->into.w : genie->into.z) - 1.0F) * progress;
+        const float shortened = genie->kept > 0.0F ? 1.0F + (genie->kept * (sideways ? genie->into.z : genie->into.w) - 1.0F) * progress : 1.0F;
+        return 1.0F / __builtin_fmaxf(__builtin_fminf(narrowed, shortened), smallest);
+    }
+    case effect_transition_geometry_container: {
+        const effect_transition_container* const box = &transition->container;
+        const float across = box->from_rect.z + (box->to_rect.z - box->from_rect.z) * progress;
+        const float down = box->from_rect.w + (box->to_rect.w - box->from_rect.w) * progress;
+        return 1.0F / __builtin_fmaxf(__builtin_fmaxf(across, down), smallest);
+    }
     case effect_transition_geometry_prisms:
         return 1.0F + camera->perspective * transition->prisms.recede / side * middle;
     case effect_transition_geometry_panels:

@@ -20,7 +20,7 @@ add_executable(${PROJECT_NAME} main.cpp)
 set_target_properties(${PROJECT_NAME} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(
     ${PROJECT_NAME}
-    PRIVATE glaze::glaze rasm-imaging rasm-materials-processor rasm-outcomes rasm-scheduling-abi WebP::webp
+    PRIVATE glaze::glaze rasm-imaging rasm-materials-processor rasm-outcomes rasm-parameters rasm-scheduling-abi rasm-shading WebP::webp
 )
 
 # --- [PICTURES] -------------------------------------------------------------------------

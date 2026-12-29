@@ -50,7 +50,7 @@ typedef struct SUBJECT(pattern) material_shapes {
 
     auto located(const Surface_state& held) const -> Surface_location;
 
-    auto nearest(const Surface_state held) const -> struct Nearest_shape;
+    auto nearest(const Surface_state& held) const -> struct Nearest_shape;
 
     auto operator()(const Surface_state& held) const -> Dual<2>;
 #endif
@@ -158,7 +158,7 @@ inline auto material_shapes::located(const Surface_state& held) const -> Surface
     }
 }
 
-[[gnu::always_inline]] inline auto material_shapes::nearest(const Surface_state held) const -> Nearest_shape {
+[[gnu::always_inline]] inline auto material_shapes::nearest(const Surface_state& held) const -> Nearest_shape {
     return by_reference([&]() __attribute__((always_inline)) -> Nearest_shape {
         const Surface_location at = located(held);
         const Fixing_rows laid = united(held) ? rows.rows(held) : rows.on(at, held.period, held.object, alternated());

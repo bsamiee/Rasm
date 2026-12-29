@@ -36,16 +36,16 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Quadratic winding agrees with the c
         return Posed{.curve = {{{-1, (above & 1U) != 0U ? 1.0F : -1.0F}, {2, (above & 2U) != 0U ? 3.0F : -3.0F}, {3, (above & 4U) != 0U ? 1.0F : -1.0F}}}};
     }) | std::ranges::to<std::vector>();
     curves.append_range(std::to_array<Posed>({
-        {.curve = {{{1, -2}, {2, -1}, {3, -0.0F}}}},
-        {.curve = {{{1, 2}, {2, 1}, {3, 0}}}},
-        {.curve = {{{1, -0.0F}, {2, -1}, {3, -2}}}},
-        {.curve = {{{1, 0}, {2, 1}, {3, 2}}}},
-        {.curve = {{{1, 0}, {2, 0}, {3, 0}}}},
-        {.curve = {{{1, 0}, {1, 0}, {1, 0}}}},
-        {.curve = {{{1, 1}, {2, -1}, {3, 1}}}},
-        {.curve = {{{-1, 0.3F}, {0, 0}, {1, 0}}}},
-        {.curve = {{{0.25F, 1}, {-1e6F, -1e6F}, {-2e6F, -1999999}}}},
-        {.curve = {{{2, 1}, {-1e6F, -1e6F}, {-2e6F, -1999999}}}},
+        {.curve = {{{1, -2}, {2, -1}, {3, -0.0F}}}, .point = {0, 0}},
+        {.curve = {{{1, 2}, {2, 1}, {3, 0}}}, .point = {0, 0}},
+        {.curve = {{{1, -0.0F}, {2, -1}, {3, -2}}}, .point = {0, 0}},
+        {.curve = {{{1, 0}, {2, 1}, {3, 2}}}, .point = {0, 0}},
+        {.curve = {{{1, 0}, {2, 0}, {3, 0}}}, .point = {0, 0}},
+        {.curve = {{{1, 0}, {1, 0}, {1, 0}}}, .point = {0, 0}},
+        {.curve = {{{1, 1}, {2, -1}, {3, 1}}}, .point = {0, 0}},
+        {.curve = {{{-1, 0.3F}, {0, 0}, {1, 0}}}, .point = {0, 0}},
+        {.curve = {{{0.25F, 1}, {-1e6F, -1e6F}, {-2e6F, -1999999}}}, .point = {0, 0}},
+        {.curve = {{{2, 1}, {-1e6F, -1e6F}, {-2e6F, -1999999}}}, .point = {0, 0}},
     }));
     const auto crossed = [](simd_double2 start, simd_double2 end) static {
         const bool above = start.y > 0;

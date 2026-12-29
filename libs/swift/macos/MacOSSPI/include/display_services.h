@@ -4,6 +4,7 @@
 #include <CoreGraphics/CGError.h>
 #ifdef __OBJC__
 #import <Foundation/NSArray.h>
+#import <Foundation/NSObject.h>
 #import <Foundation/NSValue.h>
 #include <stdint.h>
 #endif
@@ -34,7 +35,7 @@ __attribute__((objc_runtime_visible))
 
 #ifdef __OBJC__
 
-[[gnu::nothrow]] static inline bool keyboard_brightness_client_is_available() {
+[[gnu::nothrow]] static inline bool keyboard_brightness_client_is_available(void) {
     const Class client = KeyboardBrightnessClient.class;
     return [client instancesRespondToSelector:@selector(copyKeyboardBacklightIDs)] && [client instancesRespondToSelector:@selector(isKeyboardBuiltIn:)] &&
            [client instancesRespondToSelector:@selector(brightnessForKeyboard:)] && [client instancesRespondToSelector:@selector(setBrightness:forKeyboard:)];

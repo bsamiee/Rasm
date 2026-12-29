@@ -8,11 +8,11 @@
 #include <expected>
 #include <ranges>
 
-#include "data/parameters/vectors.h"
 #include "graphics/imaging/potentials/multigrid.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/primitives.h"
+#include "graphics/simulation/domain.h"
 #include "graphics/simulation/domain.hxx"
 #include "ocean.h"
 
@@ -83,14 +83,17 @@ auto planned(const simulation_shallow_step& frame, const scheduling_request& req
             step.interval /= static_cast<float>(steps);
             const Record record{step};
             const auto count = static_cast<std::uint32_t>(steps);
-            const auto advance = [&](Resource before, std::uint32_t index) {
+            const auto advance = [&](Resource before, Resource after) {
                 const auto waves = water.dispersion > 0.0F && step.interval > 0.0F ? dispersed(plan, step, before, walls) : Resource::none;
                 const auto flow = plan.run({.function = "simulation_shallow_flow"}, sheet, {.resources = {before, walls, moving, pressure, waves, sea}, .records = {record}});
-                const auto after = index + 1U == count ? state.next : plan.scratch(sheet);
                 run(plan, "simulation_shallow_carry", cells, {after}, {.resources = {before, flow, bed, walls, inflow, sea}, .records = {record}});
-                return after;
             };
-            static_cast<void>(std::ranges::fold_left(std::views::indices(count), start, advance));
+            const auto last = std::ranges::fold_left(std::views::indices(count - 1U), start, [&](Resource before, std::uint32_t) {
+                const auto after = plan.scratch(sheet);
+                advance(before, after);
+                return after;
+            });
+            advance(last, state.next);
             return plan;
         });
 }

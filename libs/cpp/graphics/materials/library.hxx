@@ -1,11 +1,11 @@
 #pragma once
 
 #include <Metal/Metal.h>
+#include <glaze/core/meta.hpp>
 #include <objc/NSObjCRuntime.h>
 #include <objc/objc.h>
 
 #include <algorithm>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -117,8 +117,6 @@ auto read(id<MTLTexture> texture, std::span<std::byte> texels) -> void;
 
 // --- [PROGRAMS]
 
-inline constexpr std::string_view weathering_stage = "material_weathering";
-
 inline auto lost_kernel(const std::string& stage, material_loss kind) -> std::string { return stage + (kind == material_loss_broken ? "_moved" : "_lost"); }
 
 inline constexpr auto absent_constant = 2U;
@@ -146,11 +144,18 @@ auto shows(const Library& library, const Node& node) -> std::expected<void, sche
 
 auto states(const Library& library, const Node& node) -> std::expected<void, scheduling::Failure>;
 
-auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> std::expected<id<MTLBuffer>, scheduling::Failure>;
+struct Uploaded {
+    id<MTLBuffer> buffer;
+    std::vector<std::size_t> starts;
+
+    auto offset(const Address& at) const -> std::size_t { return (at.list == 0U ? 0UZ : starts[at.list - 1U]) + at.offset; }
+};
+
+auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> std::expected<Uploaded, scheduling::Failure>;
 
 struct Question {
     std::string kernel;
-    Record_bytes record;
+    std::reference_wrapper<const Record_bytes> record;
     Address at;
 };
 
@@ -187,8 +192,9 @@ struct Program {
         return widest > 0.0F ? widest : unstated;
     }
 
-    auto measures(std::same_as<const char*> auto... stages) const -> bool {
-        return std::ranges::any_of(std::views::concat(surfaces.nodes, surfaces.fields), [=](const Node& node) { return (... || (node.stage == stages)); });
+    template <typename... Stages>
+    auto measures() const -> bool {
+        return std::ranges::any_of(std::views::concat(surfaces.nodes, surfaces.fields), [](const Node& node) static { return (... || (node.stage == glz::name_v<Stages>)); });
     }
 };
 

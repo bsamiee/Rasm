@@ -191,9 +191,10 @@ struct Plaster_sample {
 [[gnu::always_inline]] inline auto material_plaster::operator()(const Surface_state held) const -> Surface_state {
     const Steps<field_rows_limit> layers(coats.count);
     const auto coated = [&](const uint index, const Plaster_sample& below) __attribute__((always_inline)) {
-        const float buried = fold(layers, 0.0F, [&](const uint next, const float depth) {
-            const device material_plaster_coat& later = coats.first[next];
-            return next > index && later.mended == 0.0F ? depth + later.thickness : depth;
+        const uint above = index + 1U;
+        const float buried = fold(Steps<field_rows_limit>(layers.count - above), 0.0F, [&](const uint next, const float depth) {
+            const device material_plaster_coat& later = coats.first[above + next];
+            return later.mended == 0.0F ? depth + later.thickness : depth;
         });
         const auto weathered = with<&Surface_surroundings::worn>(held.surroundings, max(held.surroundings.worn - buried, 0.0F));
         const material_plaster_coat coat = coats.first[index];

@@ -20,7 +20,12 @@ extern "C" {
 
 // --- [SYMMETRY]
 
-typedef enum rhino_subd_symmetry_kind : uint32_t { rhino_subd_symmetry_kind_reflect = 1, rhino_subd_symmetry_kind_rotate, rhino_subd_symmetry_kind_reflect_and_rotate } rhino_subd_symmetry_kind;
+typedef enum rhino_subd_symmetry_kind : uint32_t {
+    rhino_subd_symmetry_kind_unset,
+    rhino_subd_symmetry_kind_reflect,
+    rhino_subd_symmetry_kind_rotate,
+    rhino_subd_symmetry_kind_reflect_and_rotate
+} rhino_subd_symmetry_kind;
 
 typedef struct rhino_subd_symmetry {
     rhino_plane mirror;

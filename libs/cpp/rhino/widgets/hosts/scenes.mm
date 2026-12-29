@@ -743,7 +743,7 @@ public:
         Register();
     }
 
-    auto add(std::unique_ptr<Idle_work> work) -> void {
+    auto add(std::function<bool(Clock::time_point)> work) -> void {
         pending_.push_back(std::move(work));
         Enable(true);
     }
@@ -753,14 +753,14 @@ public:
         values::contain([this, now] {
             const values::Protected_region region;
             auto ready = std::exchange(pending_, {});
-            ready.remove_if([now](const std::unique_ptr<Idle_work>& work) { return values::contain(true, [&] { return work->perform(now); }); });
+            ready.remove_if([now](const auto& work) { return values::contain(true, [&] { return work(now); }); });
             pending_.splice(pending_.begin(), ready);
             Enable(!pending_.empty());
         });
     }
 
 private:
-    std::list<std::unique_ptr<Idle_work>> pending_;
+    std::list<std::function<bool(Clock::time_point)>> pending_;
 };
 
 }
@@ -1073,10 +1073,8 @@ auto State::release(rhino_handle handle) const -> std::expected<void, values::Rh
     });
 }
 
-Idle_work::~Idle_work() = default;
-
-auto when_idle(const ON_UUID& product, std::unique_ptr<Idle_work> work) -> void {
-    const auto enqueue = [product](std::unique_ptr<Idle_work>& queued) {
+auto when_idle(const ON_UUID& product, std::function<bool(Clock::time_point)> work) -> void {
+    const auto enqueue = [product](std::function<bool(Clock::time_point)>& queued) {
         const auto slot = values::Process_slots<std::optional<Host_idle>>::slot_for(product);
         auto& idle = slot->has_value() ? **slot : slot->emplace(product);
         idle.add(std::move(queued));

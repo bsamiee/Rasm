@@ -108,12 +108,6 @@ Page_levels::Page_levels(const material_domain& domain) {
     const auto& [origin, texel, turn] = domain.placement;
     const auto length = std::sqrt(turn.x * turn.x + turn.y * turn.y + turn.z * turn.z + turn.w * turn.w);
     const auto through = [](const material_level& level) static { return std::saturating_add(level.before, std::saturating_mul(level.pages.x, level.pages.y)); };
-    const auto levels = std::ranges::fold_left(std::views::indices(std::uint32_t{material_page_levels}), std::vector<material_level>{}, [&](std::vector<material_level> held, std::uint32_t level) {
-        const auto before = held.empty() ? 0U : through(held.back());
-        const bool whole = !held.empty() && held.back().pages.x == 1U && held.back().pages.y == 1U;
-        held.insert(held.end(), whole ? 0U : 1U, texel > 0.0F ? level_of(domain, level, before) : material_level{.pages = {.x = 1U, .y = 1U}});
-        return held;
-    });
     table = {
         .turn = length > 0.0F ? packed_quaternion{turn.x / length, turn.y / length, turn.z / length, turn.w / length} : packed_quaternion{0.0F, 0.0F, 0.0F, 1.0F},
         .origin = origin,
@@ -121,14 +115,19 @@ Page_levels::Page_levels(const material_domain& domain) {
         .size = {texel * static_cast<float>(domain.width), texel * static_cast<float>(domain.height)},
         .across = domain.across,
         .down = domain.down,
-        .levels = static_cast<std::uint32_t>(levels.size()),
         .columns = slot_columns,
-        .count = through(levels.back()),
         .bias = usual_bias,
         .closing = {0.0F, 0.0F},
         .level = {}
     };
-    std::ranges::copy(levels, std::span{table.level}.begin());
+    const auto fill = [&](this const auto& next, std::uint32_t before) -> std::uint32_t {
+        auto& level = std::span{table.level}[table.levels];
+        level = texel > 0.0F ? level_of(domain, table.levels, before) : material_level{.pages = {.x = 1U, .y = 1U}};
+        ++table.levels;
+        const auto count = through(level);
+        return closes() || table.levels == std::size(table.level) ? count : next(count);
+    };
+    table.count = fill(0U);
 }
 
 auto Page_levels::closes() const -> bool {
@@ -158,16 +157,14 @@ auto Page_levels::closing(const Page& page) const -> std::uint32_t {
 
 auto Page_levels::needed(std::span<const Page> seen, std::uint32_t bias) const -> std::set<Page> {
     const auto top = table.levels - 1U;
-    auto shown = std::ranges::fold_left(seen, std::set<Page>{}, [&](std::set<Page> held, const Page& page) {
+    std::set<Page> shown{};
+    std::ranges::for_each(seen, [&](const Page& page) {
         const auto level = std::min(std::saturating_add(page.level, bias), top);
-        level > page.level ? held.insert_range(covering(*this, page, level)) : void(held.insert(page));
-        return held;
+        level > page.level ? shown.insert_range(covering(*this, page, level)) : void(shown.insert(page));
     });
-    return std::ranges::fold_left(std::views::indices(top), std::move(shown), [&](std::set<Page> held, std::uint32_t level) {
-        auto own = held | std::views::filter([level](const Page& page) { return page.level == level; });
-        std::ranges::for_each(own, [&](const Page& page) { held.insert_range(covering(*this, page, level + 1U)); });
-        return held;
-    });
+    auto finer = shown | std::views::filter([top](const Page& page) { return page.level < top; });
+    std::ranges::for_each(finer, [&](const Page& page) { shown.insert_range(covering(*this, page, page.level + 1U)); });
+    return shown;
 }
 
 // --- [SLOTS]
@@ -221,9 +218,10 @@ auto Relief_pages::choose(std::span<const Page> seen, std::span<const std::uint3
         place == places.end() ? missing.push_back(page) : void(slots[place->second].used = turn);
     });
     const auto used = [this](std::uint32_t slot) { return slots[slot].used; };
-    auto free = std::views::indices(static_cast<std::uint32_t>(count())) | std::views::filter([&](std::uint32_t slot) { return used(slot) < turn; }) | std::ranges::to<std::vector>();
-    std::ranges::sort(free, {}, used);
-    std::ranges::for_each(std::views::zip(missing, free), [&](const auto& pair) {
+    auto available = std::views::indices(static_cast<std::uint32_t>(missing.empty() ? 0UZ : count())) | std::views::filter([&](std::uint32_t slot) { return used(slot) < turn; });
+    std::vector<std::uint32_t> free(missing.size());
+    const auto selected = std::ranges::partial_sort_copy(available, free, {}, used, used);
+    std::ranges::for_each(std::views::zip(missing, std::ranges::subrange(free.begin(), selected.out)), [&](const auto& pair) {
         const auto& [page, slot] = pair;
         std::ranges::for_each(slots[slot].held, [this](const Page& earlier) { places.erase(earlier); });
         slots[slot] = {.held = page, .used = turn};
@@ -234,9 +232,9 @@ auto Relief_pages::choose(std::span<const Page> seen, std::span<const std::uint3
 }
 
 auto Relief_pages::drop(std::uint32_t object) -> void {
-    const auto shows = [&](std::uint32_t slot) { return slots[slot].held.transform([=](const Page& page) { return page.object == object; }).value_or(false); };
-    std::ranges::for_each(std::views::indices(static_cast<std::uint32_t>(count())) | std::views::filter(shows),
-        [this](std::uint32_t slot) { std::ranges::for_each(maps(), [=](Page_map& map) { map.done[slot] = false; }); });
+    const auto first = places.lower_bound({.object = object});
+    const auto own = std::ranges::subrange(first, places.end()) | std::views::take_while([=](const auto& entry) { return entry.first.object == object; });
+    std::ranges::for_each(own | std::views::values, [this](std::uint32_t slot) { std::ranges::for_each(maps(), [=](Page_map& map) { map.done[slot] = false; }); });
 }
 
 auto Relief_pages::forget() -> void {
@@ -248,6 +246,8 @@ auto Relief_pages::forget() -> void {
 auto Relief_pages::list(std::span<const std::uint32_t> objects) -> void {
     std::vector<material_listed> rows{};
     std::vector<std::uint32_t> entries{};
+    rows.reserve(objects.size() * levels.table.levels);
+    entries.reserve(needed.size());
     std::ranges::for_each(std::views::indices(objects.size() * levels.table.levels), [&](std::size_t index) {
         const auto object = objects[index / levels.table.levels];
         const auto level = static_cast<std::uint32_t>(index % levels.table.levels);

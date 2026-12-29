@@ -128,6 +128,7 @@ struct Command_slot {
     Residents own{};
     Residents in_flight{};
     Workloads workloads{};
+    std::unique_ptr<Command_slot> next{};
 
     static auto open(const Memory& memory) -> std::expected<std::unique_ptr<Command_slot>, Failure>;
 
@@ -158,8 +159,8 @@ struct Work {
     std::function<void(id<MTL4CommandQueue>)> enqueue{};
     std::vector<Access> touched{};
     std::shared_ptr<Timing> timing{};
-    bool tried{};
     std::string_view kernel{};
+    bool tried{};
     bool constrained{};
 
     auto cost() const -> scheduling_cost;

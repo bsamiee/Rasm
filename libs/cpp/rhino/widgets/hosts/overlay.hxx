@@ -1,7 +1,6 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -112,8 +111,6 @@ struct Key_stroke {
     std::optional<Key> navigation;
 };
 
-enum class Scroll_phase : std::uint8_t { unphased, began, changed, ended, cancelled };
-
 // --- [POINTERS]
 
 struct Pointer_hit {
@@ -210,10 +207,6 @@ struct Pointer_drag {
     auto moving(const Pointer_position& pointer) const -> bool;
 };
 
-struct Dragging {
-    std::shared_ptr<Pointer_drag> state;
-};
-
 struct Step_edit {
     Hold held;
     double steps{};
@@ -222,11 +215,7 @@ struct Step_edit {
     bool sampling{};
 };
 
-struct Stepping {
-    std::shared_ptr<Step_edit> state;
-};
-
-struct Gesture : std::variant<std::monostate, Waiting, Running, Pressing, Dragging, Stepping> {
+struct Gesture : std::variant<std::monostate, Waiting, Running, Pressing, std::shared_ptr<Pointer_drag>, std::shared_ptr<Step_edit>> {
     using variant::variant;
 
     template <typename Case>
@@ -234,14 +223,21 @@ struct Gesture : std::variant<std::monostate, Waiting, Running, Pressing, Draggi
         return visit<std::optional<Case&>>(data::outcomes::Overloaded{[](Case& active [[clang::lifetimebound]]) static -> Case& { return active; }, [](auto&) static { return std::nullopt; }});
     }
 
+    template <typename Edit>
+    auto editing() & -> std::shared_ptr<Edit> {
+        return held<std::shared_ptr<Edit>>().value_or(nullptr);
+    }
+
     template <typename Case>
     auto take(Gesture next = {}) -> std::optional<Case> {
-        return held<Case>().and_then([&](Case& active) -> std::optional<Case> {
+        return held<Case>().transform([&](Case& active) {
             auto taken = std::move(active);
             *this = std::move(next);
             return taken;
         });
     }
+
+    auto captures_pointer() & -> bool { return held<Pressing>() || held<std::shared_ptr<Pointer_drag>>(); }
 
     auto authority() const -> std::shared_ptr<Authority>;
 
@@ -325,7 +321,7 @@ private:
         ON_2fPoint at;
         ON_SHA1_Hash projection;
         ON_Xform clip;
-        std::array<float, 1> scale;
+        float scale;
 
         auto operator==(const Mouse_key&) const -> bool = default;
     };
@@ -343,7 +339,7 @@ private:
 
     auto on_pointer(const CRhinoMouseEventArgs& mouse, Clock::time_point now, bool continuing, auto work, std::invocable auto built_in) -> void;
 
-    auto scroll(const CRhinoMouseEventArgs& mouse, NSEvent* _Nullable event, Clock::time_point now, std::invocable auto built_in, std::invocable<NSEvent*, Scroll_phase> auto decode) -> void;
+    auto scroll(const CRhinoMouseEventArgs& mouse, double fallback, bool trackpad, std::invocable auto built_in) -> void;
 
     auto on_key(Key_delivery delivery, unsigned int key, unsigned int flags, Clock::time_point now) -> bool;
 

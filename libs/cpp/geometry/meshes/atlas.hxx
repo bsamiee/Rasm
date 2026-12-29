@@ -205,11 +205,6 @@ inline auto stride_of(float width, float pitch) -> std::uint32_t {
 template <int Lanes, std::invocable<const Surface_point&> Measure, std::invocable<const Shape&, const Ball&> Settle>
 auto refined(const Placed& body, const Patch& patch, const mesh_window& wanted, float error, std::uint32_t stride, const Measure& measure, const Settle& settle)
     -> std::vector<Eigen::Vector<float, Lanes>> {
-    struct Part {
-        mesh_window block{};
-        std::vector<std::uint32_t> members;
-    };
-
     constexpr mesh_window cell{.x = 0U, .y = 0U, .width = cell_side, .height = cell_side};
     constexpr auto most_range = 8.0F;
     constexpr auto ridge = 1.0e-3F;
@@ -282,12 +277,10 @@ auto refined(const Placed& body, const Patch& patch, const mesh_window& wanted, 
         std::ranges::for_each(
             fit, [&](const Eigen::Matrix<float, Lanes, 4>& corners) { std::ranges::for_each(members, [&](std::uint32_t place) { values[place] = corners * shares(texel(place)); }); });
         const auto half = block.width / 2U;
-        const auto quarter = [&](std::uint32_t corner) {
-            const mesh_window part{.x = block.x + corner % 2U * half, .y = block.y + corner / 2U * half, .width = half, .height = half};
-            return Part{.block = part, .members = members | std::views::filter(inside(part)) | std::ranges::to<std::vector>()};
-        };
-        const auto parts = std::views::indices(fit ? 0U : 4U) | std::views::transform(quarter) | std::ranges::to<std::vector>();
-        std::ranges::for_each(parts | std::views::filter([&](const Part& part) { return asked(part.members); }), [&](const Part& part) { self(part.block, part.members); });
+        const auto quarter = [&](std::uint32_t corner) { return mesh_window{.x = block.x + corner % 2U * half, .y = block.y + corner / 2U * half, .width = half, .height = half}; };
+        const auto needed = [&](const mesh_window& part) { return std::ranges::any_of(members, inside(shared_part(part, wanted))); };
+        std::ranges::for_each(std::views::indices(fit ? 0U : 4U) | std::views::transform(quarter) | std::views::filter(needed),
+            [&](const mesh_window& part) { self(part, members | std::views::filter(inside(part)) | std::ranges::to<std::vector>()); });
     };
     auto drawn = std::views::indices(static_cast<std::uint32_t>(patch.sites.size())) | std::views::filter(inside(cell)) | std::views::filter([&](std::uint32_t place) {
         return region(place) != 0U;

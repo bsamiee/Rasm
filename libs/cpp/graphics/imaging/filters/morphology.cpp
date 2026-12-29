@@ -8,7 +8,7 @@
 #include <expected>
 #include <numbers>
 #include <ranges>
-#include <vector>
+#include <span>
 
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/plan.h"
@@ -35,9 +35,7 @@ using scheduling::within;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto reaches(const imaging_extremum_line& line) -> bool { return std::abs(line.radius) > 0.0F; }
-
-auto swept(Plan& plan, Resource picture, const scheduling_resource& content, const std::vector<imaging_extremum_line>& lines, const scheduling_resource& output) -> Resource {
+auto swept(Plan& plan, Resource picture, const scheduling_resource& content, std::span<const imaging_extremum_line> lines, const scheduling_resource& output) -> Resource {
     const auto& [width, height, _] = content.extent;
     auto runs = content;
     runs.kind = scheduling_resource_kind_planes;
@@ -55,32 +53,37 @@ auto swept(Plan& plan, Resource picture, const scheduling_resource& content, con
     });
 }
 
-auto lines_of(const imaging_extremum& extremum) -> std::vector<imaging_extremum_line> {
-    const auto slant = std::trunc(extremum.radius * (1.0F - 0.5F * std::numbers::sqrt2_v<float>));
+auto shaped(Plan& plan, Resource picture, const imaging_extremum& extremum, const scheduling_resource& output) -> Resource {
+    const auto octagon = extremum.shape == imaging_extremum_shape_octagon;
+    const auto slant = octagon ? std::trunc(extremum.radius * (1.0F - 0.5F * std::numbers::sqrt2_v<float>)) : 0.0F;
     const auto side = extremum.radius - 2.0F * slant;
-    const imaging_extremum_line across{.radius = extremum.radius, .across = 1, .down = 0};
-    const imaging_extremum_line down{.radius = extremum.radius, .across = 0, .down = 1};
-    switch (extremum.shape) {
-    case imaging_extremum_shape_row:
-        return {across};
-    case imaging_extremum_shape_column:
-        return {down};
-    case imaging_extremum_shape_square:
-        return {across, down};
-    case imaging_extremum_shape_octagon:
-        return {{.radius = side, .across = 1, .down = 0}, {.radius = side, .across = 0, .down = 1}, {.radius = slant, .across = 1, .down = 1}, {.radius = slant, .across = -1, .down = 1}};
-    case imaging_extremum_shape_table:
-        return {};
-    }
-    __builtin_verbose_trap("imaging", "An extremum has one of five shapes");
-}
-
-auto padded(scheduling_resource content, const std::vector<imaging_extremum_line>& lines) -> scheduling_resource {
-    const auto beyond = [](const imaging_extremum_line& line) static { return line.across * line.down != 0 ? 2U * static_cast<std::uint32_t>(std::abs(line.radius)) : 0U; };
-    const auto margin = std::ranges::max(lines | std::views::transform(beyond));
-    content.extent[0] = std::min<std::uint32_t>(content.extent[0] + margin, imaging_extremum_longest_side);
-    content.extent[1] = std::min<std::uint32_t>(content.extent[1] + margin, imaging_extremum_longest_side);
-    return content;
+    const std::array lines{
+        imaging_extremum_line{.radius = side, .across = 1},
+        imaging_extremum_line{.radius = side, .down = 1},
+        imaging_extremum_line{.radius = slant, .across = 1, .down = 1},
+        imaging_extremum_line{.radius = slant, .across = -1, .down = 1}
+    };
+    const auto axes = std::span{lines};
+    const auto used = [&]() -> std::span<const imaging_extremum_line> {
+        switch (extremum.shape) {
+        case imaging_extremum_shape_row:
+            return axes.first<1>();
+        case imaging_extremum_shape_column:
+            return axes.subspan<1, 1>();
+        case imaging_extremum_shape_square:
+        case imaging_extremum_shape_octagon:
+            return axes.first(side == 0.0F ? 1UZ : slant == 0.0F ? 2UZ : axes.size());
+        case imaging_extremum_shape_table:
+            return {};
+        }
+        __builtin_verbose_trap("imaging", "An extremum has one of five shapes");
+    };
+    const auto margin = 2U * static_cast<std::uint32_t>(std::abs(slant));
+    auto content = plan.picture(scheduling_format_rgba32_float);
+    const auto extent = [margin](std::uint32_t length) { return std::min<std::uint32_t>(length + margin, imaging_extremum_longest_side); };
+    content.extent[0] = extent(content.extent[0]);
+    content.extent[1] = extent(content.extent[1]);
+    return swept(plan, picture, content, used(), output);
 }
 
 auto planned(const imaging_extremum& extremum, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -96,11 +99,6 @@ auto planned(const imaging_extremum& extremum, const scheduling_request& request
             const auto any = plan.picture(scheduling_format_any);
             const auto picture = plan.required(imaging_extremum_role_picture, any);
             const auto finished = as_role(imaging_extremum_role_extreme, any);
-            const auto in_lines = [&] {
-                const auto lines = lines_of(extremum);
-                const auto reaching = lines | std::views::filter(reaches) | std::ranges::to<std::vector>();
-                return swept(plan, picture, padded(plan.picture(scheduling_format_rgba32_float), lines), reaching.empty() ? std::vector{lines.front()} : reaching, finished);
-            };
             const auto under_table = [&] {
                 const auto table = plan.required(imaging_extremum_role_table, standing_whole(plane(scheduling_format_any, extremum.columns, extremum.rows)));
                 const Reach reach{.across = static_cast<std::uint16_t>(extremum.columns / 2U), .down = static_cast<std::uint16_t>(extremum.rows / 2U)};
@@ -114,7 +112,7 @@ auto planned(const imaging_extremum& extremum, const scheduling_request& request
                                                                     };
                 return plan.run(pass, finished, {.resources = {picture, table}, .records = {Record{extremum.radius}}, .reach = {reach, Reach{}}});
             };
-            plan.deliver(imaging_extremum_role_extreme, tabled ? under_table() : in_lines());
+            plan.deliver(imaging_extremum_role_extreme, tabled ? under_table() : shaped(plan, picture, extremum, finished));
             return plan;
         });
 }
@@ -123,7 +121,8 @@ auto planned(const imaging_extremum& extremum, const scheduling_request& request
 
 auto extremum_within(Plan& plan, Resource picture, const scheduling_resource& content, const Window& window, const scheduling_resource& output) -> Resource {
     const std::array lines{imaging_extremum_line{.radius = window.across, .across = 1, .down = 0}, imaging_extremum_line{.radius = window.down, .across = 0, .down = 1}};
-    return swept(plan, picture, content, lines | std::views::filter(reaches) | std::ranges::to<std::vector>(), output);
+    const auto used = std::span{lines}.first(std::abs(window.down) > 0.0F ? lines.size() : 1UZ).subspan(std::abs(window.across) > 0.0F ? 0UZ : 1UZ);
+    return swept(plan, picture, content, used, output);
 }
 
 extern "C" auto imaging_extremum_plan(const imaging_extremum* extremum, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {

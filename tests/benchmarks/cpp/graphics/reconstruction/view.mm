@@ -1,3 +1,4 @@
+#import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
@@ -88,7 +89,8 @@ auto view_of(id<MTLDevice> device, Extent extent) -> std::expected<View, std::st
         .enlarged = plane(device, extent, MTLPixelFormatRGBA16Float, MTLStorageModePrivate),
         .between = plane(device, extent, MTLPixelFormatRGBA16Float, MTLStorageModePrivate)
     };
-    return call<reconstruction_scaler_create>(device, std::out_ptr(view.scaler)).transform([&] { return std::move(view); });
+    const auto opened = call<reconstruction_scaler_create>(device, std::out_ptr(view.scaler));
+    return opened.transform([&] { return std::move(view); });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -128,27 +130,27 @@ auto draw(View& view, bool interpolates, bool resets) -> std::expected<double, s
 
 auto light_of(const View& view, id<MTLTexture> picture) -> std::expected<double, std::string> {
     const auto row = picture.width * sizeof(Texel);
-    const id<MTLBuffer> bytes = [picture.device newBufferWithLength:row * picture.height options:MTLResourceStorageModeShared];
+    NS_VALID_UNTIL_END_OF_SCOPE const id<MTLBuffer> bytes = [picture.device newBufferWithLength:row * picture.height options:MTLResourceStorageModeShared];
     const id<MTLCommandBuffer> commands = [view.queue commandBuffer];
     const id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
-    const auto read = [&](id<MTLBuffer> target) -> std::expected<double, std::string> {
+    const auto read = [&](id<MTLBuffer> _Nonnull destination) -> std::expected<double, std::string> {
         [encoder copyFromTexture:picture
                          sourceSlice:0U
                          sourceLevel:0U
                         sourceOrigin:MTLOriginMake(0U, 0U, 0U)
                           sourceSize:MTLSizeMake(picture.width, picture.height, 1U)
-                            toBuffer:target
+                            toBuffer:destination
                    destinationOffset:0U
               destinationBytesPerRow:row
             destinationBytesPerImage:row * picture.height];
         [encoder endEncoding];
         return submit(commands).transform([&](double) {
-            const auto texels = test::metal::buffer_span<const Texel>(target);
+            const auto texels = test::metal::buffer_span<const Texel>(destination);
             return std::ranges::fold_left(texels | std::views::transform([](const Texel& texel) static { return static_cast<double>(texel.lanes[0]); }), 0.0, std::plus{})
                    / static_cast<double>(texels.size());
         });
     };
-    return bytes != nil && encoder != nil ? read(bytes) : std::expected<double, std::string>{std::unexpect, "Cannot create a readback buffer or encoder"};
+    return bytes != nil && encoder != nil ? read(bytes) : std::expected<double, std::string>{std::unexpect, "Cannot allocate the reconstruction readback"};
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------

@@ -18,6 +18,7 @@
 #include <ranges>
 #include <span>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -109,15 +110,13 @@ struct Depth_area {
 
     auto count() const noexcept -> std::size_t { return width() * static_cast<std::size_t>(region.height); }
 
-    auto read(CRhinoDisplayPipeline& pipeline, std::span<float> into) const -> bool {
-        return pipeline.GetDepthBuffer(into.data(), region.x, frame_height - region.y - region.height, region.width, region.height);
-    }
-
     auto samples(CRhinoDisplayPipeline& pipeline) const -> std::expected<ON_SimpleArray<float>, values::Rhino_error> {
         ON_SimpleArray<float> storage;
         return require(storage.Reserve(count()) != nullptr, values::Rhino_error::out_of_memory).and_then([&] {
             storage.SetCount(static_cast<int>(count()));
-            return filled(std::move(storage), values::Rhino_error::declined, [&](ON_SimpleArray<float>& samples) { return read(pipeline, std::span{samples}); });
+            return filled(std::move(storage), values::Rhino_error::declined, [&](ON_SimpleArray<float>& samples) {
+                return pipeline.GetDepthBuffer(samples.Array(), region.x, frame_height - region.y - region.height, region.width, region.height);
+            });
         });
     }
 
@@ -128,10 +127,9 @@ struct Depth_area {
     }
 
     static auto of(ON_2iSize frame, rhino_region requested) -> std::expected<Depth_area, values::Rhino_error> {
-        return require(requested.width > 0 && requested.height > 0 && requested.x >= 0 && requested.y >= 0 && std::int64_t{requested.x} + requested.width <= frame.cx
-                           && std::int64_t{requested.y} + requested.height <= frame.cy && std::in_range<int>(std::int64_t{requested.width} * requested.height),
-            values::Rhino_error::invalid)
-            .transform([=] { return Depth_area{.region = requested, .frame_height = frame.cy}; });
+        return require(values::fits(requested, frame) && std::in_range<int>(std::int64_t{requested.width} * requested.height), values::Rhino_error::invalid).transform([=] {
+            return Depth_area{.region = requested, .frame_height = frame.cy};
+        });
     }
 };
 
@@ -389,7 +387,9 @@ auto camera_distances(CRhinoDisplayPipeline& pipeline, ON_2iSize size) -> std::e
 
 // --- [VISIBILITY]
 
-auto seen(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> places) -> std::vector<bool> {
+namespace {
+
+auto project_visibility(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> places, auto& shown) -> void {
     struct Probe {
         std::size_t place;
         ON_3dPoint at;
@@ -403,9 +403,8 @@ auto seen(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> places) -
                && std::ranges::any_of(engine->ClippingPlanes(), [&](const ON_ClippingPlaneInfo& plane) { return plane.m_bEnabled && plane.m_plane_equation.ValueAt(placed) > 0.0; });
     };
     const auto placed = places | std::views::transform([model = pipeline.ModelTransform()](const ON_3dPoint& place) { return model * place; }) | std::ranges::to<std::vector>();
-    auto shown = std::views::zip_transform([&](const ON_3dPoint& place, const ON_3dPoint& at) { return at.IsValid() && pipeline.IsVisible(place) && !clipped(at); }, places, placed)
-                 | std::ranges::to<std::vector<bool>>();
-    const auto occluded = [&](const ON_Viewport& camera, const ON_Xform& screen, const ON_Xform& world) -> std::expected<std::vector<std::size_t>, values::Rhino_error> {
+    std::ranges::transform(places, placed, shown.begin(), [&](const ON_3dPoint& place, const ON_3dPoint& at) { return at.IsValid() && pipeline.IsVisible(place) && !clipped(at); });
+    const auto occluded = [&](const ON_Viewport& camera, const ON_Xform& screen, const ON_Xform& world) {
         const auto probe = [&](std::size_t place) -> std::optional<Probe> {
             const ON_3dPoint at = screen * placed[place];
             return shown[place] && at.x >= 0.0 && at.x < frame.cx && at.y >= 0.0 && at.y < frame.cy
@@ -419,31 +418,40 @@ auto seen(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> places) -
             return Depth_area::of(frame, {.x = left, .y = top, .width = right - left + 1, .height = bottom - top + 1}).and_then([&](Depth_area area) {
                 return area.samples(pipeline).transform([&](const ON_SimpleArray<float>& depths) {
                     const auto behind = [&](const Probe& held) {
-                        const float depth = depths[(bottom - held.pixel.y) * area.region.width + held.pixel.x - left];
+                        const float depth = depths[(bottom - held.pixel.y) * area.region.width + (held.pixel.x - left)];
                         const ON_3dPoint nearest = world * ON_3dPoint{held.pixel.x + 0.5, held.pixel.y + 0.5, static_cast<double>(depth)};
                         double scale = 0.0;
                         return hit(depth) && camera.GetWorldToScreenScale(held.at, &scale) && scale > 0.0 && (nearest - held.at) * camera.CameraZ() > 1.0 / scale;
                     };
-                    return probes | std::views::filter(behind) | std::views::transform(&Probe::place) | std::ranges::to<std::vector>();
+                    std::ranges::for_each(probes | std::views::filter(behind), [&](const Probe& held) { shown[held.place] = false; });
                 });
             });
         };
-        return probes.empty() ? std::expected<std::vector<std::size_t>, values::Rhino_error>{} : hidden();
+        return probes.empty() ? std::expected<void, values::Rhino_error>{} : hidden();
     };
-    const auto found = pipeline.RequiresCompleteDraw() ? std::expected<std::vector<std::size_t>, values::Rhino_error>{} : buffer_projection(pipeline.VP()).and_then([&](const ON_Viewport& camera) {
-        return projection_of(camera, ON::world_cs, ON::screen_cs).and_then([&](const ON_Xform& screen) {
-            return projection_of(camera, ON::screen_cs, ON::world_cs).and_then([&](const ON_Xform& world) { return occluded(camera, screen, world); });
+    std::ignore =
+        require(!places.empty() && !pipeline.RequiresCompleteDraw(), values::Rhino_error::declined).and_then([&] { return buffer_projection(pipeline.VP()); }).and_then([&](const ON_Viewport& camera) {
+            return build_from(std::bind_front(occluded, std::cref(camera)), projection_of(camera, ON::world_cs, ON::screen_cs), projection_of(camera, ON::screen_cs, ON::world_cs));
         });
-    });
-    std::ranges::for_each(found.value_or(std::vector<std::size_t>{}), [&](std::size_t place) { shown[place] = false; });
+}
+
+}
+
+auto seen(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> places) -> std::vector<bool> {
+    std::vector<bool> shown(places.size());
+    project_visibility(pipeline, places, shown);
     return shown;
 }
 
-auto seen(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& place) -> bool { return seen(pipeline, std::views::single(place)).front(); }
+auto seen(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& place) -> bool {
+    std::array<bool, 1> shown{};
+    project_visibility(pipeline, std::span{&place, 1UZ}, shown);
+    return shown.front();
+}
 
 extern "C" rhino_status rhino_visible_points_read(CRhinoDisplayPipeline* pipeline, const rhino_point* points, bool* visible, size_t count) noexcept {
     return values::boundary(values::main_thread_only([=](CRhinoDisplayPipeline& target) {
-        return build_from([&](const std::vector<ON_3dPoint>& places, std::span<bool> shown) { std::ranges::copy(seen(target, places), shown.begin()); },
+        return build_from([&](const std::vector<ON_3dPoint>& places, std::span<bool> shown) { project_visibility(target, places, shown); },
             values::elements_of(points, count).and_then([](std::span<const rhino_point> given) static { return traverse(given, values::point_of); }),
             values::elements_of(visible, count));
     }),

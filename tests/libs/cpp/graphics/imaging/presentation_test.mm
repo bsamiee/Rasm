@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -75,8 +71,10 @@ TEST_CASE("A picture shown smaller keeps the light of a line between two samples
     with_image(side, side, [&](const Image& image) {
         const imaging_present_uniforms settings{.opacity = 1, .flipped = flipped, .software_linear = software, .sections = 0, .half_plane = {}, .clip = {0, 0, 1, 1}, .color = {}};
         const auto uniforms = image.uniform(settings);
-        const auto source =
-            image.plane(side * scale, side * scale, [](NSUInteger x, NSUInteger y) static { return std::array{x % scale == 0 ? 1.0F : 0.0F, static_cast<float>(y / scale) / side, 0.0F, 1.0F}; });
+        const auto source = image.plane(side * scale, side * scale, [](NSUInteger x, NSUInteger y) static {
+            const auto row = y / scale;
+            return std::array{x % scale == 0 ? 1.0F : 0.0F, static_cast<float>(row) / side, 0.0F, 1.0F};
+        });
         const auto actual = presented(image,
             {.vertex_entry = "imaging_present_vertex",
                 .fragment_entry = "imaging_present_fragment",

@@ -1,15 +1,8 @@
-#include "samples.h"
-
-static_assert(sizeof(shading_pattern_sample) == 44U && alignof(shading_pattern_sample) == 4U);
-static_assert(sizeof(shading_dual) == 32U && alignof(shading_dual) == 4U);
-static_assert(sizeof(shading_cell_sample) == 16U && alignof(shading_cell_sample) == 4U);
-
-#ifdef __METAL_VERSION__
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
+#include "noise_inputs.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -172,4 +165,3 @@ static inline auto combined(const shading_dual_case operation, const Dual<2> x, 
     const auto merged = [&](const Dual<2> held, const Dual<2> drawn, const Boolean_level level) { return beside(held, drawn * level.seen + level.covered()); };
     output[index] = boolean_fold<2, visits>(law, float2(points[index]), metal::float2x2(pixel), 0x9E3779B9U, Dual<2>(0.0F), painted, merged).value;
 }
-#endif

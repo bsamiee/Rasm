@@ -20,6 +20,7 @@
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/light/sources.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/weather.h"
 

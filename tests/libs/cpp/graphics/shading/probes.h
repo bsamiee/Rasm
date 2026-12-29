@@ -81,3 +81,10 @@ typedef struct shading_shown_input {
     shading_lamp_colors light;
     float bands[shading_spectral_bands];
 } shading_shown_input;
+
+static_assert(sizeof(shading_figure_input) == 12 && alignof(shading_figure_input) == 4);
+static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input) == 4);
+static_assert(sizeof(shading_mix_input) == 36 && alignof(shading_mix_input) == 4);
+static_assert(sizeof(shading_noise_input) == 216 && alignof(shading_noise_input) == 4);
+static_assert(sizeof(shading_segment_input) == 16 && sizeof(shading_slab_input) == 12);
+static_assert(sizeof(shading_lamp_input) == 116 && sizeof(shading_shown_input) == 116);

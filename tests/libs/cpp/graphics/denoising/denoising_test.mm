@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <OpenImageDenoise/oidn.hpp>

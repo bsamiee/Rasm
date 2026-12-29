@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <expected>
 #include <functional>
 #include <limits>
@@ -133,6 +132,12 @@ struct Rows {
             return region;
         }) | std::ranges::to<std::vector>();
         return Record{record..., counted, styles, lines, lamps, knots, front, back, rim, sides, tile};
+    }
+
+    auto write(std::span<std::byte> room) const -> std::size_t {
+        const auto size = size_bytes();
+        std::ranges::copy(room.size() < size ? std::vector<std::byte>{} : behind().bytes, room.begin());
+        return size;
     }
 
     auto shown() const {
@@ -485,11 +490,10 @@ auto styles_reach(const effect_layer& layer, const Rows& rows, float width, floa
 
 auto octave_of(const effect_layer_drawing& drawing, float styles) -> float {
     constexpr auto reads_of_a_deviation = 13.5F;
-    constexpr auto narrowest = 0.6F;
     const auto& body = drawing.layer.body;
     const auto pixels = (std::max({crossing_of(drawing.layer).deviation(), mirrored_deviation(body), styles / effect_layer_style_deviations}) / drawing.pixel) + 1.0F;
     const auto lanes = body.material.dispersion > 0.0F ? static_cast<float>(shading_spectral_visible_wavelengths) : 1.0F;
-    return imaging_blur_octave(pixels * pixels, reads_of_a_deviation * pixels * std::max(pixels, narrowest), std::max(static_cast<float>(drawing.reads) / lanes, 1.0F));
+    return imaging_blur_octave(pixels * pixels, reads_of_a_deviation * pixels * pixels, std::max(static_cast<float>(drawing.reads) / lanes, 1.0F));
 }
 
 auto reach_of(const effect_layer_drawing& drawing, const scheduling_request& request, float styles, float octave) -> Reach {
@@ -553,7 +557,6 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
             finish.body = body;
             return rows.behind(finish);
         };
-        const auto record = finished(drawing) ? finishing() : rows.behind(body);
         const auto kernels = finished(drawing) ? Effect_kernels{.even = "effect_layer_finish", .varied = "effect_layer_finish_varied"}
                              : covers(drawing) ? Effect_kernels{.even = "effect_layer_body", .varied = "effect_layer_body_varied"}
                                                : Effect_kernels{.even = "effect_layer_styles", .varied = "effect_layer_styles_varied"};
@@ -572,7 +575,7 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
             effect_layer_role_picture,
             {.kernels = kernels,
                 .placement = placement,
-                .record = record,
+                .record = finished(drawing) ? finishing() : rows.behind(body),
                 .colors = rows.colors,
                 .beneath = layer,
                 .levels = levels,
@@ -628,14 +631,15 @@ extern "C" auto effect_layer_reach_of(const effect_layer* layer, float width, fl
 }
 
 extern "C" auto effect_layer_rows(const effect_layer* layer, effect_layer_body* counted, void* rows, std::size_t size) noexcept -> std::size_t {
-    try {
-        const auto held = Rows::of(*layer);
-        *counted = held.counted_by(layer->body);
-        std::ranges::copy(size < held.size_bytes() ? std::vector<std::byte>{} : held.behind().bytes, borrowed(static_cast<std::byte*>(rows), size).begin());
-        return held.size_bytes();
-    } catch (const std::exception&) {
-        return 0U;
-    }
+    return scheduling::stated(
+        [&] -> std::expected<Rows, scheduling_refusal> {
+            const auto held = Rows::of(*layer);
+            *counted = held.counted_by(layer->body);
+            return held;
+        },
+        rows,
+        size,
+        nullptr);
 }
 
 extern "C" auto effect_layer_finish_fits(const effect_layer_finish* finish, std::uint32_t width, std::uint32_t height, scheduling_refusal* refusal) noexcept -> bool {

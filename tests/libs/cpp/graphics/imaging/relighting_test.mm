@@ -54,7 +54,10 @@ TEST_CASE("Relighting sums the first and last lamps of a full table, reads one l
             return stage.picture(imaging_relight_plan,
                 asked,
                 imaging_relighting_role_picture,
-                {{imaging_relighting_role_scene, scene}, {imaging_relighting_role_depth, depth}, {imaging_relighting_role_normals, normals}, {imaging_relighting_role_albedo, albedo}});
+                {{.role = imaging_relighting_role_scene, .object = scene},
+                    {.role = imaging_relighting_role_depth, .object = depth},
+                    {.role = imaging_relighting_role_normals, .object = normals},
+                    {.role = imaging_relighting_role_albedo, .object = albedo}});
         };
         constexpr std::uint32_t most = shading_most_lamps;
         const auto single = relit(1U, [](std::uint32_t) static { return 1.0F; });

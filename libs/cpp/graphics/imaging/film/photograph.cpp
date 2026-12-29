@@ -448,8 +448,8 @@ auto roles(std::uint64_t named, std::initializer_list<std::uint32_t> among) -> d
 
 auto carried(graphics::scheduling::Control_name place, const imaging_film_wear& wear) -> std::expected<void, scheduling_refusal> {
     const auto last_point = [](const imaging_film_marks& mark) static { return mark.shape == imaging_film_mark_path ? std::uint64_t{mark.first_point} + mark.points : std::uint64_t{0U}; };
-    const auto points = std::ranges::fold_left(borrowed(wear.marks, wear.mark_count) | std::views::transform(last_point), std::uint64_t{0U}, std::ranges::max);
     return every(within(place, wear.mark_count, 0.0, imaging_film_damage_limit_populations), within(place, wear.event_count, 0.0, imaging_film_damage_limit_events)).and_then([&] {
+        const auto points = std::ranges::fold_left(borrowed(wear.marks, wear.mark_count) | std::views::transform(last_point), std::uint64_t{0U}, std::ranges::max);
         return within(place, points, 0.0, wear.point_count);
     });
 }
@@ -512,22 +512,17 @@ auto photographed(const imaging_film_photograph& photograph, const scheduling_re
         held.gate = imaging_film_gate_stopped(held.gate, stop, photograph.gauge.rate, photograph.seconds);
         return held;
     };
-    const bool shows_next = !std::isfinite(imaging_film_gate_reach(stands_in(true).gate).x);
+    const auto running = stands_in(true);
+    const bool shows_next = !std::isfinite(imaging_film_gate_reach(running.gate).x);
     const bool straight = photograph.straight != 0U || (shows_next && !continues(negative_frame, last_frame, enlargement));
-    const auto showing = stands_in(!straight || !burns(photograph));
+    const auto showing = straight && burns(photograph) ? stands_in(false) : running;
     const auto motion = straight ? imaging_film_motion{} : imaging_film_gate_moved(showing.gate);
 
     const auto whole = whole_of(photograph, request);
-    const Exposed_strip camera{
-        .strip = photograph.camera,
-        .stage = process.camera,
-        .frame = moved(negative_frame, motion, 1.0F / enlargement),
-        .image = image,
-        .whole = whole,
-        .returned = imaging_film_role_returned,
-        .table = table,
-        .marks = marks
+    const auto strip = [&](const imaging_film_strip& stock, const imaging_film_stage& stage, const imaging_film_frame& frame, imaging_film_role returned) {
+        return Exposed_strip{.strip = stock, .stage = stage, .frame = frame, .image = image, .whole = whole, .returned = returned, .table = table, .marks = marks};
     };
+    const auto camera = strip(photograph.camera, process.camera, moved(negative_frame, motion, 1.0F / enlargement), imaging_film_role_returned);
     const auto loaded = fitted(photograph.taking, negative_frame);
     const auto taking = over_moved_film(loaded, through_lens(camera.frame, imaging_film_gate_moved(loaded.gate)));
     const auto taken = passed_through(plan, taking, marks, image, scene);
@@ -539,21 +534,11 @@ auto photographed(const imaging_film_photograph& photograph, const scheduling_re
                                                               : leaked(plan, leaks, camera.frame, taking.gate.marking.frame, as_role(imaging_film_role_exposed, image), Resource::none);
     const auto light = exposed(plan, exposure, taking.gate, {taken, spectrum, fogged, table}, as_role(imaging_film_role_light, image));
     const auto negative = strip_image(plan, camera, imaging_film_role_negative, light);
-    const Exposed_strip print{
-        .strip = photograph.print,
-        .stage = process.print,
-        .frame = printed_frame(photograph, camera.frame),
-        .image = image,
-        .whole = whole,
-        .returned = imaging_film_role_print_returned,
-        .table = table,
-        .marks = marks
-    };
+    const auto last = prints ? strip(photograph.print, process.print, printed_frame(photograph, camera.frame), imaging_film_role_print_returned) : camera;
     const auto printed = [&] {
         const auto through = plan.run({.function = "imaging_film_printing"}, image, {.resources = {negative, plan.supplied(imaging_film_role_dodging), table}, .reach = {Reach{}}});
-        return strip_image(plan, print, imaging_film_role_print, through);
+        return strip_image(plan, last, imaging_film_role_print, through);
     };
-    const auto& last = prints ? print : camera;
     const auto dyes = prints ? printed() : negative;
     const auto passed = as_role(imaging_film_role_transmitted, image);
     const auto transmitted =

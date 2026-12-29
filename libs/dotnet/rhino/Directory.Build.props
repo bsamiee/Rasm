@@ -10,7 +10,7 @@
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
     <ItemDefinitionGroup Label="Native Interface">
-        <BindingHeader LibraryPath="rasm-rhino" LibraryScope="Process" DigestEntry="rhino_interface_verify" />
+        <BindingHeader LibraryPath="$(InterfaceLibrary)" LibraryScope="Process" DigestEntry="rhino_interface_verify" />
         <BindingRemap DeclarationPrefix="rhino_" />
     </ItemDefinitionGroup>
 

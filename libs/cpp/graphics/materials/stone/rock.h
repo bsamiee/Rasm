@@ -41,10 +41,7 @@ typedef struct SUBJECT(pattern) material_slabs {
     packed_float3 place PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Place of the first slab in its quarry");
     STAGE
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{grid_steps(row() * float2(extent))}}; }
-
-private:
-    auto row() const -> float2 { return float2(match == material_match_box || match == material_match_book ? 2.0F : 1.0F, match == material_match_box ? 2.0F : 1.0F); }
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{grid_steps(Matched_piece::period(match).yx * float2(extent))}}; }
 #endif
 } material_slabs;
 
@@ -146,7 +143,7 @@ typedef struct SUBJECT(pattern) material_inclusion {
         return (upright * at.location()) * float3(1.0F, 1.0F, 1.0F / metal::max(stretch, 1.0F));
     }
 
-    MEANING("Place in the layers of the middle of a body met from there") [[gnu::always_inline]] auto middle(const Strata_point at, const float3 center) const -> Strata_point {
+    MEANING("Place in the layers of the middle of a body met from there") [[gnu::always_inline]] auto middle(const Strata_point& at, const float3 center) const -> Strata_point {
         return with<&Strata_point::along, &Strata_point::depth, &Strata_point::strike>(at, at.along + center.x, at.depth + metal::max(stretch, 1.0F) * center.z, at.strike - center.y);
     }
 
@@ -157,7 +154,7 @@ typedef struct SUBJECT(pattern) material_inclusion {
 
     template <typename Hosted>
     MEANING("Layers pressed around a body, where the bed its middle lies in holds it") [[gnu::always_inline]] auto parted(
-        const Strata_point at, const Surface_location block, const uint field, const Hosted hosted) const -> Strata_point {
+        const Strata_point& at, const Surface_location block, const uint field, const Hosted hosted) const -> Strata_point {
         return by_reference([&]() __attribute__((always_inline)) -> Strata_point {
             const Aggregate_sample found = met(lying(at), bodies.volume, field).front;
             const auto pressed = [&]() __attribute__((always_inline)) {
@@ -243,7 +240,7 @@ struct Rock_body {
     float breadth MEANING("Its width in meters") = INFINITY;
 
     template <typename Hosted>
-    [[gnu::always_inline]] static auto of(const material_inclusion& kind, const Strata_point at, const float crowding, const uint field, const Hosted hosted) -> Rock_body {
+    [[gnu::always_inline]] static auto of(const material_inclusion& kind, const Strata_point& at, const float crowding, const uint field, const Hosted hosted) -> Rock_body {
         constexpr float fullest = 0.85F;
         const float volume = metal::min(kind.bodies.volume * crowding, fullest * kind.bodies.shape.solidity());
         const Packed packed = kind.met(kind.lying(at), volume, field);
@@ -325,7 +322,7 @@ struct Rock_texture {
         return with<&Rock_texture::parts, &Rock_texture::rise>(*this, metal::mix(parts, found, purity * lump.seen), rise + relief);
     }
 
-    [[gnu::always_inline]] auto holding(const material_inclusion& kind, const Rock_body body) const -> Rock_texture {
+    [[gnu::always_inline]] auto holding(const material_inclusion& kind, const Rock_body& body) const -> Rock_texture {
         const float flatness = kind.bodies.shape.flatness * kind.bodies.shape.flatness;
         const Dual<2> solid = body.area * (kind.concentration * (1.0F - kind.openness));
         const bool shown = solid.value > 0.5F && body.breadth < INFINITY;
@@ -356,7 +353,7 @@ struct Bed_reading {
 [[gnu::always_inline]] inline auto material_slabs::operator()(const Surface_state held) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         constexpr float quarry = 32.0F;
-        const Lattice_repeat lattice = Lattice_repeat::fitted(held.period.on(held.stock), float2(extent), row());
+        const Lattice_repeat lattice = Lattice_repeat::fitted(held.period.on(held.stock), float2(extent), Matched_piece::period(match).yx);
         const float2 point = held.stock.point.xy;
         const bool2 cut = lattice.pitch > 0.0F;
         const float2 at = safe_div(point, lattice.pitch);
@@ -364,7 +361,8 @@ struct Bed_reading {
         const float2 inside = at - cell - 0.5F;
         const float2 page = lattice.wrapped(cell);
 
-        const bool parted = metal::any(cut) && match != material_match_continuous;
+        const bool divided = metal::any(cut);
+        const bool parted = divided && match != material_match_continuous;
         const Matched_piece piece = Matched_piece::of(match, page.yx, leaves);
         const float2 facing = parted ? piece.facing.yx : float2(1.0F);
         const float2 local = metal::select(point, facing * inside * lattice.pitch, cut && parted);
@@ -384,8 +382,8 @@ struct Bed_reading {
         return held.with<&Surface_state::stock, &Surface_state::edge, &Surface_state::element>(
             with<&Surface_location::point, &Surface_location::sides>(
                 laid, block * (float3(local, side * held.stock.point.z - depth) + start) + float3(place), parted ? metal::array<metal::packed_float3, 2>{} : laid.sides),
-            metal::any(cut) ? max(edge, held.edge) : held.edge,
-            metal::any(cut) ? hashed(int4(int2(page), 0, 0), held.element).x : held.element);
+            divided ? max(edge, held.edge) : held.edge,
+            divided ? hashed(int4(int2(page), 0, 0), held.element).x : held.element);
     });
 }
 
@@ -482,15 +480,16 @@ struct Bed_reading {
             return splitting.split(
                 blank,
                 block,
-                [&](const Strata_point held) __attribute__((always_inline)) {
+                [&](const Strata_point& held) __attribute__((always_inline)) {
                     const Strata_point rock = crusted(held);
                     return layering.laminated(rock, layering.bed(rock, Layer_grading{}), Layer_grading{});
                 },
                 stream(splits));
         };
-        const Split_face face = splitting.active() ? cleft() : Split_face{.under = blank};
-        const Dual<2> relief = splitting.active() ? along(face.relief, block) : Dual<2>();
-        const Strata_point solid = face.under;
+        const bool split = splitting.active();
+        const Split_face face = split ? cleft() : Split_face{.under = blank};
+        const Dual<2> relief = split ? along(face.relief, block) : Dual<2>();
+        const Strata_point& solid = face.under;
         const Strata_point point = crusted(solid);
 
         const bool bedded = layering.beds.thickness > 0.0F;
@@ -513,7 +512,7 @@ struct Bed_reading {
             return kind.hosts.count > 0U ? within() : 1.0F;
         };
 
-        const Strata_point laid = fold(Steps<field_rows_limit>(inclusions.count), point, [&](const uint index, const Strata_point place) __attribute__((always_inline)) {
+        const Strata_point laid = fold(Steps<field_rows_limit>(inclusions.count), point, [&](const uint index, const Strata_point& place) __attribute__((always_inline)) {
             const material_inclusion kind = inclusions.first[index];
             return kind.draping > 0.0F && kind.bodies.film > 0.0F && kind.bodies.volume > 0.0F
                        ? kind.parted(place, block, stream(bodies + index), [&](const Strata_point& middle) { return hosting(kind, middle); })
@@ -537,10 +536,10 @@ struct Bed_reading {
         const Dual<2> joint =
             stain.vein > 0U && stain.vein <= veins.count && stain.reach > 0.0F ? fractures(veins.first[stain.vein - 1U].sized(), at.soaked, 1.0F, stain.reach).edge : Dual<2>(INFINITY);
 
-        const auto beds_at = [&](const Strata_point place, const Strata_point rock, const float blur) __attribute__((always_inline)) {
+        const auto beds_at = [&](const Strata_point& place, const Strata_point& rock, const float blur) __attribute__((always_inline)) {
             return by_reference([&]() __attribute__((always_inline)) {
                 const bool shown = blur <= 0.0F;
-                const auto softened = [&](const Strata_point held) __attribute__((always_inline)) {
+                const auto softened = [&](const Strata_point& held) __attribute__((always_inline)) {
                     return with<&Strata_point::depth>(held, with<&Dual<3>::variance>(held.depth, held.depth.variance + blur * blur * metal::length_squared(held.depth.slope)));
                 };
                 const Layer bed = layering.bed(softened(place), bedding);
@@ -555,8 +554,11 @@ struct Bed_reading {
 
                 const float3 own(kind.content);
                 const bool border = bedded && bed.inside.value < 1.0F;
-                const uint beside = border ? kind_of(bed.beside, bed.drawn.y) : index;
-                const float3 across = border ? float3(row_at(strata, beside + 1U).content) : own;
+                const auto adjacent = [&] {
+                    const auto beside = row_at(strata, kind_of(bed.beside, bed.drawn.y) + 1U);
+                    return float4(float3(beside.content), beside.porosity);
+                };
+                const float4 across = border ? adjacent() : float4(own, kind.porosity);
                 const float3 mean = bedded && bed.resolved.value < 1.0F ? averaged() : own;
                 const Dual<2> inside = bed.inside.pulled_back(place.pixel);
                 const Dual<2> seen = bed.resolved.pulled_back(place.pixel);
@@ -573,7 +575,7 @@ struct Bed_reading {
                 };
                 const Rock_texture mixture = Rock_texture::of(fraction(0, content(0)), fraction(1, content(1)), fraction(2, content(2)), levels);
                 const Rock_texture sorted = shown ? mixture.crystallized(lump, kind.purity) : mixture;
-                const Rock_texture seamed = fold(Steps<field_rows_limit>(partings.count), sorted, [&](const uint order, const Rock_texture held) __attribute__((always_inline)) {
+                const Rock_texture seamed = fold(Steps<field_rows_limit>(partings.count), sorted, [&](const uint order, const Rock_texture& held) __attribute__((always_inline)) {
                     const material_parting parting = partings.first[order];
                     const Seam_sample seam = parting.seam.laid(layers, stream(seams + order));
                     const Rock_texture filled = held.taken(parting.mineral, seam.share * (1.0F - parting.openness));
@@ -583,13 +585,13 @@ struct Bed_reading {
                     const Dual<2> fading = saturate((stain.reach - joint) * (4.0F / stain.reach));
                     return seamed.taken(stain.mineral, stain.share * fading * (stain.rings.spacing > 0.0F ? stain.rings.settled(joint) : Dual<2>(1.0F)));
                 };
-                const Dual<2> pores = border ? mix(row_at(strata, beside + 1U).porosity, kind.porosity, inside) : Dual<2>(kind.porosity);
+                const Dual<2> pores = border ? mix(across.w, kind.porosity, inside) : Dual<2>(kind.porosity);
                 return Bed_reading{layers, kind, index, lump, with<&Rock_texture::fine>(joint.value < stain.reach ? ringed() : seamed, fraction(3, pores).share)};
             });
         };
         const auto bodied = [&](const Bed_reading& bed, const Strata_point& place) __attribute__((always_inline)) {
             return by_reference([&]() __attribute__((always_inline)) {
-                return fold(Steps<field_rows_limit>(inclusions.count), bed.texture, [&](const uint index, const Rock_texture rock) __attribute__((always_inline)) {
+                return fold(Steps<field_rows_limit>(inclusions.count), bed.texture, [&](const uint index, const Rock_texture& rock) __attribute__((always_inline)) {
                     const material_inclusion kind = inclusions.first[index];
                     const bool draping = kind.draping > 0.0F;
                     const float content = draping ? 1.0F : kind.content(bed.index) * bed.layers.bed.grade[3].value;

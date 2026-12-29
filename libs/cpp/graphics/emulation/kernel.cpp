@@ -13,6 +13,7 @@
 #include <expected>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -73,7 +74,8 @@ struct Grouping {
     Grouping(const Kernel& held [[clang::lifetimebound]], const Bindings& stated)
         : kernel(held), bindings(stated) {
         bindings.group = held.group[0] != 0U ? held.group : stated.group;
-        groups = along([&](std::size_t axis) { return (bindings.grid[axis] + bindings.group[axis] - 1U) / bindings.group[axis]; });
+        bindings.lanes = std::clamp<std::uint32_t>(stated.lanes, 1U, std::numeric_limits<std::uint64_t>::digits);
+        groups = along([&](std::size_t axis) { return 1U + (bindings.grid[axis] - 1U) / bindings.group[axis]; });
     }
 
     auto first(std::uint32_t group) const -> std::array<std::uint32_t, 3U> {
@@ -81,8 +83,7 @@ struct Grouping {
         return along([&](std::size_t axis) { return at[axis] * bindings.group[axis]; });
     }
 
-    auto extent(std::uint32_t group) const -> std::array<std::uint32_t, 3U> {
-        const auto from = first(group);
+    auto extent(const std::array<std::uint32_t, 3U>& from) const -> std::array<std::uint32_t, 3U> {
         return along([&](std::size_t axis) { return std::min(bindings.group[axis], bindings.grid[axis] - from[axis]); });
     }
 };
@@ -91,21 +92,20 @@ auto dispatch_groups(const Kernel& kernel, const Bindings& bindings, std::uint32
     const Grouping grouping{kernel, bindings};
     return emulation_groups_dispatch(
         counted(grouping.groups),
-        counted(grouping.bindings.group),
-        bindings.lanes,
+        counted(grouping.extent({})),
+        grouping.bindings.lanes,
         workers,
-        [](const void* shared, std::uint32_t group) static { return counted(static_cast<const Grouping*>(shared)->extent(group)); },
+        [](const void* shared, std::uint32_t group) static {
+            const auto& held = *static_cast<const Grouping*>(shared);
+            return counted(held.extent(held.first(group)));
+        },
         [](const void* shared, std::uint32_t group, std::uint32_t index) static {
             const auto& held = *static_cast<const Grouping*>(shared);
             const auto from = held.first(group);
-            const auto within = placed(held.extent(group), index);
+            const auto within = placed(held.extent(from), index);
             held.kernel.get().run(held.bindings, {.first = along([&](std::size_t axis) { return from[axis] + within[axis]; })});
         },
         &grouping);
-}
-
-auto dispatch_own(const Kernel& kernel, const Bindings& bindings, std::uint32_t workers) -> bool {
-    return kernel.grouped ? dispatch_groups(kernel, bindings, workers) : dispatch_rows(kernel, bindings, workers);
 }
 
 // --- [LIBRARIES]
@@ -127,7 +127,7 @@ auto kernel_list(const std::filesystem::path& library, const std::string& name) 
 auto Kernel_list::first() const -> std::optional<const Kernel&> { return data::outcomes::borrowed(first_); }
 
 Registration::Registration(std::string_view name, bool grouped, std::array<std::uint32_t, 3U> group, void (*run)(const Bindings& bindings, const Threads& threads))
-    : kernel{.name = name, .grouped = grouped, .group = group, .run = run, .dispatch = dispatch_own, .next = std::exchange(emulation_kernels.first_, &kernel)} {}
+    : kernel{.name = name, .grouped = grouped, .group = group, .run = run, .dispatch = grouped ? dispatch_groups : dispatch_rows, .next = std::exchange(emulation_kernels.first_, &kernel)} {}
 
 auto kernels_in(const std::filesystem::path& library) -> std::expected<std::reference_wrapper<const Kernel>, std::string> {
     const auto list = kernel_list(library, "emulation_kernels");
@@ -150,9 +150,9 @@ auto run(const Kernel& kernel, const Bindings& bindings) -> bool {
         kernel.run(bindings, {.size = bindings.grid});
         return true;
     };
-    return kernel.grouped ? kernel.dispatch(kernel, bindings, 1U) : whole();
+    return kernel.grouped ? dispatch(kernel, bindings, 1U) : whole();
 }
 
-auto dispatch(const Kernel& kernel, const Bindings& bindings, std::uint32_t workers) -> bool { return kernel.dispatch(kernel, bindings, workers); }
+auto dispatch(const Kernel& kernel, const Bindings& bindings, std::uint32_t workers) -> bool { return std::ranges::contains(bindings.grid, 0U) || kernel.dispatch(kernel, bindings, workers); }
 
 }

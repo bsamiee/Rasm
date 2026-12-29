@@ -1,6 +1,6 @@
 #include "crystals.h"
 
-#include <Metal/Metal.h>
+#import <Metal/Metal.h>
 
 #include <array>
 #include <cstdint>
@@ -20,11 +20,7 @@ namespace graphics::simulation {
 namespace {
 
 struct Crystal {
-    struct Kept {};
-
     static constexpr std::uint32_t openness = simulation_crystal_role_openness;
-
-    static auto kept(const simulation_crystal_scene&) -> Kept { return {}; }
 
     static auto given(const simulation_crystal_scene& scene) -> std::array<Given, 2> {
         return {{
@@ -33,11 +29,11 @@ struct Crystal {
         }};
     }
 
-    static auto record(const simulation_crystal_scene& scene, const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells, Field_moment moment, const Kept&) -> simulation_crystal_step {
+    static auto record(const simulation_crystal_scene& scene, const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells, Field_moment moment) -> simulation_crystal_step {
         return {.domain = domain, .cells = {cells[0], cells[1], cells[2]}, .parameters = scene.parameters, .time = static_cast<float>(moment.time), .interval = static_cast<float>(moment.interval)};
     }
 
-    static auto quantities(const Kept&, double time) -> std::array<Quantity, simulation_reaction_quantity_count> {
+    static auto quantities(double time) -> std::array<Quantity, simulation_reaction_quantity_count> {
         constexpr std::uint32_t role = simulation_crystal_role_state;
         return {{
             {.role = role},
@@ -54,7 +50,7 @@ struct Crystal {
 
 }
 
-struct simulation_crystal {
+extern "C" struct simulation_crystal {
     graphics::simulation::Handle<graphics::simulation::Grid_solver<graphics::simulation::Crystal, simulation_crystal_scene, simulation_crystal_plan>> held;
 };
 

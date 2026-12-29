@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -64,7 +65,7 @@ struct Stage {
     auto command_buffer() const -> id<MTLCommandBuffer> { return checked(present([classic commandBuffer], Compute_failure::command, "Cannot create a command buffer")); }
 
     auto run(const reconstruction_frame& frame, reconstruction_commands kind) const -> scheduling_status {
-        const auto submit = [&](id<NSObject> commands, auto finish) {
+        const auto submit = [&](id<NSObject> _Nonnull commands, auto finish) {
             void* held = nullptr;
             const auto status = reconstruction_scaler_encode(scaler.get(), &frame, commands, &held, nullptr);
             const id resources = (__bridge_transfer id)held;

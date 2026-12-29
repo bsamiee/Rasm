@@ -10,12 +10,14 @@ target_sources(
     PUBLIC FILE_SET HEADERS FILES errors.hxx limits.hxx ordering.hxx pace.hxx plan.hxx
 )
 target_link_libraries(${PROJECT_NAME}-abi PUBLIC rasm-outcomes rasm-parameters rasm-shading)
+
 # --- [PROCESSOR]
 
 file(GLOB_RECURSE stand_ins CONFIGURE_DEPENDS processor/host/*.h)
-add_library(${PROJECT_NAME}-processor STATIC processor/objects.cpp processor/plans.cpp processor/queue.cpp)
-target_sources(${PROJECT_NAME}-processor PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES processor/plans.hxx queue.hxx transients.hxx)
-target_sources(${PROJECT_NAME}-processor INTERFACE FILE_SET stand_ins TYPE SOURCES BASE_DIRS ../.. FILES ${stand_ins})
+file(GLOB processor CONFIGURE_DEPENDS processor/*.cpp)
+add_library(${PROJECT_NAME}-processor STATIC ${processor})
+target_sources(${PROJECT_NAME}-processor PUBLIC FILE_SET HEADERS BASE_DIRS "${native_include_root}" FILES processor/plans.hxx queue.hxx transients.hxx)
+target_sources(${PROJECT_NAME}-processor INTERFACE FILE_SET stand_ins TYPE SOURCES BASE_DIRS "${native_include_root}" FILES ${stand_ins})
 target_include_directories(
     ${PROJECT_NAME}-processor
     SYSTEM
@@ -30,9 +32,10 @@ target_link_libraries(${PROJECT_NAME}-processor PUBLIC rasm-emulation rasm-outco
 
 if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     file(GLOB units CONFIGURE_DEPENDS "*.m" "*.mm")
+    set_source_files_properties(associations.h PROPERTIES LANGUAGE OBJC)
     add_library(${PROJECT_NAME} STATIC ${units})
     set_target_properties(${PROJECT_NAME} PROPERTIES OBJC_VISIBILITY_PRESET default)
-    target_sources(${PROJECT_NAME} PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES queue.hxx transients.hxx)
+    target_sources(${PROJECT_NAME} PUBLIC FILE_SET HEADERS BASE_DIRS "${native_include_root}" FILES queue.hxx transients.hxx)
     target_link_libraries(${PROJECT_NAME} PUBLIC ${PROJECT_NAME}-abi rasm-outcomes rasm-parameters rasm-shading)
     target_frameworks(${PROJECT_NAME} PUBLIC Foundation Metal)
     target_frameworks(${PROJECT_NAME} PRIVATE IOSurface)

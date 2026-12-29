@@ -1,6 +1,7 @@
 #pragma once
 
 #include "air.h"
+#include "clouds.h"
 #include "data/parameters/parameter.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
@@ -11,7 +12,6 @@
 #else
 #include <stddef.h>
 
-#include "clouds.h"
 #include "ephemeris.h"
 #include "fog.h"
 #include "graphics/effects/volumes/lit_scene.h"
@@ -52,7 +52,8 @@ typedef enum __attribute__((enum_extensibility(open))) effect_sky_role : uint32_
         MEANING("First of the eight textures that decks, fogs and the fields they follow name by number, counted from 1, which the caller gives. The following roles hold what the clouds prepare") =
             effect_sky_role_clouds
         + 1,
-    effect_sky_role_lights MEANING("shading_light rows of effect_sky_lights_read, dimmed by the clouds that stand between each body and the eye") = effect_sky_role_cloud_textures + 35,
+    effect_sky_role_lights MEANING("shading_light rows of effect_sky_lights_read, dimmed by the clouds that stand between each body and the eye") = effect_sky_role_cloud_textures
+        + effect_cloud_most_textures + 3 * effect_cloud_most_decks + 3,
     effect_sky_role_shade
         MEANING("Depth of the scene drawn from a body, which the caller gives with effect_sky_scene.shade. Buildings and hills then cut shafts into the light of the air and shade the ground") =
             effect_sky_role_lights

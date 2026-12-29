@@ -81,11 +81,13 @@ auto rates(const Shape& shape, std::uint32_t triangle, const Eigen::Vector3f& he
 auto leaving(const Shape& shape, const Walk& at) -> Exit {
     const Eigen::Vector3f change = rates(shape, at.triangle, at.heading);
     const auto until = [&](std::uint32_t corner) { return change[corner] < 0.0F ? std::max(0.0F, at.weights[corner]) / -change[corner] : std::numeric_limits<float>::infinity(); };
-    const auto first = std::ranges::min(std::views::indices(3U), {}, until);
-    const float length = std::min(until(first), at.left);
+    const Eigen::Vector3f times{until(0U), until(1U), until(2U)};
+    int first{};
+    const float limit = times.minCoeff(&first);
+    const float length = std::min(limit, at.left);
     Eigen::Vector3f reached = (at.weights + length * change).cwiseMax(0.0F);
-    reached[first] = until(first) <= at.left ? 0.0F : reached[first];
-    return {.length = length, .side = until(first) <= at.left ? (first + 1U) % 3U : absent, .weights = reached / reached.sum()};
+    reached[first] = limit <= at.left ? 0.0F : reached[first];
+    return {.length = length, .side = limit <= at.left ? static_cast<std::uint32_t>((first + 1) % 3) : absent, .weights = reached / reached.sum()};
 }
 
 auto carried(const Shape& shape, std::uint32_t from, const Eigen::Vector3f& weights, std::uint32_t into) -> Eigen::Vector3f {
@@ -125,10 +127,12 @@ auto faced(const Shape& shape, const Topology& made, std::span<const Half_edge> 
         const bool facing = other != index && made.areas[halves[other].triangle] > 0.0F && to.sense * from.sense < 0.0F;
         return facing ? std::optional{Meeting{.half = other, .swept = turn - circle * std::floor(turn / circle)}} : std::nullopt;
     };
-    const auto nearest = std::ranges::fold_left(meeting | std::views::transform(swept) | std::views::join,
-        Meeting{.half = absent, .swept = 2.0F * circle},
-        [](const Meeting& held, const Meeting& next) static { return next.swept < held.swept ? next : held; });
-    return nearest.half != absent && made.areas[halves[index].triangle] > 0.0F ? std::optional{nearest.half} : std::nullopt;
+    const auto nearest = [&] {
+        return std::ranges::fold_left_first(meeting | std::views::transform(swept) | std::views::join, [](const Meeting& held, const Meeting& next) static {
+            return next.swept < held.swept ? next : held;
+        }).transform([](const Meeting& held) static { return held.half; });
+    };
+    return made.areas[halves[index].triangle] > 0.0F ? nearest() : std::nullopt;
 }
 
 auto partner(const Shape& shape, const Topology& made, std::span<const Half_edge> halves, std::uint32_t index) -> std::uint32_t {
@@ -177,12 +181,13 @@ auto connected(const Shape& shape, const Progress& progress) -> std::expected<To
         const auto triangle = static_cast<std::uint32_t>(index);
         const Eigen::Vector3f lengths{shape.side(triangle, 0U).norm(), shape.side(triangle, 1U).norm(), shape.side(triangle, 2U).norm()};
         const Eigen::Vector3f across = shape.face(triangle);
-        const float size = lengths.maxCoeff();
+        int longest_side{};
+        const float size = lengths.maxCoeff(&longest_side);
         const float doubled = across.norm();
         const bool flat = !(doubled > flat_share * size * size);
         made.normals[index] = flat ? Eigen::Vector3f::Zero() : Eigen::Vector3f{across / doubled};
         made.areas[index] = flat ? 0.0F : 0.5F * doubled;
-        longest[index] = flat ? static_cast<std::uint32_t>(std::distance(lengths.begin(), std::ranges::max_element(lengths))) : absent;
+        longest[index] = flat ? static_cast<std::uint32_t>(longest_side) : absent;
     };
     const auto halve = [&](std::size_t index) {
         const auto corner = index % 3UZ;

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <initializer_list>
 #include <span>
 #include <vector>
 
@@ -54,7 +55,7 @@ struct Averages {
 
     auto lines(const Plan& plan) const -> scheduling_resource { return layers(plan, scalar ? 1U : (colored ? 4U : 2U)); }
 
-    auto pass(Plan& plan, std::span<const char> function, const scheduling_resource& output, const std::vector<Resource>& reads, Reach reach, Averaging averaging = {}) const -> Resource {
+    auto pass(Plan& plan, std::span<const char> function, const scheduling_resource& output, std::initializer_list<Resource> reads, Reach reach, Averaging averaging = {}) const -> Resource {
         return plan.run({.function = function.data()},
             output,
             {.resources = reads,

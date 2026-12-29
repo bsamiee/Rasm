@@ -1,9 +1,25 @@
 #include "fields.hxx"
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <iterator>
+#include <span>
+#include <utility>
+#include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "fields.h"
+#include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/limits.hxx"
+#include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hxx"
+#include "graphics/shading/fields/control.h"
+#include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
+#include "graphics/shading/fields/lowering.h"
+#include "graphics/shading/fields/pictures.h"
 
 #pragma clang assume_nonnull begin
 

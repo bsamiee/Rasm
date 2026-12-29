@@ -1,9 +1,5 @@
 #include "photograph.hxx"
 
-#if !__has_feature(objc_arc)
-#error "Reading photographs requires Objective-C ARC"
-#endif
-
 #include <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #include <ImageIO/ImageIO.h>

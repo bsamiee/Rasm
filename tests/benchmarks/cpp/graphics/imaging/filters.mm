@@ -95,7 +95,8 @@ auto correlated(const benchmark::State& state, bool parts) -> Work {
     const auto side = static_cast<std::uint32_t>(state.range(2));
     const auto middle = 0.5F * static_cast<float>(side - 1U);
     const auto cone = [=](std::uint32_t at) {
-        return parts ? 1.0F : 1.0F + middle - std::hypot(static_cast<float>(at % side) - middle, static_cast<float>(at / side) - middle) / std::numbers::sqrt2_v<float>;
+        const auto row = at / side;
+        return parts ? 1.0F : 1.0F + middle - std::hypot(static_cast<float>(at % side) - middle, static_cast<float>(row) - middle) / std::numbers::sqrt2_v<float>;
     };
     auto weights = std::views::indices(side * side) | std::views::transform(cone) | std::ranges::to<std::vector>();
     const auto total = std::ranges::fold_left(weights, 0.0F, std::plus{});

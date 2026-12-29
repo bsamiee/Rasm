@@ -1,13 +1,3 @@
-#include "probes.h"
-
-static_assert(sizeof(shading_figure_input) == 12 && alignof(shading_figure_input) == 4);
-static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input) == 4);
-static_assert(sizeof(shading_mix_input) == 36 && alignof(shading_mix_input) == 4);
-static_assert(sizeof(shading_noise_input) == 216 && alignof(shading_noise_input) == 4);
-static_assert(sizeof(shading_segment_input) == 16 && sizeof(shading_slab_input) == 12);
-static_assert(sizeof(shading_lamp_input) == 116 && sizeof(shading_shown_input) == 116);
-
-#ifdef __METAL_VERSION__
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/pigment.h"
@@ -17,6 +7,7 @@ static_assert(sizeof(shading_lamp_input) == 116 && sizeof(shading_shown_input) =
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
+#include "probes.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -380,4 +371,3 @@ struct Limb_picture {
     const shading_lamp_input input = inputs[index];
     output[index] = packed_float4(input.lamp.fluoresced(input.body, float3(input.radiance)), 1.0F);
 }
-#endif

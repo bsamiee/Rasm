@@ -10,11 +10,8 @@
 
 #include "weak_symbol.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#pragma clang assume_nonnull begin
+CF_EXTERN_C_BEGIN
+CF_ASSUME_NONNULL_BEGIN
 CF_IMPLICIT_BRIDGING_ENABLED
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -103,8 +100,5 @@ SPI_WEAK_IMPORT(int32_t, mt_actuator_close, MTActuatorClose, mt_actuator_ref act
 }
 
 CF_IMPLICIT_BRIDGING_DISABLED
-#pragma clang assume_nonnull end
-
-#ifdef __cplusplus
-}
-#endif
+CF_ASSUME_NONNULL_END
+CF_EXTERN_C_END

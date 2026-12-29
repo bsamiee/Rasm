@@ -172,8 +172,8 @@ struct Placement {
 #endif
 
 struct Shape {
-    MTLPixelFormat format;
-    MTLSize extent;
+    MTLPixelFormat format{};
+    MTLSize extent{};
     std::size_t levels{1U};
     std::size_t slices{};
     MTLTextureUsage usage{MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite};

@@ -41,7 +41,7 @@ auto outline(std::span<const simd_double2> corners) -> std::vector<Edge> {
 }
 
 auto tree_of(std::span<const std::vector<Edge>> outlines, double seam) -> std::vector<std::byte> {
-    const auto packed = [](simd_double2 at) static { return packed_float3{.x = static_cast<float>(at.x), .y = static_cast<float>(at.y), .z = 0}; };
+    const auto packed = [](simd_double2 at) { return packed_float3{.x = static_cast<float>(at.x), .y = static_cast<float>(at.y), .z = 0}; };
     const auto leaves = std::views::indices(static_cast<std::uint32_t>(outlines.size()))
                         | std::views::transform([&](std::uint32_t shape) {
                               return outlines[shape] | std::views::transform([&, shape](const Edge& edge) {

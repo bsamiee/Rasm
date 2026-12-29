@@ -67,7 +67,7 @@ auto decoder() -> Operation_stage {
 auto played(const Operation_stage& stage, const imaging_codec& clip, std::initializer_list<Supplied> given) -> std::vector<std::array<float, 4>> {
     const auto shown = stage.target(MTLPixelFormatRGBA16Float);
     stage.run(imaging_codec_plan, clip, {.role = imaging_codec_role_shown, .object = shown}, given);
-    return stage.texels<std::array<_Float16, 4>>(shown) | std::views::transform([](const std::array<_Float16, 4>& texel) static {
+    return Operation_stage::texels<std::array<_Float16, 4>>(shown) | std::views::transform([](const std::array<_Float16, 4>& texel) static {
         return std::array{static_cast<float>(texel[0]), static_cast<float>(texel[1]), static_cast<float>(texel[2]), static_cast<float>(texel[3])};
     }) | std::ranges::to<std::vector>();
 }

@@ -29,13 +29,17 @@ public:
     explicit constexpr extents(const Given... given) {
         const Index stated[]{static_cast<Index>(given)...};
         rank_type next = 0U;
-        for (rank_type at = 0U; at < rank(); ++at) sides[at] = static_extent(at) == dynamic_extent ? stated[next++] : Index(static_extent(at));
+        for (rank_type at = 0U; at < rank(); ++at) {
+            sides[at] = static_extent(at) == dynamic_extent ? stated[next++] : Index(static_extent(at));
+        }
     }
 
     template <typename Other, std::size_t... Others>
         requires(sizeof...(Others) == sizeof...(Sizes))
     constexpr extents(const extents<Other, Others...> other) {
-        for (rank_type at = 0U; at < rank(); ++at) sides[at] = Index(other.extent(at));
+        for (rank_type at = 0U; at < rank(); ++at) {
+            sides[at] = Index(other.extent(at));
+        }
     }
 
     static constexpr auto rank() -> rank_type { return sizeof...(Sizes); }
@@ -90,7 +94,9 @@ public:
     constexpr tensor(Element* const elements, const Extents sizes)
         : first(elements), sides(sizes) {
         index_type step = 1;
-        for (rank_type at = 0U; at < Extents::rank(); step *= sides.extent(at++)) steps[at] = step;
+        for (rank_type at = 0U; at < Extents::rank(); step *= sides.extent(at++)) {
+            steps[at] = step;
+        }
     }
 
     constexpr tensor(Element* const elements, const Extents sizes, const strides_type strides)
@@ -100,7 +106,9 @@ public:
         requires(std::convertible_to<Other*, Element*> && Others::rank() == Extents::rank())
     constexpr tensor(const tensor<Other, Others, Origin, Marks...>& other)
         : first(other.data_handle()), sides(other.get_extents()) {
-        for (rank_type at = 0U; at < Extents::rank(); ++at) steps[at] = index_type(other.get_stride(at));
+        for (rank_type at = 0U; at < Extents::rank(); ++at) {
+            steps[at] = index_type(other.get_stride(at));
+        }
     }
 
     static constexpr auto get_rank() -> rank_type { return Extents::rank(); }
@@ -151,7 +159,9 @@ public:
 private:
     constexpr auto offset(const strides_type at) const -> std::ptrdiff_t {
         std::ptrdiff_t place = 0;
-        for (rank_type axis = 0U; axis < Extents::rank(); ++axis) place += std::ptrdiff_t(at[axis]) * std::ptrdiff_t(steps[axis]);
+        for (rank_type axis = 0U; axis < Extents::rank(); ++axis) {
+            place += std::ptrdiff_t(at[axis]) * std::ptrdiff_t(steps[axis]);
+        }
         return place;
     }
 

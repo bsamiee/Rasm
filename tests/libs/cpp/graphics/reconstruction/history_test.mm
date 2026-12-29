@@ -62,7 +62,7 @@ struct View {
 
     auto draw(const auto& light, float meters = 2.0F) const -> void { draw({plane(reconstruction_history_role_light, light), plane(reconstruction_history_role_depth, level(meters))}); }
 
-    auto shown() const -> std::vector<std::array<float, 4>> { return stage.texels(picture); }
+    auto shown() const -> std::vector<std::array<float, 4>> { return test::metal::Operation_stage::texels(picture); }
 };
 
 }

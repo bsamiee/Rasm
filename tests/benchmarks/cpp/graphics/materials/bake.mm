@@ -21,6 +21,7 @@
 
 #include "bench/results.hxx"
 #include "bench/runner.hxx"
+#include "data/outcomes/borrowed.hxx"
 #include "materials/library.hxx"
 #include "metal/compute.hxx"
 #include "metal/runner.hxx"
@@ -111,7 +112,7 @@ auto register_benchmarks() -> void {
         const auto opened = Library::open();
         const auto stages = opened ? opened->stages() : std::span<const material_stage>{};
         std::ranges::for_each(stages | std::views::filter([](const material_stage& stage) static { return stage.surfaces == 1U && stage.preset_count > 0U; }), [&](const material_stage& stage) {
-            const auto presets = test::material::span_of(stage.presets, stage.preset_count);
+            const auto presets = data::outcomes::borrowed(stage.presets, stage.preset_count);
             benchmark::RegisterBenchmark(std::format("materials/build/{}", stage.name), build, std::format("{}/{}", stage.name, presets.front().name))->Unit(benchmark::kMillisecond);
             std::ranges::for_each(presets, [&](const material_preset& preset) { baked("bake", std::format("{}/{}", stage.name, preset.name), square(512U)); });
         });

@@ -305,14 +305,14 @@ auto controller_of(const CRhinoObject& object) -> std::expected<std::reference_w
 
 auto captured_elsewhere(const CRhinoMorphControl& control) {
     return in_controllers(control.DocumentRuntimeSerialNumber(), [&control](auto controls) {
-        return std::move(controls)
-               | std::views::filter([&control](const CRhinoMorphControl& candidate) { return &candidate != &control; })
-               | std::views::transform(captive_ids_of)
-               | std::views::join
-               | std::views::transform([](const ON_UuidList& held) static { return std::views::counted(held.Array(), held.Count()); })
-               | std::views::join
-               | std::ranges::to<std::vector>()
-               | std::ranges::to<ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>>();
+        auto others =
+            std::move(controls) | std::views::filter([&control](const CRhinoMorphControl& candidate) { return &candidate != &control; }) | std::views::transform(captive_ids_of) | std::views::join;
+        ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher> ids;
+        std::ranges::for_each(others, [&ids](const ON_UuidList& held) {
+            const auto rows = std::views::counted(held.Array(), held.Count());
+            ids.insert(rows.begin(), rows.end());
+        });
+        return ids;
     });
 }
 

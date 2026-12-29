@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -69,22 +70,33 @@ constexpr auto numbers_of(const imaging_layer& layer) -> std::array<std::uint64_
 
 auto handles_of(std::span<const imaging_layer> layers, std::span<const Resource> pictures) -> std::vector<Handle> {
     constexpr auto lanes = numbers_of(ground_layer).size();
-    const auto numbers = layers | std::views::transform(numbers_of) | std::views::join | std::ranges::to<std::vector>();
-    const auto bound = [&](std::size_t at) {
-        return Handle{.record = 0U, .offset = at / lanes * sizeof(imaging_layer) + at % lanes * sizeof(shading_texture_table), .texture = pictures[numbers[at] - 1U]};
+    const auto bound = [&](const auto& entry) {
+        const auto& [index, handle] = entry;
+        const auto at = static_cast<std::size_t>(index);
+        return Handle{.record = 0U, .offset = at / lanes * sizeof(imaging_layer) + at % lanes * sizeof(shading_texture_table), .texture = pictures[handle - 1U]};
     };
-    return std::views::indices(numbers.size()) | std::views::filter([&](std::size_t at) { return numbers[at] != 0U; }) | std::views::transform(bound) | std::ranges::to<std::vector>();
+    return layers
+           | std::views::transform(numbers_of)
+           | std::views::join
+           | std::views::enumerate
+           | std::views::filter([](const auto& entry) static {
+                 const auto& [_, handle] = entry;
+                 return handle != 0U;
+             })
+           | std::views::transform(bound)
+           | std::ranges::to<std::vector>();
 }
 
 // --- [REFUSALS]
 
 auto carried(std::span<const imaging_layer> layers, std::uint64_t pictures, const Chains& chains) -> std::expected<void, scheduling_refusal> {
-    constexpr auto roles = 64U;
-    const auto followed = std::ranges::fold_left(chains.chains | std::views::transform(&Field_chain::pictures), 0U, std::plus{});
+    const auto followed = std::ranges::fold_left(chains.chains | std::views::transform(&Field_chain::pictures), std::uint64_t{}, std::plus{});
     const auto drawable = [&](const imaging_layer& layer, std::uint32_t row) {
         return within("layers.picture", layer.picture.handle, 1.0, pictures, row).and_then([&] { return within("layers.fields", layer.fields, 0.0, chains.chains.size(), row); });
     };
-    return each_row(layers, drawable).and_then([&] { return within("layers", pictures + followed, 0.0, roles - imaging_layers_role_laid); });
+    return each_row(layers, drawable).and_then([&] {
+        return within("layers", static_cast<double>(pictures) + static_cast<double>(followed), 0.0, std::numeric_limits<std::uint64_t>::digits - imaging_layers_role_laid);
+    });
 }
 
 // --- [PLANS]
@@ -121,12 +133,15 @@ auto planned(const imaging_layers& stack, const scheduling_request& request) -> 
         };
         const std::array extent{request.width, request.height};
         std::vector<Record> read{Record{records}.read_by(scheduling_stage_vertex, scheduling_stage_main), Record{extent}.read_by(scheduling_stage_vertex, scheduling_stage_main)};
-        read.append_range(std::views::repeat(Record{stack.canvas}, chains.bytes.empty() ? 0 : 1));
-        read.append_range(std::views::repeat(Record{chains.bytes}, chains.bytes.empty() ? 0 : 1));
+        const bool follows = !chains.bytes.empty();
+        std::ranges::for_each(borrowed(follows ? &chains.bytes : nullptr), [&](const auto& bytes) {
+            read.emplace_back(stack.canvas);
+            read.emplace_back(bytes);
+        });
         const auto kinds = std::ranges::fold_left(chains.chains, 0U, [](std::uint32_t held, const Field_chain& chain) static { return held | chain.kinds.value; });
         plan.add({.function = "imaging_layer", .draw = &draw, .grid = {4U, static_cast<std::uint32_t>(records.size()), 1U}},
             {},
-            {.records = std::move(read), .constants = {constant(imaging_layer_constant_follow, !chains.bytes.empty()), constant(field_kinds_constant, kinds)}, .handles = std::move(handles)});
+            {.records = std::move(read), .constants = {constant(imaging_layer_constant_follow, follows), constant(field_kinds_constant, kinds)}, .handles = std::move(handles)});
         return plan;
     });
 }

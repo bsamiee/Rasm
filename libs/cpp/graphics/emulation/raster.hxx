@@ -7,8 +7,8 @@
 #include <span>
 #include <vector>
 
+#include "graphics/emulation/memory/bytes.hxx"
 #include "image.hxx"
-#include "memory/bytes.hxx"
 
 namespace graphics::emulation {
 

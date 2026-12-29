@@ -9,10 +9,19 @@
 #include <utility>
 
 #include "graphics/imaging/potentials/multigrid.hxx"
+#include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/ordering.hxx"
+#include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+#include "graphics/shading/fields/lowering.h"
+#include "graphics/simulation/domain.h"
 #include "graphics/simulation/domain.hxx"
+#include "graphics/simulation/fields.h"
+#include "graphics/simulation/fields.hxx"
+#include "graphics/simulation/fluids/flow.h"
 #include "graphics/simulation/fluids/poisson.hxx"
+#include "graphics/simulation/particles/state.h"
+#include "liquid.h"
 
 namespace graphics::simulation {
 namespace {
@@ -33,17 +42,22 @@ struct Parcels {
 struct Tank {
     Plan& plan;
     const simulation_liquid_frame& frame;
-    std::array<std::uint32_t, 3> cells;
+    std::array<std::uint32_t, 3> cells{std::to_array(frame.cells)};
     std::uint32_t size;
-    scheduling_resource volume;
-    Resource walls;
-    Resource moving;
-    Resource container;
+    scheduling_resource volume{grid_of(scheduling_format_rgba32_float, cells)};
+    Resource walls{plan.supplied(simulation_liquid_role_openness, grid_of(scheduling_format_any, cells))};
+    Resource moving{plan.supplied(simulation_liquid_role_velocity, grid_of(scheduling_format_any, cells))};
+    Resource container{plan.supplied(simulation_liquid_role_container)};
     Resource sea;
     Resource source;
     Resource colors;
 
-    auto over(const char* function [[clang::lifetimebound]]) const -> scheduling_pass { return {.function = function, .grid = {frame.count, 1U, 1U}, .cut = scheduling_axis_flags_x}; }
+    Tank(Plan& passes, const simulation_liquid_frame& step, std::uint32_t count, Resource ocean, Resource inflow, Resource dye)
+        : plan{passes}, frame{step}, size{count}, sea{ocean}, source{inflow}, colors{dye} {}
+
+    Tank(Tank&&) = delete("the tank records passes into its plan");
+
+    auto over(scheduling::Control_name function) const -> scheduling_pass { return {.function = function.text, .grid = {frame.count, 1U, 1U}, .cut = scheduling_axis_flags_x}; }
 
     auto order(Resource points) const -> scheduling::Indexed {
         const auto pairs = plan.run(over("simulation_liquid_cells"), scheduling::pairs(frame.count), {.resources = {points}, .records = {Record{frame}}});
@@ -60,7 +74,7 @@ struct Tank {
             std::array{plan.scratch(buffer(std::uint64_t{frame.count} * sizeof(simulation_particle))), plan.scratch(buffer(std::uint64_t{frame.count} * sizeof(simulation_liquid_affine)))};
         plan.update(
             over("simulation_liquid_fill"), next, {.resources = {held.points, held.affine, sorted.sorted, sorted.starts, sums, source, colors}, .records = {Record{frame}}}, scheduling_access_written);
-        return {next[0], next[1]};
+        return {.points = next[0], .affine = next[1]};
     }
 
     auto project(Resource grid) const -> Resource {
@@ -99,13 +113,13 @@ struct Tank {
         const auto blank = [&] {
             const auto start = std::array{plan.scratch(particles), plan.scratch(affine)};
             plan.update(over("simulation_liquid_seed"), start, {.records = {Record{frame}}}, scheduling_access_written);
-            return Parcels{start[0], start[1]};
+            return Parcels{.points = start[0], .affine = start[1]};
         };
         const bool begins = points.previous == Resource::none || motion.previous == Resource::none;
-        const auto first = begins ? blank() : Parcels{points.previous, motion.previous};
+        const auto first = begins ? blank() : Parcels{.points = points.previous, .affine = motion.previous};
         const auto count = frame.interval > 0.0F ? frame.substeps : 1U;
         return std::ranges::fold_left(std::views::indices(count), first, [&](Parcels previous, std::uint32_t index) {
-            return advance(previous, index + 1U == count ? Parcels{points.next, motion.next} : Parcels{plan.scratch(particles), plan.scratch(affine)});
+            return advance(previous, index + 1U == count ? Parcels{.points = points.next, .affine = motion.next} : Parcels{.points = plan.scratch(particles), .affine = plan.scratch(affine)});
         });
     }
 
@@ -142,11 +156,10 @@ auto planned(const simulation_liquid_step& step, scheduling_request request) -> 
             auto pictures = pictures_in(rows);
             constexpr auto first = simulation_liquid_role_openness + 1U;
             return within("sources.fields", pictures.size(), 0U, 64U - first).transform([&] {
-                constexpr auto fields = (std::uint64_t{1} << simulation_liquid_role_grid) | (std::uint64_t{1} << simulation_liquid_role_distance) | (std::uint64_t{1} << simulation_liquid_role_dye);
+                constexpr auto fields = scheduling::role_mask(simulation_liquid_role_grid, simulation_liquid_role_distance, simulation_liquid_role_dye);
                 request.wanted = request.wanted == 0U ? fields : request.wanted;
                 Plan plan{request, simulation_liquid_role_grid};
                 const auto volume = grid_of(scheduling_format_rgba32_float, cells);
-                const auto input = [&](simulation_liquid_role role) { return plan.supplied(role, grid_of(scheduling_format_any, cells)); };
                 const auto sea = plan.supplied(simulation_liquid_role_sea, grid_of(scheduling_format_any, {cells[0], cells[2], 1U}));
                 const auto supply = [&] {
                     const Bound_pictures bound{plan, first, std::move(pictures)};
@@ -165,23 +178,12 @@ auto planned(const simulation_liquid_step& step, scheduling_request request) -> 
                 };
                 const auto [flow, dye] = rows.count > 0U || sea != Resource::none ? supply() : std::pair{Resource::none, Resource::none};
                 frame.interval /= static_cast<float>(frame.substeps);
-                const Tank tank{
-                    plan,
-                    frame,
-                    cells,
-                    static_cast<std::uint32_t>(size),
-                    volume,
-                    input(simulation_liquid_role_openness),
-                    input(simulation_liquid_role_velocity),
-                    plan.supplied(simulation_liquid_role_container),
-                    sea,
-                    flow,
-                    dye
-                };
+                const Tank tank{plan, frame, static_cast<std::uint32_t>(size), sea, flow, dye};
                 const auto provided = plan.supplied(simulation_liquid_role_particles, buffer(std::uint64_t{frame.count} * sizeof(simulation_particle)));
-                const auto held =
-                    provided == Resource::none ? tank.evolve() : Parcels{provided, plan.supplied(simulation_liquid_role_affine, buffer(std::uint64_t{frame.count} * sizeof(simulation_liquid_affine)))};
-                constexpr auto draws = fields | (std::uint64_t{1} << simulation_liquid_role_outline);
+                const auto held = provided == Resource::none
+                                      ? tank.evolve()
+                                      : Parcels{.points = provided, .affine = plan.supplied(simulation_liquid_role_affine, buffer(std::uint64_t{frame.count} * sizeof(simulation_liquid_affine)))};
+                constexpr auto draws = fields | scheduling::role_mask(simulation_liquid_role_outline);
                 std::ranges::for_each(std::views::repeat(held, (request.wanted & draws) != 0U ? 1 : 0), [&](Parcels parcels) { tank.show(parcels); });
                 return plan;
             });
@@ -190,8 +192,8 @@ auto planned(const simulation_liquid_step& step, scheduling_request request) -> 
 
 }
 
-extern "C" auto simulation_liquid_plan(const simulation_liquid_step* step, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*step, *request); }, storage, size, refusal);
+extern "C" auto simulation_liquid_plan(const simulation_liquid_step* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*frame, *request); }, storage, size, refusal);
 }
 
 }

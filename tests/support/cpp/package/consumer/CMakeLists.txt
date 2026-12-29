@@ -22,6 +22,7 @@ if(APPLE)
     enable_language(OBJC OBJCXX)
     add_compile_options("$<$<COMPILE_LANGUAGE:OBJC,OBJCXX>:-fobjc-arc>")
 endif()
+include("${dialects}")
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -77,7 +78,7 @@ if(type STREQUAL SHARED_LIBRARY)
         NAME exports
         COMMAND
             "${CMAKE_COMMAND}" "-Dlibrary=$<TARGET_FILE:${imported}>" "-Dnm=${CMAKE_NM}" "-Dcompiler=${CMAKE_C_COMPILER}" "-Dsysroot=${CMAKE_OSX_SYSROOT}" "-Dinclude=${prefix}/include"
-            "-Dheaders=${interface}" -P "${CMAKE_CURRENT_SOURCE_DIR}/exports.cmake"
+            "-Dstandard=${CMAKE_C${CMAKE_C_STANDARD}_STANDARD_COMPILE_OPTION}" "-Dheaders=${interface}" -P "${CMAKE_CURRENT_SOURCE_DIR}/exports.cmake"
     )
 endif()
 

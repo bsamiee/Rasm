@@ -478,7 +478,7 @@ static inline auto between_lumens(const float3 mean, const float mouth, const fl
     return safe_div(2.0F * mean, linear + metal::sqrt(metal::max(linear * linear - 4.0F * (1.0F - open) * (1.0F - mouth) * mean, 0.0F)));
 }
 
-[[gnu::always_inline]] static inline auto with_lumens(const shading_surface_properties face, const float3 floor, const float mouth, const float share) -> shading_surface_properties {
+[[gnu::always_inline]] static inline auto with_lumens(const shading_surface_properties& face, const float3 floor, const float mouth, const float share) -> shading_surface_properties {
     const auto lumen = with<&shading_surface_properties::base, &shading_surface_properties::specular, &shading_surface_properties::roughness>(
         face, float4(floor, face.base.a), float4(face.specular.rgb, face.specular.a * mouth), 1.0F);
     return phase_mixed(face, lumen, share);

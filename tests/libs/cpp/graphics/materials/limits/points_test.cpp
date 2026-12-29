@@ -12,11 +12,11 @@
 #include <string_view>
 #include <vector>
 
-#include "../rain.hxx"
 #include "data/parameters/vectors.h"
 #include "graphics/materials/bake.h"
 #include "graphics/materials/design.h"
 #include "graphics/materials/limits/answers.hxx"
+#include "graphics/materials/rain.hxx"
 #include "graphics/materials/sampler.h"
 #include "graphics/materials/texel.h"
 #include "graphics/scheduling/pace.h"

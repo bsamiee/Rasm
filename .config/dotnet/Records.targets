@@ -5,6 +5,7 @@
     <PropertyGroup Label="Records">
         <_RecordOutputDir Condition="'$(IntermediateOutputPath)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'records'))</_RecordOutputDir>
         <_ParametersRoot>$(NativeIncludeRoot)data/parameters/</_ParametersRoot>
+        <ListingScript>$(_ParametersRoot)listing/listing.sh</ListingScript>
         <_ShadingRoot>$(NativeIncludeRoot)graphics/shading/</_ShadingRoot>
     </PropertyGroup>
 
@@ -26,7 +27,8 @@
 
     <ItemGroup Label="Inputs" Condition="'@(RecordHeader)' != ''">
         <_RecordDeclaration Include="@(RecordHeader);@(RecordPreset)" />
-        <_RecordInput Include="@(_RecordDeclaration);@(RecordHeader->'%(RootDir)%(Directory)%(Filename).json'->Exists());$(_ParametersRoot)**/*;$(_ShadingRoot)**/*.h;$(_ShadingRoot)**/*.json;$(MSBuildThisFileDirectory)Records.*" />
+        <ListingInput Include="$(_ParametersRoot)**/*;$(_ShadingRoot)**/*.h;$(_ShadingRoot)**/*.json" />
+        <_RecordInput Include="@(_RecordDeclaration);@(RecordHeader->'%(RootDir)%(Directory)%(Filename).json'->Exists());@(ListingInput);$(MSBuildThisFileDirectory)Records.*" />
         <UpToDateCheckInput Include="@(_RecordInput)" />
         <NxRuntimeInput Include="clang -dumpversion;jq --version" />
     </ItemGroup>
@@ -42,7 +44,7 @@
     <Target Name="ListRecords" DependsOnTargets="ListRecordHeaders" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'"
         Inputs="@(_RecordInput);$(_RecordOutputDir)headers" Outputs="$(_RecordOutputDir)records.json;$(_RecordOutputDir)homes">
         <Exec Command="grep -HoE '\} \w+;$' @(RecordHeader->'&quot;%(FullPath)&quot;', ' ') &gt; homes" WorkingDirectory="$(_RecordOutputDir)" />
-        <Exec Command="bash &quot;$(_ParametersRoot)listing/listing.sh&quot; records.json &quot;$(NativeIncludeRoot)&quot; &quot;@(_RecordDeclaration->'%(FullPath)', ';')&quot; graphics/shading" WorkingDirectory="$(_RecordOutputDir)" CustomErrorRegularExpression="^\S+:\d+: error: " />
+        <Exec Command="bash &quot;$(ListingScript)&quot; records.json &quot;$(NativeIncludeRoot)&quot; &quot;@(_RecordDeclaration->'%(FullPath)', ';')&quot; graphics/shading" WorkingDirectory="$(_RecordOutputDir)" CustomErrorRegularExpression="^\S+:\d+: error: " />
     </Target>
 
     <Target Name="GenerateRecords" BeforeTargets="CoreCompile" DependsOnTargets="ListRecords" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'"

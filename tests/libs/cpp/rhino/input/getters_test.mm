@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 
+#include "data/outcomes/borrowed.hxx"
 #include "rhino/errors.h"
 #include "rhino/input/getters.h"
 #include "rhino_host/headless_document.hxx"
@@ -16,9 +17,9 @@ TEST_CASE_METHOD(test::Headless_document, "A focused text box reserves keys only
     REQUIRE(ready());
     const test::Headless_document other;
     REQUIRE(other.ready());
-    const auto add_view = [](unsigned int document) static { return CRhinoView::FromRuntimeSerialNumber(CRhinoView::CreateView(document, nullptr, false)); };
-    const auto* const view = add_view(serial());
-    REQUIRE((view != nullptr && add_view(other.serial()) != nullptr));
+    const auto add_view = [](unsigned int document) static { return data::outcomes::borrowed(CRhinoView::FromRuntimeSerialNumber(CRhinoView::CreateView(document, nullptr, false))); };
+    const auto view = add_view(serial());
+    REQUIRE((view && add_view(other.serial())));
     auto& owner = *document();
     const auto box = std::make_shared<CRhinoUserInterfaceTextBox>();
     box->BindToViewport(view->MainViewport().RuntimeSerialNumber());

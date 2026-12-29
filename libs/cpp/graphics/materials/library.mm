@@ -3,6 +3,7 @@
 #import <Metal/MTLBuffer.h>
 #import <Metal/MTLTexture.h>
 #import <Metal/MTLTypes.h>
+#include <glaze/core/meta.hpp>
 
 #include <algorithm>
 #include <array>
@@ -15,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <new>
+#include <numeric>
 #include <ranges>
 #include <span>
 #include <string>
@@ -28,12 +30,13 @@
 #include "data/outcomes/traversal.hxx"
 #include "following.hxx"
 #include "graphics/materials/interface_digest.h"
+#include "graphics/materials/weathering/exposure.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/fields/control.h"
+#include "graphics/shading/fields/field.h"
 #include "interface.h"
-#include "weathering/exposure.h"
 
 using data::outcomes::each;
 using graphics::scheduling::Cause;
@@ -90,7 +93,7 @@ auto compile_program(const Library& library, Built made, id<NSObject> _Nullable 
         const auto fields = field_nodes(data::outcomes::borrowed(graph.fields, graph.field_count));
         const auto uneven = [&](const field_control& control) { return control.offset != offsetof(material_weathering, burnish) && varies(fields, control); };
         const auto even = [&](const Node& node) -> std::expected<void, Failure> {
-            return node.stage == weathering_stage && std::ranges::any_of(node.made.controls, uneven)
+            return node.stage == glz::name_v<material_weathering> && std::ranges::any_of(node.made.controls, uneven)
                        ? failure(Cause::unsupported, node.place + " follows a field that varies over the surface, and one storm meets all of it. Only burnish can. Shelter a part of it by its rain")
                        : std::expected<void, Failure>{};
         };
@@ -111,19 +114,24 @@ auto asked(const Library& library, std::span<const Question> questions, std::siz
     const auto& queue = *library.queue;
     const auto told = [&](id<MTLBuffer> answers) {
         std::vector<Pass> passes{};
-        const auto ask = [&](const Question& own) {
-            return uploaded(queue.memory(), own.record).transform([&](id<MTLBuffer> held) {
-                passes.push_back({
-                    .kernel = {.name = own.kernel},
-                    .grid = MTLSizeMake(1U, 1U, 1U),
-                    .arguments = {{.slot = 0U, .value = Range{.buffer = held, .offset = own.record.laid_at(own.at)}}, {.slot = 1U, .value = Range{.buffer = answers, .offset = passes.size() * size}}},
-                    .written = {answers},
+        passes.reserve(questions.size());
+        const auto same = [](const Question& first, const Question& next) static { return &first.record.get() == &next.record.get(); };
+        const auto ask = [&](const auto& group) {
+            return uploaded(queue.memory(), group.front().record.get()).transform([&](const Uploaded& held) {
+                std::ranges::for_each(group, [&](const Question& own) {
+                    passes.push_back({
+                        .kernel = {.name = own.kernel},
+                        .grid = MTLSizeMake(1U, 1U, 1U),
+                        .arguments =
+                            {{.slot = 0U, .value = Range{.buffer = held.buffer, .offset = held.offset(own.at)}}, {.slot = 1U, .value = Range{.buffer = answers, .offset = passes.size() * size}}},
+                        .written = {answers},
+                    });
                 });
             });
         };
-        return each(questions, ask).and_then([&] { return queue.submit([&](Schedule& schedule) { return schedule.run(std::span<const Pass>{passes}); }); }).transform([&]()->id<MTLBuffer> _Nullable {
-            return answers;
-        });
+        return each(questions | std::views::chunk_by(same), ask)
+            .and_then([&] { return queue.submit([&](Schedule& schedule) { return schedule.run(std::span<const Pass>{passes}); }); })
+            .transform([&]->id<MTLBuffer> _Nullable { return answers; });
     };
     return questions.empty() ? std::expected<id<MTLBuffer> _Nullable, Failure>{nil} : scheduling::buffer(queue.memory(), questions.size() * size, MTLResourceStorageModeShared).and_then(told);
 }
@@ -133,12 +141,13 @@ auto spans_of(const Library& library, std::span<const Node> nodes) -> std::expec
     std::vector<Question> questions{};
     std::ranges::for_each(std::views::enumerate(nodes), [&](const auto& entry) {
         const auto& [index, node] = entry;
-        std::ranges::for_each(parts_in(library, node), [&](const Part& part) {
-            const auto kernel = part.definition->name + "_span";
-            const auto states = library.queue->library(kernel) != nil ? 1UZ : 0UZ;
-            owners.insert(owners.end(), states, static_cast<std::size_t>(index));
-            questions.insert(questions.end(), states, Question{.kernel = kernel, .record = node.made, .at = part.at});
-        });
+        const auto parts = parts_in(library, node);
+        const auto before = questions.size();
+        questions.append_range(parts | std::views::transform([&](const Part& part) -> std::optional<Question> {
+            auto kernel = part.definition->name + "_span";
+            return library.queue->library(kernel) != nil ? std::optional{Question{.kernel = std::move(kernel), .record = node.made, .at = part.at}} : std::nullopt;
+        }) | std::views::join);
+        owners.insert(owners.end(), questions.size() - before, static_cast<std::size_t>(index));
     });
     return asked(library, questions, sizeof(float)).transform([&](id<MTLBuffer> _Nullable widths) {
         std::vector<float> spans(nodes.size());
@@ -184,7 +193,7 @@ auto stage_parts(const Library& library, const Node& node) -> Stage_parts {
     const auto parts = definition ? std::span{definition->omitted} : std::span<const Span_in_record>{};
     const auto absent = std::ranges::fold_left(std::views::indices(parts.size()), 0U, [&](std::uint32_t held, std::size_t part) { return held | std::uint32_t{rests(parts[part])} << part; });
     const auto join = definition.and_then([&](const Definition& stage) -> std::optional<scheduling::Constant> {
-        const auto contribution = [](const Definition* _Nullable type) static { return type != nullptr && type->name == contribution_record; };
+        const auto contribution = [](const Definition* _Nullable type) static { return type != nullptr && type->name == glz::name_v<material_contribution>; };
         const auto found = std::ranges::find_if(stage.parts, contribution);
         const auto mode = [&] {
             const auto offset = stage.parameters[static_cast<std::size_t>(found - stage.parts.begin())].offset;
@@ -233,27 +242,41 @@ auto shows(const Library& library, const Node& node) -> std::expected<void, Fail
 auto states(const Library& library, const Node& node) -> std::expected<void, Failure> {
     return each(parts_in(library, node), [&](const Part& own) -> std::expected<void, Failure> {
         const auto& name = own.definition->name;
-        const auto property = name == adjustment_stage      ? got<material_adjustment>(node.made.at(own.at)).property
-                              : name == contribution_record ? got<material_contribution>(node.made.at(own.at)).property
-                                                            : material_property_height;
+        const auto property = name == glz::name_v<material_adjustment>     ? got<material_adjustment>(node.made.at(own.at)).property
+                              : name == glz::name_v<material_contribution> ? got<material_contribution>(node.made.at(own.at)).property
+                                                                           : material_property_height;
         return material_property_is_stated(property)
                    ? std::expected<void, Failure>{}
                    : failure(Cause::invalid, std::format("{} states {}, which a surface works out of its other properties", node.place, library.catalog->name(property)));
     });
 }
 
-auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> std::expected<id<MTLBuffer>, Failure> {
-    return scheduling::buffer(memory, record.laid_size(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
+auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> std::expected<Uploaded, Failure> {
+    const auto aligned = [](const std::vector<std::byte>& block) static { return (block.size() + field_alignment - 1UZ) / field_alignment * field_alignment; };
+    std::vector<std::size_t> starts(record.lists.size());
+    const auto header = aligned(record.record);
+    std::transform_exclusive_scan(record.lists.begin(), record.lists.end(), starts.begin(), header, std::plus{}, aligned);
+    const auto size = starts.empty() ? header : starts.back() + aligned(record.lists.back());
+    return scheduling::buffer(memory, size, MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
+        Uploaded held{.buffer = made, .starts = std::move(starts)};
         const auto contents = data::outcomes::borrowed(static_cast<std::byte*>(made.contents), made.length);
-        record.lay(contents, made.gpuAddress);
-        std::ranges::for_each(record.pictures, [&](const Picture_slot& held) {
-            auto slot = got<field_picture_slot>(record.at(held.at));
+        std::ranges::copy(record.record, contents.begin());
+        std::ranges::for_each(std::views::zip(record.lists, held.starts), [&](const auto& row) {
+            const auto& [list, start] = row;
+            std::ranges::copy(list, contents.subspan(start).begin());
+        });
+        std::ranges::for_each(record.links, [&](const List_link& link) {
+            const auto address = record.lists[link.target - 1U].empty() ? std::uint64_t{} : made.gpuAddress + held.starts[link.target - 1U];
+            put(contents.subspan(held.offset({.list = link.block, .offset = link.offset})), address);
+        });
+        std::ranges::for_each(record.pictures, [&](const Picture_slot& picture) {
+            auto slot = got<field_picture_slot>(record.at(picture.at));
             const auto texture = texture_of(slot);
             slot.texture = texture != nil ? std::bit_cast<void*>(texture.gpuResourceID) : nullptr;
             slot.path = nullptr;
-            put(contents.subspan(record.laid_at(held.at)), slot);
+            put(contents.subspan(held.offset(picture.at)), slot);
         });
-        return made;
+        return held;
     });
 }
 
@@ -270,14 +293,14 @@ auto answered(std::optional<void* _Nullable&> error, std::expected<void, Failure
     const auto status = outcome ? scheduling_status_done : static_cast<scheduling_status>(outcome.error().cause);
     std::ranges::for_each(error, [&](void* _Nullable& into) {
 #ifdef __OBJC__
-        const auto retained = [](const Failure& refusal) static -> void* {
+        const auto diagnostic = [](const Failure& refusal) static {
             NSMutableDictionary<NSErrorUserInfoKey, id>* const details = [NSMutableDictionary new];
             details[@SCHEDULING_ERROR_CONTROL_KEY] = refusal.place.empty() ? nil : @(refusal.place.c_str());
             details[@"MaterialMessage"] = [NSData dataWithBytes:refusal.message.c_str() length:refusal.message.size() + 1U];
             details[@"MaterialPlace"] = [NSData dataWithBytes:refusal.place.c_str() length:refusal.place.size() + 1U];
-            return (__bridge_retained void*)scheduling::error_of(refusal, details);
+            return scheduling::error_of(refusal, details);
         };
-        into = outcome ? nullptr : retained(outcome.error());
+        into = outcome ? nullptr : (__bridge_retained void*)diagnostic(outcome.error());
 #else
         into = outcome ? nullptr : new(std::nothrow) Failure{std::move(outcome.error())};
 #endif
@@ -290,8 +313,8 @@ extern "C" auto material_error_read(const void* error) noexcept -> material_diag
     NSDictionary<NSErrorUserInfoKey, id>* const details = ((__bridge NSError*)error).userInfo;
     NSData* const text = details[@"MaterialMessage"];
     NSData* const spot = details[@"MaterialPlace"];
-    const auto message = static_cast<const char*>(text.bytes);
-    const auto place = static_cast<const char*>(spot.bytes);
+    const auto* const message = static_cast<const char*>(text.bytes);
+    const auto* const place = static_cast<const char*>(spot.bytes);
     const auto number = [&](const char* key, double absent = 0.0) {
         NSString* const named = @(key);
         NSNumber* const value = details[named];
@@ -299,8 +322,8 @@ extern "C" auto material_error_read(const void* error) noexcept -> material_diag
     };
 #else
     const auto& refusal = *static_cast<const Failure*>(error);
-    const auto message = refusal.message.c_str();
-    const auto place = refusal.place.c_str();
+    const auto* const message = refusal.message.c_str();
+    const auto* const place = refusal.place.c_str();
     const auto number = [&](std::string_view key, double absent = 0.0) {
         const auto found = std::ranges::find(refusal.details, key, &scheduling::Detail::key);
         return found != refusal.details.end() && std::holds_alternative<double>(found->value) ? std::get<double>(found->value) : absent;

@@ -33,8 +33,8 @@ TEST_CASE("Padding copies every plane from the nearest covered texel within its 
                 Supplied{.role = imaging_padding_role_planes, .object = numbered(1.0F)},
                 Supplied{.role = imaging_padding_role_planes + 1U, .object = numbered(-2.0F)}
             });
-        const auto copied = stage.texels(first);
-        const auto scaled = stage.texels(second);
+        const auto copied = test::metal::Operation_stage::texels(first);
+        const auto scaled = test::metal::Operation_stage::texels(second);
         std::ranges::for_each(std::views::indices(donors.size()), [&](std::size_t at) {
             CAPTURE(at);
             CHECK_THAT(copied[at][0], Catch::Matchers::WithinAbs(donors[at], 0));

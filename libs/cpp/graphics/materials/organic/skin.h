@@ -20,7 +20,8 @@
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 
-constexpr constant uint row_neighbors = 9U;
+constexpr constant uint row_span = 3U;
+constexpr constant uint row_neighbors = row_span * row_span;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -313,19 +314,24 @@ inline auto material_anatomy::widened(const float counted) const -> float {
         const float2 local = metal::fma(-block, spaced, point);
         const float2 place = local / spaced;
         const auto width_at = [&](const float column) { return skin.body.widened((block.y + column) * spaced.y); };
-        const auto drawn = collected<3U>([&](const uint index) {
-            const float line = block.x + float(index) - 1.0F;
+        constexpr uint center_row = row_span / 2U;
+        const auto drawn = collected<row_span>([&](const uint index) {
+            const float line = block.x + float(index) - float(center_row);
             const float2 own = unit_draws(int2(wrapped_index(int(line), repeat.rows()), 0), seed).xy;
             return float2(stagger * line + shuffle * own.x, own.y);
         });
-        const float home = metal::fract(drawn[1].x);
+        const float home = metal::fract(drawn[center_row].x);
+        const auto divisions = collected<row_span>([&](const uint index) {
+            const float aside = float(index) - float(center_row);
+            return parts(width_at(metal::floor(place.y - home) + aside + 0.5F + home), drawn[center_row].y);
+        });
         return collected<row_neighbors>([&](const uint index) {
-            const float aside = float(index % 3U) - 1.0F;
-            const float near = parts(width_at(metal::floor(place.y - home) + aside + 0.5F + home), drawn[1].y);
-            const float step = metal::floor(place.x * near) + float(index / 3U) - 1.0F;
+            const float aside = float(index % row_span) - float(center_row);
+            const float near = divisions[index % row_span];
+            const float step = metal::floor(place.x * near) + float(index / row_span) - float(center_row);
             const float past = float(step >= near) - float(step < 0.0F);
             const float line = block.x + past;
-            const float2 row = drawn[uint(past + 1.0F)];
+            const float2 row = drawn[uint(past + float(center_row))];
             const float before = metal::floor(row.x);
             const float shift = row.x - before;
             const float column = metal::floor(place.y - shift) + aside;
@@ -439,7 +445,6 @@ inline auto material_marking_pattern::shares(const Surface_location& root, const
     const float2 pitch(patches.pitch);
     const float narrow = metal::min(pitch.x, pitch.y);
     const Surface_location wide = root.widened(safe_div(footprint, root.footprint(), 1.0F));
-    const float2 radius = pitch * metal::sqrt(-log1p(-share) * M_1_PI_F);
     const auto classed = [&](const float depth, const float softness, const float width) -> Marking_shares {
         const float inside = depth - scatter * normal_quantile(own);
         const auto beyond = [&](const float level) { return softness > 0.0F ? normal_survival((level - inside) / softness) : float(inside > level); };
@@ -453,6 +458,7 @@ inline auto material_marking_pattern::shares(const Surface_location& root, const
         return classed(0.5F * band * metal::sqrt(found.presence.value) - found.edge.value, 0.0F, border);
     };
     const auto patched = [&]() -> Marking_shares {
+        const float2 radius = pitch * metal::sqrt(-log1p(-share) * M_1_PI_F);
         const float smallest = metal::min(radius.x, radius.y);
         const float seen = frequency_clamp(footprint / narrow);
         const float hollow = border > 0.0F ? metal::max(1.0F - border / smallest, 0.0F) : 0.0F;

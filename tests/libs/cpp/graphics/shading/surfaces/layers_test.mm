@@ -265,14 +265,14 @@ TEST_CASE_METHOD(
         return surface;
     };
     constexpr std::array strikes{
-        Strike{.metal = 1, .roughness = 0.4F, .coat = 1, .angle = 75, .inside = 8},
-        Strike{.metal = 1, .roughness = 0.4F, .coat = 1, .angle = 75, .inside = 16},
-        Strike{.metal = 1, .roughness = 0.4F, .angle = 85, .inside = 4},
-        Strike{.metal = 1, .roughness = 0.4F, .angle = 85, .inside = 8},
-        Strike{.metal = 1, .roughness = 0.8F, .angle = 85, .inside = 8},
-        Strike{.metal = 1, .roughness = 0.4F, .brushed = 0.9F, .angle = 45, .inside = 25},
-        Strike{.metal = 0, .roughness = 0.7F, .angle = 85, .inside = 2},
-        Strike{.metal = 0, .roughness = 0.7F, .coat = 1, .angle = 45, .inside = -35}
+        Strike{.metal = 1, .roughness = 0.4F, .brushed = 0, .coat = 1, .angle = 75, .inside = 8},
+        Strike{.metal = 1, .roughness = 0.4F, .brushed = 0, .coat = 1, .angle = 75, .inside = 16},
+        Strike{.metal = 1, .roughness = 0.4F, .brushed = 0, .coat = 0, .angle = 85, .inside = 4},
+        Strike{.metal = 1, .roughness = 0.4F, .brushed = 0, .coat = 0, .angle = 85, .inside = 8},
+        Strike{.metal = 1, .roughness = 0.8F, .brushed = 0, .coat = 0, .angle = 85, .inside = 8},
+        Strike{.metal = 1, .roughness = 0.4F, .brushed = 0.9F, .coat = 0, .angle = 45, .inside = 25},
+        Strike{.metal = 0, .roughness = 0.7F, .brushed = 0, .coat = 0, .angle = 85, .inside = 2},
+        Strike{.metal = 0, .roughness = 0.7F, .brushed = 0, .coat = 1, .angle = 45, .inside = -35}
     };
     const auto surfaces = strikes | std::views::transform(struck) | std::ranges::to<std::vector>();
     const auto views = strikes | std::views::transform([](const Strike& at) static { return direction(std::cos(at.angle * degree), 0); }) | std::ranges::to<std::vector>();
@@ -363,12 +363,12 @@ TEST_CASE_METHOD(
     const float band = thickness * bent / std::sqrt(1 - (bent * bent));
     const float shallow = thickness / 6;
     const std::array fissures{
-        Fissure{.distance = 0.95F * band, .depth = through, .side = 1, .mirrors = true},
-        Fissure{.distance = 1.05F * band, .depth = through, .side = 1, .mirrors = false},
-        Fissure{.distance = 0.15F * band, .depth = shallow, .side = 1, .mirrors = true},
-        Fissure{.distance = 0.2F * band, .depth = shallow, .side = 1, .mirrors = false},
-        Fissure{.distance = 0.95F * band, .depth = shallow, .side = -1, .mirrors = true},
-        Fissure{.distance = 0.75F * band, .depth = shallow, .side = -1, .mirrors = false},
+        Fissure{.distance = 0.95F * band, .depth = through, .side = 1, .followed = 0, .mirrors = true},
+        Fissure{.distance = 1.05F * band, .depth = through, .side = 1, .followed = 0, .mirrors = false},
+        Fissure{.distance = 0.15F * band, .depth = shallow, .side = 1, .followed = 0, .mirrors = true},
+        Fissure{.distance = 0.2F * band, .depth = shallow, .side = 1, .followed = 0, .mirrors = false},
+        Fissure{.distance = 0.95F * band, .depth = shallow, .side = -1, .followed = 0, .mirrors = true},
+        Fissure{.distance = 0.75F * band, .depth = shallow, .side = -1, .followed = 0, .mirrors = false},
         Fissure{.distance = 0.95F * band, .depth = through, .side = 1, .followed = 1, .mirrors = true},
         Fissure{.distance = 1.05F * band, .depth = through, .side = 1, .followed = 1, .mirrors = false}
     };

@@ -90,7 +90,7 @@ private:
 };
 
 struct Preparing {
-    std::size_t first{};
+    std::reference_wrapper<const Rows> rows;
     std::expected<std::shared_ptr<const Shape>, mesh_status> shape;
 };
 
@@ -115,11 +115,7 @@ auto living() -> Living_shapes& {
     return held;
 }
 
-auto matrix_of(const mesh_frame& frame) -> Eigen::Matrix3f {
-    Eigen::Matrix3f linear;
-    linear << vector_of(frame.x), vector_of(frame.y), vector_of(frame.z);
-    return linear;
-}
+auto matrix_of(const mesh_frame& frame) -> Eigen::Matrix3f { return (Eigen::Matrix3f{} << vector_of(frame.x), vector_of(frame.y), vector_of(frame.z)).finished(); }
 
 auto digest_of(const Rows& rows) -> std::array<std::uint64_t, 2> {
     const std::array bytes{
@@ -211,16 +207,16 @@ auto prepared(const Rows& rows, const Progress& progress) -> std::expected<std::
 auto shaped(std::span<const mesh_body> bodies, const Progress& progress, std::span<std::size_t> refused) -> std::expected<std::vector<std::shared_ptr<const Shape>>, mesh_status> {
     std::vector<std::optional<Rows>> stated(bodies.size());
     const auto make = [&] {
-        const auto given = stated | std::views::join | std::ranges::to<std::vector>();
+        auto given = stated | std::views::join;
         std::map<std::array<std::uint64_t, 2>, Preparing> shapes;
-        std::ranges::for_each(std::views::indices(given.size()), [&](std::size_t index) { shapes.try_emplace(given[index].digest, index, living().find(given[index].digest)); });
+        std::ranges::for_each(given, [&](const Rows& rows) { shapes.try_emplace(rows.digest, std::cref(rows), living().find(rows.digest)); });
         const auto fresh =
             shapes | std::views::values | std::views::filter([](const Preparing& held) static { return held.shape == nullptr; }) | std::ranges::to<std::vector<std::reference_wrapper<Preparing>>>();
-        const auto size = [&](const Preparing& held) { return given[held.first].size(); };
+        constexpr auto size = [](const Preparing& held) static { return held.rows.get().size(); };
         const double whole = std::ranges::fold_left(fresh | std::views::transform(size), 0.0, std::plus{});
         return each(fresh.size(), 1UZ, progress.part(0.0), [&](std::size_t place) {
             auto& held = fresh[place].get();
-            held.shape = prepared(given[held.first], progress.part(0.95 * size(held) / whole));
+            held.shape = prepared(held.rows, progress.part(0.95 * size(held) / whole));
         }).and_then([&] { return data::outcomes::traverse(given, [&](const Rows& rows) { return shapes.find(rows.digest)->second.shape; }); });
     };
     return each(bodies.size(), 1UZ, progress.part(0.05), [&](std::size_t index) { stated[index] = rows_of(bodies[index]); })
@@ -286,9 +282,7 @@ auto placed(const mesh_placement& stated) -> std::optional<Placed> {
     const auto straightened = [&] -> Eigen::Matrix3f {
         const Eigen::Vector3f first = turn.col(0).normalized();
         const Eigen::Vector3f second = (turn.col(1) - first * first.dot(turn.col(1))).normalized();
-        Eigen::Matrix3f held;
-        held << first, second, std::copysign(1.0F, turn.determinant()) * first.cross(second);
-        return held;
+        return (Eigen::Matrix3f{} << first, second, std::copysign(1.0F, turn.determinant()) * first.cross(second)).finished();
     };
     return rigid ? std::optional{Placed{.shape = stated.shape->held, .turn = straightened(), .origin = origin, .identity = stated.identity, .shelters = stated.shelters != 0U}} : std::nullopt;
 }
@@ -348,9 +342,7 @@ auto nearest_weights(const Eigen::Matrix3f& corners, const Eigen::Vector3f& poin
 auto axes_along(const Eigen::Matrix<float, 3, 2>& ways, const Eigen::Vector3f& out) -> Eigen::Matrix3f {
     const Eigen::Vector3f right = (ways.col(0) - out * out.dot(ways.col(0))).stableNormalized();
     const Eigen::Vector3f rising = ways.col(1) - out * out.dot(ways.col(1));
-    Eigen::Matrix3f made;
-    made << right.transpose(), (rising - right * right.dot(rising)).stableNormalized().transpose(), out.transpose();
-    return made;
+    return (Eigen::Matrix3f{} << right.transpose(), (rising - right * right.dot(rising)).stableNormalized().transpose(), out.transpose()).finished();
 }
 
 }
@@ -394,8 +386,10 @@ auto Shape::rates(std::uint32_t triangle, const Eigen::Matrix<float, 2, 3>& plan
 }
 
 auto Shape::normal(std::uint32_t triangle, const Eigen::Vector3f& weights) const -> Eigen::Vector3f {
-    const Eigen::Vector3f smooth = weights.x() * corner_normal(triangle, 0UZ) + weights.y() * corner_normal(triangle, 1UZ) + weights.z() * corner_normal(triangle, 2UZ);
-    return normals.empty() || smooth.isZero() ? Eigen::Vector3f{face(triangle).stableNormalized()} : Eigen::Vector3f{smooth.stableNormalized()};
+    const auto first = 3UZ * triangle;
+    const auto blended = [&] -> Eigen::Vector3f { return weights.x() * normals[first] + weights.y() * normals[first + 1UZ] + weights.z() * normals[first + 2UZ]; };
+    const Eigen::Vector3f smooth = normals.empty() ? Eigen::Vector3f::Zero() : blended();
+    return (smooth.isZero() ? face(triangle) : smooth).stableNormalized();
 }
 
 auto Shape::texture_axes(std::uint32_t triangle, const Eigen::Vector3f& out) const -> Eigen::Matrix3f {
@@ -635,33 +629,20 @@ extern "C" mesh_status mesh_sites_read(const mesh_places* places,
             const auto falls = lanes<4>(facings, held.count);
             const auto names = borrowed(parts, held.count);
             const auto each_read = [&](std::size_t index, const Place& at) {
-                const auto axes = [&](const Surface_point& point) { return point.axes(space); };
+                const auto write = [&](auto output, auto fallback, const auto& read_point) { put(output, index, [&] { return at.point.transform(read_point).value_or(fallback); }); };
                 put(rows, index, [&] { return at.site; });
                 put(numbers, index, [&] { return at.chart; });
-                put(points, index, [&] {
-                    return at.point.transform([&](const Surface_point& point) { return packed(space == mesh_space_body ? point.within() : point.place(), at.site.coverage); })
-                        .value_or(std::array<float, 4>{});
+                write(points, std::array<float, 4>{}, [&](const Surface_point& point) { return packed(space == mesh_space_body ? point.within() : point.place(), at.site.coverage); });
+                write(outward, std::array{0.0F, 0.0F, 1.0F, 0.0F}, [&](const Surface_point& point) { return packed(point.axes(space) * point.normal(), at.site.coverage); });
+                write(ways, std::array{1.0F, 0.0F, 0.0F, 0.0F}, [&](const Surface_point& point) {
+                    const Eigen::Matrix3f turned = point.axes(space) * point.textured().transpose();
+                    return packed(turned.col(0), turned.col(2).cross(turned.col(0)).dot(turned.col(1)) < 0.0F ? -1.0F : 1.0F);
                 });
-                put(outward, index, [&] {
-                    return at.point.transform([&](const Surface_point& point) { return packed(axes(point) * point.normal(), at.site.coverage); }).value_or(std::array{0.0F, 0.0F, 1.0F, 0.0F});
+                write(falls, std::array{0.0F, 1.0F, 0.0F, 0.0F}, [&](const Surface_point& point) {
+                    const Eigen::Vector3f risen = point.axes(mesh_space_raster) * above;
+                    return std::array{-risen.x(), -risen.y(), risen.z(), at.site.coverage};
                 });
-                put(ways, index, [&] {
-                    return at.point
-                        .transform([&](const Surface_point& point) {
-                            const Eigen::Matrix3f turned = axes(point) * point.textured().transpose();
-                            return packed(turned.col(0), turned.col(2).cross(turned.col(0)).dot(turned.col(1)) < 0.0F ? -1.0F : 1.0F);
-                        })
-                        .value_or(std::array{1.0F, 0.0F, 0.0F, 0.0F});
-                });
-                put(falls, index, [&] {
-                    return at.point
-                        .transform([&](const Surface_point& point) {
-                            const Eigen::Vector3f risen = point.axes(mesh_space_raster) * above;
-                            return std::array{-risen.x(), -risen.y(), risen.z(), at.site.coverage};
-                        })
-                        .value_or(std::array{0.0F, 1.0F, 0.0F, 0.0F});
-                });
-                put(names, index, [&] { return at.point.transform(&Surface_point::part).value_or(0U); });
+                write(names, 0U, &Surface_point::part);
             };
             return require(names.empty(), [&] { return each_shape(held, progress.part(0.2), &Shape::name_parts); }).and_then([&] { return each_place(held, progress.part(0.8), each_read); });
         };

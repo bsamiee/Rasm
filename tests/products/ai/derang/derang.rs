@@ -54,7 +54,7 @@ impl Language {
                 Ok(PathBuf::from(str::from_utf8(&target)?.trim()))
             }
             Self::Rust => Ok(PathBuf::from(env!("CARGO_BIN_EXE_derang-fixture"))),
-            Self::Cpp => compile("clang++", &[&format!("@{}", source.with_file_name("compile_flags.txt").display()), "-g", "-O0"]).await,
+            Self::Cpp => compile("clang++", &[&format!("@{}", source.with_file_name("compile_flags.txt").display())]).await,
             Self::Swift => compile("xcrun", &["swiftc", "-g", "-Onone"]).await,
         }
     }
@@ -198,7 +198,7 @@ fn drained(folder: &Path, language: Language) -> Result<(), TestError> {
 #[case::javascript(Language::Javascript, "app.ts", "const following = value + names.length;")]
 #[case::python(Language::Python, "app.py", "following = value + len(names)")]
 #[case::dotnet(Language::Dotnet, "Program.cs", "int following = value + names.Length;")]
-#[case::cpp(Language::Cpp, "main.cpp", "// @breakpoint")]
+#[case::cpp(Language::Cpp, "main.cpp", "return report(following);")]
 #[case::rust(Language::Rust, "main.rs", "let following = step_index + names.len();")]
 #[cfg_attr(target_os = "macos", case::swift(Language::Swift, "main.swift", "// @breakpoint"))]
 #[tokio::test(flavor = "multi_thread")]

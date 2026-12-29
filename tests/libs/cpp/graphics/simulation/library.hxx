@@ -2,7 +2,6 @@
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -15,13 +14,14 @@
 #include <ranges>
 #include <span>
 #include <type_traits>
-#include <utility>
 #include <vector>
 
 #include "graphics/simulation/fluids/flow.h"
 #include "graphics/simulation/world.h"
+#include "metal/buffer.hxx"
 #include "metal/compute.hxx"
 #include "metal/compute_harness.hxx"
+#include "metal/operation.hxx"
 
 namespace test::simulation {
 
@@ -29,35 +29,25 @@ namespace test::simulation {
 
 // --- [CALLS]
 
-auto done(auto call, auto&&... stated) -> void {
-    void* error = nullptr;
-    const scheduling_status status = call(std::forward<decltype(stated)>(stated)..., &error);
-    NSError* const refusal = (__bridge_transfer NSError*)error;
-    INFO(([NSString stringWithFormat:@"%@", refusal].UTF8String));
-    REQUIRE(status == scheduling_status_done);
-}
-
-template <typename Made>
-auto made(auto create, void (*destroy)(Made*), auto... stated) {
-    std::unique_ptr<Made, decltype(destroy)> value{nullptr, destroy};
-    done(create, stated..., std::out_ptr(value));
-    return value;
+template <auto Destroy>
+auto made(auto create, auto... stated) {
+    return [&]<typename Handle>(void (*)(Handle*)) {
+        std::unique_ptr<Handle, std::constant_wrapper<Destroy>> value;
+        metal::done(create, stated..., std::out_ptr(value));
+        return value;
+    }(Destroy);
 }
 
 // --- [WORLDS]
 
 struct Library {
     metal::Compute_harness gpu = metal::checked(metal::Compute_harness::open({}));
-    std::unique_ptr<simulation_library, std::constant_wrapper<simulation_library_destroy>> held{};
-
-    Library() {
+    std::unique_ptr<simulation_library, std::constant_wrapper<simulation_library_destroy>> held = [this] {
         const scheduling_shaders shaders{.path = SIMULATION_SHADERS, .bytes = nullptr, .size = 0U};
-        const id<MTL4CommandQueue> queue = [gpu.device() newMTL4CommandQueue];
-        REQUIRE(queue != nil);
-        NSString* const script = metal::pipeline_script(NSProcessInfo.processInfo.environment[@"METAL_PIPELINE_SCRIPTS"]);
+        NS_VALID_UNTIL_END_OF_SCOPE NSString* const script = metal::pipeline_script(NSProcessInfo.processInfo.environment[@"METAL_PIPELINE_SCRIPTS"]);
         const scheduling_opening opening{.script = script.fileSystemRepresentation};
-        done(simulation_library_open, queue, &shaders, 1UZ, &opening, std::out_ptr(held));
-    }
+        return made<simulation_library_destroy>(simulation_library_open, [gpu.device() newMTL4CommandQueue], &shaders, 1UZ, &opening);
+    }();
 
     template <std::regular_invocable<NSUInteger, NSUInteger> Texel>
     auto filled(NSUInteger width, NSUInteger height, Texel texel, metal::Texture_layout layout = {}) const -> id<MTLTexture> {
@@ -86,7 +76,7 @@ struct Library {
         const auto lanes = layout->lanes;
         const MTLSize size{.width = source.width, .height = source.height, .depth = source.depth};
         const auto row = size.width * lanes * (layout->whole ? sizeof(float) : sizeof(_Float16));
-        const auto buffer = metal::checked(gpu.buffer(row * size.height * size.depth));
+        NS_VALID_UNTIL_END_OF_SCOPE const id<MTLBuffer> buffer = metal::checked(gpu.buffer(row * size.height * size.depth));
         const id<MTLCommandBuffer> commands = [[gpu.device() newCommandQueue] commandBuffer];
         const id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
         [encoder copyFromTexture:source
@@ -115,24 +105,27 @@ struct Library {
 
 struct World {
     std::reference_wrapper<const Library> library;
-    std::unique_ptr<simulation_world, void (*)(simulation_world*)> held;
+    std::unique_ptr<simulation_world, std::constant_wrapper<simulation_world_destroy>> held;
 
     World(const Library& owner, const simulation_clock& clock)
-        : library{owner}, held{made(simulation_world_create, simulation_world_destroy, owner.held.get(), &clock)} {}
+        : library{owner}, held{made<simulation_world_destroy>(simulation_world_create, owner.held.get(), &clock)} {}
 
-    auto reach(double time) const -> void { done(simulation_world_advance, held.get(), time, scheduling_pace_shared, nullptr, nullptr); }
+    auto reach(double time) const -> void { metal::done(simulation_world_advance, held.get(), time, scheduling_pace_shared, nullptr, nullptr); }
 
     auto frame() const {
-        std::unique_ptr<simulation_frame, std::constant_wrapper<simulation_frame_destroy>> shown{simulation_world_frame_read(held.get())};
-        REQUIRE(shown);
-        return shown;
+        return std::unique_ptr<simulation_frame, std::constant_wrapper<simulation_frame_destroy>>{metal::checked(
+            metal::present(simulation_world_frame_read(held.get()), metal::Compute_failure::readback, "simulation frame"))};
+    }
+
+    static auto volume(auto read, const auto& solver, const simulation_frame& shown, auto quantity) -> field_picture {
+        field_picture field{};
+        metal::done(read, solver.get(), &shown, quantity, &field);
+        return field;
     }
 
     auto stored(auto read, const auto& solver, auto quantity) const -> std::vector<std::array<float, 4>> {
         const auto shown = frame();
-        field_picture field{};
-        done(read, &solver, shown.get(), quantity, &field);
-        return library.get().read((__bridge id<MTLTexture>)field.picture.texture);
+        return library.get().read((__bridge id<MTLTexture>)volume(read, solver, *shown, quantity).picture.texture);
     }
 };
 
@@ -170,26 +163,20 @@ struct Setting {
 
 struct Fluid {
     World world;
-    std::unique_ptr<simulation_fluid, void (*)(simulation_fluid*)> held;
+    std::unique_ptr<simulation_fluid, std::constant_wrapper<simulation_fluid_destroy>> held;
 
     Fluid(const Library& library, const Setting& setting)
         : world{library, setting.clock}, held{[&] {
               const auto scene = setting.stated();
-              return made(simulation_fluid_create, simulation_fluid_destroy, world.held.get(), &setting.domain, &setting.resolution, &scene);
+              return made<simulation_fluid_destroy>(simulation_fluid_create, world.held.get(), &setting.domain, &setting.resolution, &scene);
           }()} {}
 
     auto edit(const Setting& setting) const -> void {
         const auto scene = setting.stated();
-        done(simulation_fluid_edit, held.get(), &scene);
+        metal::done(simulation_fluid_edit, held.get(), &scene);
     }
 
-    auto volume(const simulation_frame& shown, simulation_quantity quantity) const -> field_picture {
-        field_picture field{};
-        done(simulation_fluid_field_read, held.get(), &shown, quantity, &field);
-        return field;
-    }
-
-    auto stored(simulation_quantity quantity) const -> std::vector<std::array<float, 4>> { return world.stored(simulation_fluid_field_read, *held, quantity); }
+    auto stored(simulation_quantity quantity) const -> std::vector<std::array<float, 4>> { return world.stored(simulation_fluid_field_read, held, quantity); }
 
     auto at(double time, simulation_quantity quantity) const -> std::vector<std::array<float, 4>> {
         world.reach(time);
@@ -197,8 +184,11 @@ struct Fluid {
     }
 
     auto values(simulation_quantity quantity) const -> std::vector<float> {
-        const auto field = volume(*world.frame(), quantity);
-        return stored(quantity) | std::views::transform([&](const auto& lanes) { return field.offset + field.scale * lanes[field.first]; }) | std::ranges::to<std::vector>();
+        const auto shown = world.frame();
+        const auto field = World::volume(simulation_fluid_field_read, held, *shown, quantity);
+        return world.library.get().read((__bridge id<MTLTexture>)field.picture.texture)
+               | std::views::transform([&](const auto& lanes) { return field.offset + field.scale * lanes[field.first]; })
+               | std::ranges::to<std::vector>();
     }
 };
 

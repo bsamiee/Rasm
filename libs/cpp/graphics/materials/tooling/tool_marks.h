@@ -166,18 +166,18 @@ typedef struct SUBJECT(relief) material_tool_marks {
 
     MEANING("What is drawn as wide as this tool takes it, felt so far beside its edge") auto drawn(const Surface_location at, const float beside) const -> struct Drawn_stroke;
 
-    auto along(const struct Drawn_stroke way, const Surface_location at, const uint32_t field) const -> struct Tool_path;
+    auto along(const struct Drawn_stroke& way, const Surface_location at, const uint32_t field) const -> struct Tool_path;
 
     MEANING("Way of the tool over the frame its work lies in, which closes on a tile of its own, or along a drawing, which lies over the whole work") auto path(
-        const Surface_state held, const Surface_location ground, const uint32_t field) const -> struct Tool_path;
+        const Surface_state& held, const Surface_location ground, const uint32_t field) const -> struct Tool_path;
 
-    auto reached(const struct Tool_contact met, const struct Tool_path path, const Dual<2> load, const Surface_location at) const -> Reach;
+    auto reached(const struct Tool_contact& met, const struct Tool_path& path, const Dual<2> load, const Surface_location at) const -> Reach;
 
-    auto left(const struct Tool_contact met, const struct Tool_path path, const Reach reach, const Dual<2> face, const float groove = 0.0F, const float width = 0.0F) const -> struct Worked_relief;
+    auto left(const struct Tool_contact& met, const struct Tool_path& path, const Reach& reach, const Dual<2> face, const float groove = 0.0F, const float width = 0.0F) const -> struct Worked_relief;
 
     auto scratched(const struct Tool_path& path, const float film, const Dual<2> contact, const Dual<2> sinking) const -> Scratches;
 
-    auto over(const struct Tool_contact met, const struct Tool_path path, const Surface_location at, const float film = 0.0F) const -> struct Worked_face;
+    auto over(const struct Tool_contact& met, const struct Tool_path& path, const Surface_location at, const float film = 0.0F) const -> struct Worked_face;
 
     MEANING("Steps its cuts, lanes or spots come round at. A set of cuts alone steps across the lay, in a frame a quarter turn from it") auto steps() const -> shading_pattern_steps;
 
@@ -210,9 +210,9 @@ typedef struct ROLE(wear, 0.5F) SUBJECT(age) material_abrasion {
 #ifdef __METAL_VERSION__
 
 private:
-    auto met(const Surface_state held) const -> struct Tool_contact;
+    auto met(const Surface_state& held) const -> struct Tool_contact;
 
-    auto worked(const Surface_state held, const struct Tool_contact met) const -> struct Abraded;
+    auto worked(const Surface_state& held, const struct Tool_contact& met) const -> struct Abraded;
 
 public:
 #endif
@@ -230,7 +230,7 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_scratches {
 #ifdef __METAL_VERSION__
 
 private:
-    [[gnu::always_inline]] auto cut(const Surface_state held) const -> struct Strand_sample;
+    [[gnu::always_inline]] auto cut(const Surface_state& held) const -> struct Strand_sample;
 
 public:
 #endif
@@ -302,12 +302,12 @@ struct Worked_relief {
 
     static auto found(const Surface_state& held) -> Worked_relief { return {-held.recess, 0.0F, held.recess_extent.x, held.recess_extent.y}; }
 
-    [[gnu::always_inline]] auto left(const Surface_state held) const -> Surface_state {
+    [[gnu::always_inline]] auto left(const Surface_state& held) const -> Surface_state {
         return held.with<&Surface_state::recess, &Surface_state::recess_extent>(crest - height, float2(depth, breadth));
     }
 
     MEANING("A surface with marks of that depth and breadth sunk into its face, or matter raised on it") [[gnu::always_inline]] static auto sunk(
-        const Surface_state held, const Dual<2> rise, const float deep, const float wide) -> Surface_state {
+        const Surface_state& held, const Dual<2> rise, const float deep, const float wide) -> Surface_state {
         const Worked_relief met = found(held);
         return met.marked(met.height + rise, 0.0F, 0.0F, deep, wide).left(held).raised(rise);
     }
@@ -317,7 +317,7 @@ struct Worked_relief {
     auto planed(const float span, const Dual<2> cut) const -> Planed_relief {
         const float carried = followed(span);
         const float spanned = 1.0F - carried;
-        const Dual<2> above = standing(span) + cut;
+        const Dual<2> above = (height - crest) * spanned + cut;
         const float reached = positive_share(above).value;
         const Dual<2> left = -positive_part(-above);
         const Dual<2> lowered = height - (above - left);
@@ -354,7 +354,7 @@ struct Tool_contact {
     Tool_contact(const Worked_relief met = {})
         : relief(met) {}
 
-    MEANING("Over what a rind left of itself, or on the body it covered") [[gnu::always_inline]] auto clad(const Surface_state held) const -> Tool_contact {
+    MEANING("Over what a rind left of itself, or on the body it covered") [[gnu::always_inline]] auto clad(const Surface_state& held) const -> Tool_contact {
         const Dual<2> left = held.rind.left(held.taken.field());
         const bool kept = left.value > 0.0F;
         const Dual<2> outer = (kept ? held.rind.hardness : held.rind.core).field();
@@ -363,8 +363,8 @@ struct Tool_contact {
                    : *this;
     }
 
-    [[gnu::always_inline]] auto whole(const Surface_state held) const -> Tool_contact {
-        const Dual<2> even = held.body_hardness > 0.0F ? Dual<2>(held.body_hardness) : held.hardness.without_unresolved_variance();
+    [[gnu::always_inline]] auto whole(const Surface_state& held) const -> Tool_contact {
+        const Dual<2> even = bulk(held);
         return with<&Tool_contact::hardness, &Tool_contact::body>(*this, even, even).clad(held);
     }
 
@@ -378,13 +378,13 @@ struct Tool_contact {
         return metal::isfinite(rind.value) ? lessened() : deeper;
     }
 
-    [[gnu::always_inline]] auto grained(const Surface_state held) const -> Tool_contact {
-        const Tool_contact even = whole(held);
+    [[gnu::always_inline]] auto grained(const Surface_state& held) const -> Tool_contact {
+        const Dual<2> even = bulk(held);
         const float bare = 1.0F - held.surface.coat.a;
         const bool shown = bare > 0.5F;
         const float wide = shown ? held.constituent_breadth : INFINITY;
-        const auto parted = with<&Tool_contact::hardness, &Tool_contact::edge, &Tool_contact::breadth, &Tool_contact::distinct>(
-            even, mix(even.body, held.hardness, bare), shown ? held.constituent_edge : Dual<2>(-FLT_MAX), wide, wide > held.site.footprint());
+        const auto parted = with<&Tool_contact::hardness, &Tool_contact::body, &Tool_contact::edge, &Tool_contact::breadth, &Tool_contact::distinct>(
+            *this, mix(even, held.hardness, bare), even, shown ? held.constituent_edge : Dual<2>(-FLT_MAX), wide, wide > held.site.footprint());
         return parted.clad(held);
     }
 
@@ -398,9 +398,11 @@ struct Tool_contact {
             };
             return breadth < FLT_MAX ? across() : exp(-inward / reach);
         };
-        const auto mean = [&] { return Dual<2>(safe_div(2.0F * metal::precise::tanh(0.5F * width), width, 1.0F)); };
-        return reach <= 0.0F || (distinct && edge.value == -FLT_MAX) ? Dual<2>() : distinct ? near() : mean();
+        return reach <= 0.0F || (distinct && edge.value == -FLT_MAX) ? Dual<2>() : distinct ? near() : Dual<2>(safe_div(2.0F * metal::precise::tanh(0.5F * width), width, 1.0F));
     }
+
+private:
+    static auto bulk(const Surface_state& held) -> Dual<2> { return held.body_hardness > 0.0F ? Dual<2>(held.body_hardness) : held.hardness.without_unresolved_variance(); }
 };
 
 struct material_tool_marks::Reach {
@@ -435,7 +437,7 @@ struct Abraded {
     uint scratcher MEANING("Place in the list of the tool that cut them") = 0U;
     float2 splinter MEANING("Width in meters of the splinters torn at a border, and the share of the borders that lost them") = 0.0F;
 
-    auto finished(const shading_surface_properties surface, const material_tool_marks::Scratches cut = {}, const Surface_location at = {}) const -> shading_surface_properties;
+    auto finished(const shading_surface_properties& surface, const material_tool_marks::Scratches cut = {}, const Surface_location at = {}) const -> shading_surface_properties;
 
     MEANING("The same finish over as much of what is being formed as lies there") [[gnu::always_inline]] auto seen(const Local_loss taken) const -> Abraded {
         const float part = safe_div(taken.over(renewed), renewed, 1.0F);
@@ -462,7 +464,7 @@ MEANING("Frame a face is worked in, that of its board or block where one is laid
 }
 
 MEANING("Surface as an event met it, from the one that is left without what it took. What earlier events took from it stays counted") [[gnu::always_inline]] static inline auto restored(
-    const Surface_state held, const Dual<2> taken) -> Surface_state {
+    const Surface_state& held, const Dual<2> taken) -> Surface_state {
     return held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::taken>(
         filled_up(held.height, taken, 1.0F - held.surface.coat.a), filled_up(held.coat, taken, 1.0F), held.taken.field() - taken);
 }
@@ -499,18 +501,18 @@ inline auto material_lay::rolled(const Surface_location at) const -> Surface_loc
 
 inline auto material_tool_marks::steps() const -> shading_pattern_steps {
     const float set = cut.feed * float(metal::max(cut.teeth, 1U));
-    const float lane = lay.sweep > 0.0F ? lay.pitch : 0.0F;
+    const bool swept = lay.sweep > 0.0F;
     const auto crossed = [&]() -> shading_pattern_steps {
         const float2 half_angle = bearing(0.5F * cut.crossing);
         const float2 side = 0.5F * set / half_angle.yx;
         return {side, float2(-side.x, side.y), lay.direction};
     };
-    const auto single = [&](const float step) -> shading_pattern_steps { return {float2(step, 0.0F), float2(0.0F), lay.direction + M_PI_2_F}; };
-    const auto stroked = [&]() -> shading_pattern_steps { return {float2(cut.stroke, 0.0F), float2(0.0F, cut.feed), lay.direction}; };
-    const auto arced = [&]() -> shading_pattern_steps { return set > 0.0F ? shading_pattern_steps{float2(set, 0.0F), float2(0.0F, lane), lay.direction} : single(lane); };
-    const auto ruled = [&]() -> shading_pattern_steps { return set * cut.crossing > 0.0F ? crossed() : set * cut.stroke > 0.0F ? stroked() : single(set); };
-    const auto led = [&] { return lay.spot > 0.0F ? grid_steps(float2(lay.pitch)) : lay.sweep > 0.0F ? arced() : ruled(); };
-    return share <= 0.0F ? shading_pattern_steps{} : lay.path.waypoints.count > 0U ? grid_steps(float2(lay.path.period)) : led();
+    const auto ruled = [&] {
+        const bool paired = swept ? set > 0.0F : set * cut.stroke > 0.0F;
+        const float2 pitch = swept ? float2(set, lay.pitch) : float2(cut.stroke, cut.feed);
+        return !swept && set * cut.crossing > 0.0F ? crossed() : paired ? grid_steps(pitch, lay.direction) : grid_steps(float2(swept ? lay.pitch : set, 0.0F), lay.direction + M_PI_2_F);
+    };
+    return share <= 0.0F ? shading_pattern_steps{} : lay.path.waypoints.count > 0U ? grid_steps(float2(lay.path.period)) : lay.spot > 0.0F ? grid_steps(float2(lay.pitch)) : ruled();
 }
 
 [[gnu::always_inline]] inline auto material_tool_marks::drawn(const Surface_location at, const float beside) const -> Drawn_stroke {
@@ -526,7 +528,7 @@ inline auto material_tool_marks::steps() const -> shading_pattern_steps {
 
 MEANING("Way of a tool inside what is drawn. A line under a pixel wide is cut a pixel wide and as much shallower, its volume kept and the slope that hides stated. The cut runs out where the body "
         "turns away from the side it was drawn on") [[gnu::always_inline]] inline auto
-material_tool_marks::along(const Drawn_stroke way, const Surface_location at, const uint field) const -> Tool_path {
+material_tool_marks::along(const Drawn_stroke& way, const Surface_location at, const uint field) const -> Tool_path {
     return by_reference([&]() __attribute__((always_inline)) -> Tool_path {
         const uint key = branch(field, way.line.contour);
         const float deepest = depth();
@@ -563,7 +565,7 @@ material_tool_marks::along(const Drawn_stroke way, const Surface_location at, co
     });
 }
 
-[[gnu::always_inline]] inline auto material_tool_marks::path(const Surface_state held, const Surface_location ground, const uint field) const -> Tool_path {
+[[gnu::always_inline]] inline auto material_tool_marks::path(const Surface_state& held, const Surface_location ground, const uint field) const -> Tool_path {
     return by_reference([&]() __attribute__((always_inline)) -> Tool_path {
         const bool following = lay.path.waypoints.count > 0U;
         const Surface_location at = following ? held.site : ground;
@@ -867,7 +869,7 @@ inline auto material_tool_marks::scratched(const Tool_path& path, const float fi
 
 // --- [PASSES]
 
-[[gnu::always_inline]] inline auto material_tool_marks::reached(const Tool_contact met, const Tool_path path, const Dual<2> load, const Surface_location at) const -> Reach {
+[[gnu::always_inline]] inline auto material_tool_marks::reached(const Tool_contact& met, const Tool_path& path, const Dual<2> load, const Surface_location at) const -> Reach {
     return by_reference([&]() __attribute__((always_inline)) -> Reach {
         constexpr float lightest = 1.0e-4F;
         constexpr float sharpest = 2.0F;
@@ -904,7 +906,7 @@ inline auto material_tool_marks::scratched(const Tool_path& path, const float fi
     });
 }
 
-[[gnu::always_inline]] inline auto material_tool_marks::left(const Tool_contact met, const Tool_path path, const Reach reach, const Dual<2> face, const float groove, const float width) const
+[[gnu::always_inline]] inline auto material_tool_marks::left(const Tool_contact& met, const Tool_path& path, const Reach& reach, const Dual<2> face, const float groove, const float width) const
     -> Worked_relief {
     return by_reference([&]() __attribute__((always_inline)) -> Worked_relief {
         constexpr float finest = 1.0e-7F;
@@ -917,7 +919,7 @@ inline auto material_tool_marks::scratched(const Tool_path& path, const float fi
     });
 }
 
-[[gnu::always_inline]] inline auto material_tool_marks::over(const Tool_contact met, const Tool_path path, const Surface_location at, const float film) const -> Worked_face {
+[[gnu::always_inline]] inline auto material_tool_marks::over(const Tool_contact& met, const Tool_path& path, const Surface_location at, const float film) const -> Worked_face {
     return by_reference([&]() __attribute__((always_inline)) -> Worked_face {
         constexpr float finest = 1.0e-7F;
         constexpr float atom = 1.0e-10F;
@@ -948,7 +950,7 @@ inline auto material_tool_marks::scratched(const Tool_path& path, const float fi
 }
 
 MEANING("Face a list of tools leaves, each cutting through the marks before it, all of them led round by the same turn") [[gnu::always_inline]] static inline auto worked_by(
-    const material_tool_marks_rows tools, const Surface_state held, const Tool_contact met, const Surface_location frame, const uint seed, const float turn = 0.0F) -> Worked_relief {
+    const material_tool_marks_rows tools, const Surface_state& held, const Tool_contact& met, const Surface_location frame, const uint seed, const float turn = 0.0F) -> Worked_relief {
     return fold(Steps<field_rows_limit>(tools.count), met.relief, [&](const uint index, const Worked_relief before) -> Worked_relief {
         const material_tool_marks stated = tools.first[index];
         const auto led = with<&material_tool_marks::lay>(stated, with<&material_lay::direction>(stated.lay, stated.lay.direction + turn));
@@ -958,7 +960,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
 
 // --- [FINISH]
 
-[[gnu::always_inline]] inline auto Abraded::finished(const shading_surface_properties surface, const material_tool_marks::Scratches cut, const Surface_location at) const
+[[gnu::always_inline]] inline auto Abraded::finished(const shading_surface_properties& surface, const material_tool_marks::Scratches cut, const Surface_location at) const
     -> shading_surface_properties {
     return by_reference([&]() __attribute__((always_inline)) -> shading_surface_properties {
         constexpr float mirrorless = 0.99F;
@@ -1012,7 +1014,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
 
 // --- [ABRASION]
 
-[[gnu::always_inline]] inline auto material_abrasion::worked(const Surface_state held, const Tool_contact met) const -> Abraded {
+[[gnu::always_inline]] inline auto material_abrasion::worked(const Surface_state& held, const Tool_contact& met) const -> Abraded {
     return by_reference([&]() __attribute__((always_inline)) -> Abraded {
         struct Splintered {
             float radius;
@@ -1109,9 +1111,9 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
     });
 }
 
-[[gnu::always_inline]] inline auto material_abrasion::met(const Surface_state held) const -> Tool_contact {
+[[gnu::always_inline]] inline auto material_abrasion::met(const Surface_state& held) const -> Tool_contact {
     const float span = fold(Steps<field_rows_limit>(passes.count), 0.0F, [&](const uint index, const float widest) {
-        const material_tool_marks tool = passes.first[index].tool;
+        const auto& tool = passes.first[index].tool;
         return tool.reference > 0.0F ? metal::max(widest, tool.bridging) : widest;
     });
     const auto surveyed = [&] {
@@ -1152,7 +1154,8 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
     const bool scored = own.scratch * solid > 0.0F && passes.first[own.scratcher].tool.grit.active();
     const auto scratcher = [&]() __attribute__((always_inline)) -> material_tool_marks { return passes.first[own.scratcher].tool; };
     const material_tool_marks tool = scored ? by_reference(scratcher) : material_tool_marks{};
-    const float sinking = scored ? -own.scratch / tool.grit.scored().depth : 0.0F;
+    const material_strands scoring = tool.grit.scored();
+    const float sinking = scored ? -own.scratch / scoring.depth : 0.0F;
     const auto drawn = [&]() __attribute__((always_inline)) {
         const Tool_path path = tool.path(held, held.site, branch(seed, own.scratcher));
         const material_tool_marks::Scratches marks = tool.scratched(path, 0.0F, path.weight, sinking);
@@ -1161,7 +1164,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
     const material_tool_marks::Scratches scratches = scored ? drawn() : material_tool_marks::Scratches{};
     const Dual<2> marks = scratches.relief.without_unresolved_variance() * solid;
     const Dual<2> moved = (taken.depth - own.loss).without_unresolved_variance() + marks;
-    const Worked_relief relief = scored ? own.relief.marked(own.relief.height + marks, 0.0F, 0.0F, own.scratch, tool.grit.scored().width * metal::sqrt(sinking)) : own.relief;
+    const Worked_relief relief = scored ? own.relief.marked(own.relief.height + marks, 0.0F, 0.0F, own.scratch, scoring.width * metal::sqrt(sinking)) : own.relief;
     const auto face = with<&Abraded::renewed, &Abraded::scattered, &Abraded::crushed>(own, own.renewed * solid, own.scattered * solid, own.crushed * solid).seen(taken);
     const auto left = [&](const Dual<2> before, const Dual<2> hidden, const float portion) {
         return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(before + moved * portion, hidden.variance, hidden.slope_covariance);
@@ -1176,7 +1179,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
 
 // --- [SCRATCHES]
 
-[[gnu::always_inline]] inline auto material_scratches::cut(const Surface_state held) const -> Strand_sample {
+[[gnu::always_inline]] inline auto material_scratches::cut(const Surface_state& held) const -> Strand_sample {
     return by_reference([&]() __attribute__((always_inline)) -> Strand_sample {
         constexpr float sinking = 0.85F;
         constexpr float widths = 40.0F;

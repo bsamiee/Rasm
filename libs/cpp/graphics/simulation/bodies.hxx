@@ -16,7 +16,7 @@
 #include "graphics/shading/fields/lowering.h"
 #endif
 #ifdef __OBJC__
-#include <Metal/Metal.h>
+#import <Metal/Metal.h>
 #include <objc/objc.h>
 
 #include <algorithm>
@@ -112,14 +112,14 @@ inline auto pictured(id<MTLTexture> _Nullable held, field_picture volume) -> std
 struct Given {
     id<MTLTexture> _Nullable texture;
     std::string_view member;
-    std::uint32_t role;
+    std::uint32_t role{};
     bool starts{};
 };
 
 template <typename Problem, typename Stated, auto Plan>
 class Grid_solver {
     static constexpr bool moves = requires { Problem::velocity; };
-    static constexpr auto surfaces = moves ? roles(0U, 1U) : roles(0U);
+    static constexpr auto surfaces = moves ? scheduling::role_mask(0U, 1U) : scheduling::role_mask(0U);
 
 public:
     struct Scene {
@@ -143,7 +143,7 @@ public:
     struct State {
         Results grid{};
         Results standing{};
-        Problem::Kept kept{};
+        [[no_unique_address]] Problem problem{};
     };
 
     Grid_solver(const simulation_domain& domain, float cell)
@@ -165,12 +165,12 @@ public:
             const auto stood = [&](Rows rows) {
                 made.moving = rows.moving;
                 const Body_cells standing{.domain = domain_, .cells = cells_, .bodies = std::move(rows)};
-                return accepted(operation_of<faces_plan>(standing, {}, surfaces));
+                return plan_size(operation_of<faces_plan>(standing, {}, surfaces));
             };
-            const auto solved = [&](std::optional<std::int64_t>) {
-                const auto record = Problem::record(made.stated, domain_, cells_, {.time = frame, .interval = frame}, {});
+            const auto solved = [&](std::size_t) {
+                const auto record = Problem{}.record(made.stated, domain_, cells_, {.time = frame, .interval = frame});
                 auto resources = resources_of(made, false, record);
-                return accepted(operation_of<Plan>(record, resources));
+                return memory_of(operation_of<Plan>(record, resources));
             };
             return bodies_at(made.stated, {}).transform_error(refusing).and_then(stood).and_then(solved).transform([&](std::optional<std::int64_t> memory) {
                 made.needs.memory = memory;
@@ -184,7 +184,7 @@ public:
     auto stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, scheduling::Failure> { return solved(step, scene, before, step.moment.interval); }
 
     auto field(const State& state, std::uint32_t quantity, double time) const -> std::expected<field_picture, scheduling::Failure> {
-        const auto rows = Problem::quantities(state.kept, time);
+        const auto rows = state.problem.quantities(time);
         return scheduling::valid({{.holds = quantity < rows.size(), .reason = "is one its enumeration lists", .control = "quantity"}}).and_then([&] {
             const auto& row = rows[quantity];
             return pictured(row.role == Problem::openness ? state.standing.at(0U) : state.grid.at(row.role), field_of(domain_, cells_, row, time));
@@ -192,6 +192,14 @@ public:
     }
 
 private:
+    static auto kept(const Stated&) -> Problem { return {}; }
+
+    static auto kept(const Stated& stated) -> Problem
+        requires requires { Problem::kept(stated); }
+    {
+        return Problem::kept(stated);
+    }
+
     static auto keep_sources(Stated&, Held_lists&) -> void {}
 
     static auto keep_sources(Stated& stated, Held_lists& lists) -> void
@@ -228,11 +236,11 @@ private:
 
     auto solved(Step& step, const Scene& scene, const State& before, double interval) const -> std::expected<State, scheduling::Failure> {
         return stood(step, scene, before.standing).and_then([&](Results standing) {
-            const auto record = Problem::record(scene.stated, domain_, cells_, {.time = step.moment.end(), .interval = interval}, before.kept);
+            const auto record = before.problem.record(scene.stated, domain_, cells_, {.time = step.moment.end(), .interval = interval});
             auto resources = resources_of(scene, step.begins, record);
             std::ranges::for_each(std::views::indices(moves ? 2U : 1U), [&](std::uint32_t slot) { resources[Problem::openness - slot].resource = standing.at(slot); });
             return step.run(operation_of<Plan>(record, resources), before.grid.frames).transform([&](Results grid) {
-                return State{.grid = std::move(grid), .standing = std::move(standing), .kept = Problem::kept(scene.stated)};
+                return State{.grid = std::move(grid), .standing = std::move(standing), .problem = kept(scene.stated)};
             });
         });
     }

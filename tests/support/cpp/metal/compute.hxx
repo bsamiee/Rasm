@@ -1,9 +1,5 @@
 #pragma once
 
-#if !__has_feature(objc_arc)
-#error "Metal test support requires Objective-C ARC"
-#endif
-
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
@@ -210,7 +206,9 @@ struct Step : std::variant<Dispatch, Render_pass> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto pipeline_script(NSString* _Nullable folder) -> NSString* _Nullable { return [folder stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".mtl4-json"]]; }
+inline auto pipeline_script(NSString* _Nullable folder) -> NSString* _Nullable {
+    return [[folder stringByAppendingPathComponent:NSUUID.UUID.UUIDString] stringByAppendingPathExtension:@"mtl4-json"];
+}
 
 auto ns_string(std::string_view text) -> NSString* _Nonnull;
 
@@ -287,7 +285,8 @@ public:
 
     template <Readback T>
     auto read(id<MTLBuffer> _Nullable buffer) const -> std::expected<std::vector<T>, Compute_error> {
-        const auto bytes = buffer != nil && buffer.device == device() ? buffer_span<const std::byte>(static_cast<id<MTLBuffer> _Nonnull>(buffer)) : std::span<const std::byte>{};
+        NS_VALID_UNTIL_END_OF_SCOPE const id<MTLBuffer> held = buffer.device == device() ? buffer : nil;
+        const auto bytes = buffer_span<const std::byte>(held);
         return bytes.empty() ? failure(Compute_failure::readback, "Expected a nonempty shared buffer on the harness device")
                              : readback<T>(bytes.size(), [bytes](std::span<std::byte> destination) { std::ranges::copy(bytes, destination.begin()); });
     }

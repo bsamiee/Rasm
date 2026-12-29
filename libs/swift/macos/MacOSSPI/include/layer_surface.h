@@ -8,6 +8,7 @@
 #include <CoreGraphics/CGError.h>
 #include <CoreGraphics/CGWindow.h>
 #import <Foundation/NSDictionary.h>
+#import <Foundation/NSObjCRuntime.h>
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>
 #include <MacTypes.h>
@@ -104,7 +105,7 @@ CA_FILTER_INPUT(radius, Radius)
 @property (getter=_variant, setter=set_variant:) NSInteger spi_glassVariant __attribute__((swift_name("_variant")));
 @end
 
-[[gnu::nothrow]] static inline bool ca_layer_has_corner_radii() {
+[[gnu::nothrow]] static inline bool ca_layer_has_corner_radii(void) {
     const Class layer = CALayer.class;
     Method getter = class_getInstanceMethod(layer, @selector(cornerRadii));
     const char* const encoding = getter != nullptr ? method_getTypeEncoding(getter) : nullptr;
@@ -115,11 +116,11 @@ CA_FILTER_INPUT(radius, Radius)
     return matches && encoding != nullptr && strncmp(encoding, @encode(struct CACornerRadii), sizeof(@encode(struct CACornerRadii)) - 1) == 0;
 }
 
-[[gnu::nothrow]] static inline bool ca_context_is_available() { return CAContext.class != Nil; }
+[[gnu::nothrow]] static inline bool ca_context_is_available(void) { return CAContext.class != Nil; }
 
-[[gnu::nothrow]] static inline bool ca_sdf_layer_is_available() { return CASDFLayer.class != Nil; }
+[[gnu::nothrow]] static inline bool ca_sdf_layer_is_available(void) { return CASDFLayer.class != Nil; }
 
-[[gnu::nothrow]] static inline bool ca_backdrop_layer_is_available() {
+[[gnu::nothrow]] static inline bool ca_backdrop_layer_is_available(void) {
     return CABackdropLayer.class != Nil && [CAFilter respondsToSelector:@selector(filterWithType:)] && [CAFilter instancesRespondToSelector:@selector(type)];
 }
 

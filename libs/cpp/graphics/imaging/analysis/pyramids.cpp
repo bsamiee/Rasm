@@ -36,10 +36,8 @@ auto planned(const imaging_pyramid& pyramid, const scheduling_request& request) 
             Plan plan{request, imaging_pyramid_role_level};
             const auto content = plane(scheduling_format_any, width, height);
             const auto picture = plan.required(imaging_pyramid_role_picture, plan.picture(scheduling_format_any));
-            const auto wanted = std::views::indices(std::uint32_t{imaging_pyramid_level_slots})
-                                | std::views::filter([&](std::uint32_t halvings) { return plan.wants(imaging_pyramid_role_level + halvings); })
-                                | std::ranges::to<std::vector>();
-            const auto levels = wanted | std::views::transform([&](std::uint32_t halvings) {
+            const auto wanted = [&](std::uint32_t halvings) { return plan.wants(imaging_pyramid_role_level + halvings); };
+            const auto levels = std::views::indices(std::uint32_t{imaging_pyramid_level_slots}) | std::views::filter(wanted) | std::views::transform([&](std::uint32_t halvings) {
                 return Pyramid_level{.halvings = halvings, .target = plan.result(imaging_pyramid_role_level + halvings, level_of(content, halvings)), .mip = 0U};
             }) | std::ranges::to<std::vector>();
             fill_levels(plan, picture, content, levels, pyramid);

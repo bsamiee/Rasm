@@ -8,6 +8,7 @@
 #include <expected>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -40,7 +41,7 @@ namespace {
 
 struct Tile_side {
     Resource sites;
-    std::vector<Resource> planes;
+    std::array<Resource, imaging_relief_planes> planes;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -74,14 +75,17 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
     const auto [nearest, continued] = [&] {
         switch (asked.numbers) {
         case imaging_padding_numbers_real:
-            return std::pair{"chart_padding", "imaging_chart_continuation"};
+            return std::array{"chart_padding", "imaging_chart_continuation"};
         case imaging_padding_numbers_signed:
-            return std::pair{"chart_padding_integer", "imaging_chart_continuation_integer"};
+            return std::array{"chart_padding_integer", "imaging_chart_continuation_integer"};
         case imaging_padding_numbers_unsigned:
-            return std::pair{"chart_padding_counts", "imaging_chart_continuation_counts"};
+            return std::array{"chart_padding_counts", "imaging_chart_continuation_counts"};
         }
+        __builtin_verbose_trap("imaging", "Unknown padding component type");
     }();
-    const auto each_plane = [](auto held) static { return std::views::indices(std::uint32_t{imaging_relief_planes}) | std::views::transform(held) | std::ranges::to<std::vector>(); };
+    const auto each_plane = [](auto held) static {
+        return [&]<std::uint32_t... Plane>(std::integer_sequence<std::uint32_t, Plane...>) { return std::array{held(Plane)...}; }(std::make_integer_sequence<std::uint32_t, imaging_relief_planes>{});
+    };
     const auto wanted = [&](std::uint32_t index) { return plan.wants(imaging_padding_role_padded + index); };
     const auto covered = texels_above(asked.channel, asked.threshold);
     const auto side = [&](Resource mask, imaging_padding_role first) {
@@ -93,14 +97,14 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
     const auto outputs = each_plane([&](std::uint32_t index) { return wanted(index) ? plan.result(imaging_padding_role_padded + index, plan.picture(scheduling_format_any)) : Resource::none; });
 
     const auto pass = [&](const char* function, std::array<std::uint32_t, 3> grid, scheduling_access access, const Tile_side& there, const imaging_padding& settings, Resource rows) {
-        const auto bound = [](std::uint32_t first, const std::vector<Resource>& planes, scheduling_access use) static {
+        const auto bound = [](std::uint32_t first, std::span<const Resource> planes, scheduling_access use) static {
             return std::views::zip_transform([=](std::uint32_t slot, Resource held) { return texture(slot, held, use); }, std::views::iota(first), planes);
         };
-        std::vector arguments{texture(2U * imaging_relief_planes, mask), storage(0U, here.sites), storage(2U, rows), storage(3U, there.sites)};
-        arguments.append_range(bound(0U, outputs, access));
-        arguments.append_range(bound(imaging_relief_planes, here.planes, scheduling_access_read));
-        arguments.append_range(bound(2U * imaging_relief_planes + 1U, there.planes, scheduling_access_read));
-        plan.add({.function = function, .grid = {grid[0], grid[1], grid[2]}, .cut = scheduling_axis_flags_all}, std::move(arguments), {.records = {Record{settings}}});
+        const auto far = std::span{there.planes}.first(rows == Resource::none ? 0UZ : there.planes.size());
+        const std::array fixed{texture(2U * imaging_relief_planes, mask), storage(0U, here.sites), storage(2U, rows), storage(3U, there.sites)};
+        const auto arguments = std::views::concat(
+            fixed, bound(0U, outputs, access), bound(imaging_relief_planes, here.planes, scheduling_access_read), bound(2U * imaging_relief_planes + 1U, far, scheduling_access_read));
+        plan.add({.function = function, .grid = {grid[0], grid[1], grid[2]}, .cut = scheduling_axis_flags_all}, arguments | std::ranges::to<std::vector>(), {.records = {Record{settings}}});
     };
     pass(nearest, {request.width, request.height, 1U}, scheduling_access_written, {}, asked, Resource::none);
     const auto links = asked.continuations > 0U ? std::optional{buffer(asked.continuations * sizeof(imaging_continuation))} : std::nullopt;

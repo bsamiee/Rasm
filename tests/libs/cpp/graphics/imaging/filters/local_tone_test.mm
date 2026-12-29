@@ -49,7 +49,7 @@ TEST_CASE("Local tone without a change returns every pixel exactly", "[gpu][filt
             const float light = gray * (x < side / 2U ? 0.125F : 8.0F);
             return std::array{light, light, 0.5F * gray, 0.5F};
         });
-        CHECK(toned(stage, scene, 2.0F, packed_float2{0.0F, 0.0F}) == stage.texels(scene));
+        CHECK(toned(stage, scene, 2.0F, packed_float2{0.0F, 0.0F}) == test::metal::Operation_stage::texels(scene));
     }
 }
 

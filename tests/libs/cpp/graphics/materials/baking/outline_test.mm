@@ -50,7 +50,7 @@ struct Brick {
 
 TEST_CASE("bricks drawn as paths bake into units with exact distances, lots and sides of their own, over the border of a tile too", "[native][gpu][materials]") {
     constexpr float pitch = 0x1p-8F;
-    constexpr Region tile{
+    static constexpr Region tile{
         .texel = pitch,
         .width = 64U,
         .height = 32U,

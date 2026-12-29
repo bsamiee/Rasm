@@ -39,7 +39,6 @@ namespace {
 
 using scheduling::buffer;
 using scheduling::Control_name;
-using scheduling::counting;
 using scheduling::counts;
 using scheduling::every;
 using scheduling::grouped;

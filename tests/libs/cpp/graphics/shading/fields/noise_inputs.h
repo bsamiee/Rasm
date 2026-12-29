@@ -1,6 +1,7 @@
 #pragma once
 
 #include "data/parameters/vectors.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -63,3 +64,7 @@ typedef struct shading_cell_sample {
     uint32_t shifted;
     packed_float2 site;
 } shading_cell_sample;
+
+static_assert(sizeof(shading_pattern_sample) == 44U && alignof(shading_pattern_sample) == 4U);
+static_assert(sizeof(shading_dual) == 32U && alignof(shading_dual) == 4U);
+static_assert(sizeof(shading_cell_sample) == 16U && alignof(shading_cell_sample) == 4U);

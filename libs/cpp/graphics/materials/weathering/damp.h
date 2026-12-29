@@ -177,34 +177,34 @@ struct material_rising_damp::Risen {
     const auto soaked = [&]() __attribute__((always_inline)) {
         const float fading = 1.0F / metal::max(lifetime, FLT_EPSILON);
         const auto year_draws = [&](const uint year) { return unit_draws(seed, year, 2U).xy; };
-        const auto beneath = [&](const float height, const uint year) { return found.beneath(height, unlike * bearing(math_tau * year_draws(year).y)); };
-        const auto marked = [&](const float rank, const uint year, const float elapsed, const Tide_marks& before) __attribute__((always_inline)) {
+        const auto marked = [&](const float rank, const float turn, const float elapsed, const Tide_marks& before) __attribute__((always_inline)) {
             const float height = material_capillary_height(wall, elapsed, normal_quantile(rank), 1.0F);
             const float strong = height * found.saturated(elapsed);
-            const Dual<2> depth = beneath(height, year);
+            const Dual<2> depth = found.beneath(height, unlike * bearing(math_tau * turn));
             return Tide_marks{
                 rank, before.aged, before.kept * (1.0F - found.reached(depth - strong, fringe)), before.kept * found.deposited(depth, height, strong, fringe), before.dried, before.bloomed
             };
         };
-        const auto passed = [&](const uint index, const Tide_marks before) __attribute__((always_inline)) {
+        const auto passed = [&](const uint index, const Tide_marks& before) __attribute__((always_inline)) {
             const float ago = dry + float(index);
             const float elapsed = years - float(index);
             const bool alone = index < uint(material_tide_years);
             const float span = alone ? metal::min(elapsed, 1.0F) : elapsed;
-            const uint year = alone ? uint(years) - index : 0U;
-            const float rank = metal::min(metal::powr(year_draws(year).x, 1.0F / metal::max(span, 1.0F)), 1.0F - FLT_EPSILON);
-            const Tide_marks line = rank > before.wettest ? marked(rank, year, elapsed, before) : before;
+            const float2 draw = year_draws(alone ? uint(years) - index : 0U);
+            const float rank = metal::min(metal::powr(draw.x, 1.0F / metal::max(span, 1.0F)), 1.0F - FLT_EPSILON);
+            const Tide_marks line = rank > before.wettest ? marked(rank, draw.y, elapsed, before) : before;
             const float left = metal::exp(-ago * fading) * span * exprel(-span * fading);
             return Tide_marks{line.wettest, line.aged + line.mark.value * left * (ago + 0.5F * span), line.kept, line.mark, line.dried + line.mark * span, line.bloomed + line.mark * left};
         };
 
-        const uint now = uint(years);
+        const float2 now = year_draws(uint(years));
+        const float2 drift = unlike * bearing(math_tau * now.y);
         const float drying = material_capillary_drying(wall, 0.0F);
         const float lag = metal::precise::atan2(math_tau, drying);
-        const float height = material_capillary_height(wall, years, normal_quantile(year_draws(now).x), metal::cos(math_tau * metal::fract(years) - lag));
-        const Dual<2> depth = beneath(height, now);
+        const float height = material_capillary_height(wall, years, normal_quantile(now.x), metal::cos(math_tau * metal::fract(years) - lag));
+        const Dual<2> depth = found.beneath(height, drift);
         const float risen_still = height * metal::exp(-0.5F * drying * dry);
-        const Dual<2> standing = beneath(risen_still, now);
+        const Dual<2> standing = found.beneath(risen_still, drift);
         const Dual<2> wet = found.reached(standing, fringe) * (metal::min(risen_still / fringe, 1.0F) * (1.0F - (1.0F - surface_dry) * saturate(found.above / max(standing + found.above, fringe))));
         const Tide_marks marks = fold(Steps<material_tide_years + 1>(metal::ceil(years)), Tide_marks{.kept = 1.0F - found.reached(depth - height * found.saturated(years), fringe)}, passed);
 

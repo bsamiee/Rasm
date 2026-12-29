@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <expected>
 #include <numbers>
+#include <optional>
 #include <ranges>
 #include <vector>
 
@@ -101,9 +102,11 @@ auto glow_of(const shading_light_rig_lamp& lamp) -> imaging_rig_glow {
 auto pictured(const imaging_rig_picture& picture, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return sized(request).transform([&] {
         const auto glows = std::views::indices(picture.rig->lamps.count + 1U)
-                           | std::views::transform([&](std::uint32_t index) { return shading_light_rig_lamp_at(picture.rig, picture.daylight, index); })
-                           | std::views::filter([](const shading_light_rig_lamp& lamp) static { return std::isfinite(lamp.stops); })
-                           | std::views::transform(glow_of)
+                           | std::views::transform([&](std::uint32_t index) {
+                                 const auto lamp = shading_light_rig_lamp_at(picture.rig, picture.daylight, index);
+                                 return std::isfinite(lamp.stops) ? std::optional{glow_of(lamp)} : std::nullopt;
+                             })
+                           | std::views::join
                            | std::ranges::to<std::vector>();
         auto rig = *picture.rig;
         rig.lamps = {.count = static_cast<std::uint32_t>(glows.size())};

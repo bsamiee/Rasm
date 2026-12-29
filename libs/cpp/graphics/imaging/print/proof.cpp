@@ -371,8 +371,9 @@ auto printable(const Shop& shop, float side) -> std::expected<void, scheduling_r
 }
 
 auto exposable(std::optional<const imaging_plate_setter&> setter) -> std::expected<void, scheduling_refusal> {
-    return !setter ? within("setter", 0.0, 1.0, 1.0)
-                   : within("setter.resolution", setter->resolution, least_normal, greatest_finite).and_then([&] { return within("setter.first_column", setter->first_column % 8U, 0.0, 0.0); });
+    return !setter ? within("setter", 0.0, 1.0, 1.0) : within("setter.resolution", setter->resolution, least_normal, greatest_finite).and_then([&] {
+        return within("setter.first_column", setter->first_column % std::numeric_limits<std::uint8_t>::digits, 0.0, 0.0);
+    });
 }
 
 auto stays_bare(const scheduling_request& request) -> bool {
@@ -596,18 +597,18 @@ auto dots_of_head(Plan& plan, const Shop& shop, const Sheet_view& view, Resource
 
     const auto& process = shop.proof.process;
     const auto& head = shop.proof.head;
-    const float stray = strays(shop);
-    const auto passed = diffusion_reach(head.errors);
-    const auto part = [&](float resolution, float size, float middle, std::uint32_t shown, std::uint32_t beside, std::uint32_t pixels) {
-        const float dots = resolution / inch;
-        const float whole = std::max(std::ceil(size * dots), 1.0F);
-        const float half = bends(shop) ? std::numeric_limits<float>::infinity() : (0.5F * static_cast<float>(shown) * view.texel) + stray;
-        const auto padding = static_cast<float>((2U * beside) + imaging_print_limit_reach + imaging_print_limit_footprint);
-        const float first = std::clamp(std::floor((middle + (0.5F * size) - half) * dots) - padding, 0.0F, whole - 1.0F);
-        const float last = std::clamp(std::ceil((middle + (0.5F * size) + half) * dots) + padding, first + 1.0F, whole);
-        return Part{.first = static_cast<std::uint32_t>(first), .count = static_cast<std::uint32_t>(last - first), .ratio = static_cast<float>(pixels) / whole};
-    };
     const auto raised = [&] {
+        const float stray = strays(shop);
+        const auto passed = diffusion_reach(head.errors);
+        const auto part = [&](float resolution, float size, float middle, std::uint32_t shown, std::uint32_t beside, std::uint32_t pixels) {
+            const float dots = resolution / inch;
+            const float whole = std::max(std::ceil(size * dots), 1.0F);
+            const float half = bends(shop) ? std::numeric_limits<float>::infinity() : (0.5F * static_cast<float>(shown) * view.texel) + stray;
+            const auto padding = static_cast<float>((2U * beside) + imaging_print_limit_reach + imaging_print_limit_footprint);
+            const float first = std::clamp(std::floor((middle + (0.5F * size) - half) * dots) - padding, 0.0F, whole - 1.0F);
+            const float last = std::clamp(std::ceil((middle + (0.5F * size) + half) * dots) + padding, first + 1.0F, whole);
+            return Part{.first = static_cast<std::uint32_t>(first), .count = static_cast<std::uint32_t>(last - first), .ratio = static_cast<float>(pixels) / whole};
+        };
         const auto across = part(head.marks.resolution.x, process.size.x, view.center.x - process.place.x, view.columns, passed[0], shop.proof.columns);
         const auto down = part(head.marks.resolution.y, process.size.y, view.center.y - process.place.y, view.rows, passed[1], shop.proof.rows);
         const auto raster = plane(scheduling_format_rgba8_unorm, across.count, down.count);
@@ -692,10 +693,12 @@ auto pressed(Plan& plan, const Shop& shop, const Exposing& from, const Sheet_vie
             .constants = {shop.fields.form, shop.fields.kinds},
             .handles = shop.fields.handles(plan, imaging_print_role_followed, 1U),
             .reach = {Reach{}, near_plate(shop, view, brush / shop.proof.process.texel_size), scheduling::around(1U), Reach{}, Reach{}, Reach{}, bends(shop) ? everywhere : toner}});
-    const auto refuses = [&](const imaging_print_plate& plate) { return !(finished && plan.holds(imaging_print_role_impressions)) && plate.ink.refusal > 0.0F; };
-    std::ranges::for_each(plates | std::views::filter(refuses) | std::views::take(1), [&](const imaging_print_plate&) {
+    const bool supplied = finished && plan.holds(imaging_print_role_impressions);
+    const auto refuses = [](const imaging_print_plate& plate) static { return plate.ink.refusal > 0.0F; };
+    const auto refusal = !supplied && std::ranges::any_of(plates, refuses) ? std::optional{impressions} : std::nullopt;
+    std::ranges::for_each(refusal, [&](Resource target) {
         plan.update({.function = "imaging_film_refusal", .grid = {view.columns, view.rows, 1U}, .cut = scheduling_axis_flags_all, .weight = weight},
-            impressions,
+            target,
             {.records = {seen(shop, view)}, .reach = {Reach{}}});
     });
     return impressions;
@@ -706,7 +709,8 @@ auto expose_bits(Plan& plan, const Shop& shop, imaging_plate_setter setter, cons
     const auto whole = imaging_plate_setter_extent(setter);
     const auto left = whole.rows - std::min(setter.first_row, whole.rows);
     const auto rows = shop.proof.exposed_rows > 0U ? std::min(shop.proof.exposed_rows, left) : left;
-    const auto columns = (whole.columns - std::min(setter.first_column, whole.columns) + 7U) / 8U;
+    const auto dots = whole.columns - std::min(setter.first_column, whole.columns);
+    const auto columns = dots / std::numeric_limits<std::uint8_t>::digits + static_cast<std::uint32_t>(dots % std::numeric_limits<std::uint8_t>::digits != 0U);
     const auto labels = plan.supplied(imaging_print_role_labels, standing_whole(stacked(scheduling_format_any, 1U, 1U, shop.proof.process.count)));
     plan.output({.function = "imaging_plate_bits", .grid = {0U, 0U, shop.proof.process.count}},
         as_role(imaging_print_role_bits, stacked(scheduling_format_r8_unorm, columns, rows, shop.proof.process.count)),
@@ -839,8 +843,8 @@ auto printed(const Shop& shop, const scheduling_request& request) -> Plan {
             {.records = {solved_job(shop), Record{}, Record{proof.lamp}}})
     };
     light_sheet(plan, shop, view, paths, sheet, films);
-    std::ranges::for_each(borrowed(proof.setter, 1UZ), [&](const imaging_plate_setter& setter) { expose_bits(plan, shop, setter, from); });
-    chart_overprints(plan, shop, inks);
+    std::ranges::for_each(borrowed(plan.wants(imaging_print_role_bits) ? proof.setter : nullptr), [&](const imaging_plate_setter& setter) { expose_bits(plan, shop, setter, from); });
+    std::ranges::for_each(plan.wants(imaging_print_role_chart) ? std::optional{inks} : std::nullopt, [&](Resource table) { chart_overprints(plan, shop, table); });
     return plan;
 }
 

@@ -119,7 +119,7 @@ auto start(CRhinoRenderPlugIn& renderer, CRhinoDoc& doc, rhino_render_region_out
                  })
                : values::view_of(asked.view).and_then([&](CRhinoView& view) {
                      return all(require(view.DocumentRuntimeSerialNumber() == context.m_rhino_doc_sn, values::Rhino_error::mismatched),
-                         require(fits(asked.area, view.ActiveViewport().VP().ScreenPortSize()), values::Rhino_error::out_of_range))
+                         require(values::fits(asked.area, view.ActiveViewport().VP().ScreenPortSize()), values::Rhino_error::out_of_range))
                          .transform([&] {
                              RECT rectangle{.left = left, .top = top, .right = left + width, .bottom = top + height};
                              return renderer.RenderWindow(context, asked.preview, &view, &rectangle, output == rhino_render_region_output_viewport, output == rhino_render_region_output_enlarged);
@@ -172,6 +172,10 @@ extern "C" rhino_status rhino_render_start(uint32_t document, const rhino_render
 
 namespace {
 
+auto session_of(const ON_UUID& id) -> std::expected<std::reference_wrapper<IRhRdkRenderSession>, values::Rhino_error> {
+    return require_rdk(values::Rhino_error::missing).and_then([&id] { return present(RhRdkFindRenderSession(id), values::Rhino_error::missing); });
+}
+
 auto playback(const IRhRdkRenderSession& session, IRhRdkRenderSession::Status status, auto operate) -> bool {
     using enum IRhRdkRenderSession::Status;
     const auto apply = [&](auto& renderer) { return renderer.SupportsPause() && std::invoke(operate, renderer); };
@@ -202,15 +206,15 @@ auto listed_sessions(const Session_filter& filter) -> std::expected<std::vector<
     const auto newest = filter.ordered(frs_most_recent).transform(identify);
     const auto oldest = filter.ordered(frs_oldest).transform(identify);
     const auto read = [&](const ON_UUID& id) {
-        return session_of(std::bit_cast<rhino_uuid>(id)).and_then(read_session).transform([&](rhino_render_session row) {
+        return session_of(id).and_then(read_session).transform([&](rhino_render_session row) {
             row.newest = newest == id;
             row.oldest = oldest == id;
             return row;
         });
     };
-    const auto visible = filter.document == 0U ? require(filter.renderer.has_value(), values::Rhino_error::invalid).transform([] static { return ON_UuidList{}; })
-                                               : values::document_of(filter.document).transform([&filter](const CRhinoDoc& doc) { return document_sessions(doc, filter); });
-    return visible.and_then([&](ON_UuidList ids) {
+    auto visible = filter.document == 0U ? require(filter.renderer.has_value(), values::Rhino_error::invalid).transform([] static { return ON_UuidList{}; })
+                                         : values::document_of(filter.document).transform([&filter](const CRhinoDoc& doc) { return document_sessions(doc, filter); });
+    return visible.and_then([&](ON_UuidList& ids) {
         std::ranges::for_each(std::array{newest, oldest} | std::views::join, [&ids](const ON_UUID& id) { return ids.AddUuid(id); });
         return session_ids(ids).and_then([&read](std::span<const ON_UUID> found) { return traverse(found, read); });
     });
@@ -225,7 +229,7 @@ auto matching_sessions(const rhino_render_session_request& asked) -> std::expect
                : traverse(borrowed(RhRdkFindRenderSession(id)), read_session);
 }
 
-auto set_paused(const rhino_uuid& id, const IRhRdkRenderSession& session, bool paused) -> std::expected<void, values::Rhino_error> {
+auto set_paused(const IRhRdkRenderSession& session, bool paused) -> std::expected<void, values::Rhino_error> {
     using enum IRhRdkRenderSession::Status;
     const auto current = session.GetStatus();
     const auto target = paused ? Paused : Rendering;
@@ -237,6 +241,7 @@ auto set_paused(const rhino_uuid& id, const IRhRdkRenderSession& session, bool p
             return true;
         },
         [&](CRhRdkSdkRender& renderer) {
+            const auto id = session.RenderSessionId();
             toggle(renderer);
             return session_of(id)
                 .transform([&](IRhRdkRenderSession& live) { std::ranges::for_each(transition(live.GetStatus()), std::bind_front(&IRhRdkRenderSession::SetStatus, std::ref(live))); })
@@ -246,8 +251,8 @@ auto set_paused(const rhino_uuid& id, const IRhRdkRenderSession& session, bool p
     return require(current == target || playback(session, current, synchronize), values::Rhino_error::declined);
 }
 
-auto close_session(const rhino_uuid& id, const IRhRdkRenderSession& held) -> std::expected<void, values::Rhino_error> {
-    const auto identified = [session = std::bit_cast<ON_UUID>(id)](const auto& candidate) { return candidate.RenderSessionId() == session; };
+auto close_session(const IRhRdkRenderSession& held) -> std::expected<void, values::Rhino_error> {
+    const auto identified = [session = held.RenderSessionId()](const auto& candidate) { return candidate.RenderSessionId() == session; };
     const auto close_frame = [&] {
         return values::document_of(held.RhinoDocSerialNumber()).and_then([&identified](const CRhinoDoc& doc) {
             const auto frames = IRhinoSdkRenderFrame::RenderFrames(doc);
@@ -259,33 +264,42 @@ auto close_session(const rhino_uuid& id, const IRhRdkRenderSession& held) -> std
     return render && identified(*render) ? require(render->CloseWindow(), values::Rhino_error::declined) : close_frame();
 }
 
-auto finish(IRhRdkRenderSession& session, IRhRdkRenderWindow::RenderResult result) -> std::expected<void, values::Rhino_error> {
-    return build_from<values::Rhino_error>([&] { session.RenderWindow().EndAsyncRender(result); });
+auto dispose_session(const ON_UUID& id) -> std::expected<void, values::Rhino_error> {
+    const auto dispose = [id] { return session_of(id).transform([](IRhRdkRenderSession& session) static { session.Dispose(); }); };
+    return values::on_main_thread() ? dispose() : build_from<values::Rhino_error>([&] { values::post(dispose); });
 }
 
-auto control(const rhino_uuid& id, IRhRdkRenderSession& session, rhino_render_session_command command) -> std::expected<void, values::Rhino_error> {
+auto control(const ON_UUID& id, rhino_render_session_command command) -> std::expected<void, values::Rhino_error> {
+    const auto interactive = [&] { return values::require_main_thread().and_then([&] { return session_of(id); }); };
     switch (command) {
     case rhino_render_session_command_pause:
-        return set_paused(id, session, true);
     case rhino_render_session_command_resume:
-        return set_paused(id, session, false);
+        return interactive().and_then([command](IRhRdkRenderSession& session) { return set_paused(session, command == rhino_render_session_command_pause); });
     case rhino_render_session_command_stop:
-        return build_from<values::Rhino_error>([&session] { session.StopRendering(); });
+        return interactive().transform([](IRhRdkRenderSession& session) static { session.StopRendering(); });
     case rhino_render_session_command_close:
-        return close_session(id, session);
-    case rhino_render_session_command_complete:
-        return finish(session, IRhRdkRenderWindow::RenderResult::Completed);
+        return interactive().and_then(close_session);
     case rhino_render_session_command_cancel:
-        session.SetWasCanceled();
-        return finish(session, IRhRdkRenderWindow::RenderResult::Completed);
+        return session_of(id).transform([](IRhRdkRenderSession& session) static {
+            session.SetWasCanceled();
+            session.RenderWindow().EndAsyncRender(IRhRdkRenderWindow::RenderResult::Completed);
+        });
+    case rhino_render_session_command_complete:
     case rhino_render_session_command_fail:
-        return finish(session, IRhRdkRenderWindow::RenderResult::Failed);
+        return session_of(id).transform([command](IRhRdkRenderSession& session) {
+            using enum IRhRdkRenderWindow::RenderResult;
+            session.RenderWindow().EndAsyncRender(command == rhino_render_session_command_fail ? Failed : Completed);
+        });
     case rhino_render_session_command_dispose:
-        return build_from<values::Rhino_error>([&session] { session.Dispose(); });
+        return dispose_session(id);
     }
     __builtin_verbose_trap("rhino", "session command outside its enumeration");
 }
 
+}
+
+auto Dispose_session::operator()(const ON_UUID& session) noexcept -> void {
+    values::contain([&session] { return dispose_session(session); });
 }
 
 extern "C" rhino_status rhino_render_sessions_read(const rhino_render_session_request* request, rhino_rows sessions) noexcept {
@@ -294,28 +308,8 @@ extern "C" rhino_status rhino_render_sessions_read(const rhino_render_session_re
         borrowed(request));
 }
 
-auto control_session(const rhino_uuid& id, rhino_render_session_command command) -> std::expected<void, values::Rhino_error> {
-    const auto run = [id](rhino_render_session_command known) { return session_of(id).and_then([&](IRhRdkRenderSession& session) { return control(id, session, known); }); };
-    return values::enumerator_of(command).and_then([&](rhino_render_session_command known) {
-        switch (known) {
-        case rhino_render_session_command_pause:
-        case rhino_render_session_command_resume:
-        case rhino_render_session_command_stop:
-        case rhino_render_session_command_close:
-            return values::require_main_thread().and_then([&] { return run(known); });
-        case rhino_render_session_command_complete:
-        case rhino_render_session_command_cancel:
-        case rhino_render_session_command_fail:
-            return run(known);
-        case rhino_render_session_command_dispose:
-            return values::on_main_thread() ? run(known) : build_from<values::Rhino_error>([&] { values::post([run] { return run(rhino_render_session_command_dispose); }); });
-        }
-        __builtin_verbose_trap("rhino", "session command outside its enumeration");
-    });
-}
-
 extern "C" rhino_status rhino_render_session_control(rhino_uuid id, rhino_render_session_command command) noexcept {
-    return values::boundary([&id, command] { return control_session(id, command); });
+    return values::boundary([&id, command] { return values::enumerator_of(command).and_then([&id](rhino_render_session_command known) { return control(std::bit_cast<ON_UUID>(id), known); }); });
 }
 
 // --- [WINDOWS]
@@ -439,9 +433,11 @@ auto pixel_order(const ON_UUID& channel) -> ComponentOrder {
                                                                                                                       : ComponentOrder::Irrelevant;
 }
 
-auto transfer_pixels(One_of<IRhRdkRenderWindow::IChannelEx> auto& channel, const rhino_pixels& block) -> std::expected<void, values::Rhino_error> {
-    return all(require(block.pixel_size == channel.PixelSize(), values::Rhino_error::mismatched), require(fits(block.region, {channel.Width(), channel.Height()}), values::Rhino_error::out_of_range))
-        .and_then([&block] { return values::pixel_buffer(block); })
+auto transfer_pixels(One_of<IRhRdkRenderWindow::IChannelEx> auto& channel, const rhino_pixels& block, std::optional<values::Pixel_buffer> decoded = std::nullopt)
+    -> std::expected<void, values::Rhino_error> {
+    return all(
+        require(block.pixel_size == channel.PixelSize(), values::Rhino_error::mismatched), require(values::fits(block.region, {channel.Width(), channel.Height()}), values::Rhino_error::out_of_range))
+        .and_then([&] { return present(decoded, [&] { return values::pixel_buffer(block); }); })
         .and_then([&](const values::Pixel_buffer& buffer) {
             return values::bounded_count<int>(buffer.bounds.stride).and_then([&](int stride) {
                 const auto exchange = Overloaded{
@@ -456,7 +452,7 @@ auto transfer_pixels(One_of<IRhRdkRenderWindow::IChannelEx> auto& channel, const
                     const auto& [top, pixels] = line;
                     return transfer(top, 1, pixels);
                 };
-                return block.bottom_up ? each(std::views::zip(std::views::iota(y), buffer.rows()), by_row) : transfer(y, height, buffer.bytes);
+                return buffer.bottom_up ? each(std::views::zip(std::views::iota(y), buffer.rows()), by_row) : transfer(y, height, buffer.bytes);
             });
         });
 }
@@ -551,7 +547,7 @@ static_assert(matching_flags<rhino_effect_histogram_flags, IRhRdkPostEffectPipel
 
 auto run_effects(IRhRdkRenderWindow& window, const rhino_effect_run& spec, const rhino_pixels& output) -> std::expected<void, values::Rhino_error> {
     return build_from(
-        [&](IRhRdkPostEffectPipeline::ExecuteContexts context, const values::Pixel_buffer&) {
+        [&](IRhRdkPostEffectPipeline::ExecuteContexts context, const values::Pixel_buffer& buffer) {
             const auto [left, top, width, height] = output.region;
             const auto region = ON_4iRect{left, top, left + width, top + height};
             const auto histograms = static_cast<IRhRdkPostEffectPipeline::Histograms>(spec.histograms);
@@ -561,9 +557,9 @@ auto run_effects(IRhRdkRenderWindow& window, const rhino_effect_run& spec, const
                 .and_then([&](IRhRdkPostEffectPipeline& held) { return require(held.Execute(region, spec.rendering, context, histograms), values::Rhino_error::declined); })
                 .and_then([&] { return present(pipeline->GetChannelForRead(std::bit_cast<ON_UUID>(spec.output_channel), 0U), values::Rhino_error::missing); })
                 .and_then([](const IRhRdkPostEffectPipeline::IChannel& read) static { return present(read.CPU(), values::Rhino_error::unsupported); })
-                .and_then([&](const IRhRdkRenderWindow::IChannelEx& read) { return transfer_pixels(read, output); });
+                .and_then([&](const IRhRdkRenderWindow::IChannelEx& read) { return transfer_pixels(read, output, buffer); });
         },
-        all(values::flag_set_of(spec.stages), values::flag_set_of(spec.histograms), require(fits(output.region, window.Size()), values::Rhino_error::out_of_range)).and_then([&] {
+        all(values::flag_set_of(spec.stages), values::flag_set_of(spec.histograms), require(values::fits(output.region, window.Size()), values::Rhino_error::out_of_range)).and_then([&] {
             return values::enumerator_of(static_cast<IRhRdkPostEffectPipeline::ExecuteContexts>(spec.context));
         }),
         values::pixel_buffer(output));

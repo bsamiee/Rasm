@@ -48,7 +48,8 @@ TEST_CASE("Paint loses its water by the clock and none of its pigment, lying lev
         };
         const auto deposit = stage.plane([&](std::uint32_t x, std::uint32_t y) { return covered(x, y) ? std::array{4.5F, 100.0F, 1.0F, 1.0F} : std::array<float, 4>{}; });
         const auto contact = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{0.02F, 0.0F, 1.0F, 0.0F}; });
-        const auto surface = stage.picture(imaging_paint_plan, work, imaging_paint_role_surface, {{imaging_paint_role_drawings, deposit}, {imaging_paint_role_drawings + 1U, contact}});
+        const auto surface = stage.picture(
+            imaging_paint_plan, work, imaging_paint_role_surface, {{.role = imaging_paint_role_drawings, .object = deposit}, {.role = imaging_paint_role_drawings + 1U, .object = contact}});
         const auto held = std::ranges::fold_left(surface, 0.0, [](double sum, const auto& texel) static { return sum + double{texel[0]}; }) * (sheet * sheet / (side * side));
         CHECK_THAT(held / (std::numbers::pi * radius * radius), Catch::Matchers::WithinRel(depth, 0.03));
     }

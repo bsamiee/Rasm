@@ -36,7 +36,7 @@ auto through(const imaging_video_standard& standard, imaging_video_wiring wiring
 }
 
 auto received(const Operation_stage& stage, const imaging_video_path& path, auto light) -> std::vector<std::array<float, 4>> {
-    return stage.picture(imaging_video_plan, imaging_video{.path = path}, imaging_video_role_seen, {{imaging_video_role_picture, stage.plane(light)}});
+    return stage.picture(imaging_video_plan, imaging_video{.path = path}, imaging_video_role_seen, {{.role = imaging_video_role_picture, .object = stage.plane(light)}});
 }
 
 // --- [DISPLAYS]

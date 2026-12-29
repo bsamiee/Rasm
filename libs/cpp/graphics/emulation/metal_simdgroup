@@ -12,20 +12,20 @@ namespace emulation {
 
 template <typename T>
 struct Lanes_met {
-    alignas(T) unsigned char stored[64U * sizeof(T)];
+    alignas(T) unsigned char stored[std::numeric_limits<std::uint64_t>::digits * sizeof(T)];
     std::uint64_t met;
     uint own;
     uint width;
 
     auto value(const uint at) const -> const T& { return reinterpret_cast<const T*>(stored)[at]; }
 
-    auto holds(const uint at) const -> bool { return at < 64U && (met >> at & 1U) != 0U; }
+    auto holds(const uint at) const -> bool { return at < width && (met >> at & 1U) != 0U; }
 
     auto lane(const uint at) const -> T { return value(holds(at) ? at : own); }
 
     auto named(const char* const function, const uint at) const -> T { return at == own || emulation_lane_current() != nullptr ? lane(at) : (emulation_lane_absent(function, at), value(own)); }
 
-    auto first() const -> uint { return uint(__builtin_ctzll(met)); }
+    auto first() const -> uint { return uint(std::countr_zero(met)); }
 
     auto leads() const -> bool { return first() == own; }
 
@@ -43,23 +43,22 @@ struct Lanes_met {
 private:
     template <typename State, typename Step>
     static auto folded_lanes(std::uint64_t left, State held, const Step step) -> State {
-        for (; left != 0U; left &= left - 1U) held = step(held, uint(__builtin_ctzll(left)));
+        for (; left != 0U; left &= left - 1U) {
+            held = step(held, uint(std::countr_zero(left)));
+        }
         return held;
     }
 };
 
 template <emulation_scope Scope>
 struct Lane_group {
-    static auto width() -> uint {
-        const emulation_lane* const seat = emulation_lane_current();
-        return seat == nullptr ? 1U : Scope == emulation_scope_quadgroup ? 4U : seat->lanes;
-    }
+    static auto width(const emulation_lane* const seat = emulation_lane_current()) -> uint { return seat == nullptr ? 1U : Scope == emulation_scope_quadgroup ? 4U : seat->lanes; }
 
     template <typename T>
     [[gnu::always_inline]] static auto met(const T value) -> Lanes_met<T> {
         const emulation_lane* const seat = emulation_lane_current();
         Lanes_met<T> found;
-        found.width = width();
+        found.width = width(seat);
         found.own = seat == nullptr ? 0U : seat->lane % found.width;
         if (seat == nullptr) {
             __builtin_memcpy(found.stored, &value, sizeof(T));
@@ -91,7 +90,7 @@ struct Lane_vote {
     auto any() const -> bool { return (held & every()) != 0U; }
 
 private:
-    static auto every() -> std::uint64_t { return ~std::uint64_t{0U} >> (64U - Lane_group<Scope>::width()); }
+    static auto every() -> std::uint64_t { return ~std::uint64_t{0U} >> (std::numeric_limits<std::uint64_t>::digits - Lane_group<Scope>::width()); }
 
     vote_t held;
 };
@@ -104,63 +103,67 @@ using quad_vote = emulation::Lane_vote<ushort, emulation_scope_quadgroup>;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #define COMMA ,
-#define LANE_REDUCTION(prefix, scope, name, ...)                                                                                                                                                        \
-    template <typename T>                                                                                                                                                                               \
-    [[gnu::always_inline]] inline auto prefix##_##name(const T value) -> T {                                                                                                                            \
-        return emulation::Lane_group<scope>::reduced(value, [](const T a, const T b) { return T(__VA_ARGS__); });                                                                                       \
+#define LANE_REDUCTION(prefix, scope, name, ...) \
+    template <typename T> \
+    [[gnu::always_inline]] inline auto prefix##_##name(const T value) -> T { \
+        return emulation::Lane_group<scope>::reduced(value, [](const T a, const T b) { return T(__VA_ARGS__); }); \
     }
-#define LANE_SCAN(prefix, scope, name, start, ...)                                                                                                                                                      \
-    template <typename T>                                                                                                                                                                               \
-    [[gnu::always_inline]] inline auto prefix##_prefix_inclusive_##name(const T value) -> T {                                                                                                           \
-        const auto seen = emulation::Lane_group<scope>::met(value);                                                                                                                                     \
-        return seen.folded(seen.below() << 1U | 1U, T(start), [](const T a, const T b) { return T(__VA_ARGS__); });                                                                                     \
-    }                                                                                                                                                                                                   \
-    template <typename T>                                                                                                                                                                               \
-    [[gnu::always_inline]] inline auto prefix##_prefix_exclusive_##name(const T value) -> T {                                                                                                           \
-        const auto seen = emulation::Lane_group<scope>::met(value);                                                                                                                                     \
-        return seen.folded(seen.below(), T(start), [](const T a, const T b) { return T(__VA_ARGS__); });                                                                                                \
+#define LANE_SCAN(prefix, scope, name, start, ...) \
+    template <typename T> \
+    [[gnu::always_inline]] inline auto prefix##_prefix_inclusive_##name(const T value) -> T { \
+        const auto seen = emulation::Lane_group<scope>::met(value); \
+        return seen.folded(seen.below() << 1U | 1U, T(start), [](const T a, const T b) { return T(__VA_ARGS__); }); \
+    } \
+    template <typename T> \
+    [[gnu::always_inline]] inline auto prefix##_prefix_exclusive_##name(const T value) -> T { \
+        const auto seen = emulation::Lane_group<scope>::met(value); \
+        return seen.folded(seen.below(), T(start), [](const T a, const T b) { return T(__VA_ARGS__); }); \
     }
-#define LANE_READ(prefix, scope, name, parameter, ...)                                                                                                                                                  \
-    template <typename T>                                                                                                                                                                               \
-    [[gnu::always_inline]] inline auto prefix##_##name(const T value parameter) -> T {                                                                                                                  \
-        const auto seen = emulation::Lane_group<scope>::met(value);                                                                                                                                     \
-        return __VA_ARGS__;                                                                                                                                                                             \
+#define LANE_READ(prefix, scope, name, parameter, ...) \
+    template <typename T> \
+    [[gnu::always_inline]] inline auto prefix##_##name(const T value parameter) -> T { \
+        const auto seen = emulation::Lane_group<scope>::met(value); \
+        return __VA_ARGS__; \
     }
-#define LANE_FILL(prefix, scope, name, ...)                                                                                                                                                             \
-    template <typename T>                                                                                                                                                                               \
-    [[gnu::always_inline]] inline auto prefix##_shuffle_and_fill_##name(const T value, const T other, const uint delta, const uint modulo = 0U) -> T {                                                  \
-        const auto seen = emulation::Lane_group<scope>::met(value);                                                                                                                                     \
-        const auto& data = seen;                                                                                                                                                                        \
-        const auto filling = emulation::Lane_group<scope>::met(other);                                                                                                                                  \
-        const uint span = modulo != 0U ? modulo : seen.width;                                                                                                                                           \
-        const uint place = seen.own % span;                                                                                                                                                             \
-        return __VA_ARGS__;                                                                                                                                                                             \
+#define LANE_FILL(prefix, scope, name, ...) \
+    template <typename T> \
+    [[gnu::always_inline]] inline auto prefix##_shuffle_and_fill_##name(const T value, const T other, const uint delta, const uint modulo = 0U) -> T { \
+        const auto seen = emulation::Lane_group<scope>::met(value); \
+        const auto& data = seen; \
+        const auto filling = emulation::Lane_group<scope>::met(other); \
+        const uint span = modulo != 0U ? modulo : seen.width; \
+        const uint place = seen.own % span; \
+        return __VA_ARGS__; \
     }
-#define LANE_FUNCTIONS(prefix, scope)                                                                                                                                                                   \
-    [[gnu::always_inline]] inline auto prefix##_active_threads_mask() -> prefix##_vote { return prefix##_vote(prefix##_vote::vote_t(emulation::Lane_group<scope>::met(true).met)); }                    \
-    [[gnu::always_inline]] inline auto prefix##_is_first() -> bool { return emulation::Lane_group<scope>::met(true).leads(); }                                                                          \
-    constexpr auto prefix##_is_helper_thread() -> bool { return false; }                                                                                                                                \
-    [[gnu::always_inline]] inline auto prefix##_all(const bool value) -> bool { return emulation::Lane_group<scope>::reduced(value, [](const bool a, const bool b) { return a && b; }); }               \
-    [[gnu::always_inline]] inline auto prefix##_any(const bool value) -> bool { return emulation::Lane_group<scope>::reduced(value, [](const bool a, const bool b) { return a || b; }); }               \
-    [[gnu::always_inline]] inline auto prefix##_ballot(const bool value) -> prefix##_vote { return prefix##_vote(prefix##_vote::vote_t(emulation::Lane_group<scope>::met(value).ballot())); }           \
-    LANE_REDUCTION(prefix, scope, sum, a + b)                                                                                                                                                           \
-    LANE_REDUCTION(prefix, scope, product, a * b)                                                                                                                                                       \
-    LANE_REDUCTION(prefix, scope, min, metal::min(a, b))                                                                                                                                                \
-    LANE_REDUCTION(prefix, scope, max, metal::max(a, b))                                                                                                                                                \
-    LANE_REDUCTION(prefix, scope, and, a & b)                                                                                                                                                           \
-    LANE_REDUCTION(prefix, scope, or, a | b)                                                                                                                                                            \
-    LANE_REDUCTION(prefix, scope, xor, a ^ b)                                                                                                                                                           \
-    LANE_SCAN(prefix, scope, sum, 0, a + b)                                                                                                                                                             \
-    LANE_SCAN(prefix, scope, product, 1, a * b)                                                                                                                                                         \
-    LANE_READ(prefix, scope, broadcast_first, , seen.value(seen.first()))                                                                                                                               \
-    LANE_READ(prefix, scope, broadcast, COMMA const uint lane, seen.named(#prefix "_broadcast", lane))                                                                                                  \
-    LANE_READ(prefix, scope, shuffle, COMMA const uint lane, seen.named(#prefix "_shuffle", lane))                                                                                                      \
-    LANE_READ(prefix, scope, shuffle_xor, COMMA const uint bits, seen.named(#prefix "_shuffle_xor", seen.own ^ bits))                                                                                   \
-    LANE_READ(prefix, scope, shuffle_up, COMMA const uint delta, seen.lane(seen.own - delta))                                                                                                           \
-    LANE_READ(prefix, scope, shuffle_down, COMMA const uint delta, seen.lane(seen.own + delta))                                                                                                         \
-    LANE_READ(prefix, scope, shuffle_rotate_up, COMMA const uint delta, seen.lane((seen.own + seen.width - delta % seen.width) % seen.width))                                                           \
-    LANE_READ(prefix, scope, shuffle_rotate_down, COMMA const uint delta, seen.lane((seen.own + delta) % seen.width))                                                                                   \
-    LANE_FILL(prefix, scope, up, place >= delta ? data.lane(seen.own - delta) : filling.lane(seen.own + span - delta))                                                                                  \
+#define LANE_FUNCTIONS(prefix, scope) \
+    [[gnu::always_inline]] inline auto prefix##_active_threads_mask() -> prefix##_vote { return prefix##_vote(prefix##_vote::vote_t(emulation::Lane_group<scope>::met(true).met)); } \
+    [[gnu::always_inline]] inline auto prefix##_is_first() -> bool { return emulation::Lane_group<scope>::met(true).leads(); } \
+    constexpr auto prefix##_is_helper_thread() -> bool { return false; } \
+    [[gnu::always_inline]] inline auto prefix##_all(const bool value) -> bool { \
+        return emulation::Lane_group<scope>::reduced(value, [](const bool a, const bool b) { return a && b; }); \
+    } \
+    [[gnu::always_inline]] inline auto prefix##_any(const bool value) -> bool { \
+        return emulation::Lane_group<scope>::reduced(value, [](const bool a, const bool b) { return a || b; }); \
+    } \
+    [[gnu::always_inline]] inline auto prefix##_ballot(const bool value) -> prefix##_vote { return prefix##_vote(prefix##_vote::vote_t(emulation::Lane_group<scope>::met(value).ballot())); } \
+    LANE_REDUCTION(prefix, scope, sum, a + b) \
+    LANE_REDUCTION(prefix, scope, product, a* b) \
+    LANE_REDUCTION(prefix, scope, min, metal::min(a, b)) \
+    LANE_REDUCTION(prefix, scope, max, metal::max(a, b)) \
+    LANE_REDUCTION(prefix, scope, and, a& b) \
+    LANE_REDUCTION(prefix, scope, or, a | b) \
+    LANE_REDUCTION(prefix, scope, xor, a ^ b) \
+    LANE_SCAN(prefix, scope, sum, 0, a + b) \
+    LANE_SCAN(prefix, scope, product, 1, a* b) \
+    LANE_READ(prefix, scope, broadcast_first, , seen.value(seen.first())) \
+    LANE_READ(prefix, scope, broadcast, COMMA const uint lane, seen.named(#prefix "_broadcast", lane)) \
+    LANE_READ(prefix, scope, shuffle, COMMA const uint lane, seen.named(#prefix "_shuffle", lane)) \
+    LANE_READ(prefix, scope, shuffle_xor, COMMA const uint bits, seen.named(#prefix "_shuffle_xor", seen.own ^ bits)) \
+    LANE_READ(prefix, scope, shuffle_up, COMMA const uint delta, seen.lane(seen.own - delta)) \
+    LANE_READ(prefix, scope, shuffle_down, COMMA const uint delta, seen.lane(seen.own + delta)) \
+    LANE_READ(prefix, scope, shuffle_rotate_up, COMMA const uint delta, seen.lane((seen.own + seen.width - delta % seen.width) % seen.width)) \
+    LANE_READ(prefix, scope, shuffle_rotate_down, COMMA const uint delta, seen.lane((seen.own + delta) % seen.width)) \
+    LANE_FILL(prefix, scope, up, place >= delta ? data.lane(seen.own - delta) : filling.lane(seen.own + span - delta)) \
     LANE_FILL(prefix, scope, down, place + delta < span ? data.lane(seen.own + delta) : filling.lane(seen.own + delta - span))
 
 LANE_FUNCTIONS(simd, emulation_scope_simdgroup)

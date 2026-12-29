@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <concepts>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -25,9 +26,8 @@ struct Answer {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto answered(std::invocable<void**> auto call) -> Answer {
-    void* error{};
-    const auto status = call(&error);
-    const std::unique_ptr<void, std::constant_wrapper<material_error_destroy>> held{error};
+    std::unique_ptr<void, std::constant_wrapper<material_error_destroy>> held;
+    const auto status = call(std::out_ptr(held));
     const auto describe = [&](material_diagnostic detail) { return Answer{.status = status, .refusal = detail.refusal, .message = detail.message, .place = detail.place}; };
     return held ? describe(material_error_read(held.get())) : Answer{.status = status};
 }
@@ -40,9 +40,9 @@ auto finished(std::invocable<void**> auto call) -> void {
 
 template <typename Made, auto Destroy>
 auto made_by(std::invocable<Made**, void**> auto call) -> std::unique_ptr<Made, std::constant_wrapper<Destroy>> {
-    Made* made{};
-    finished([&](void** error) { return call(&made, error); });
-    return std::unique_ptr<Made, std::constant_wrapper<Destroy>>{made};
+    std::unique_ptr<Made, std::constant_wrapper<Destroy>> made;
+    finished([&](void** error) { return call(std::out_ptr(made), error); });
+    return made;
 }
 
 inline auto library() -> const material_library& {

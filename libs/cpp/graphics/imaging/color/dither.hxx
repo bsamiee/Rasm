@@ -7,7 +7,6 @@
 #include <expected>
 #include <iterator>
 #include <ranges>
-#include <span>
 #include <utility>
 #include <vector>
 
@@ -40,9 +39,8 @@ inline auto passes_on(const imaging_error_diffusion& errors) -> std::expected<vo
 
 inline auto diffusion_reach(const imaging_error_diffusion& spread) -> std::array<std::uint32_t, 2> {
     constexpr std::uint32_t front = imaging_diffusion_front_rows;
-    const auto rows = std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(imaging_dither_palette_limit_weights)), 1U, [&](std::uint32_t held, std::uint32_t tap) {
-        return std::span{spread.weights}[tap] > 0.0F ? tap / spread.columns + 1U : held;
-    });
+    const auto last = std::ranges::find_last_if(spread.weights, [](float weight) static { return weight > 0.0F; });
+    const auto rows = last.empty() ? 1U : 1U + static_cast<std::uint32_t>(std::ranges::size(spread.weights) - last.size()) / spread.columns;
     return {front * (imaging_diffusion_front_run / 2U + spread.columns) + 2U * imaging_diffusion_front_line, front + rows};
 }
 

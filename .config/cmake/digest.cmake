@@ -11,7 +11,7 @@ list(TRANSFORM interface_include PREPEND "-I")
 list(TRANSFORM interface_headers PREPEND "-include;" OUTPUT_VARIABLE included)
 list(GET interface_headers 0 source)
 execute_process(
-    COMMAND "${clang}" ${deployment} -MM -MG -MT interface -w -x c -nostdlibinc ${interface_include} ${included} "${source}"
+    COMMAND "${clang}" ${deployment} -MM -MG -MT interface -x c -std=c2y -nostdlibinc ${interface_include} ${included} "${source}"
     OUTPUT_VARIABLE rule
     COMMAND_ERROR_IS_FATAL ANY
 )

@@ -605,7 +605,7 @@ inline auto material_bearing::Section::mean(const Outline_measure outline) const
 // --- [PRESSING]
 
 template <typename Press>
-[[gnu::always_inline]] static inline auto impressed(const Surface_state held, const material_bearing strength, const material_shrinkage& breaking, const float wetness, const Press press)
+[[gnu::always_inline]] static inline auto impressed(const Surface_state& held, const material_bearing strength, const material_shrinkage& breaking, const float wetness, const Press press)
     -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         constexpr float stiffer = 10.0F;

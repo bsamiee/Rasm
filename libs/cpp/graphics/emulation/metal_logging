@@ -25,12 +25,18 @@ public:
         for (; *left != '\0' && length < 30; ++left) {
             const bool counted = lanes && *left >= '0' && *left <= '9';
             lanes = lanes && counted ? lanes : *left == 'v';
-            if (!counted && !lanes) conversion[length++] = *left;
-            if (length > 1 && __builtin_strchr("diouxXeEfFgGaAcps", *left) != nullptr) break;
+            if (!counted && !lanes) {
+                conversion[length++] = *left;
+            }
+            if (length > 1 && __builtin_strchr("diouxXeEfFgGaAcps", *left) != nullptr) {
+                break;
+            }
         }
         left += *left != '\0' ? 1 : 0;
         for (int at = 0; at < lanes_v<T>; ++at) {
-            if (at > 0) write(",");
+            if (at > 0) {
+                write(",");
+            }
             write(conversion, passed(lane(value, at)));
         }
         literal();
@@ -59,7 +65,9 @@ private:
     }
 
     auto literal() -> void {
-        for (; *left != '\0' && (*left != '%' || left[1] == '%'); left += *left == '%' ? 2 : 1) write("%c", *left);
+        for (; *left != '\0' && (*left != '%' || left[1] == '%'); left += *left == '%' ? 2 : 1) {
+            write("%c", *left);
+        }
     }
 
     const char* left;

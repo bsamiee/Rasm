@@ -33,6 +33,7 @@
 #include "graphics/effects/particles/sprites.h"
 #include "graphics/effects/particles/sprites.hxx"
 #include "graphics/effects/seen_scene.hxx"
+#include "graphics/effects/volumes/lit_scene.h"
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hxx"
 #include "graphics/imaging/filters/downsampling.hxx"
@@ -46,7 +47,6 @@
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/evaluation.h"
-#include "graphics/shading/fields/field.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/limits.hxx"
 #include "graphics/shading/weather.h"
@@ -104,11 +104,6 @@ constexpr auto cloud_rainbow = cloud_places + std::uint32_t{effect_cloud_most_de
 static_assert(cloud_rainbow + 1U == effect_sky_role_lights && effect_sky_role_curtains < 64);
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-struct Span {
-    float least;
-    float most;
-};
 
 struct Crowd {
     float spacing;
@@ -303,20 +298,18 @@ auto following_of(const Seen_sky& sky, std::size_t deck) -> std::optional<effect
     return held.fields != nullptr ? std::optional{held} : sky.decks()[deck].world != 0U ? std::optional{effect_cloud_following{.cells = cells, .geographic = 1U}} : std::nullopt;
 }
 
-auto answers_of(const effect_cloud_following& following, std::size_t control) -> std::optional<Span> {
-    constexpr auto anywhere = Span{.least = -std::numeric_limits<float>::infinity(), .most = std::numeric_limits<float>::infinity()};
-    const auto chain = chain_of(following.fields).bytes;
-    return follower_of(chain, control).transform([&](std::size_t row) {
+auto range_of(const Seen_sky& sky, std::size_t deck, float stated, std::size_t control) -> std::ranges::minmax_result<float> {
+    const auto fields = following_of(sky, deck).value_or(effect_cloud_following{}).fields;
+    const auto chain = borrowed(static_cast<const std::byte*>(fields), scheduling::header_of(fields).bytes);
+    const std::ranges::minmax_result<float> fixed{stated, stated};
+    const auto range = [&](std::size_t row) {
         const auto follower = read_at<field_follower>(chain, row);
         const auto levels = std::views::indices(std::size_t{follower.knots})
-                            | std::views::transform([&](std::size_t knot) { return read_at<field_knot>(chain, row + follower.first + (knot * sizeof(field_knot))).value.x; })
-                            | std::ranges::to<std::vector>();
-        return levels.empty() ? anywhere : Span{.least = std::ranges::min(levels), .most = std::ranges::max(levels)};
-    });
-}
-
-auto range_of(const Seen_sky& sky, std::size_t deck, float stated, std::size_t control) -> Span {
-    return following_of(sky, deck).and_then([control](const effect_cloud_following& held) { return answers_of(held, control); }).value_or(Span{.least = stated, .most = stated});
+                            | std::views::transform([&](std::size_t knot) { return read_at<field_knot>(chain, row + follower.first + (knot * sizeof(field_knot))).value.x; });
+        constexpr auto infinity = std::numeric_limits<float>::infinity();
+        return levels.empty() ? std::ranges::minmax_result<float>{-infinity, infinity} : std::ranges::minmax(levels);
+    };
+    return chain.empty() ? fixed : follower_of(chain, control).transform(range).value_or(fixed);
 }
 
 // --- [NIGHT]
@@ -369,12 +362,13 @@ auto shaped(const Seen_sky& sky, const scheduling_request& request, std::uint32_
         return within(control, held ? 1.0 : 0.0, 1.0, 1.0, row);
     };
     const auto followed = following_of(sky, row - 1U).transform([&](const effect_cloud_following& held) {
-        return entry_within_limits<&effect_cloud_drawing::following>(held, row).and_then(
-            [&] { return data::outcomes::each(std::views::indices(chain_of(held.fields).pictures), [&](std::uint32_t slot) { return given("clouds.following.pictures", held.pictures + slot); }); });
+        return entry_within_limits<&effect_cloud_drawing::following>(held, row).and_then([&] {
+            return data::outcomes::each(std::views::indices(scheduling::header_of(held.fields).pictures), [&](std::uint32_t slot) { return given("clouds.following.pictures", held.pictures + slot); });
+        });
     });
     return every(bodied(stated, row),
-        stands(base.least, depth.least == 0.0F ? depth.most : depth.least),
-        stands(base.most, depth.most),
+        stands(base.min, depth.min == 0.0F ? depth.max : depth.min),
+        stands(base.max, depth.max),
         followed.value_or(std::expected<void, scheduling_refusal>{}),
         stated.world != 0U ? given("clouds.decks.world", stated.world) : std::expected<void, scheduling_refusal>{},
         within("decks.paint.look.colors", look.colors.handle, 0.0, 0.0, row),
@@ -405,7 +399,7 @@ auto drawable(const effect_sky_scene& scene) -> std::expected<void, scheduling_r
             within("bodies.direction", std::hypot(shown.direction.x, shown.direction.y, shown.direction.z), least_normal, greatest_finite, row));
     };
     const auto fog = [](const effect_sky_fog& painted, std::uint32_t row) static {
-        const auto read = chain_of(painted.fields).pictures;
+        const auto read = scheduling::header_of(painted.fields).pictures;
         return every(entry_within_limits<&effect_sky_scene::fogs>(painted, row),
             within("fogs.colors", painted.colors, 1U, effect_cloud_most_textures, row),
             within("fogs.glow", painted.glow, 0U, effect_cloud_most_textures, row),
@@ -521,22 +515,22 @@ auto strayed(const effect_cloud_edge& edge) -> float {
     return edge.billows.interface + (scraps * edge.mixing_depth * (1.0F + edge.leeward));
 }
 
-auto heights_of(const effect_cloud_deck& deck, Span base, Span depth) -> Span {
+auto heights_of(const effect_cloud_deck& deck, std::ranges::minmax_result<float> base, std::ranges::minmax_result<float> depth) -> std::ranges::minmax_result<float> {
     constexpr auto uneven = 3.0F;
     const auto rain = deck.matter.rain > 0.0F ? deck.matter.rain_reach : 0.0F;
     const auto reach = lift_of(deck.edge) + strayed(deck.edge);
     const auto stood = [&](float below, float above) {
-        return Span{.least = base.least - (uneven * deck.base_spread) - std::max(below, rain), .most = base.most + depth.most + (uneven * deck.base_spread) + reach + above};
+        return std::ranges::minmax_result<float>{.min = base.min - (uneven * deck.base_spread) - std::max(below, rain), .max = base.max + depth.max + (uneven * deck.base_spread) + reach + above};
     };
     const auto lined = [&] {
         const auto points = borrowed(deck.streaks.path.first, deck.streaks.path.count);
-        const auto height = [](const effect_cloud_station& station) static { return station.place.y; };
+        const auto [bottom, top] = std::ranges::minmax(points | std::views::transform([](const effect_cloud_station& station) static { return station.place.y; }));
         const auto radius = std::ranges::max(points | std::views::transform([](const effect_cloud_station& station) static { return std::abs(station.radius); }));
-        return Span{.least = std::ranges::min(points | std::views::transform(height)) - deck.depth, .most = std::ranges::max(points | std::views::transform(height)) + radius + reach};
+        return std::ranges::minmax_result<float>{.min = bottom - deck.depth, .max = top + radius + reach};
     };
     switch (deck.body) {
     case effect_cloud_body_updrafts:
-        return stood(0.0F, (deck.life.lasting > 0.0F ? cloud_lifting * depth.most : 0.0F) + (2.0F * deck.updrafts.cap));
+        return stood(0.0F, (deck.life.lasting > 0.0F ? cloud_lifting * depth.max : 0.0F) + (2.0F * deck.updrafts.cap));
     case effect_cloud_body_sheet:
         return stood(deck.sheet.hanging, 0.0F);
     case effect_cloud_body_streaks:
@@ -575,10 +569,10 @@ auto crowd_of(const effect_cloud_deck& deck) -> Crowd {
     }
 }
 
-auto turned_back(const effect_cloud_deck& deck, Span heights) -> float {
+auto turned_back(const effect_cloud_deck& deck, std::ranges::minmax_result<float> heights) -> float {
     constexpr auto drops = 0.13F;
     constexpr auto crystals = 0.23F;
-    const auto middle = std::midpoint(heights.least, heights.most);
+    const auto middle = std::midpoint(heights.min, heights.max);
     return middle > deck.matter.freezing + (0.5F * deck.matter.glaciation) ? crystals : drops;
 }
 
@@ -620,7 +614,7 @@ auto rows_of(const Seen_sky& sky) -> std::vector<Cloud_row> {
         const auto& deck = decks[index];
         return heights_of(deck, range_of(sky, index, deck.base_height, offsetof(effect_cloud_deck, base_height)), range_of(sky, index, deck.depth, offsetof(effect_cloud_deck, depth)));
     }) | std::ranges::to<std::vector>();
-    const auto reach = seen_to(sky, std::ranges::fold_left(heights | std::views::transform(&Span::most), 1.0F, std::ranges::max));
+    const auto reach = seen_to(sky, std::ranges::fold_left(heights | std::views::transform(&std::ranges::minmax_result<float>::max), 1.0F, std::ranges::max));
     return std::views::zip(std::views::indices(decks.size()), decks, heights) | std::views::transform([&](const auto& row) {
         const auto& [index, deck, held] = row;
         const bool spherical = deck.world != 0U || following_of(sky, index).value_or(effect_cloud_following{}).geographic != 0U;
@@ -632,7 +626,7 @@ auto rows_of(const Seen_sky& sky) -> std::vector<Cloud_row> {
         const bool lives = life.growing > 0.0F || life.lasting > 0.0F || life.staggered > 0.0F || life.begun != 0.0F;
         return Cloud_row{
             .deck = timed_deck(deck, sky.time),
-            .heights = {held.least, held.most},
+            .heights = {held.min, held.max},
             .travel = {carried.x - sky.eye.x, carried.y - sky.eye.y},
             .carried = carried,
             .shaded = {snapped(sky.eye.x - carried.x, step), snapped(sky.eye.y - carried.y, step)},

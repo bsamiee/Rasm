@@ -208,7 +208,7 @@ auto measured(const imaging_relief& asked, const scheduling_request& request) ->
         std::ranges::transform(std::views::iota(std::uint32_t{imaging_relief_role_mesh_positions}, std::uint32_t{imaging_relief_role_planes}), std::back_inserter(read), [&](std::uint32_t role) {
             return meshed ? plan.required(role, plan.picture(scheduling_format_any)) : Resource::none;
         });
-        plan.update(over("height_normals", reduces), target, {.resources = read, .records = {Record{}, Record{asked.domain}}}, writes(reduces));
+        plan.update(over("height_normals", reduces), target, {.resources = std::move(read), .records = {Record{}, Record{asked.domain}}}, writes(reduces));
         return target;
     };
     const auto normals = plan.holds(imaging_relief_role_normals) ? plan.supplied(imaging_relief_role_normals) : shaded();
@@ -242,6 +242,7 @@ auto measured(const imaging_relief& asked, const scheduling_request& request) ->
     // --- [TRANSPORT]
 
     std::vector<scheduling_argument> arguments{};
+    arguments.reserve(2UZ * (planes.size() + 1UZ));
     std::ranges::transform(planes, std::back_inserter(arguments), [&](std::uint32_t index) {
         return texture(index, wanted(index) ? plan.result(imaging_relief_role_carried + index, plan.picture(scheduling_format_any)) : Resource::none, writes());
     });

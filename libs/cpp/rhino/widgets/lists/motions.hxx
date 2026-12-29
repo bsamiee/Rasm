@@ -178,6 +178,8 @@ auto motion_value_of(const Reader& reader, const rhino_motion& motion, std::size
 
 auto station_of(const Reader& reader, const rhino_motion& motion) -> ON_Plane;
 
+auto along_track(const Reader& reader, const rhino_motion& motion, const ON_Plane& plane, double value, bool follows) -> std::optional<ON_Xform>;
+
 auto pull_of(const Reader& reader) -> ON_2dVector;
 
 auto motion_of(const Reader& reader, const rhino_motion& motion, std::span<const double> values) -> ON_Xform;

@@ -90,8 +90,8 @@ TEST_CASE("A color moves from one white to another as CAT16 states, and stays wh
     constexpr packed_float3 illuminant_a{.x = 1.0985F, .y = 1.0F, .z = 0.35585F};
     constexpr packed_float3 illuminant_d65{.x = 0.95047F, .y = 1.0F, .z = 1.08883F};
     constexpr packed_float3 color{.x = 0.3F, .y = 0.4F, .z = 0.2F};
-    constexpr packed_float3 adapted{.x = 0.262814F, .y = 0.402911F, .z = 0.59809F};
-    const auto [from, adaptation, want] = GENERATE_COPY(table<packed_float3, float, packed_float3>({{color, 1.0F, adapted}, {illuminant_a, 1.0F, illuminant_d65}, {color, 0.0F, color}}));
+    const auto [from, adaptation, want] =
+        GENERATE_COPY(table<packed_float3, float, packed_float3>({{color, 1.0F, {0.262814F, 0.402911F, 0.59809F}}, {illuminant_a, 1.0F, illuminant_d65}, {color, 0.0F, color}}));
     CAPTURE(adaptation);
     const auto moved = std::bit_cast<std::array<float, 3>>(shading_white_converted(from, illuminant_a, illuminant_d65, adaptation));
     CHECK_THAT(moved, Catch::Matchers::RangeEquals(std::bit_cast<std::array<float, 3>>(want), test::Tolerance{1e-4}));

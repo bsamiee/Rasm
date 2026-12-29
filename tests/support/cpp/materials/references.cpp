@@ -55,9 +55,9 @@ auto statistics_of(const std::vector<std::optional<float>>& row) -> Appearance {
 auto row_of(const Appearance& surface) -> std::vector<std::optional<float>> {
     const auto rounded = [](float value) static {
         const auto text = std::format("{:.4g}", value);
-        float result{};
-        const auto read = std::from_chars(std::to_address(text.begin()), std::to_address(text.end()), result);
-        return read.ec == std::errc{} && std::isfinite(result) ? std::optional{result} : std::nullopt;
+        float parsed{};
+        const auto result = std::from_chars(text.data(), std::to_address(text.end()), parsed);
+        return result.ec == std::errc{} && std::isfinite(parsed) ? std::optional{parsed} : std::nullopt;
     };
     return std::bit_cast<std::array<float, statistic_count>>(surface) | std::views::transform(rounded) | std::ranges::to<std::vector>();
 }

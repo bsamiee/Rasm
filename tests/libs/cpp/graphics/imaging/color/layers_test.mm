@@ -98,7 +98,7 @@ struct Pairs {
           source(stage.plane([this](std::uint32_t x, std::uint32_t) { return over[x]; })) {}
 
     auto joined(const Layering& by) const -> std::vector<std::array<float, 4>> {
-        return stacked(stage, std::array{laid(by)}, {{imaging_layers_role_ground, ground}, {imaging_layers_role_laid, source}});
+        return stacked(stage, std::array{laid(by)}, {{.role = imaging_layers_role_ground, .object = ground}, {.role = imaging_layers_role_laid, .object = source}});
     }
 
     auto each(const Layering& by, auto visit) const -> void {
@@ -128,7 +128,7 @@ TEST_CASE("Separable blends follow the channel laws the W3C and Photoshop publis
         {{shading_blend_mode_multiply, [](double under, double over) { return under * over; }},
             {shading_blend_mode_screen, [](double under, double over) { return 1 - (1 - under) * (1 - over); }},
             {shading_blend_mode_overlay, overlay},
-            {shading_blend_mode_hard_light, [](double under, double over) { return overlay(over, under); }},
+            {shading_blend_mode_hard_light, [](double background, double source) { return overlay(source, background); }},
             {shading_blend_mode_soft_light,
                 [](double under, double over) {
                     const double lifted = under <= 0.25 ? ((16 * under - 12) * under + 4) * under : std::sqrt(under);
@@ -212,7 +212,7 @@ TEST_CASE("Porter-Duff operators weigh each layer by the coverage of the other, 
         std::ranges::for_each(operators, [&](const auto& row) {
             const auto& [alpha, source_alone, source_shared, backdrop_alone, backdrop_shared] = row;
             pairs.each({.mode = mode, .opacity = opacity, .alpha = alpha}, [&](const auto& under, const auto& over, const auto& pixel) {
-                const double covered = double(under[3]);
+                const auto covered = double{under[3]};
                 const double covers = double(opacity) * double(over[3]);
                 const double kept = covers * std::lerp(source_alone, source_shared, covered);
                 const double left = covered * std::lerp(backdrop_alone, backdrop_shared, covers);
@@ -275,7 +275,7 @@ TEST_CASE("Blends of unbounded light rise with both layers and without a step ac
     @autoreleasepool {
         const auto drawn = Pairs{levels, levels}.joined({.mode = mode, .space = scene_light});
         const auto smooth = [&](std::size_t at, std::size_t next, std::size_t step) {
-            const double level = double(drawn[at][0]);
+            const auto level = double{drawn[at][0]};
             const double rise = double(drawn[next][0]) - level;
             const double added = double(levels[step + 1][0]) - double(levels[step][0]);
             return level >= 0 && rise >= level * -1e-5 && rise <= level * (std::exp2(2.5 / per_stop) - 1) + added;
@@ -387,13 +387,14 @@ TEST_CASE("Layers drawn at once match the same layers written to a texture betwe
         const auto page = stage.plane([&](std::uint32_t x, std::uint32_t) { return ground[x]; });
         const auto stain = stage.plane(flat({0.125F, 0.25F, 0.375F, 0.5F}));
         const auto glow = stage.plane(flat({4.0F, 0.5F, 0.25F, 0.0F}));
-        const auto between = stacked(stage, std::array{faint(shading_blend_mode_multiply, 1U)}, {{imaging_layers_role_ground, page}, {imaging_layers_role_laid, stain}});
+        const auto between =
+            stacked(stage, std::array{faint(shading_blend_mode_multiply, 1U)}, {{.role = imaging_layers_role_ground, .object = page}, {.role = imaging_layers_role_laid, .object = stain}});
         const auto apart = stacked(stage,
             std::array{faint(shading_blend_mode_normal, 1U)},
-            {{imaging_layers_role_ground, stage.plane([&](std::uint32_t x, std::uint32_t) { return between[x]; })}, {imaging_layers_role_laid, glow}});
+            {{.role = imaging_layers_role_ground, .object = stage.plane([&](std::uint32_t x, std::uint32_t) { return between[x]; })}, {.role = imaging_layers_role_laid, .object = glow}});
         CHECK(stacked(stage,
                   std::array{faint(shading_blend_mode_multiply, 1U), faint(shading_blend_mode_normal, 2U)},
-                  {{imaging_layers_role_ground, page}, {imaging_layers_role_laid, stain}, {imaging_layers_role_laid + 1U, glow}})
+                  {{.role = imaging_layers_role_ground, .object = page}, {.role = imaging_layers_role_laid, .object = stain}, {.role = imaging_layers_role_laid + 1U, .object = glow}})
               == apart);
     }
 }
@@ -432,8 +433,9 @@ TEST_CASE("Colored glass tints what lies within its own extent, by its frame or 
         stage.run(imaging_layers_plan,
             stack,
             {.role = imaging_layers_role_picture, .object = finished},
-            {{imaging_layers_role_laid, stage.plane({2U, 1U}, flat(glow))}, {imaging_layers_role_laid + 1U, stage.plane({2U, 1U}, flat(dye))}});
-        const auto drawn = stage.texels(finished);
+            {{.role = imaging_layers_role_laid, .object = stage.plane({.width = 2U, .height = 1U}, flat(glow))},
+                {.role = imaging_layers_role_laid + 1U, .object = stage.plane({.width = 2U, .height = 1U}, flat(dye))}});
+        const auto drawn = Operation_stage::texels(finished);
         std::ranges::for_each(std::views::indices(drawn.size()), [&](std::size_t x) {
             CAPTURE(x);
             CHECK_THAT(drawn[x], Catch::Matchers::RangeEquals((x >= 2U) == placed ? tinted : beneath, test::Tolerance{1e-6}));
@@ -459,7 +461,9 @@ TEST_CASE("A key on the canvas sees what the layers below laid, and a ramp on a 
         const Operation_stage stage{shown.size(), 1U};
         const auto drawn = stacked(stage,
             std::array{laid(), title(-4, 1U), title(-7, 2U)},
-            {{imaging_layers_role_ground, stage.plane(flat(dark))}, {imaging_layers_role_laid, stage.plane({4U, 1U}, flat(lamp))}, {imaging_layers_role_laid + 1U, stage.plane({2U, 1U}, flat(ink))}},
+            {{.role = imaging_layers_role_ground, .object = stage.plane(flat(dark))},
+                {.role = imaging_layers_role_laid, .object = stage.plane({.width = 4U, .height = 1U}, flat(lamp))},
+                {.role = imaging_layers_role_laid + 1U, .object = stage.plane({.width = 2U, .height = 1U}, flat(ink))}},
             std::array<const void*, 2>{lit.data(), right.data()});
         CHECK_THAT(drawn | std::views::join, Catch::Matchers::RangeEquals(shown | std::views::join, test::Tolerance{1e-6}));
     }

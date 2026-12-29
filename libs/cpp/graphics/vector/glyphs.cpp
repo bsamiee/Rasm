@@ -1,20 +1,16 @@
 #include "glyphs.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <functional>
-#include <numeric>
 #include <ranges>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
-#include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "drawings.hxx"
 #include "graphics/scheduling/limits.hxx"
@@ -97,23 +93,6 @@ auto lettered(const vector_paths& paths, float flatness) -> Glyph_set {
     return set;
 }
 
-MEANING("Channels each piece of a contour counts in, one bit each. All between two corners share a pair, and pieces that meet at a corner share one channel") auto channels_of(
-    std::span<const Quadratic> contour, double corner) -> std::vector<std::uint32_t> {
-    constexpr std::array pairs{0b011U, 0b110U, 0b101U};
-    std::vector<std::uint32_t> passed(contour.size());
-    std::ranges::transform(std::views::indices(contour.size()), passed.begin(), [&](std::size_t at) {
-        const auto arriving = contour[at].arriving();
-        const auto leaving = contour[(at + 1UZ) % contour.size()].leaving();
-        return std::abs(std::atan2(arriving.x * leaving.y - arriving.y * leaving.x, simd_dot(arriving, leaving))) > corner ? 1U : 0U;
-    });
-    const auto corners = std::ranges::fold_left(passed, 0U, std::plus{});
-    const auto last = corners > 0U ? (corners - 1U) % pairs.size() : 0UZ;
-    const auto seam = corners < 2U ? 0b111U : pairs[last == 0UZ ? 1UZ : last];
-    std::exclusive_scan(passed.begin(), passed.end(), passed.begin(), 0U);
-    std::ranges::transform(passed, passed.begin(), [&](std::uint32_t turned) { return turned == 0U || turned == corners ? seam : pairs[(turned - 1U) % pairs.size()]; });
-    return passed;
-}
-
 auto snapped(const Quadratic& piece) -> Quadratic {
     constexpr auto steps = double{vector_pixel_steps};
     const auto place = [](simd_double2 at) static { return simd_double2{std::rint(at.x * steps) / steps, std::rint(at.y * steps) / steps}; };
@@ -137,7 +116,12 @@ auto tiled(const vector_paths& paths, const vector_distance_atlas& atlas, float 
     const auto place = [&](simd_double2 at) -> simd_double2 { return origin + scale * at; };
     Outline_tree made{.seam = 0x1p-7F};
     std::ranges::for_each(drawn, [&](const std::vector<Quadratic>& contour) {
-        std::ranges::for_each(std::views::zip(contour, channels_of(contour, double{corner})), [&](const auto& row) {
+        const auto turns = [&](std::size_t at) {
+            const auto arriving = contour[at].arriving();
+            const auto leaving = contour[(at + 1UZ) % contour.size()].leaving();
+            return std::abs(std::atan2(arriving.x * leaving.y - arriving.y * leaving.x, simd_dot(arriving, leaving))) > double{corner};
+        };
+        std::ranges::for_each(std::views::zip(contour, channels_of(contour.size(), turns)), [&](const auto& row) {
             const auto& [piece, channels] = row;
             const auto placed = snapped({.start = place(piece.start), .control = place(piece.control), .end = place(piece.end)});
             const auto count = 2 * std::max(static_cast<int>(std::ceil(simd_reduce_max(placed.high() - placed.low()) / leaf_side)), 1);

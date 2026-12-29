@@ -5,6 +5,7 @@
 #include "drawings.h"
 #include "drawings.hxx"
 #include "graphics/shading/color/blending.h"
+#include "graphics/shading/fields/paths.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -247,6 +248,7 @@ struct Outline_arc_writer {
     device vector_totals& totals;
     uint capacity;
     uint placed;
+    uint channels;
 
     [[gnu::noinline]] auto operator()(const Quadratic_curve traced) const -> void {
         const float2 start = snap_to_subpixel_grid(traced.start);
@@ -256,7 +258,7 @@ struct Outline_arc_writer {
         const float2 control = high.x < region.low.x ? 0.5F * (start + end) : traced.control;
         const auto stored = [&] {
             const uint slot = increment_count(totals.found.arcs, totals.most);
-            slot < capacity ? void(arcs[slot] = {packed_float2(start), packed_float2(control), packed_float2(end), placed}) : void();
+            slot < capacity ? void(arcs[slot] = {packed_float2(start), packed_float2(control), packed_float2(end), placed, channels}) : void();
         };
         metal::any(low != high) && metal::all(low <= region.high) && high.y >= region.low.y ? stored() : void();
     }
@@ -507,19 +509,20 @@ struct Clip_cover {
         const device vector_curve* const curves = rows.curves();
         const Placed_outline outline = Placed_outline::of(shape);
         const float flatness = metal::max(window.flatness, 1.0F / float(vector_pixel_steps));
-        const Outline_arc_writer sink{outline.region, arcs, totals, window.room.arcs, piece.placed};
+        const vector_span span = rows.drawing.rows<vector_span>(rows.drawing.header().spans)[piece.curve];
+        const auto sink = [&](const uint channels) { return Outline_arc_writer{outline.region, arcs, totals, window.room.arcs, piece.placed, channels}; };
         const auto filled = [&] {
-            const vector_contour contour = rows.contour_of(piece.curve);
+            const vector_contour contour = rows.drawing.rows<vector_contour>(rows.drawing.header().contours)[span.contour];
             const Cubic_curve curve = cubic_curve(curves[piece.curve]);
-            const Outline_tracer tracer{outline.projection, flatness, sink};
-            tracer.fill(curve, outline.region);
-            piece.curve + 1U == contour.first_curve + contour.curve_count ? tracer.side(curve.end, float2(curves[contour.first_curve].start)) : void();
+            Outline_tracer{outline.projection, flatness, sink(span.channels)}.fill(curve, outline.region);
+            piece.curve + 1U == contour.first_curve + contour.curve_count ? Outline_tracer{outline.projection, flatness, sink(span.closing)}.side(curve.end, float2(curves[contour.first_curve].start))
+                                                                          : void();
         };
         const auto stroked = [&] {
             const device vector_station* const stations = rows.drawing.rows<vector_station>(rows.drawing.header().stations);
             const Placed_stroke held =
                 Placed_stroke::of(rows.source(shape, item.first_curve), rows.drawing.strokes()[item.stroke], stations, piece, rows.frame(shape, rows.drawing.strokes()[item.stroke], window));
-            Outline_tracer{held.frame.shown(), flatness, sink}.stroke(held, shape.seed, outline.region);
+            Outline_tracer{held.frame.shown(), flatness, sink(span.channels)}.stroke(held, shape.seed, outline.region);
         };
         item.stroke != vector_none ? stroked() : filled();
     };
@@ -550,7 +553,9 @@ struct Clip_cover {
             const auto stored = [&] {
                 const uint slot = increment_count(totals.found.middles, totals.most);
                 const float side = run.half_width.x + run.half_width.y < 0.0F ? -1.0F : 1.0F;
-                slot < window.room.middles ? void(middles[slot] = {packed_float2(arc.start), packed_float2(arc.control), packed_float2(arc.end), run.along, packed_float2(half_width), side}) : void();
+                slot < window.room.middles
+                    ? void(middles[slot] = {packed_float2(arc.start), packed_float2(arc.control), packed_float2(arc.end), run.along, packed_float2(half_width), side, field_none})
+                    : void();
             };
             near ? stored() : void();
         };
@@ -915,7 +920,9 @@ struct Clip_cover {
             const Tile_region region{levels, placed, strips, references, {drawing}, {window, tiles, segments, nullptr}, lists[tile_index(window, tile)], tile};
             const auto kept = [&](const Quadratic_curve run) {
                 const uint slot = increment_count(totals.found.edges, totals.most);
-                slot < window.room.edges ? void(edges[slot] = {packed_float2(run.start), packed_float2(run.control), packed_float2(run.end), packed_float2(0.0F), packed_float2(0.0F), 1.0F}) : void();
+                slot < window.room.edges
+                    ? void(edges[slot] = {packed_float2(run.start), packed_float2(run.control), packed_float2(run.end), packed_float2(0.0F), packed_float2(0.0F), 1.0F, held.channels})
+                    : void();
             };
             (region.list.count > 0U && metal::any(arc.start != arc.end) && !region.whole()) ? Edge_search{region, arc, index}(kept) : void();
         };

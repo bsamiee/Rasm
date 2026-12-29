@@ -12,7 +12,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <vector>
 
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
@@ -105,8 +104,10 @@ auto pooled(Plan& plan, const Multigrid::Level& fine, const std::array<std::uint
 
 auto coarsenable(std::uint32_t length) -> std::uint32_t {
     const auto settles = [](std::uint32_t count) static {
-        const auto steps = std::views::indices(std::numeric_limits<std::uint32_t>::digits);
-        const auto least = std::ranges::fold_left(steps, count, [](std::uint32_t held, int) static { return held > longest_bottom ? fewer(held) : held; });
+        const auto least = data::outcomes::iterate(count, [](std::uint32_t held) static {
+            const auto next = fewer(held);
+            return held > longest_bottom && next < held ? std::optional{next} : std::nullopt;
+        });
         return least % 2U == 0U && least <= longest_bottom;
     };
     return *std::ranges::find_if(std::views::iota(length), settles);
@@ -115,20 +116,14 @@ auto coarsenable(std::uint32_t length) -> std::uint32_t {
 // --- [MULTIGRID]
 
 Multigrid::Multigrid(Plan& plan, const multigrid_box& box, const Level& finest, float reach)
-    : box_{box},
-      levels_{data::outcomes::iterate(std::vector{finest},
-          [&](const std::vector<Level>& held) {
-              const auto& cells = held.back().cells;
-              const auto less = coarser(box, cells);
-              const bool settled = fits(held.back()) || local(box, held.back(), reach);
-              const auto next = [&] {
-                  auto levels = held;
-                  levels.push_back(pooled(plan, held.back(), less));
-                  return levels;
-              };
-              return settled || less == cells ? std::nullopt : std::optional{next()};
-          })},
-      local_{local(box, levels_.back(), reach) || !fits(levels_.back())} {}
+    : box_{box} {
+    const auto bottom = data::outcomes::iterate(finest, [&](const Level& level) {
+        levels_.push_back(level);
+        const auto less = coarser(box, level.cells);
+        return fits(level) || local(box, level, reach) || less == level.cells ? std::nullopt : std::optional{pooled(plan, level, less)};
+    });
+    local_ = local(box, bottom, reach) || !fits(bottom);
+}
 
 auto Multigrid::solve(Plan& plan, const Equation& equation, std::uint32_t cycles) const -> void {
     std::ranges::for_each(std::views::indices(local_ && levels_.size() == 1U ? 1U : cycles), [&](std::uint32_t) { cycle(plan, equation, true); });
@@ -137,9 +132,6 @@ auto Multigrid::solve(Plan& plan, const Equation& equation, std::uint32_t cycles
 auto Multigrid::steer(Plan& plan, const Equation& equation, std::uint32_t cycles) const -> void {
     const auto& finest = levels_.front();
     const auto made = [&] { return plan.scratch(held_by(finest, scheduling_format_r32_float)); };
-    const auto run = [&](scheduling_pass pass, const std::vector<Resource>& targets, const Reads& reads, scheduling_access access = scheduling_access_updated) {
-        plan.update(over(pass, finest.cells), targets, reads, access);
-    };
     const auto tiles = [](std::uint32_t width) static { return (width + multigrid_tile - 1U) / multigrid_tile; };
     const auto count = tiles(finest.cells[0]) * tiles(finest.cells[1]) * finest.cells[2];
     const auto pieces = plan.scratch(buffer(count * sizeof(packed_float2)));
@@ -160,18 +152,20 @@ auto Multigrid::steer(Plan& plan, const Equation& equation, std::uint32_t cycles
     const auto advance = [&] {
         summed(
             named(finest, "imaging_multigrid_measure_deep", "imaging_multigrid_measure"), sums, curved, {.resources = {way, equation.source, finest.faces, finest.drains}, .records = {Record{box_}}});
-        run(named(finest, "imaging_multigrid_advance_deep", "imaging_multigrid_advance"), {equation.solution, equation.source}, {.resources = {way, curved, sums}});
+        plan.update(
+            over(named(finest, "imaging_multigrid_advance_deep", "imaging_multigrid_advance"), finest.cells), std::array{equation.solution, equation.source}, {.resources = {way, curved, sums}});
     };
     const auto turned = [&](std::uint32_t) {
         const auto change = made();
         cycle(plan, {.solution = change, .source = equation.source}, false);
         const auto aligned = plan.scratch(buffer(sizeof(packed_float2)));
         summed(named(finest, "imaging_multigrid_align_deep", "imaging_multigrid_align"), aligned, Resource::none, {.resources = {change, curved}});
-        run(named(finest, "imaging_multigrid_search_deep", "imaging_multigrid_search"), {way}, {.resources = {change, aligned, sums}});
+        plan.update(over(named(finest, "imaging_multigrid_search_deep", "imaging_multigrid_search"), finest.cells), way, {.resources = {change, aligned, sums}});
         advance();
     };
-    std::ranges::for_each(std::views::repeat(equation, finest.kind == scheduling_resource_kind_volume ? 1 : 0),
-        [&](const Equation& guess) { run({.function = "imaging_multigrid_residual"}, {guess.source}, {.resources = {guess.solution, finest.faces, finest.drains}, .records = {Record{box_}}}); });
+    std::ranges::for_each(std::views::repeat(equation, finest.kind == scheduling_resource_kind_volume ? 1 : 0), [&](const Equation& guess) {
+        plan.update(over({.function = "imaging_multigrid_residual"}, finest.cells), guess.source, {.resources = {guess.solution, finest.faces, finest.drains}, .records = {Record{box_}}});
+    });
     cycle(plan, {.solution = way, .source = equation.source}, false);
     advance();
     std::ranges::for_each(std::views::iota(1U, cycles), turned);

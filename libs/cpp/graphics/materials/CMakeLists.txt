@@ -10,7 +10,8 @@ find_package(utf8proc CONFIG REQUIRED GLOBAL)
 # --- [PATHS] ----------------------------------------------------------------------------
 
 file(GLOB_RECURSE portable CONFIGURE_DEPENDS "*.cpp")
-list(FILTER portable EXCLUDE REGEX "/processor/")
+file(GLOB_RECURSE processor CONFIGURE_DEPENDS "processor/*.cpp")
+list(REMOVE_ITEM portable ${processor})
 file(GLOB_RECURSE metal_host CONFIGURE_DEPENDS "*.mm")
 set(shared_host ${metal_host})
 list(FILTER shared_host EXCLUDE REGEX "/(opening|scene)\\.mm$")
@@ -62,7 +63,7 @@ set(lowered
 )
 list(FILTER lowered EXCLUDE REGEX "/materials/scene\\.metal$")
 target_compile_options(${PROJECT_NAME}-processor PRIVATE "$<$<CONFIG:Debug>:-Og>")
-target_sources(${PROJECT_NAME}-processor PRIVATE processor/opening.cpp processor/printing.cpp processor/refusals.cpp PUBLIC FILE_SET HEADERS FILES processor/printing.h)
+target_sources(${PROJECT_NAME}-processor PRIVATE ${processor} PUBLIC FILE_SET HEADERS FILES processor/printing.h)
 target_metal_host_sources(${PROJECT_NAME}-processor ${shared_host})
 target_metal_sources(${PROJECT_NAME}-processor SOURCES ${lowered} FUNCTIONS ${PROJECT_NAME}-processor INCLUDES "${native_include_root}")
 target_link_libraries(${PROJECT_NAME}-processor PRIVATE rasm-scheduling-processor)

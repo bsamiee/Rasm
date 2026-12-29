@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <limits>
 #include <ranges>
 #include <span>
@@ -101,9 +102,9 @@ auto over_bed(const effect_water_scene& scene, const shading_camera_view& whole,
 
     const auto window = [&](float side) {
         const auto cell = side / cells;
-        return std::ranges::fold_left(rays, Bounds{{far, far}, {-far, -far}}, [&](Bounds held, const Sight& sight) {
+        return std::ranges::fold_left(rays, Bounds{.low = {far, far}, .high = {-far, -far}}, [&](Bounds held, const Sight& sight) {
             const auto point = sight.bed(cell);
-            return Bounds{simd_min(held.low, point), simd_max(held.high, point)};
+            return Bounds{.low = simd_min(held.low, point), .high = simd_max(held.high, point)};
         });
     };
     const auto scale = parallel ? 1.0F : std::abs(eye.y - scene.level) + depth;

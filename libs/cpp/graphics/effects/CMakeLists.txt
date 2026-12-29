@@ -9,6 +9,6 @@ target_limits(${PROJECT_NAME})
 target_presets(${PROJECT_NAME})
 target_link_libraries(
     ${PROJECT_NAME}
-    PUBLIC rasm-charts rasm-imaging rasm-parameters rasm-reconstruction rasm-scheduling-abi rasm-shading rasm-viewport
+    PUBLIC rasm-charts rasm-imaging rasm-parameters rasm-reconstruction rasm-scheduling-abi rasm-shading rasm-vector rasm-viewport
     PRIVATE rasm-outcomes
 )
