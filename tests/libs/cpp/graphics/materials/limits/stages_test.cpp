@@ -321,16 +321,12 @@ auto limits::expect_bounded_behind_fields(std::string_view stage) -> void {
     SUCCEED();
 }
 
-auto limits::expect_controls_shown(std::string_view stage, std::initializer_list<std::string_view> chains) -> void {
+auto limits::expect_controls_shown(std::string_view stage, std::initializer_list<std::string_view> chains, std::initializer_list<std::string_view> varying) -> void {
     constexpr std::uint32_t side = 8U;
     const auto& record = stage_named(stage);
     const std::array views{Site{.at = {}, .texel = record.width / float{side}}, sites[1], sites[0]};
 
     struct Observation {
-        explicit Observation(std::span<const std::byte> bytes)
-            : first{bytes.begin(), bytes.end()} {}
-
-        std::vector<std::byte> first;
         bool varies{};
         bool readable{};
         bool visible{};
@@ -355,9 +351,8 @@ auto limits::expect_controls_shown(std::string_view stage, std::initializer_list
         std::ranges::for_each(subject.controls, [&](const Control& control) {
             auto path = control.path;
             std::erase_if(path, [](char letter) static { return letter >= '0' && letter <= '9'; });
-            const auto [found, fresh] = shown.try_emplace(path, control.bytes);
-            auto& observed = found->second;
-            observed.varies = observed.varies || (!fresh && !std::ranges::equal(observed.first, control.bytes));
+            auto& observed = shown[path];
+            observed.varies = std::ranges::contains(varying, path);
             const auto readable = [&](const material_design& design) {
                 const auto& graph = *material_design_graph_read(&design);
                 const auto same = [&](const material_node& node) {

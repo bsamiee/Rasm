@@ -99,6 +99,8 @@ auto field_failure(std::span<const Node> fields, const field_lowered& answer) ->
 
 auto lowerable(const Catalog& catalog, std::span<const Node> stages, std::span<const Node> fields) -> std::expected<void, scheduling::Failure>;
 
+auto settled(std::span<const Node> fields, const field_control& control, std::span<std::byte> row) -> std::expected<void, scheduling::Failure>;
+
 auto settled(std::span<const field_node> fields, std::span<const field_control> controls, Record_bytes record) -> std::expected<Record_bytes, scheduling::Failure>;
 
 auto with_made_lists(const Definition& definition, Record_bytes record, const std::string& place) -> std::expected<Record_bytes, scheduling::Failure>;

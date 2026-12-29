@@ -1194,30 +1194,38 @@ struct Writer {
                                                                              : std::expected<std::uint32_t, Refusal>{number};
             };
             const auto keep = [&](std::uint32_t number) {
-                return laid(follower.response, parameter, follower.lanes, joined(spot, "knots")).transform([&](const Laid_response& answer) {
+                return laid(follower.response, parameter, follower.lanes, joined(spot, "knots")).and_then([&](const Laid_response& answer) {
                     const auto cases = borrowed(parameter.cases, parameter.case_count);
                     const auto [least, most] = cases.empty() ? std::ranges::min_max_result<double>{parameter.least, parameter.most}
                                                              : std::ranges::minmax(cases | std::views::transform([](const material_case& choice) static { return static_cast<double>(choice.value); }));
                     const float high = static_cast<float>(most);
-                    (follower.follows ? made.control_lists : made.held_lists).push_back(answer.list);
-                    (follower.follows ? made.controls : made.held)
-                        .push_back({
-                            .response = answer.response,
-                            .field = number,
-                            .lane = follower.lane,
-                            .reach = reach,
-                            .offset = static_cast<std::uint32_t>(offset),
-                            .lanes = follower.lanes,
-                            .scalar = parameter.scalar,
-                            .rows = row.list,
-                            .row = row.index,
-                            .least = static_cast<float>(least),
-                            .most = double{high} > most ? std::nextafter(high, 0.0F) : high,
-                        });
+                    field_control control{
+                        .response = answer.response,
+                        .field = number,
+                        .lane = follower.lane,
+                        .reach = reach,
+                        .offset = static_cast<std::uint32_t>(offset),
+                        .lanes = follower.lanes,
+                        .scalar = parameter.scalar,
+                        .rows = row.list,
+                        .row = row.index,
+                        .least = static_cast<float>(least),
+                        .most = double{high} > most ? std::nextafter(high, 0.0F) : high,
+                    };
+                    const auto nested = [&] {
+                        const void* const knots = answer.list == 0U ? nullptr : made.lists[answer.list - 1U].data();
+                        control.response.knots.first = static_cast<const field_knot*>(knots);
+                        return settled(numbering.get().fields(), control, made.lists[at.list - 1U]).transform_error([](scheduling::Failure error) static { return Refusal{std::move(error)}; });
+                    };
+                    const auto attach = [&] {
+                        (follower.follows ? made.control_lists : made.held_lists).push_back(answer.list);
+                        (follower.follows ? made.controls : made.held).push_back(control);
+                        return accepted();
+                    };
+                    return at.list != 0U && row.list == 0U ? follower.follows ? nested() : accepted() : attach();
                 });
             };
-            return at.list != 0U && row.list == 0U ? refused(material_refusal_unfit, spot, "lies in a list inside a list, where no control follows a field")
-                                                   : numbering.get().field(follower.source, field).and_then(fitting).and_then(keep);
+            return numbering.get().field(follower.source, field).and_then(fitting).and_then(keep);
         };
         return !held.name.empty() ? named()
                                   : each(std::views::indices(parameter.lanes), lane).and_then([&] { return each(limited ? std::span{held.followers} : std::span<const Follower>{}, followed); });

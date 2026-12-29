@@ -450,6 +450,14 @@ auto lowerable(const Catalog& catalog, std::span<const Node> stages, std::span<c
         .transform_error([&](const field_lowered& answer) { return field_failure(fields, answer); });
 }
 
+auto settled(std::span<const Node> fields, const field_control& control, std::span<std::byte> row) -> std::expected<void, Failure> {
+    const auto nodes = field_nodes(described(fields.first(control.field)));
+    const field_storage storage{.record = row.data()};
+    return accepted(lowered(graph_of(nodes), std::span{&control, 1UZ}, {}, storage)).transform([](const field_lowered&) static {}).transform_error([&](const field_lowered& answer) {
+        return field_failure(fields, answer);
+    });
+}
+
 auto settled(std::span<const field_node> fields, std::span<const field_control> controls, Record_bytes record) -> std::expected<Record_bytes, Failure> {
     const auto lists = record.links | std::views::filter([](const List_link& link) static { return link.block == 0U; }) | std::views::transform([&](const List_link& link) {
         auto& rows = record.lists[link.target - 1U];
