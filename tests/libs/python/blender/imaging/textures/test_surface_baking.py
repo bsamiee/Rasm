@@ -52,11 +52,13 @@ def test_a_listing_of_other_headers_opens_no_library(built: Path, tmp_path: Path
 def test_a_control_follows_its_picture_and_leaves_the_others_alone(library: MaterialLibrary) -> None:
     """Read each quarter of a picture at its own corner of the surface, between the control's ends."""
     quarters = numpy.array([[0.0, 1.0], [0.25, 0.75]], numpy.float32).repeat(16, axis=0).repeat(16, axis=1)[..., None]
-    roughness = Varying({"stage": "field_picture", "picture": quarters}, ((0.0, 0.2), (1.0, 0.6)), blend="linear")
+    edge, size = "clamp", quarters.shape[0]
+    roughness = Varying({"stage": "field_picture", "picture": quarters, "sides": (edge,) * 3}, ((0.0, 0.2), (1.0, 0.6)), blend="linear")
     design = settled(Design.read(library, {"formed": [{"stage": "material_texture", "base": "photograph", "roughness": roughness}]}))
-    raster = settled(design.program().bind(lambda program: program.raster(Tile(texels=32, width=0.032, across="clamp", down="clamp"))))
+    tile = Tile(texels=size, pitch=0.001, across=edge, down=edge)
+    raster = settled(design.program().bind(lambda program: program.raster(tile)))
     maps = settled(raster.maps(("specular_roughness", "specular_ior")))
-    numpy.testing.assert_allclose(maps["specular_roughness"][::31, ::31, 0], [[0.2, 0.6], [0.3, 0.5]], atol=1e-3)
+    numpy.testing.assert_allclose(maps["specular_roughness"][:: size - 1, :: size - 1, 0], [[0.2, 0.6], [0.3, 0.5]], atol=1e-3)
     numpy.testing.assert_allclose(maps["specular_ior"], [[[1.5]]], atol=1e-6)
 
 
