@@ -18,6 +18,7 @@
 #include "design.hxx"
 #include "graphics/materials/fields/reading.h"
 #include "graphics/materials/weathering/exposure.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
 
@@ -564,14 +565,14 @@ auto Bake::measure(std::uint64_t rows, Progress progress) -> std::expected<std::
     });
 }
 
-auto Bake::record(const material_window& window, id<NSObject> commands) -> std::expected<void, Failure> {
+auto Bake::record(const material_window& window, METAL_OBJECT(MTLCommandBuffer) commands) -> std::expected<void, Failure> {
     const auto wanted = Output::over(*stages.program->library, window);
     const auto encoded = [&](const Gathered& gathered) {
         const auto refused = [](Failure refusal) static {
             refusal.message += refusal.cause == Cause::unsupported ? ". Write the window without a command buffer, which runs it in parts and measures every stage" : "";
             return refusal;
         };
-        scheduling_commands lent{.current = static_cast<decltype(scheduling_commands::current)>(commands), .longest = static_cast<double>(scheduling_pace_resolve(recorder->pace).command)};
+        scheduling_commands lent{.current = commands, .longest = static_cast<double>(scheduling_pace_resolve(recorder->pace).command)};
         return recorder->queue->encode(gathered.steps, lent, stages.program).outcome.transform([&] { return gathered.prepares; }).transform_error(refused);
     };
     const auto recorded = [&] -> std::expected<void, Failure> {
@@ -764,7 +765,7 @@ extern "C" auto material_bake_write(material_bake* bake,
     void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&] {
         const auto whole = [&] { std::ranges::for_each(data::outcomes::borrowed(share), [](double& into) static { into = 1.0; }); };
-        return commands != nullptr ? bake->record(*window, id<NSObject>{commands}).transform(whole) : bake->write(*window, {.parts = parts, .cancelled = cancelled, .share = share});
+        return commands != nullptr ? bake->record(*window, commands).transform(whole) : bake->write(*window, {.parts = parts, .cancelled = cancelled, .share = share});
     }));
 }
 

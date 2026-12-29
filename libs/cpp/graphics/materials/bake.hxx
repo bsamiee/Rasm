@@ -22,6 +22,7 @@
 #include "graphics/materials/baking/surveys.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/pace.h"
+#include "graphics/scheduling/queue.h"
 #include "library.hxx"
 
 #pragma clang assume_nonnull begin
@@ -90,7 +91,7 @@ public:
 
     auto write(const material_window& window, Progress progress = {}) -> std::expected<void, scheduling::Failure>;
 
-    auto record(const material_window& window, id<NSObject> commands) -> std::expected<void, scheduling::Failure>;
+    auto record(const material_window& window, METAL_OBJECT(MTLCommandBuffer) commands) -> std::expected<void, scheduling::Failure>;
 
     auto compare(const material_program& program, std::optional<const material_instance&> instance, const material_threshold& least, id<MTLTexture> _Nullable difference, Progress progress = {})
         -> std::expected<material_difference, scheduling::Failure>;
