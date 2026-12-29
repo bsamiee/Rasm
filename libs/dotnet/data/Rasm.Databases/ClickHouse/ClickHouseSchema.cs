@@ -348,7 +348,7 @@ file sealed class TableReader(ClickHouseDatabase database, string catalog, ISqlB
                     retyped,
                     generated)
                 : hazards,
-            None: () => hazards.Add(new SchemaStep.Hazard(entity.TableName, typeof(T).Name)));
+            None: () => hazards.Add(new SchemaStep.Hazard(entity.TableName, "no table layout was registered")));
     }
 }
 

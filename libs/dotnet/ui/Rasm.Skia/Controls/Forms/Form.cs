@@ -45,11 +45,12 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
         Option<Bound<SessionLayout>> layout = context.Layout.Filter(static held => held.Settable);
         SessionLayout saved = layout.Bind(static held => held.Value).IfNone(static () => new SessionLayout(Handle));
         Option<Key> shared = SharedColumns || Key;
+        Key owner = shared.IfNone(() => context.Scope.Map<Key>(static scope => new Key.Path(scope.Path)).IfNone(saved.Tool));
         Option<(float Least, float Most)> reach = FieldRow.Reach(context);
         Option<float> sized = from key in shared from limits in reach from width in saved.Sized.Find(key) select float.Clamp(width, limits.Least, limits.Most);
         Tracks columns = FieldRow.Columns(context, shared, sized);
         Option<Bound<string>> query = root && Searchable.IfNone(() => _groups.IsNone && Groups.Count > 1)
-            ? layout.Map(held => held.Query(shared.IfNone(static () => new Key.Named(typeof(TState).Name))) with {
+            ? layout.Map(held => held.Query(owner) with {
                 Name = Readout.Words.Write(culture, "Search"),
                 Format = State.Format,
             }) : None;
@@ -71,7 +72,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
             .. (sections.IsEmpty, Arrangement) switch {
                 (true, _) => pinned.IsEmpty ? query.Unfound(culture).ToSeq() : [],
                 (false, Arrangement.Line) => Seq<View>(Evenly(sections.Map(static held => held.Section), Gap.Group)),
-                (false, Arrangement.Tabs) => layout.Map<View>(held => Tabbed(held, sections)).ToSeq() + (layout.IsSome ? [] : sections.Map(static held => held.Section)),
+                (false, Arrangement.Tabs) => layout.Map<View>(held => Tabbed(held, Key.IfNone(owner), sections)).ToSeq() + (layout.IsSome ? [] : sections.Map(static held => held.Section)),
                 (false, Arrangement.Form or Arrangement.Icons or Arrangement.List or Arrangement.Table
                     or Arrangement.Frames or Arrangement.Gallery or Arrangement.Sheets or Arrangement.Sentence) => sections.Map(static held => held.Section),
             },
@@ -140,8 +141,8 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
             BoxSizing = view.BoxSizing with { Width = new Sizing.Share(Fraction.Clamped(1f / views.Count)) },
         })) { Gap = gap };
 
-    private Tabs Tabbed(Bound<SessionLayout> layout, Seq<(Key Key, string Name, View Section)> sections) {
-        Key tabset = new Key.Named(nameof(Tabs)).Under((Key || SharedColumns).IfNone(static () => new Key.Named(typeof(TState).Name)));
+    private static Tabs Tabbed(Bound<SessionLayout> layout, Key owner, Seq<(Key Key, string Name, View Section)> sections) {
+        Key tabset = new Key.Named(nameof(Tabs)).Under(owner);
         Seq<Key> keys = sections.Map(static section => section.Key).Strict();
         return new(sections.Map(static section => new Destination(section.Key, new Item<Key>(section.Name), () => section.Section)), layout.Setting(tabset, nameof(Tabs),
             held => keys.Find(key => held.Unfolded.Contains(key.Under(tabset))) || keys.Head,

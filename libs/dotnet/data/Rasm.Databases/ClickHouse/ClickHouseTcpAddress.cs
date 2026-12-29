@@ -11,7 +11,6 @@ namespace Rasm.Databases.ClickHouse;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#pragma warning disable CHTCP0001
 [Experimental(ClickHouseAddress.ExperimentalTcpDiagnosticId)]
 public readonly union ClickHouseTcpSource(string, ClickHouseTcpClientOptions, ClickHouseTcpClient, ClickHouseTcpDataSource);
 
@@ -213,5 +212,3 @@ internal sealed class ClickHouseTcpInterpreter(IO<Instant> now, IClickHouseTcpCl
     private static string QueryId(string? stated)
         => string.IsNullOrWhiteSpace(stated) ? Guid.CreateVersion7().ToString("N") : stated;
 }
-
-#pragma warning restore CHTCP0001
