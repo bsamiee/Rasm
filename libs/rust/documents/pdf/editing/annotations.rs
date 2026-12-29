@@ -1,11 +1,10 @@
 use core::cell::OnceCell;
 use core::iter;
 use core::num::NonZero;
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use hayro_interpret::TransformExt as _;
-use hayro_syntax::object::dict::keys::{ANNOT, ANNOTS, AP, AS, BBOX, F, FORM, IRT, MATRIX, N, OC, P, PARENT, POPUP, RECT, RESOURCES, ROOT, STRUCT_PARENT, SUBTYPE, TYPE, WIDGET, XOBJECT};
+use hayro_syntax::object::dict::keys::{ANNOT, ANNOTS, AP, AS, BBOX, F, FORM, IRT, MATRIX, N, OC, P, PARENT, POPUP, RECT, ROOT, STRUCT_PARENT, SUBTYPE, TYPE, WIDGET, XOBJECT};
 use hayro_syntax::object::{Array, Dict, MaybeRef, ObjectIdentifier};
 use hayro_syntax::page::Page;
 use kurbo::{Affine, Point, Rect, Vec2};
@@ -22,7 +21,7 @@ use validated::Validated;
 use crate::document::frame;
 use crate::editing::content::{Graphics, Stacking};
 use crate::layers::{self, Group};
-use crate::objects::{entry, nested, page_id, place, resolved};
+use crate::objects::{entry, listed, nested, page_id, place, rectangle, resolved};
 use crate::placement::{self, Imported, Placement};
 use crate::{Document, PdfError, Subject};
 
@@ -93,10 +92,6 @@ fn identities(page: &Page<'_>, count: usize) -> Result<Vec<Option<ObjectId>>, lo
     (objects.len() == count).then_some(objects).ok_or(lopdf::Error::ObjectIdMismatch)
 }
 
-pub(super) fn listed<'pdf>(prior: &'pdf lopdf::Document, page: &'pdf Dictionary) -> Result<&'pdf [Object], lopdf::Error> {
-    Ok(entry(prior, page, ANNOTS)?.map(Object::as_array).transpose()?.map_or(&[], Vec::as_slice))
-}
-
 pub(super) fn distinct(items: &[Object]) -> impl Iterator<Item = &Object> {
     let mut seen = HashSet::new();
     items.iter().filter(move |item| match item {
@@ -158,7 +153,7 @@ pub fn replace_appearance(document: &Document, page: usize, object: ObjectId, st
     document
         .revise(|prior, target| {
             let sheet = document.page(page)?;
-            listed(prior, prior.get_dictionary(page_id(sheet)?)?)?.contains(&Object::Reference(object)).ok_or(lopdf::Error::ObjectNotFound(object))?;
+            listed(prior, prior.get_dictionary(page_id(sheet)?)?, ANNOTS)?.unwrap_or_default().contains(&Object::Reference(object)).ok_or(lopdf::Error::ObjectNotFound(object))?;
             let mut annotation = prior.get_dictionary(object)?.clone();
             let widget = entry(prior, &annotation, SUBTYPE)?.map(Object::as_name).transpose()? == Some(WIDGET);
             widget.then(|| unsigned(engine)).transpose()?;
@@ -236,15 +231,12 @@ fn placed(
     attributes.set(AP, appearance);
     (!attributes.has(SUBTYPE)).then(|| attributes.set(SUBTYPE, Object::Name(AnnotationSubtype::Stamp.pdf_name().as_bytes().to_vec())));
     let annotation = target.try_add_object(attributes)?;
-    let updated = match target.objects.entry(id) {
-        Entry::Occupied(held) => held.into_mut(),
-        Entry::Vacant(slot) => {
-            let mut replacement = prior.get_dictionary(id)?.clone();
-            let annotations = listed(prior, &replacement)?.to_vec();
-            replacement.set(ANNOTS, annotations);
-            slot.insert(replacement.into())
-        }
-    };
+    let updated = target.objects.entry(id).or_try_insert_with(|| {
+        let mut replacement = prior.get_dictionary(id)?.clone();
+        let annotations = listed(prior, &replacement, ANNOTS)?.unwrap_or_default().to_vec();
+        replacement.set(ANNOTS, annotations);
+        Ok::<_, lopdf::Error>(replacement.into())
+    })?;
     updated.as_dict_mut()?.get_mut(ANNOTS)?.as_array_mut()?.push(Object::Reference(annotation));
     Ok(annotation)
 }
@@ -253,15 +245,8 @@ fn artwork_stream(target: &mut lopdf::Document, imported: &Imported, artwork: Pl
     let mut xobjects = Dictionary::new();
     let name = placement::register(&mut xobjects, imported.form(&artwork)?)?;
     let operations = artwork.paint(to_user.then_translate(-bounds.origin().to_vec2()), name)?.collect::<Vec<_>>();
-    Ok(target.try_add_object(Stream::new(
-        dictionary! {
-            TYPE => Object::Name(XOBJECT.to_vec()),
-            SUBTYPE => Object::Name(FORM.to_vec()),
-            BBOX => rectangle(bounds.size().to_rect()),
-            RESOURCES => dictionary! { XOBJECT => xobjects },
-        },
-        Content { operations }.encode()?,
-    ))?)
+    let form = placement::form(bounds.size().to_rect(), dictionary! { XOBJECT => xobjects }, Content { operations }.encode()?)?;
+    Ok(target.try_add_object(form)?)
 }
 
 // --- [PRINTING]
@@ -279,7 +264,7 @@ pub(crate) fn printed(document: &Document) -> Result<Document, PdfError> {
 fn print_page(prior: &lopdf::Document, target: &mut lopdf::Document, sheet: &Page<'_>) -> Result<(), PdfError> {
     let page = page_id(sheet)?;
     let mut graphics = Graphics::new(prior, page)?;
-    distinct(listed(prior, prior.get_dictionary(page)?)?).try_for_each(|item| match resolved(prior, item)? {
+    distinct(listed(prior, prior.get_dictionary(page)?, ANNOTS)?.unwrap_or_default()).try_for_each(|item| match resolved(prior, item)? {
         Object::Dictionary(annotation) => paint(prior, target, &mut graphics, sheet, annotation, None).map(|_| ()),
         _ => Ok(()),
     })?;
@@ -316,11 +301,11 @@ pub(super) fn bake_selected(
 ) -> Result<(Document, Vec<ObjectId>), PdfError> {
     match picked.first_key_value() {
         None => Ok((document.clone(), Vec::new())),
-        Some(_) => {
+        Some((_, first)) => {
             unsigned(document.reader()?)?;
             document.revise(|prior, target| {
                 let mut baked = Vec::new();
-                let screen = OnceCell::new();
+                let screen = (OnceCell::new(), picked.len() == 1 && first.len() == 1);
                 picked.iter().try_for_each(|(&index, ids)| paint_selected(prior, target, document.page(index)?, ids, &mut baked, &screen))?;
                 updated(prior, target, &baked)?;
                 Ok(baked)
@@ -329,9 +314,16 @@ pub(super) fn bake_selected(
     }
 }
 
-fn paint_selected(prior: &lopdf::Document, target: &mut lopdf::Document, sheet: &Page<'_>, ids: &BTreeSet<ObjectId>, baked: &mut Vec<ObjectId>, screen: &OnceCell<ObjectId>) -> Result<(), PdfError> {
+fn paint_selected(
+    prior: &lopdf::Document,
+    target: &mut lopdf::Document,
+    sheet: &Page<'_>,
+    ids: &BTreeSet<ObjectId>,
+    baked: &mut Vec<ObjectId>,
+    screen: &(OnceCell<ObjectId>, bool),
+) -> Result<(), PdfError> {
     let page = page_id(sheet)?;
-    let annotations = listed(prior, prior.get_dictionary(page)?)?;
+    let annotations = listed(prior, prior.get_dictionary(page)?, ANNOTS)?.unwrap_or_default();
     let mut protected = HashSet::new();
     let mut candidates = Vec::new();
     let related = |value: &Object| match value {
@@ -374,7 +366,14 @@ fn paint_selected(prior: &lopdf::Document, target: &mut lopdf::Document, sheet: 
 
 // --- [PAINTING]
 
-fn paint(prior: &lopdf::Document, target: &mut lopdf::Document, graphics: &mut Graphics<'_>, sheet: &Page<'_>, dictionary: &Dictionary, screen: Option<&OnceCell<ObjectId>>) -> Result<bool, PdfError> {
+fn paint(
+    prior: &lopdf::Document,
+    target: &mut lopdf::Document,
+    graphics: &mut Graphics<'_>,
+    sheet: &Page<'_>,
+    dictionary: &Dictionary,
+    screen: Option<&(OnceCell<ObjectId>, bool)>,
+) -> Result<bool, PdfError> {
     let subtype = entry(prior, dictionary, SUBTYPE)?.map(Object::as_name).transpose()?.map(str::from_utf8).transpose()?;
     let raw = entry(prior, dictionary, F)?.map(Object::as_i64).transpose()?.unwrap_or_default();
     let flags = AnnotationFlags::new(u32::try_from(raw).map_err(lopdf::Error::from)?);
@@ -403,7 +402,10 @@ fn paint(prior: &lopdf::Document, target: &mut lopdf::Document, graphics: &mut G
                 Some(value) => Some(target.try_add_object(value.clone())?),
             };
             let view = match screen {
-                Some(group) if !flags.is_printable() => Some(*group.get_or_try_init(|| screen_group(prior, target))?),
+                Some((group, single)) if !flags.is_printable() => {
+                    let label = subtype.filter(|kind| *single && !kind.is_empty()).unwrap_or("Screen annotations");
+                    Some(*group.get_or_try_init(|| screen_group(prior, target, label))?)
+                }
                 _ => None,
             };
             let operations = placement::invoke(name, [Operation::new("cm", matrix.as_coeffs().map(Object::from).into())]);
@@ -414,10 +416,10 @@ fn paint(prior: &lopdf::Document, target: &mut lopdf::Document, graphics: &mut G
     }
 }
 
-fn screen_group(prior: &lopdf::Document, target: &mut lopdf::Document) -> Result<ObjectId, PdfError> {
+fn screen_group(prior: &lopdf::Document, target: &mut lopdf::Document, name: &str) -> Result<ObjectId, PdfError> {
     let root = prior.trailer.get(ROOT)?.as_reference()?;
     let mut catalog = prior.get_dictionary(root)?.clone();
-    let group = Group { name: "Screen annotations".into(), print: Visibility::Hidden, view: Visibility::Visible };
+    let group = Group { name: name.into(), print: Visibility::Hidden, view: Visibility::Visible };
     let groups = layers::register(prior, target, &mut catalog, [group])?;
     target.set_object(root, catalog);
     groups.first().copied().ok_or_else(|| lopdf::Error::ObjectIdMismatch.into())
@@ -459,16 +461,13 @@ fn normal<'pdf>(prior: &'pdf lopdf::Document, dictionary: &'pdf Dictionary, pres
 
 // --- [RECTANGLES]
 
-fn rectangle(Rect { x0, y0, x1, y1 }: Rect) -> Vec<Object> { [x0, y0, x1, y1].map(Object::from).into() }
-
 pub(super) fn rectangle_of(prior: &lopdf::Document, dictionary: &Dictionary, key: &[u8]) -> Result<Option<Rect>, lopdf::Error> {
     Ok(dimensions(prior, dictionary, key)?.map(|[x0, y0, x1, y1]| Rect::from_points((x0, y0), (x1, y1))))
 }
 
 fn dimensions<const N: usize>(prior: &lopdf::Document, dictionary: &Dictionary, key: &[u8]) -> Result<Option<[f64; N]>, lopdf::Error> {
-    entry(prior, dictionary, key)?
-        .map(|value| {
-            let array = value.as_array()?;
+    listed(prior, dictionary, key)?
+        .map(|array| {
             let values = array.as_array::<N>().ok_or_else(|| lopdf::Error::Syntax(format!("expected {N} coordinates, found {}", array.len())))?;
             values.each_ref().try_map(|number| resolved(prior, number)?.as_float_f64())
         })

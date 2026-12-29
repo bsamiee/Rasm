@@ -4,7 +4,7 @@ use std::assert_matches;
 use std::io::Cursor;
 use std::sync::Arc;
 
-use acadrust::classes::arch::ArchObject;
+use acadrust::classes::ToolsetObject;
 use acadrust::objects::ObjectType;
 use acadrust::{AuditIssueCode, AuditLocation, CadDocument, DwgReadOptions, EntityType, Handle, Line, Vector3};
 use rasm_dwg::{CadError, Format, Operation, Reading};
@@ -94,7 +94,8 @@ fn write_honors_caller_audit_refusal_predicate() -> Result<(), Failure> {
 fn write_refuses_dropping_architecture_objects(#[case] format: Format) -> Result<(), Failure> {
     let mut doc = mm_doc();
     let handle = doc.allocate_handle();
-    doc.objects.insert(handle, ObjectType::Arch(ArchObject::new("AEC_WALL_STYLE", handle, Handle::NULL)));
+    let name = "AEC_WALL_STYLE";
+    doc.objects.insert(handle, ObjectType::Arch(ToolsetObject::new(name, handle, Handle::NULL)));
     let mut sink = Cursor::new(Vec::new());
     let result = format.write(&doc, |_| false, &mut sink);
     let records = match result.err().ok_or(Location::caller())? {
@@ -103,7 +104,7 @@ fn write_refuses_dropping_architecture_objects(#[case] format: Format) -> Result
     }?;
     assert_eq!(records.len().get(), 1);
     assert_eq!(records.first().handle, handle);
-    assert_eq!(records.first().name, "AEC_WALL_STYLE");
+    assert_eq!(records.first().name, name);
     assert_eq!(sink.get_ref().as_slice(), b"");
     Ok(())
 }

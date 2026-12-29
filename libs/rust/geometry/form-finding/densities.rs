@@ -29,17 +29,16 @@ pub(super) struct Laplacian {
 }
 
 impl Laplacian {
-    pub(super) fn new(ranks: &[Option<NonZero<usize>>], free: usize, edges: &[[usize; 2]]) -> Result<Self, FormError> {
+    pub(super) fn new(ranks: &[Option<NonZero<usize>>], order: usize, edges: &[[usize; 2]]) -> Result<Self, FormError> {
         let rows = |ends: [usize; 2]| ends.map(|node| ranks[node].map(|rank| rank.get() - 1));
         let entries = edges
             .iter()
-            .copied()
-            .flat_map(|ends| {
-                let [first, second] = rows(ends);
-                [first.zip(first), second.zip(second), first.zip(second), second.zip(first)].into_iter().flatten().map(|(row, col)| Pair::new(row, col))
+            .flat_map(|&ends| {
+                let free = rows(ends).into_iter().flatten();
+                free.clone().cartesian_product(free).map(|(row, col)| Pair::new(row, col))
             })
             .collect::<Vec<_>>();
-        let (pattern, _) = SymbolicSparseColMat::try_new_from_indices(free, free, &entries)?;
+        let (pattern, _) = SymbolicSparseColMat::try_new_from_indices(order, order, &entries)?;
         drop(entries);
 
         let analysis = factorize_symbolic_lu(pattern.as_ref(), LuSymbolicParams::default()).map_err(LuError::from)?;
@@ -60,7 +59,7 @@ impl Laplacian {
 
 #[derive(derive_more::Debug)]
 pub struct Workspace<'network> {
-    network: &'network Network,
+    pub(super) network: &'network Network,
 
     values: Vec<f64>,
     numeric: NumericLu<usize, f64>,

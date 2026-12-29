@@ -82,19 +82,19 @@ pub(crate) struct Command {
 
 impl Command {
     pub(crate) fn from_request(request: &Request, home: &Arc<Path>) -> Result<Self, RequestError> {
-        let mut segments = request.uri().path().split('/').filter(|segment| !segment.is_empty()).map(|segment| percent_decode_str(segment).decode_utf8().map_err(RequestError::Encoding));
-        let program = PathBuf::from(segments.next().ok_or(RequestError::Program)??.as_ref());
+        let mut segments = request.uri().path().split('/').filter(|segment| !segment.is_empty()).map(|segment| percent_decode_str(segment).decode_utf8().map(Cow::into_owned));
+        let program = segments.next().ok_or(RequestError::Program)??.into();
         let directory = request.headers().get(DIRECTORY).map_or_else(
             || Ok(home.clone()),
             |value| {
-                let text = str::from_utf8(value.as_bytes()).map_err(RequestError::Encoding)?;
+                let text = str::from_utf8(value.as_bytes())?;
                 let path = Path::new(text);
                 path.is_absolute().then(|| Arc::from(path)).ok_or_else(|| RequestError::Directory { value: text.to_owned() })
             },
         )?;
         Ok(Self {
             program,
-            arguments: segments.map(|segment| segment.map(Cow::into_owned)).collect::<Result<_, _>>()?,
+            arguments: segments.collect::<Result<_, _>>()?,
             directory,
             home: home.clone(),
             environment: request.uri().query().map_or_default(|query| form_urlencoded::parse(query.as_bytes()).into_owned().collect()),

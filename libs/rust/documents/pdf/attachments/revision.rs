@@ -8,8 +8,7 @@ use jiff::Timestamp;
 use lopdf::{Dictionary, Object, ObjectId, Stream, text_string};
 
 use super::{Attachment, Location, array, association, names, read, remove_orphans, set_array};
-use crate::objects::trees::Kind;
-use crate::objects::{nested, page_id, resolved};
+use crate::objects::{date, nested, page_id, resolved};
 use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -137,10 +136,7 @@ where
             Location::Name(name) => {
                 let leaf = member(&name, file)?;
                 renamed.get(leaf.key.as_str()?).is_none_or(Option::is_some).ok_or(lopdf::Error::DictKey(name))?;
-                leaf.slot.edit(structure, Kind::Names, names::directory_root_mut, |entry| {
-                    *entry = Object::Reference(id);
-                    Ok(())
-                })?;
+                *names::member_mut(structure, leaf.slot)? = Object::Reference(id);
             }
             Location::Associated { object, path, property } => {
                 owners.entry((object, path, property)).or_default().insert(ptr::from_ref(file), id);
@@ -184,7 +180,7 @@ fn replace(structure: &mut lopdf::Document, specification: &mut Dictionary, file
     let mut params = nested(prior, &stream.dict, &[PARAMS])?.cloned().unwrap_or_default();
     params.remove(CHECK_SUM);
     params.set(SIZE, size);
-    replacement.modified.into_iter().for_each(|modified| params.set(MOD_DATE, super::date(modified)));
+    replacement.modified.into_iter().for_each(|modified| params.set(MOD_DATE, date(modified)));
     stream.dict.set(PARAMS, params);
     replacement.media_type.into_iter().for_each(|kind| stream.dict.set(SUBTYPE, Object::Name(kind.to_vec())));
     stream.set_plain_content(replacement.bytes);

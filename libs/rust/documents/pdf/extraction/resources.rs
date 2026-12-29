@@ -139,7 +139,7 @@ impl<'pdf> ImagePlacement<'pdf> {
         let source = self.source.as_ref()?;
         let filter = match source.dict().get::<Object<'_>>(FILTER)? {
             Object::Name(name) => Some(name),
-            Object::Array(filters) if filters.raw_iter().count() == 1 => filters.iter::<Name<'_>>().next(),
+            Object::Array(filters) if filters.raw_iter().take(2).count() == 1 => filters.iter::<Name<'_>>().next(),
             _ => None,
         }?;
         let format = match filter.as_ref() {

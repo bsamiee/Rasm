@@ -22,13 +22,13 @@ crate-type = ["cdylib"]
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-strum          = { workspace = true }
-itertools      = { workspace = true }
-dunce          = { workspace = true }
-fs-err         = { workspace = true }
-cargo_metadata = { workspace = true }
-clippy_utils   = { workspace = true }
-dylint_linting = { workspace = true }
+cargo_metadata.workspace = true
+clippy_utils.workspace   = true
+dunce.workspace          = true
+dylint_linting.workspace = true
+fs-err.workspace         = true
+itertools.workspace      = true
+strum.workspace          = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

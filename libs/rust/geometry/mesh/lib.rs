@@ -1,4 +1,4 @@
-#![feature(default_field_values, float_conversions, integer_casts, mut_restriction, vec_into_chunks)]
+#![feature(cmp_minmax, default_field_values, float_conversions, integer_casts, mut_restriction, vec_into_chunks)]
 
 // --- [MODULES] -------------------------------------------------------------------------
 

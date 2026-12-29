@@ -182,7 +182,7 @@ fn cut_from_zero_derivative_endpoint_uses_one_sided_tangent_for_arrows() -> Resu
 #[test]
 fn insulation_from_zero_derivative_endpoint_alternates_sides_at_half_thickness_stations() -> Result<(), Failure> {
     let mut drafting = Drafting::new()?;
-    let mark = Mark::Insulation { path: zero_derivative_path()?, thickness: Length::new::<millimeter>(4.0) };
+    let mark = Mark::Insulation { path: zero_derivative_path()?, thickness: Length::new::<millimeter>(4.0), .. };
     let (elements, _) = drafting.draw_one(Annotation::Mark(Box::new(mark)))?;
     let path = only_stroke(&elements)?;
     assert_matches!(path.elements(), [PathEl::MoveTo(_), ..]);

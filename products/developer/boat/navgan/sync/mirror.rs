@@ -211,7 +211,7 @@ impl Session<'_> {
             nonce: &nonce,
             header: credentials.chain(refs.into_iter().flatten().copied()).chain(shallow).chain(added).chain(ignored).chain(self.checkout.iter().copied()).chain(*b"\n").collect(),
             pack: file,
-            sync_limit: Some(Duration::from_secs(600 + sent.pack_bytes.div_ceil(1_000_000))),
+            sync_limit: Some(Duration::from_mins(10) + Duration::from_secs(sent.pack_bytes.div_ceil(bytesize::MB))),
             stdin,
             orphan_grace,
         };
@@ -285,7 +285,7 @@ fn session(host: &Host<'_>, request: &MirrorRequest<'_>, run: Option<&RunInput<'
     let history = project.config.sync.history;
     let remote = project.remote.as_ref();
     let pack = Pack::new(snapshot, history, remote, DEFAULT_BRANCHES, &[Category::Tag])?;
-    let listed: Vec<_> = pack.references().iter().flat_map(reference_line).collect();
+    let listed: Vec<_> = pack.references.iter().flat_map(reference_line).collect();
     let endpoint = remote.and_then(forwarded_remote).into_iter().flat_map(|(name, url)| line(*b"remote", name.iter().copied().chain(*b" ").chain(url)));
     let branch = snapshot.branch.iter().flat_map(|name| line(*b"branch", name.iter().copied()));
     let checkout: Vec<_> = branch.chain(endpoint).collect();

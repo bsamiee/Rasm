@@ -7,7 +7,7 @@ use std::sync::oneshot::{self, RecvTimeoutError};
 use std::time::{Instant, SystemTime};
 use std::{env, thread};
 
-use enum_map::EnumMap;
+use enum_map::{EnumMap, enum_map};
 use nonempty_collections::NEVec;
 use opentelemetry::logs::{LogRecord as _, Severity};
 use opentelemetry::trace::{Span as _, Status, Tracer as _, TracerProvider as _};
@@ -40,6 +40,7 @@ use crate::{ObservabilityError, spans};
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SDK: &str = "opentelemetry";
+pub const HISTOGRAM: Aggregation = Aggregation::Base2ExponentialHistogram { max_size: 20, max_scale: 2, record_min_max: false };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -82,54 +83,54 @@ impl Signal {
 
 #[derive(Clone, Debug)]
 pub struct Providers {
+    pub export_traces: bool,
     pub tracer: SdkTracerProvider,
     pub meter: Option<SdkMeterProvider>,
     pub logger: Option<SdkLoggerProvider>,
-
-    pub exported: EnumMap<Signal, bool>,
 }
 
 impl Providers {
-    pub fn new<S, M, L>(resource: &Resource, spans: Option<S>, metrics: Option<M>, records: Option<L>) -> Self
+    pub fn new<S, M, L>(resource: impl Fn(Signal) -> Resource, spans: Option<S>, metrics: Option<(M, Aggregation)>, records: Option<L>) -> Self
     where
         S: SpanProcessor + 'static,
         M: PushMetricExporter,
         L: logs::LogExporter + 'static,
     {
-        Self::build(EnumMap::from_fn(|_| resource), spans, metrics, records)
-    }
-
-    fn build<S, M, L>(resources: EnumMap<Signal, &Resource>, spans: Option<S>, metrics: Option<M>, records: Option<L>) -> Self
-    where
-        S: SpanProcessor + 'static,
-        M: PushMetricExporter,
-        L: logs::LogExporter + 'static,
-    {
-        let (tracer, signals) = (SdkTracerProvider::builder().with_resource(resources[Signal::Traces].clone()), EnumMap::from_array([spans.is_some(), metrics.is_some(), records.is_some()]));
+        let tracer = SdkTracerProvider::builder().with_resource(resource(Signal::Traces));
         Self {
+            export_traces: spans.is_some(),
             tracer: match spans {
                 Some(processor) => tracer.with_span_processor(processor),
                 None => tracer.with_sampler(Sampler::parent_based(Sampler::AlwaysOff)),
             }
             .build(),
-            meter: metrics.map(|exporter| SdkMeterProvider::builder().with_resource(resources[Signal::Metrics].clone()).with_periodic_exporter(exporter).with_view(histogram_view).build()),
-            logger: records.map(|exporter| SdkLoggerProvider::builder().with_resource(resources[Signal::Logs].clone()).with_log_processor(Fatal).with_batch_exporter(exporter).build()),
-            exported: signals,
+            meter: metrics.map(|(exporter, histogram)| {
+                let view = move |instrument: &Instrument| {
+                    (instrument.kind() == InstrumentKind::Histogram).then_some(())?;
+                    Stream::builder()
+                        .with_aggregation(histogram.clone())
+                        .build()
+                        .inspect_err(|source| tracing::warn!(target: SDK, error = %Report::new(source.as_ref()), "histogram view unavailable"))
+                        .ok()
+                };
+                SdkMeterProvider::builder().with_resource(resource(Signal::Metrics)).with_periodic_exporter(exporter).with_view(view).build()
+            }),
+            logger: records.map(|exporter| SdkLoggerProvider::builder().with_resource(resource(Signal::Logs)).with_log_processor(Fatal).with_batch_exporter(exporter).build()),
         }
     }
 
-    pub fn otlp(exported: EnumMap<Signal, bool>, resource: &Resource) -> Result<Self, NEVec<ObservabilityError>> {
+    pub fn otlp(exported: EnumMap<Signal, bool>, resource: &Resource, histogram: Aggregation) -> Result<Self, NEVec<ObservabilityError>> {
         Validated::from(exporter(exported, Signal::Traces, || SpanExporter::builder().build()))
             .map3(
                 exporter(exported, Signal::Metrics, || MetricExporter::builder().build()).into(),
                 exporter(exported, Signal::Logs, || LogExporter::builder().build()).into(),
-                |spans, metrics, records| Self::new(resource, spans.map(|exporter| BatchSpanProcessor::builder(exporter).build()), metrics, records),
+                |spans, metrics, records| Self::new(|_| resource.clone(), spans.map(|exporter| BatchSpanProcessor::builder(exporter).build()), metrics.map(|exporter| (exporter, histogram)), records),
             )
             .ok()
     }
 
     #[must_use]
-    pub fn otlp_http(resources: EnumMap<Signal, Option<&Resource>>, timeout: Duration, temporality: Option<Temporality>) -> (Self, Vec<ObservabilityError>) {
+    pub fn otlp_http(resources: EnumMap<Signal, Option<&Resource>>, timeout: Duration, temporality: Option<Temporality>, histogram: Aggregation) -> (Self, Vec<ObservabilityError>) {
         let selected = resources.map(|_, resource| resource.is_some());
         let (spans, trace_error) = partial(exporter(selected, Signal::Traces, || SpanExporter::builder().with_http().with_timeout(timeout).build()));
         let (metrics, metric_error) = partial(exporter(selected, Signal::Metrics, || {
@@ -141,16 +142,16 @@ impl Providers {
             .build()
         }));
         let (records, log_error) = partial(exporter(selected, Signal::Logs, || LogExporter::builder().with_http().with_timeout(timeout).build()));
-        let empty = Resource::builder_empty().build();
+        let resource = |signal| resources[signal].cloned().unwrap_or_else(|| Resource::builder_empty().build());
         (
-            Self::build(resources.map(|_, resource| resource.unwrap_or(&empty)), spans.map(|exporter| BatchSpanProcessor::builder(exporter).build()), metrics, records),
+            Self::new(resource, spans.map(|exporter| BatchSpanProcessor::builder(exporter).build()), metrics.map(|exporter| (exporter, histogram)), records),
             [trace_error, metric_error, log_error].into_iter().flatten().collect(),
         )
     }
 
     pub fn record_span<A>(&self, scope: InstrumentationScope, name: &'static str, started: SystemTime, elapsed: Duration, error: Option<&str>, attributes: impl FnOnce() -> A)
     where A: IntoIterator<Item = KeyValue> {
-        started.checked_add(elapsed).filter(|_| self.exported[Signal::Traces]).map_or((), |ended| {
+        started.checked_add(elapsed).filter(|_| self.export_traces).map_or((), |ended| {
             let tracer = self.tracer.tracer_with_scope(scope);
             let mut span = tracer.span_builder(name).with_start_time(started).with_attributes(attributes()).start(&tracer);
             error.into_iter().for_each(|message| span.set_status(Status::error(message.to_owned())));
@@ -159,14 +160,15 @@ impl Providers {
     }
 
     #[must_use]
-    pub fn layer<S>(&self) -> impl Layer<S> + Send + Sync + 'static
+    pub fn layer<S>(&self, targets: Option<Targets>) -> impl Layer<S> + Send + Sync + 'static
     where S: Subscriber + for<'span> LookupSpan<'span> + Send + Sync {
-        const TRANSPORT: [&str; 8] = ["h2", "hyper", "mio", "reqwest", "rustls", "tonic", "tower", "want"];
-        let exported = Targets::new()
-            .with_default(LevelFilter::TRACE)
-            .with_targets(TRANSPORT.map(|target| (target, LevelFilter::WARN)))
-            .with_target("tower_http", LevelFilter::TRACE)
-            .with_target(SDK, LevelFilter::OFF);
+        let targets = targets.unwrap_or_else(|| {
+            Targets::new()
+                .with_default(LevelFilter::TRACE)
+                .with_targets(["h2", "hyper", "mio", "reqwest", "rustls", "tonic", "tower", "want"].map(|target| (target, LevelFilter::WARN)))
+                .with_target("tower_http", LevelFilter::TRACE)
+        });
+        let exported = filter_fn(move |metadata| !metadata.target().starts_with(SDK) && targets.would_enable(metadata.target(), metadata.level()));
         let tracer = self.tracer.tracer_with_scope(spans::scope(env!("CARGO_PKG_NAME")));
         let spans = tracing_opentelemetry::layer().with_tracer(tracer).with_filter(filter_fn(|metadata| metadata.is_span() || *metadata.level() <= Level::WARN));
         spans.and_then(self.logger.as_ref().map(OpenTelemetryTracingBridge::new)).with_filter(exported)
@@ -188,12 +190,12 @@ impl Providers {
         }
         let started = Instant::now();
         let remaining = move || limit.saturating_sub(started.elapsed());
-        self.exported
-            .map(|signal, enabled| match signal {
-                Signal::Traces => enabled.then(|| start(self.tracer.clone(), remaining, SdkTracerProvider::shutdown_with_timeout)),
-                Signal::Metrics => self.meter.as_ref().filter(|_| enabled).map(|meter| start(meter.clone(), remaining, SdkMeterProvider::shutdown_with_timeout)),
-                Signal::Logs => self.logger.as_ref().filter(|_| enabled).map(|logger| start(logger.clone(), remaining, SdkLoggerProvider::shutdown_with_timeout)),
-            })
+        let shutdowns = enum_map! {
+            Signal::Traces => self.export_traces.then(|| start(self.tracer.clone(), remaining, SdkTracerProvider::shutdown_with_timeout)),
+            Signal::Metrics => self.meter.as_ref().map(|meter| start(meter.clone(), remaining, SdkMeterProvider::shutdown_with_timeout)),
+            Signal::Logs => self.logger.as_ref().map(|logger| start(logger.clone(), remaining, SdkLoggerProvider::shutdown_with_timeout)),
+        };
+        shutdowns
             .into_iter()
             .filter_map(|(signal, spawned)| Some((signal, spawned?)))
             .map(|(signal, spawned)| {
@@ -234,22 +236,10 @@ fn exporter<B>(selected: EnumMap<Signal, bool>, signal: Signal, build: impl FnOn
 
 fn partial<B>(exporter: Result<Option<B>, ObservabilityError>) -> (Option<B>, Option<ObservabilityError>) { exporter.map_or_else(|error| (None, Some(error)), |built| (built, None)) }
 
-fn histogram_view(instrument: &Instrument) -> Option<Stream> {
-    (instrument.kind() == InstrumentKind::Histogram)
-        .then(|| {
-            Stream::builder()
-                .with_aggregation(Aggregation::Base2ExponentialHistogram { max_size: 20, max_scale: 2, record_min_max: false })
-                .build()
-                .inspect_err(|source| tracing::warn!(target: SDK, error = %Report::new(source.as_ref()), "exponential histogram view unavailable"))
-                .ok()
-        })
-        .flatten()
-}
-
 #[must_use]
 pub fn resource(exported: EnumMap<Signal, bool>, attributes: impl IntoIterator<Item = KeyValue>) -> ResourceBuilder {
     let program = Resource::builder_empty().with_schema_url(attributes, SCHEMA_URL);
-    let described = if exported.values().any(|exported| *exported) {
+    let described = if exported.as_slice().contains(&true) {
         program
             .with_detectors(&[
                 Box::new(ServiceInstanceIdResourceDetector),

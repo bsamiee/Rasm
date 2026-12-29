@@ -13,19 +13,19 @@ path = "settings.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-derive_more          = { workspace = true }
-fs-err               = { workspace = true, features = ["tokio"] }
-insta                = { workspace = true }
-nonempty-collections = { workspace = true }
-proptest             = { workspace = true }
-rasm-files           = { workspace = true }
-rasm-settings        = { workspace = true, features = ["async"] }
-rasm-testing         = { workspace = true }
-rstest               = { workspace = true }
-serde                = { workspace = true }
-serde_path_to_error  = { workspace = true }
-tokio                = { workspace = true, features = ["macros", "rt"] }
-toml                 = { workspace = true }
+derive_more.workspace          = true
+fs-err                         = { workspace = true, features = ["tokio"] }
+insta.workspace                = true
+nonempty-collections.workspace = true
+proptest.workspace             = true
+rasm-files.workspace           = true
+rasm-settings                  = { workspace = true, features = ["async"] }
+rasm-testing.workspace         = true
+rstest.workspace               = true
+serde.workspace                = true
+serde_path_to_error.workspace  = true
+tokio                          = { workspace = true, features = ["macros", "rt"] }
+toml.workspace                 = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

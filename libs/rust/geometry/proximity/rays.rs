@@ -1,9 +1,10 @@
 use core::ops::{Bound, ControlFlow, RangeBounds};
 
+use glamx::DPose3;
 use nalgebra::{Isometry3, Point3, Unit, Vector3};
 use nonempty_collections::NEVec;
 use parry3d_f64::bounding_volume::BoundingVolume as _;
-use parry3d_f64::math::{Pose, Vector};
+use parry3d_f64::math::Vector;
 use parry3d_f64::query::{self, Ray, RayCast as _, RayIntersection, ShapeCastHit, ShapeCastOptions, ShapeCastStatus, Unsupported};
 use parry3d_f64::shape::{FeatureId, SharedShape, SubShapeId};
 use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, ParallelIterator as _};
@@ -92,11 +93,7 @@ where
     P: Send,
     T: Send,
 {
-    cast(
-        rays.into_par_iter().map(|(payload, (origin, direction, interval))| ((payload, origin), direction, interval)),
-        |&(_, origin)| Some(origin),
-        |interval, (payload, _)| project(payload, RayQuery { assembly, interval }),
-    )
+    cast(rays.into_par_iter().map(|(payload, (origin, direction, interval))| (payload, Some(origin), direction, interval)), |interval, payload| project(payload, RayQuery { assembly, interval }))
 }
 
 pub fn hits<R>(assembly: &Assembly, rays: impl IntoParallelIterator<Item = (Point3<f64>, Unit<Vector3<f64>>, R), Iter: IndexedParallelIterator>) -> Result<Vec<Option<Hit>>, ProximityError>
@@ -142,11 +139,14 @@ where
 {
     let clearance = clearance.get();
     cast(
-        bodies.into_par_iter().enumerate().map(|(body, (pose, shape, direction, interval))| ((body, pose, shape), direction, interval)),
-        |(_, pose, _)| pose.rotation.coords.iter().all(|coordinate| coordinate.is_finite()).then(|| Point3::from(pose.translation.vector)),
+        bodies.into_par_iter().enumerate().map(|(body, (pose, shape, direction, interval))| {
+            let pose = DPose3::from(pose);
+            let origin = pose.is_finite().then(|| Point3::from(pose.translation));
+            ((body, pose, shape), origin, direction, interval)
+        }),
         |interval, (body, pose, shape)| {
             let (ray, start, reach) = interval?;
-            let pose = Pose { translation: ray.origin, ..Pose::from(pose) };
+            let pose = DPose3 { translation: ray.origin, ..pose };
             let bounds = shape.compute_aabb(&pose);
             let path = Ray::new(bounds.center(), ray.dir);
             let half_extents = bounds.loosened(clearance).half_extents();
@@ -169,10 +169,10 @@ where
                     },
                 )
                 .map(|(_, swept)| {
-                    swept.map(|(element, element_pose, ShapeCastHit { time_of_impact, witness1, witness2, normal1, status, subshape1, subshape2, .. }): (usize, Pose, ShapeCastHit)| Obstruction {
+                    swept.map(|(element, element_pose, ShapeCastHit { time_of_impact, witness1, witness2, normal1, status, subshape1, subshape2, .. }): (usize, DPose3, ShapeCastHit)| Obstruction {
                         element,
                         subshapes: [subshape1, subshape2],
-                        points: [Pose { translation: ray.point_at(time_of_impact), ..pose }.transform_point(witness1), element_pose.transform_point(witness2)].map(Point3::from),
+                        points: [DPose3 { translation: ray.point_at(time_of_impact), ..pose }.transform_point(witness1), element_pose.transform_point(witness2)].map(Point3::from),
                         normal: Vector3::from(pose.transform_vector(normal1)),
                         status,
                         time_of_impact: start + time_of_impact,
@@ -188,11 +188,7 @@ where
 
 // --- [RAY_INTERVALS]
 
-fn cast<X, R, T>(
-    rays: impl IndexedParallelIterator<Item = (X, Unit<Vector3<f64>>, R)>,
-    origin: impl Fn(&X) -> Option<Point3<f64>> + Sync,
-    answer: impl Fn(Option<(Ray, f64, f64)>, X) -> T + Sync,
-) -> Result<Vec<T>, ProximityError>
+fn cast<X, R, T>(rays: impl IndexedParallelIterator<Item = (X, Option<Point3<f64>>, Unit<Vector3<f64>>, R)>, answer: impl Fn(Option<(Ray, f64, f64)>, X) -> T + Sync) -> Result<Vec<T>, ProximityError>
 where
     X: Send,
     R: RangeBounds<PositiveFinite> + Send,
@@ -200,8 +196,8 @@ where
 {
     collect_finite(|invalid| {
         rays.enumerate()
-            .map(|(index, (input, direction, interval))| {
-                let prepared = match prepare(origin(&input), direction.into_inner(), interval) {
+            .map(|(index, (input, origin, direction, interval))| {
+                let prepared = match prepare(origin, direction.into_inner(), interval) {
                     Some(interval @ (_, _, reach)) => (reach > 0.0).then_some(interval),
                     None => {
                         invalid.lock().push(index);

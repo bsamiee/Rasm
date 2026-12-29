@@ -57,7 +57,7 @@ fn synced(ctx: &Context, connection: &mut Connection<'_>, began: Instant) -> Res
     let Pool { workspace, project, .. } = connection.pool;
     let history = project.config.sync.history;
     let snapshot = workspace.snapshot()?;
-    let spec = Spec::new(&project.config);
+    let spec = Spec::new(&project.config, []);
     let load = |held: &Connection<'_>| sync::mirror(&held.pool.host(&held.taken.target, &held.taken.member, spec.as_ref()), &held.request(&snapshot), &mut io::stderr());
     let outcome = match load(connection) {
         Err(error) if connection.taken.warm && matches!(error.cause.as_ref(), Failure::Transfer(TransferError::Connection)) => {

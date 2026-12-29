@@ -116,7 +116,7 @@ fn missing_parameter_names_exact_unbound_variable() -> Result<(), Failure> {
     assert_matches!(sample::<f64>(&shape, &EVALUATION, [Point3::origin()]), Err(ImplicitError::Evaluation(ShapeBulkEvalError::MissingVar(MissingVar { var }))) if var == missing);
     let mut vars = ShapeVars::new();
     _ = vars.insert(missing, 2.5);
-    let evaluation = Evaluation { vars: Some(&vars), ..EVALUATION };
+    let evaluation = Evaluation { vars: &vars, ..EVALUATION };
     let values = sample::<f64>(&shape, &evaluation, [Point3::new(0.0, 0.0, -4.0), Point3::new(0.0, 0.0, 1.0)])?;
     assert_eq!(values, [-1.5, 3.5]);
     Ok(())

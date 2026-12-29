@@ -13,6 +13,7 @@ use rasm_drafting::terminators::Head;
 use rasm_drafting::{Annotation, DraftingError, draw};
 use rasm_drawing::{Element, Placement, Side};
 use rstest::rstest;
+use strict_num::NormalizedF64;
 use typed_floats::as_const;
 use uom::si::angle::degree;
 use uom::si::f64::{Angle, Length};
@@ -202,7 +203,8 @@ fn angular_dimension_distinguishes_interior_from_reflex_and_refuses_parallel_lin
 #[case::spherical_diameter(Size::SphericalDiameter, "S⌀20.0")]
 fn radial_dimension_emits_iso_prefix_and_measured_size(#[case] size: Size, #[case] want: &str) -> Result<(), Failure> {
     let mut drafting = Drafting::new()?;
-    let dim = Dimension { measure: Measure::Radial { circle: Circle::new(Point::ORIGIN, 10.0), at: Angle::new::<degree>(30.0), size, jog: Some(Point::new(3.0, 2.0)), tolerancing: None }, .. };
+    let jog = Some((Point::new(3.0, 2.0), NormalizedF64::new(0.4).ok_or(Location::caller())?));
+    let dim = Dimension { measure: Measure::Radial { circle: Circle::new(Point::ORIGIN, 10.0), at: Angle::new::<degree>(30.0), size, jog, .. }, .. };
     let drawn = drafting.draw([Annotation::Dimension(dim)])?;
     assert_eq!(glyph_texts(&drawn.graphics[0].elements).join(""), want);
     Ok(())

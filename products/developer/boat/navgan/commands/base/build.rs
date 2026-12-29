@@ -28,7 +28,7 @@ const SAVE_LIMIT: Duration = Duration::from_hours(1);
 pub(super) fn build(pool: &Pool<'_>, interrupts: &Interrupts, recipe: Recipe) -> Result<BaseRecord, AppError> {
     output::note(format_args!("building the base of {} from {}", pool.project.name, recipe.head));
     let up = pool.builder(&Lease::new(LeaseKind::Session, "base build"))?;
-    let polling = serve::monitor(pool, up.target.alias(), up.member.role, tokio::sync::watch::Sender::new(None));
+    let polling = serve::monitor(pool, up.target.alias.as_str(), up.member.role, tokio::sync::watch::Sender::new(None));
     let built = prepare(pool, &up, recipe.head, interrupts).and_then(|sync| saved(pool, &up, sync, recipe, interrupts));
     drop(polling);
     let cleaned = pool.release().and_then(|()| pool.discard(&up.member, Removal::Builder));
@@ -42,7 +42,7 @@ fn prepare(pool: &Pool<'_>, up: &Provisioned, commit: ObjectId, interrupts: &Int
     let snapshot = Snapshot::capture(&pool.workspace.worktree, SERVICE, Some(commit))?;
     let credentials = RunCredentials::gather(snapshot.worktree, &project.config.run, Vec::new());
     let request = MirrorRequest { project, snapshot: &snapshot, held: &up.member.sync };
-    let spec = Spec::new(&project.config);
+    let spec = Spec::new(&project.config, []);
     let host = pool.host(&up.target, &up.member, spec.as_ref());
     let mut stderr = io::stderr();
     let mut log = LogSink { log: &mut stderr, failed_step: None };
@@ -64,8 +64,8 @@ fn prepare(pool: &Pool<'_>, up: &Provisioned, commit: ObjectId, interrupts: &Int
 }
 
 fn saved(pool: &Pool<'_>, up: &Provisioned, sync: MirrorState, recipe: Recipe, interrupts: &Interrupts) -> Result<BaseRecord, AppError> {
-    let id = up.target.alias();
-    let stated = BaseRecord { snapshot: pool.project.base_name().to_owned(), commit: recipe.head, sync, built_at: system::now_ms(), builder_id: id.to_owned(), artifact: None, recipe: Some(recipe) };
+    let id = up.target.alias.as_str();
+    let stated = BaseRecord { snapshot: pool.project.base.clone(), commit: recipe.head, sync, built_at: system::now_ms(), builder_id: id.to_owned(), artifact: None, recipe: Some(recipe) };
     let bytes = serde_json::to_vec(&stated).map_err(|error| TransferError::io("serializing the base record")(error.into()))?;
     let timeout = upload_timeout(bytes.len().saturating_cast());
     let sandbox = pool.provider.sandbox(id);

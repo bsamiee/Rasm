@@ -32,8 +32,8 @@ lint!(|tcx, _| Pass {
         ],
     ),
 
-    locals: FxHashMap<BodyId, FxIndexMap<HirId, (HirId, Span, Ident)>> = FxHashMap::default(),
-    captures: FxHashMap<LocalDefId, UnordSet<HirId>> = FxHashMap::default(),
+    locals: FxHashMap<BodyId, FxIndexMap<HirId, (HirId, Span, Ident)>>,
+    captures: FxHashMap<LocalDefId, UnordSet<HirId>>,
 }; NEEDLESS_CELL: "uncaptured local cells over copyable values used only for native value access and replacement");
 
 impl<'tcx> LateLintPass<'tcx> for Pass {

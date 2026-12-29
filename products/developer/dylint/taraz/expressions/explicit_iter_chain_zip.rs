@@ -28,7 +28,6 @@ lint!(|tcx, shared| Pass {
         .collect(),
     chains: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["core::iter::chain", "core::iter::Iterator::chain", "itertools::chain"]),
     collect_vec: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["itertools::Itertools::collect_vec"]),
-    once: Option<DefId> = path(tcx, PathNS::Type, "core::iter::Once"),
 };
     CHAINED_VEC_ALLOCATION: "direct collection of a chain with an owned `Vec` followed by an array, an `Option`, a single item iterator, or another `Vec` of the same elements",
     EXPLICIT_ITER_CHAIN_ZIP: "`chain` and `zip` calls on a value converted through `into_iter`, `iter`, or `iter_mut` that `iter::chain` and `iter::zip` convert themselves"
@@ -63,7 +62,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 && !matches!(fn_def_id(cx, source).opt_diag_name(cx), Some(sym::vec_new | sym::default_fn))
                 && match typeck.expr_ty(suffix).kind() {
                     ty::Array(..) => true,
-                    ty::Adt(owner, args) => owner.is_diag_item(cx, sym::Option) || self.once == Some(owner.did()) || (owner.is_diag_item(cx, sym::Vec) && uses_global_allocator(cx, owner, args)),
+                    ty::Adt(owner, args) => matches!(owner.opt_diag_name(cx), Some(sym::Option | sym::IterOnce)) || (owner.is_diag_item(cx, sym::Vec) && uses_global_allocator(cx, owner, args)),
                     _ => false,
                 }
                 && match cx.layout_of(arguments.type_at(0)) {

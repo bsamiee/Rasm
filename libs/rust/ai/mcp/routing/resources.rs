@@ -188,21 +188,29 @@ impl<A> Resources<A> {
         let refuse = || McpError::ResourceNotFound { uri: uri.to_owned() };
         let (route, variables) = self.declared.get(uri).map_or_else(
             || -> Result<_, McpError> {
-                let (path, query) = uri.split_once('?').map_or((uri, None), |(path, query)| (path, Some(query)));
-                let matchit::Match { value: (route, literals, names), params } = self.patterns.at(path).map_err(|matchit::MatchError::NotFound| refuse())?;
+                let (path, query) = uri.split_once('?').unzip();
+                let matchit::Match { value: (route, literals, names), params } = self.patterns.at(path.unwrap_or(uri)).map_err(|matchit::MatchError::NotFound| refuse())?;
                 let pairs = LazyCell::new(|| query.into_iter().flat_map(|query| form_urlencoded::parse(query.as_bytes())).collect_vec());
                 literals.iter().all(|(name, value)| pairs.iter().any(|(key, held)| key.as_ref() == name && held.as_ref() == value)).ok_or_else(refuse)?;
-                let query_variables = query.into_iter().flat_map(|query| query.split('&')).filter_map(|pair| match pair.split_once('=') {
-                    Some((name, value)) => names.contains(name).then_some((name, value)),
-                    None => names.contains(pair).then_some((pair, "")),
-                });
-                let variables = params
+                let query_variables = query
+                    .into_iter()
+                    .flat_map(|query| query.split('&'))
+                    .map(|pair| pair.split_once('=').map_or((pair, None), |(key, value)| (key, Some(value))))
+                    .filter(|&(name, _)| names.contains(name));
+                let mut variables = form_urlencoded::Serializer::new(String::new());
+                params
                     .iter()
+                    .map(|(name, value)| (name, Some(value)))
                     .chain(query_variables)
-                    .map(|(name, encoded)| percent_decode_str(encoded).decode_utf8().map(|decoded| (name, decoded)))
-                    .process_results(|variables| form_urlencoded::Serializer::new(String::new()).extend_pairs(variables).finish())
+                    .try_for_each(|(name, encoded)| {
+                        match encoded {
+                            Some(value) => variables.append_pair(name, &percent_decode_str(value).decode_utf8()?),
+                            None => variables.append_key_only(name),
+                        };
+                        Ok(())
+                    })
                     .map_err(|source| RouterError::Encoding { uri: uri.to_owned(), source })?;
-                Ok((route, variables))
+                Ok((route, variables.finish()))
             },
             |(_, route)| Ok((route, String::new())),
         )?;
@@ -220,7 +228,8 @@ fn translate(template: &str) -> Result<(String, Vec<(String, String)>, HashSet<S
     }
 
     let refused = |expression: &str| DeclarationError::Template { template: template.to_owned(), expression: expression.to_owned() };
-    let (head, body) = template.split_once('{').map_or((template, None), |(prefix, tail)| (prefix, Some(tail)));
+    let (head, body) = template.split_once('{').unzip();
+    let head = head.unwrap_or(template);
     (!head.contains('}')).ok_or_else(|| refused(head))?;
     let (prefix, initial_query) = head.split_once('?').unzip();
     let required = initial_query.into_iter().flat_map(|pairs| form_urlencoded::parse(pairs.as_bytes()).into_owned()).collect_vec();

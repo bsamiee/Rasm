@@ -2,6 +2,7 @@ use core::cell::Cell;
 use core::time::Duration;
 use core::{fmt, mem};
 
+use backon::ConstantBuilder;
 use futures::stream::{self, StreamExt as _};
 use itertools::Itertools as _;
 use rasm_boat::access::HostedPort;
@@ -16,7 +17,7 @@ use tokio_util::task::AbortOnDropHandle;
 use super::CommandError;
 use super::session::Connection;
 use crate::Context;
-use crate::cli::{Invocation, ServeArgs};
+use crate::cli::ServeArgs;
 use crate::errors::AppError;
 use crate::output::{self, Named, Seconds};
 use crate::pool::{Pool, lease};
@@ -34,7 +35,7 @@ impl ServeArgs {
             Self { localhost: true, .. } => "localhost",
             Self { localhost: false, .. } => "0.0.0.0",
         };
-        let sandbox = held.pool.provider.sandbox(held.taken.target.alias());
+        let sandbox = held.pool.provider.sandbox(&held.taken.target.alias);
         self.expose
             .iter()
             .map(|&port| {
@@ -90,7 +91,7 @@ pub(super) struct ServiceMonitor<'run> {
 
 impl<'run> ServiceMonitor<'run> {
     pub(super) fn new(interrupts: &'run Interrupts, serve: Option<&ServeArgs>, connection: &Connection<'_>) -> Self {
-        let cap = serve.map(|serve| serve.max_minutes).filter(|&minutes| minutes > 0.0).map(|minutes| (Instant::now(), minutes));
+        let cap = serve.map(|serve| serve.max_minutes.get()).filter(|&minutes| minutes > 0.0).map(|minutes| (Instant::now(), minutes));
         Self { stopped: connection.stopped.clone(), interrupts, cap, fired: Cell::new(false) }
     }
 
@@ -135,12 +136,12 @@ pub(crate) fn run(ctx: &Context, mut serve: ServeArgs) -> Result<u8, AppError> {
     let member = existing.working_member(&workspace.key(), None).filter(|member| member.serves(&Requirements::from(&project)));
     member.map(|member| lease::check_ports(member, &serve.ports())).transpose()?;
     let (fixed, free): (Vec<_>, Vec<_>) = serve.forwards.iter_mut().partition(|forward| forward.listen != 0);
-    serve.reserved = core::iter::chain(fixed, free).map(Forward::reserve_local).flatten_ok().collect::<Result<_, _>>().map_err(TransferError::from)?;
+    let retries = ConstantBuilder::new().with_delay(Duration::from_millis(10)).with_max_times(50);
+    serve.reserved = core::iter::chain(fixed, free).map(|forward| forward.reserve_local(retries)).flatten_ok().collect::<Result<_, _>>().map_err(TransferError::from)?;
     serve.forwards.iter().any(|forward| forward.bind == Bind::Ipv4Loopback).then(|| output::note("IPv6 loopback is unavailable; forwarding localhost on 127.0.0.1 only"));
-    let line = mem::take(&mut serve.line);
-    match line.invocation() {
-        Invocation::Sync => super::forward::hold(ctx, &Pool::of(ctx, workspace, project)?, serve),
-        invocation @ (Invocation::Shell(_) | Invocation::Arguments(_) | Invocation::Routed(_)) => Ok(super::run::execute(ctx, &invocation, Some(serve), Caller::default(), Ok((workspace, project))).0),
+    match mem::take(&mut serve.line).into_invocation() {
+        None => super::forward::hold(ctx, &Pool::of(ctx, workspace, project)?, serve),
+        Some(invocation) => Ok(super::run::execute(ctx, &invocation, Some(serve), Caller::default(), Ok((workspace, project))).0),
     }
 }
 
@@ -163,7 +164,7 @@ pub(super) fn monitor(pool: &Pool<'_>, id: &str, role: Role, stopped: watch::Sen
     }))
 }
 
-pub(super) fn stopped_state(connection: &Connection<'_>) -> Option<SandboxState> { observed(&connection.pool.provider.require(connection.taken.target.alias())) }
+pub(super) fn stopped_state(connection: &Connection<'_>) -> Option<SandboxState> { observed(&connection.pool.provider.require(connection.taken.target.alias.as_str())) }
 
 pub(super) fn unavailable(sandbox: &Sandbox) -> Option<SandboxState> {
     sandbox.error.as_ref().into_iter().for_each(|error| tracing::debug!(sandbox = %sandbox.id, %error, "sandbox reported a failure"));

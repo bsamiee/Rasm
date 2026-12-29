@@ -22,51 +22,67 @@ bench   = false
 # --- [FEATURES] -------------------------------------------------------------------------
 
 [features]
-client  = ["rmcp/client", "rmcp/transport-async-rw"]
-http    = ["dep:axum", "dep:futures-core", "dep:http", "dep:http-body-util", "dep:nonempty-collections", "dep:sysexits", "rmcp/transport-streamable-http-server", "tokio/net"]
+http    = ["dep:axum", "dep:http", "dep:http-body-util", "dep:nonempty-collections", "dep:sysexits", "rmcp/transport-streamable-http-server", "tokio/net"]
 stdio   = ["dep:rasm-processes", "dep:sysexits", "rmcp/transport-async-rw"]
-routing = ["dep:arc-swap", "dep:futures-core", "dep:nonempty-collections", "dep:validated", "dep:derive-where", "dep:bytes", "dep:data-encoding", "dep:serde_path_to_error", "dep:serde_urlencoded", "dep:jsonschema", "dep:form_urlencoded", "dep:iri-string", "dep:matchit", "dep:percent-encoding", "dep:strsim", "dep:uuid", "rmcp/elicitation"]
+routing = [
+    "dep:arc-swap",
+    "dep:bytes",
+    "dep:data-encoding",
+    "dep:derive-where",
+    "dep:form_urlencoded",
+    "dep:iri-string",
+    "dep:jsonschema",
+    "dep:matchit",
+    "dep:nonempty-collections",
+    "dep:percent-encoding",
+    "dep:serde_path_to_error",
+    "dep:serde_urlencoded",
+    "dep:strsim",
+    "dep:uuid",
+    "dep:validated",
+    "rmcp/elicitation",
+]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-axum                               = { workspace = true, optional = true, public = true }
-http                               = { workspace = true, optional = true, public = true }
-http-body-util                     = { workspace = true, optional = true }
-futures                            = { workspace = true, public = true }
-futures-core                       = { workspace = true, optional = true, public = true }
-tokio                              = { workspace = true, features = ["macros", "rt", "sync", "time"], public = true }
-tokio-stream                       = { workspace = true, features = ["sync"] }
-tokio-util                         = { workspace = true, features = ["rt"], public = true }
-arc-swap                           = { workspace = true, optional = true }
-nonempty-collections               = { workspace = true, optional = true, public = true }
-thiserror                          = { workspace = true }
-validated                          = { workspace = true, optional = true }
-derive-where                       = { workspace = true, optional = true }
-derive_more                        = { workspace = true }
-itertools                          = { workspace = true }
-strsim                             = { workspace = true, optional = true }
-bytes                              = { workspace = true, optional = true, public = true }
-data-encoding                      = { workspace = true, optional = true }
-serde                              = { workspace = true, public = true }
-serde_core                         = { workspace = true, public = true }
-serde_json                         = { workspace = true, public = true }
-serde_path_to_error                = { workspace = true, optional = true, public = true }
-serde_urlencoded                   = { workspace = true, optional = true }
-jsonschema                         = { workspace = true, optional = true, public = true }
-uuid                               = { workspace = true, optional = true }
-jiff                               = { workspace = true, public = true }
-sysexits                           = { workspace = true, optional = true, public = true }
-form_urlencoded                    = { workspace = true, optional = true }
-iri-string                         = { workspace = true, optional = true }
-matchit                            = { workspace = true, optional = true, public = true }
-percent-encoding                   = { workspace = true, optional = true }
-rmcp                               = { workspace = true, features = ["server"], public = true }
-opentelemetry                      = { workspace = true }
-opentelemetry-semantic-conventions = { workspace = true }
-tracing                            = { workspace = true }
-rasm-telemetry                     = { workspace = true }
-rasm-processes                     = { workspace = true, optional = true, features = ["stdio"] }
+arc-swap                                     = { workspace = true, optional = true }
+axum                                         = { workspace = true, optional = true, public = true }
+bytes                                        = { workspace = true, optional = true, public = true }
+data-encoding                                = { workspace = true, optional = true }
+derive-where                                 = { workspace = true, optional = true }
+derive_more.workspace                        = true
+form_urlencoded                              = { workspace = true, optional = true }
+futures                                      = { workspace = true, public = true }
+futures-core                                 = { workspace = true, public = true }
+http                                         = { workspace = true, optional = true, public = true }
+http-body-util                               = { workspace = true, optional = true }
+iri-string                                   = { workspace = true, optional = true }
+itertools.workspace                          = true
+jiff                                         = { workspace = true, public = true }
+jsonschema                                   = { workspace = true, optional = true, public = true }
+matchit                                      = { workspace = true, optional = true, public = true }
+nonempty-collections                         = { workspace = true, optional = true, public = true }
+opentelemetry.workspace                      = true
+opentelemetry-semantic-conventions.workspace = true
+percent-encoding                             = { workspace = true, optional = true }
+rasm-processes                               = { workspace = true, optional = true, features = ["stdio"] }
+rasm-telemetry.workspace                     = true
+rmcp                                         = { workspace = true, features = ["server"], public = true }
+serde                                        = { workspace = true, public = true }
+serde_core                                   = { workspace = true, public = true }
+serde_json                                   = { workspace = true, public = true }
+serde_path_to_error                          = { workspace = true, optional = true, public = true }
+serde_urlencoded                             = { workspace = true, optional = true }
+strsim                                       = { workspace = true, optional = true }
+sysexits                                     = { workspace = true, optional = true, public = true }
+thiserror.workspace                          = true
+tokio                                        = { workspace = true, features = ["macros", "rt", "sync", "time"], public = true }
+tokio-stream                                 = { workspace = true, features = ["sync"] }
+tokio-util                                   = { workspace = true, features = ["rt"], public = true }
+tracing.workspace                            = true
+uuid                                         = { workspace = true, optional = true }
+validated                                    = { workspace = true, optional = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

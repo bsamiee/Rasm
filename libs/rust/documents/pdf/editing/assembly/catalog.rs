@@ -13,7 +13,7 @@ use super::placement::Placement;
 use crate::attachments::{child_target, portfolio};
 use crate::navigation::linked;
 use crate::objects::trees::{self, Kind, Leaf, leaves};
-use crate::objects::{entry, explicit, nested, place, resolved};
+use crate::objects::{entry, explicit, listed, nested, place, reference, resolved};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -232,19 +232,19 @@ struct Outlines<'assembly> {
 impl Outlines<'_> {
     #[stacksafe::stacksafe]
     fn children(&mut self, holder: &Dictionary) -> Result<Vec<(ObjectId, i64)>, lopdf::Error> {
-        let mut pending = Vec::from_iter(reference(holder, FIRST)?);
-        iter::from_fn(|| {
-            pending.pop().map(|id| {
-                self.seen.insert(id).then_some(()).ok_or(lopdf::Error::ReferenceCycle(id))?;
-                let mut item = mem::take(self.assembly.structure.get_dictionary_mut(id)?);
-                pending.extend(reference(&item, NEXT)?);
-                let children = self.children(&item)?;
-                let retained = self.directory.retarget(self.assembly, &mut item)? || !children.is_empty();
-                retained.then(|| self.attach(id, item, &children)).transpose()
+        iter::repeat(())
+            .scan(reference(holder, FIRST)?, |pending, ()| {
+                pending.take().map(|id| {
+                    self.seen.insert(id).then_some(()).ok_or(lopdf::Error::ReferenceCycle(id))?;
+                    let mut item = mem::take(self.assembly.structure.get_dictionary_mut(id)?);
+                    *pending = reference(&item, NEXT)?;
+                    let children = self.children(&item)?;
+                    let retained = self.directory.retarget(self.assembly, &mut item)? || !children.is_empty();
+                    retained.then(|| self.attach(id, item, &children)).transpose()
+                })
             })
-        })
-        .filter_map(Result::transpose)
-        .collect()
+            .filter_map(Result::transpose)
+            .collect()
     }
 
     fn attach(&mut self, id: ObjectId, mut item: Dictionary, children: &[(ObjectId, i64)]) -> Result<(ObjectId, i64), lopdf::Error> {
@@ -302,7 +302,7 @@ pub(super) fn merge(assembly: &mut Assembly, catalogs: &mut NEVec<Dictionary>, p
             value @ Object::Dictionary(_) => Some((id, value)),
             _ => None,
         }));
-        files.extend(entry(&assembly.structure, catalog, AF)?.map(Object::as_array).transpose()?.into_iter().flatten().cloned());
+        files.extend_from_slice(listed(&assembly.structure, catalog, AF)?.unwrap_or_default());
         Ok::<_, lopdf::Error>(())
     })?;
 
@@ -334,7 +334,7 @@ pub(super) fn merge(assembly: &mut Assembly, catalogs: &mut NEVec<Dictionary>, p
 
 fn annotations(assembly: &mut Assembly, page: ObjectId, directory: &mut Directory) -> Result<(), lopdf::Error> {
     let page_node = assembly.structure.get_dictionary(page)?;
-    let listed = entry(&assembly.structure, page_node, ANNOTS)?.map(Object::as_array).transpose()?.cloned();
+    let annotations = listed(&assembly.structure, page_node, ANNOTS)?.map(<[Object]>::to_vec);
     let translate = |value| {
         let (reference, target) = assembly.structure.dereference(&value)?;
         match target {
@@ -358,7 +358,7 @@ fn annotations(assembly: &mut Assembly, page: ObjectId, directory: &mut Director
             _ => Ok(None),
         }
     };
-    let retained = listed.map(|items| items.into_iter().map(translate).filter_map(Result::transpose).collect::<Result<Vec<_>, lopdf::Error>>()).transpose()?;
+    let retained = annotations.map(|items| items.into_iter().map(translate).filter_map(Result::transpose).collect::<Result<Vec<_>, lopdf::Error>>()).transpose()?;
     retained.into_iter().try_for_each(|items| assembly.structure.get_dictionary_mut(page).map(|sheet| sheet.set(ANNOTS, items)))
 }
 
@@ -381,8 +381,6 @@ fn aliases<'key>(entries: Vec<(Cow<'key, [u8]>, &'key Object)>) -> impl Iterator
 fn local(assembly: &Assembly, value: &Object) -> Result<Option<Object>, lopdf::Error> {
     Ok(explicit(&assembly.structure, value)?.filter(|items| matches!(items, [Object::Reference(page), ..] if assembly.held.contains(page))).map(|items| Object::Array(items.to_vec())))
 }
-
-fn reference(holder: &Dictionary, key: &[u8]) -> Result<Option<ObjectId>, lopdf::Error> { holder.as_hashmap().get(key).filter(|value| !value.is_null()).map(Object::as_reference).transpose() }
 
 fn sequence(actions: Vec<Object>) -> Option<Object> {
     match &actions {

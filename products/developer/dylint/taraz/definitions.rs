@@ -1,5 +1,6 @@
 use clippy_utils::paths::{PathNS, lookup_path_str};
 use clippy_utils::res::MaybeDef as _;
+use clippy_utils::sym;
 use rustc_ast::tokenstream::TokenStream;
 use rustc_attr_ir::{AttrArgs, Attribute, HasAttrs as _};
 use rustc_data_structures::fx::{FxHashMap, FxHashSet};
@@ -37,6 +38,17 @@ where T: Copy {
 }
 
 pub(crate) fn associated_trait(tcx: TyCtxt<'_>, item: DefId) -> Option<DefId> { tcx.trait_of_assoc(tcx.opt_associated_item(item)?.trait_item_or_self().ok()?) }
+
+pub(crate) fn option_result_methods(tcx: TyCtxt<'_>) -> impl Iterator<Item = (DefId, Symbol, Symbol)> {
+    [sym::Option, sym::Result].into_iter().flat_map(move |owner| {
+        tcx.get_diagnostic_item(owner)
+            .into_iter()
+            .flat_map(move |item| tcx.inherent_impls(item))
+            .flat_map(move |&implementation| tcx.associated_items(implementation).in_definition_order())
+            .filter(|item| item.is_method())
+            .map(move |item| (item.def_id, owner, item.name()))
+    })
+}
 
 pub(crate) fn impl_owner(tcx: TyCtxt<'_>, item: DefId) -> Option<Ty<'_>> { tcx.impl_of_assoc(item).map(|implementation| tcx.type_of(implementation).instantiate_identity().skip_normalization()) }
 

@@ -252,7 +252,7 @@ fn missing<'text>(text: &'text str, corners: [Point; 4], indexed: &mut RTree<Rec
         });
         (drawable, range)
     });
-    let placed = positions
+    let (runs, regions): (Vec<_>, Vec<_>) = positions
         .chunk_by(|&(drawable, _)| drawable)
         .into_iter()
         .filter(|(drawable, _)| *drawable)
@@ -263,23 +263,19 @@ fn missing<'text>(text: &'text str, corners: [Point; 4], indexed: &mut RTree<Rec
             let start = first.start + kept.iter().position(|&(_, glyph)| !glyph.trim().is_empty())?;
             let end = first.start + kept.iter().rposition(|&(_, glyph)| !glyph.trim().is_empty())? + 1;
             let quad = part(start..end)?;
-            let logical = slots.as_ref().is_some_and(|slots| !slots[start..end].is_sorted());
-            let logical_text = || text.get(glyphs[start].0..glyphs.get(end).map_or(text.len(), |&(offset, _)| offset));
-            let ordered = slots.as_ref().filter(|_| logical).map_or_else(
-                || glyphs[start..end].iter().map(|&(_, glyph)| glyph).collect(),
-                |order| (start..end).sorted_unstable_by_key(|&index| order[index]).map(|index| glyphs[index].1).collect(),
-            );
-            let run = Run::new(ordered, logical.then(logical_text).flatten(), quad.map(|point| user * point))?;
+            let (ordered, logical) = match &slots {
+                Some(order) if !order[start..end].is_sorted() => {
+                    let ordered = (start..end).sorted_unstable_by_key(|&index| order[index]).map(|index| glyphs[index].1).collect();
+                    (ordered, text.get(glyphs[start].0..glyphs.get(end).map_or(text.len(), |&(offset, _)| offset)))
+                }
+                _ => (glyphs[start..end].iter().map(|&(_, glyph)| glyph).collect(), None),
+            };
+            let run = Run::new(ordered, logical, quad.map(|point| user * point))?;
             Some((run, rectangle(bounds(quad))))
         })
-        .collect::<Vec<_>>();
-    placed
-        .into_iter()
-        .map(|(run, region)| {
-            indexed.insert(region);
-            run
-        })
-        .collect()
+        .unzip();
+    regions.into_iter().for_each(|region| indexed.insert(region));
+    runs
 }
 
 fn rectangle(rect: Rect) -> Rectangle<[f64; 2]> { Rectangle::from_corners([rect.x0, rect.y0], [rect.x1, rect.y1]) }

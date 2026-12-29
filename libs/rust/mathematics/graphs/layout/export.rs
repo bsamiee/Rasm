@@ -99,7 +99,6 @@ where Ty: EdgeType {
         ("curve", 1.0),
         ("icurve", 1.0),
     ];
-    const DIRECTIONS: [(&str, [bool; 2]); 4] = [("forward", [false, true]), ("back", [true, false]), ("both", [true, true]), ("none", [false, false])];
 
     const POS: &str = "pos";
 
@@ -168,7 +167,13 @@ where Ty: EdgeType {
         let size = text.parse::<f64>().map_err(|source| refused(Some(source)))?;
         let length = size * arrow_unit;
         (size >= 0.0 && length.is_finite()).ok_or_else(|| refused(None))?;
-        let [tail, head] = value("dir").and_then(|dir| DIRECTIONS.into_iter().find_map(|(name, drawn)| (name == dir).then_some(drawn))).unwrap_or([false, directed]);
+        let [tail, head] = match value("dir") {
+            Some("forward") => [false, true],
+            Some("back") => [true, false],
+            Some("both") => [true, true],
+            Some("none") => [false, false],
+            _ => [false, directed],
+        };
         let clips = [(tail, "arrowtail"), (head, "arrowhead")].map(|(drawn, key)| drawn.then(|| length * scale(value(key))).filter(|&clip| clip > 0.0));
         clips.into_iter().flatten().sum::<f64>().is_finite().then_some(clips).ok_or_else(|| refused(None))
     };

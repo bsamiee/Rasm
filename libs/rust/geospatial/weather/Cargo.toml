@@ -22,28 +22,28 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-rayon                = { workspace = true }
-nonempty-collections = { workspace = true, public = true }
-thiserror            = { workspace = true }
-validated            = { workspace = true }
-derive_more          = { workspace = true }
-either               = { workspace = true, public = true }
-itertools            = { workspace = true }
-csv                  = { workspace = true, public = true }
-serde                = { workspace = true, public = true }
-serde_with           = { workspace = true }
-bounded-integer      = { workspace = true, public = true }
-jiff                 = { workspace = true, public = true }
-gauss-quad           = { workspace = true }
-nalgebra             = { workspace = true, public = true }
-ndarray              = { workspace = true, public = true }
-statrs               = { workspace = true }
-basin                = { workspace = true, public = true }
-uom                  = { workspace = true, public = true }
-grib                 = { workspace = true, public = true }
-solar-positioning    = { workspace = true, public = true }
-thermalcomfort       = { workspace = true, public = true }
-rasm-site            = { workspace = true, public = true, features = ["solar"] }
+basin                 = { workspace = true, public = true }
+bounded-integer       = { workspace = true, public = true }
+csv                   = { workspace = true, public = true }
+derive_more.workspace = true
+either                = { workspace = true, public = true }
+gauss-quad            = { workspace = true, public = true }
+grib                  = { workspace = true, public = true }
+itertools.workspace   = true
+jiff                  = { workspace = true, public = true }
+nalgebra              = { workspace = true, public = true }
+ndarray               = { workspace = true, public = true }
+nonempty-collections  = { workspace = true, public = true }
+rasm-site             = { workspace = true, public = true, features = ["solar"] }
+rayon.workspace       = true
+serde                 = { workspace = true, public = true }
+serde_with.workspace  = true
+solar-positioning     = { workspace = true, public = true }
+statrs.workspace      = true
+thermalcomfort        = { workspace = true, public = true }
+thiserror.workspace   = true
+uom                   = { workspace = true, public = true }
+validated.workspace   = true
 
 # --- [FEATURES] -------------------------------------------------------------------------
 

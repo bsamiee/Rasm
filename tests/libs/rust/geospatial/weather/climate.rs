@@ -24,6 +24,8 @@ use crate::fixtures::{reading, station};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const CANDIDATES: NonZero<usize> = NonZero::new(3).unwrap();
+
 fn climate_day(date: civil::Date, [temperature, irradiance, humidity, speed]: [f64; 4]) -> Result<Hour, jiff::Error> {
     Ok(Hour {
         flags: Some(date.year().to_string()),
@@ -184,7 +186,7 @@ fn typical_year_applies_fs_ranking_before_secondary_wind_selection() -> Result<(
             climate_day(civil::Date::new(year, month, day)?, [value, value * 10.0, value / 100.0, speed])
         },
     );
-    let (selected, _) = station(40.0, records)?.typical(2030)?;
+    let (selected, _) = station(40.0, records)?.typical(2030, CANDIDATES)?;
     let rows: &[Hour] = selected.as_ref();
     assert_eq!(
         rows.iter().map(|record| (TimeZone::UTC.to_datetime(record.interval.start).date(), record.flags.as_deref())).collect::<Vec<_>>(),
@@ -196,7 +198,7 @@ fn typical_year_applies_fs_ranking_before_secondary_wind_selection() -> Result<(
 #[test]
 fn typical_year_breaks_identical_climate_and_wind_ties_by_earliest_candidate() -> Result<(), Failure> {
     let records = (2020..=2022).flat_map(|year| (1..=12).map(move |month| (year, month))).map(|(year, month)| climate_day(civil::Date::new(year, month, 1)?, [18.0, 170.0, 0.6, 5.0]));
-    let (selected, _) = station(40.0, records)?.typical(2030)?;
+    let (selected, _) = station(40.0, records)?.typical(2030, CANDIDATES)?;
     let rows: &[Hour] = selected.as_ref();
     assert_eq!(rows.iter().map(|record| record.flags.as_deref()).collect::<Vec<_>>(), [Some("2020"); 12]);
     Ok(())
@@ -210,7 +212,7 @@ fn typical_and_extreme_weeks_follow_hemisphere(#[case] latitude: f64, #[case] ex
         .zip([0.0, 1.0, 5.0, 6.0, 7.0, 10.0, 11.0, 12.0, 7.0, 6.0, 5.0, 2.0])
         .flat_map(|(month, temperature)| (1..=7).map(move |day| (month, day, temperature)))
         .map(|(month, day, temperature)| reading(civil::Date::new(2024, month, day)?, 0, 24, Some(temperature)));
-    let (_, periods) = station(latitude, records)?.typical(2030)?;
+    let (_, periods) = station(latitude, records)?.typical(2030, CANDIDATES)?;
     assert_eq!(
         periods.iter().map(|period| (period.kind, period.days)).collect::<Vec<_>>(),
         expected.map(|(kind, month)| (kind, core::range::RangeInclusive { start: Day::Date { month, day: 1 }, last: Day::Date { month, day: 7 } }))
@@ -231,7 +233,7 @@ fn typical_year_preserves_february_29_only_when_destination_has_it(#[case] year:
                 .map(move |day| (month, day))
         })
         .map(|(month, day)| reading(civil::Date::new(2024, month, day)?, 0, 24, Some(f64::from(day))));
-    let (selected, _) = station(40.0, records)?.typical(year)?;
+    let (selected, _) = station(40.0, records)?.typical(year, CANDIDATES)?;
     let rows: &[Hour] = selected.as_ref();
     assert_eq!(
         rows.iter().map(|record| TimeZone::UTC.to_datetime(record.interval.start).date()).collect::<Vec<_>>(),
@@ -249,7 +251,7 @@ fn typical_year_preserves_february_29_only_when_destination_has_it(#[case] year:
 #[test]
 fn typical_year_reports_every_missing_month() -> Result<(), Failure> {
     let hours = series(&[(1, 0, 1, Some(10.0))])?;
-    assert_matches!(hours.typical(2030), Err(WeatherError::Refused { refusals }) if refusals.as_ref().as_slice() == (2..=12).map(Refusal::Typical).collect::<Vec<_>>().as_slice());
+    assert_matches!(hours.typical(2030, CANDIDATES), Err(WeatherError::Refused { refusals }) if refusals.as_ref().as_slice() == (2..=12).map(Refusal::Typical).collect::<Vec<_>>().as_slice());
     Ok(())
 }
 

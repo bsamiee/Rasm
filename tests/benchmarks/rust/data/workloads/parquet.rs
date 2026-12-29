@@ -8,7 +8,7 @@ use bytes::Bytes;
 use futures::executor::block_on;
 use futures::future::BoxFuture;
 use futures::{TryStreamExt as _, stream};
-use itertools::{Either, Itertools as _, iproduct};
+use itertools::{Either, Itertools, iproduct};
 use newtype_uuid::{TypedUuid, TypedUuidKind, TypedUuidTag};
 use parquet::arrow::ParquetRecordBatchStreamBuilder;
 use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
@@ -31,7 +31,7 @@ use strum::{IntoStaticStr, VariantArray};
 use xxhash_rust::xxh3::Xxh3;
 
 use super::readings::{Metered, Profiled, Reading};
-use super::{CHUNK, ROWS, SEED, chunks};
+use super::{CHUNK, ROWS, SEED};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -119,9 +119,9 @@ struct Stored {
 }
 
 impl Stored {
-    fn new<R>(rows: impl ExactSizeIterator<Item = SensorRow<R>>, options: ArrowReaderOptions) -> Self
+    fn new<R>(rows: impl Iterator<Item = SensorRow<R>>, options: ArrowReaderOptions) -> Self
     where R: Reading {
-        let (buffer, _) = must(written::<R>(chunks(rows), &settings(), Vec::new()));
+        let (buffer, _) = must(written::<R>(rows.chunks(CHUNK).into_iter().map(Itertools::collect_vec), &settings(), Vec::new()));
         let bytes = Bytes::from(buffer);
         let metadata = must(ArrowReaderMetadata::load(&bytes, options));
         Self { source: Memory(bytes), metadata }

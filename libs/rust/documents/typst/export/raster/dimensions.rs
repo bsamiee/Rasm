@@ -45,7 +45,7 @@ pub(super) fn pixel_count(path: &VirtualPath, page: NonZero<usize>, Axes { x: wi
     let pixels = u128::from(width) * u128::from(height);
     IntRect::from_xywh(0, 0, width, height)
         .filter(|_| width <= i32::MAX.cast_unsigned() / BYTES_PER_PIXEL.strict_cast::<u32>())
-        .and_then(|_| usize::try_from(pixels).ok())
+        .and_then(|_| pixels.checked_cast())
         .and_then(|count| Layout::array::<PremultipliedColorU8>(count).ok())
         .map(|_| pixels)
         .ok_or_else(|| TypstError::Raster { path: path.clone(), page, width, height })

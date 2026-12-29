@@ -22,25 +22,25 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-rayon                = { workspace = true, optional = true }
-nonempty-collections = { workspace = true, public = true }
-thiserror            = { workspace = true }
-validated            = { workspace = true, optional = true }
-derive_more          = { workspace = true }
-enum-map             = { workspace = true, optional = true }
-itertools            = { workspace = true }
-either               = { workspace = true, public = true, optional = true }
-nutype               = { workspace = true }
-faer                 = { workspace = true, public = true, optional = true }
-nalgebra             = { workspace = true, public = true }
-uom                  = { workspace = true, public = true }
-diffsol              = { workspace = true, public = true, optional = true }
-diffsol-la           = { workspace = true, public = true, optional = true }
-fmi                  = { workspace = true, public = true, optional = true }
-fmi-schema           = { workspace = true, public = true, optional = true }
-fs-err               = { workspace = true, optional = true }
-petgraph             = { workspace = true, public = true, optional = true }
-rasm-graphs          = { workspace = true, optional = true }
+derive_more.workspace = true
+diffsol               = { workspace = true, public = true, optional = true }
+diffsol-la            = { workspace = true, public = true, optional = true }
+either                = { workspace = true, public = true, optional = true }
+enum-map              = { workspace = true, optional = true }
+faer                  = { workspace = true, public = true, optional = true }
+fmi                   = { workspace = true, public = true, optional = true }
+fmi-schema            = { workspace = true, public = true, optional = true }
+fs-err                = { workspace = true, optional = true }
+itertools.workspace   = true
+nalgebra              = { workspace = true, public = true }
+nonempty-collections  = { workspace = true, public = true }
+nutype.workspace      = true
+petgraph              = { workspace = true, public = true, optional = true }
+rasm-graphs           = { workspace = true, optional = true }
+rayon                 = { workspace = true, optional = true }
+thiserror.workspace   = true
+uom                   = { workspace = true, public = true }
+validated             = { workspace = true, optional = true }
 
 # --- [FEATURES] -------------------------------------------------------------------------
 

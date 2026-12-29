@@ -1,13 +1,14 @@
 use core::iter;
+use core::ops::ControlFlow;
 
 use clippy_utils::res::{MaybeDef as _, MaybeQPath as _, MaybeResPath as _};
-use clippy_utils::visitors::is_local_used;
+use clippy_utils::visitors::{for_each_expr_without_closures, is_local_used};
 use clippy_utils::{get_parent_expr, is_from_proc_macro, peel_hir_expr_while, sym};
 use itertools::Itertools as _;
 use rustc_attr_ir::LangItem;
 use rustc_hir::def::DefKind;
 use rustc_hir::def_id::DefId;
-use rustc_hir::{Arm, BindingMode, Block, BorrowKind, CaptureBy, ClosureKind, Expr, ExprKind, HirId, LoopSource, MatchSource, Mutability, Node, Pat, PatKind, Stmt, StmtKind};
+use rustc_hir::{Arm, BindingMode, Block, BorrowKind, CaptureBy, ClosureKind, Expr, ExprKind, HirId, LoopSource, MatchSource, Mutability, Node, Pat, PatKind, Stmt, StmtKind, YieldSource};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 use rustc_span::Symbol;
@@ -131,6 +132,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         let tcx = cx.tcx;
         let found = match expr.kind {
+            ExprKind::Loop(body, _, LoopSource::ForLoop, _)
+                if tcx.coroutine_is_gen(tcx.hir_enclosing_body_owner(expr.hir_id).to_def_id())
+                    && for_each_expr_without_closures(body, |part| match part.kind {
+                        ExprKind::Yield(_, YieldSource::Yield) => ControlFlow::Break(()),
+                        _ => ControlFlow::Continue(()),
+                    })
+                    .is_some() =>
+                None,
             ExprKind::Loop(_, _, source, _) => Some(Statement::Loop(source)),
             ExprKind::Ret(_) => iter::once(expr.hir_id)
                 .chain(tcx.hir_parent_id_iter(expr.hir_id))

@@ -1,20 +1,22 @@
+use std::io::Cursor;
 use std::sync::{Arc, OnceLock, Weak};
 
 use hayro_interpret::{RectExt as _, TransformExt as _};
-use hayro_syntax::object::dict::keys::{ID, ROOT, USER_UNIT};
+use hayro_syntax::object::dict::keys::{ID, PREV, ROOT, USER_UNIT, VERSION};
 use hayro_syntax::page::Page;
 use hayro_syntax::{LoadPdfError, Pdf, PdfData};
 use krilla::pdf;
 use kurbo::{Affine, Size};
-use lopdf::{LoadOptions, Object, ObjectId};
+use lopdf::{IncrementalDocument, LoadOptions, Object, ObjectId};
 use pdf_oxide::PdfDocument;
 use pdf_oxide::editor::{DocumentEditor, SaveOptions};
+use pdf_oxide::xref::{find_xref_offset, parse_xref};
 use rasm_drawing::Resolution;
 use secrecy::{ExposeSecret, SecretString};
 use uom::si::linear_number_density::per_inch;
 
-use crate::objects::page_id;
-use crate::{PdfError, editing};
+use crate::objects::{PDF_2_0, page_id, version};
+use crate::{PdfError, measurement};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -160,7 +162,45 @@ impl Document {
         Ok((self.rebuilt(structure)?, result))
     }
 
-    pub fn revise<T>(&self, edit: impl FnOnce(&lopdf::Document, &mut lopdf::Document) -> Result<T, PdfError>) -> Result<(Self, T), PdfError> { editing::incremental(self, edit) }
+    pub fn revise<T>(&self, edit: impl FnOnce(&lopdf::Document, &mut lopdf::Document) -> Result<T, PdfError>) -> Result<(Self, T), PdfError> {
+        let prior = self.structure()?;
+        let mut delta = lopdf::Document::new_from_prev(prior);
+        let trailer = delta.trailer.clone();
+        let current = version(prior)?;
+        current.clone_into(&mut delta.version);
+
+        let result = edit(prior, &mut delta)?;
+        let catalog = prior.trailer.get(ROOT)?.as_reference()?;
+        let replacement = delta.objects.get(&catalog).map(Object::as_dict).transpose()?;
+        let declared = replacement.and_then(|root| root.as_hashmap().get(VERSION)).filter(|value| !value.is_null()).map(Object::as_name).transpose()?;
+        (current < PDF_2_0 && declared.is_some_and(|name| name >= PDF_2_0.as_bytes())).then(|| measurement::upgrade(prior, &mut delta)).transpose()?;
+
+        delta.objects.retain(|id, object| prior.objects.get(id) != Some(object));
+        let updated = (!delta.objects.is_empty() || delta.trailer != trailer).then(|| self.append(prior, delta)).transpose()?;
+        Ok((updated.unwrap_or_else(|| self.clone()), result))
+    }
+
+    fn append(&self, prior: &lopdf::Document, mut delta: lopdf::Document) -> Result<Self, PdfError> {
+        (prior.xref_start == 0)
+            .then(|| {
+                let mut source = Cursor::new(self.bytes());
+                let offset = find_xref_offset(&mut source)?;
+                parse_xref(&mut source, offset)?;
+                delta.trailer.set(PREV, i64::try_from(offset).map_err(lopdf::Error::from)?);
+                Ok::<_, PdfError>(())
+            })
+            .transpose()?;
+
+        let mut baseline = lopdf::Document::new();
+        baseline.reference_table.cross_reference_type = prior.reference_table.cross_reference_type;
+        baseline.encryption_state.clone_from(&prior.encryption_state);
+        delta.max_id = prior.max_id.max(delta.objects.last_key_value().map_or(0, |((id, _), _)| *id));
+        let mut update = IncrementalDocument::create_from(self.bytes().to_vec(), baseline);
+        update.new_document = delta;
+        let mut bytes = Vec::with_capacity(self.bytes().len());
+        update.save_to(&mut bytes).map_err(lopdf::Error::from)?;
+        self.reopen(bytes)
+    }
 
     pub(crate) fn revised(&self, edits: impl IntoIterator<Item = (ObjectId, Object)>) -> Result<Self, PdfError> {
         self.revise(|_, delta| {
@@ -170,7 +210,7 @@ impl Document {
         .map(|(document, ())| document)
     }
 
-    pub(crate) fn reopen(&self, bytes: Vec<u8>) -> Result<Self, PdfError> { Self::new(bytes, self.0.password.as_ref()) }
+    fn reopen(&self, bytes: Vec<u8>) -> Result<Self, PdfError> { Self::new(bytes, self.0.password.as_ref()) }
 
     pub(crate) fn sealed(&self, bytes: Vec<u8>) -> Result<Self, PdfError> {
         let plain = self.is_encrypted()?.then(|| lopdf::Document::load_mem(&bytes)).transpose()?;

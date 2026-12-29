@@ -192,9 +192,7 @@ impl Schema {
 
     pub(super) fn field(&self, sheet: SheetId, field: FieldId) -> Result<&Field, ModelError> { self.sheet(sheet)?.fields.get(&field).ok_or(ModelError::WrongField { sheet, field }) }
 
-    pub(super) fn definition(&self, field: FieldId) -> Result<&Field, ModelError> {
-        self.field(*self.fields.get(&field).ok_or(ModelError::Field { field, reason: crate::FieldViolation::Missing })?, field)
-    }
+    pub(super) fn owner(&self, field: FieldId) -> Result<SheetId, ModelError> { self.fields.get(&field).copied().ok_or(ModelError::Field { field, reason: crate::FieldViolation::Missing }) }
 
     pub(super) fn known(&self, field: FieldId) -> &Field {
         let sheet = self.fields[&field];
@@ -233,23 +231,7 @@ impl Schema {
             | FieldKind::Formula(_) => None,
         };
         let (source, depth) = iter::successors(next(&(field, 0)), next).last().unwrap_or((field, 0));
-        let kind = match &source.kind {
-            FieldKind::Count(_) => &FieldKind::Integer,
-            kind @ (FieldKind::Text
-            | FieldKind::Number
-            | FieldKind::Integer
-            | FieldKind::Boolean
-            | FieldKind::Date
-            | FieldKind::DateTime
-            | FieldKind::Time
-            | FieldKind::Duration
-            | FieldKind::Select(_)
-            | FieldKind::MultiSelect(_)
-            | FieldKind::Link { .. }
-            | FieldKind::Lookup { .. }
-            | FieldKind::Rollup { .. }
-            | FieldKind::Formula(_)) => source.result.as_deref().unwrap_or(kind),
-        };
+        let kind = matches!(source.kind, FieldKind::Count(_)).then_some(&FieldKind::Integer).or(source.result.as_deref()).unwrap_or(&source.kind);
         Output { field, kind, depth }
     }
 
@@ -279,17 +261,19 @@ impl Schema {
             }
             Link::Reverse(id) => {
                 watch(id, depth + 1);
-                let (sheet, _) = self.definition(id)?.kind.link().ok_or(ModelError::Field { field: id, reason: crate::FieldViolation::ExpectedLink })?;
-                (sheet == current).then_some(self.fields[&id]).ok_or(ModelError::WrongField { sheet: current, field: id })
+                let owner = self.owner(id)?;
+                let (sheet, _) = self.field(owner, id)?.kind.link().ok_or(ModelError::Field { field: id, reason: crate::FieldViolation::ExpectedLink })?;
+                (sheet == current).then_some(owner).ok_or(ModelError::WrongField { sheet: current, field: id })
             }
             Link::Match { from, to } => {
                 let source = &self.scalar(current, from)?.kind;
-                let target = &self.definition(to)?.kind;
+                let owner = self.owner(to)?;
+                let target = &self.field(owner, to)?.kind;
                 let compatible = mem::discriminant(source) == mem::discriminant(target) || textual(source) && textual(target);
                 (compatible && !source.computed() && !matches!(source, FieldKind::MultiSelect(_))).then_some(()).ok_or(ModelError::Keys { from, to })?;
                 watch(from, depth);
                 watch(to, depth + 1);
-                Ok(self.fields[&to])
+                Ok(owner)
             }
         })?;
         relation.filter.validate(|input| {

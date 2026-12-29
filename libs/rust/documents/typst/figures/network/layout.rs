@@ -2,11 +2,11 @@ use core::iter;
 
 use ecow::eco_format;
 use indexmap::IndexMap;
-use kurbo::{Affine, ParamCurve, ParamCurveDeriv, Point, Vec2};
+use kurbo::{Affine, Point, Vec2};
 use merman_layout_shoal::ortho::SpanRouteRequest;
 use merman_layout_shoal::{
     Direction, EdgeSpec, FitWidthOptions, Graph, GroupId, GroupSpec, Insets, LayoutError, MarkerMetrics, NodeId, NodeSpec, Options, PortSideHint, Rect, RoutingStyle, ShapeContourHint, Side, Size,
-    WidthPolicy,
+    Spacing, WidthPolicy,
 };
 use merman_render_core::route_paint::RouteStyle;
 use rustc_hash::FxHashMap;
@@ -68,8 +68,12 @@ pub(crate) fn shoal(
             "edge" => Ok(&mut options.spacing.edge),
             "component" => Ok(&mut options.spacing.component),
             "port" => Ok(&mut options.spacing.port_sep),
+            "port-pitch" => Ok(&mut options.spacing.port_pitch),
+            "min-port-pitch" => Ok(&mut options.spacing.min_port_pitch),
             "corner" => Ok(&mut options.spacing.corner_clearance),
             "loop" => Ok(&mut options.spacing.loop_gap),
+            "end-label-along" => Ok(&mut options.spacing.end_label_along),
+            "end-label-across" => Ok(&mut options.spacing.end_label_across),
             _ => Err(eco_format!("unknown graph spacing `{key}`")),
         }?;
         *target = gap;
@@ -131,7 +135,7 @@ pub(crate) fn route(context: Tracked<'_, Context<'_>>, boxes: Dict, connection: 
         .collect::<HintedStrResult<(_, Vec<_>, Vec<_>)>>()?;
     let (spec, route) = edge(connection, &nodes, styles)?;
     let request = SpanRouteRequest::new(&obstacles, &[], 2.0 * clearance.resolve(styles).to_pt().max(0.0));
-    match routing::connect(&spec, &route, &request, &[], &contours) {
+    match routing::connect(&spec, &route, &request, &Spacing::default(), &[], &contours) {
         Ok((_, points)) => Ok(points.into_iter().map(|position| point(position.x, position.y)).collect()),
         Err(LayoutError::Unroutable(_)) => Ok(Array::new()),
         Err(error) => Err(eco_format!("{error}").into()),
@@ -279,17 +283,13 @@ fn painted(painter: &mut Painter<'_>, index: usize, style: RouteStyle, spec: &Ed
     let (bounds, path) = painter.path(index, style, routing::markers(spec)).map_err(|error| eco_format!("edge {index}: {error}"))?;
     let origin = Point::new(bounds.min_x, bounds.min_y);
     let local = |point: typst::layout::Point| Axes::new(point.x, point.y).map(|length| Rel::from(Length::from(length)));
-    let tangent = path
-        .segments()
-        .filter_map(|segment| {
-            let vector = match segment {
-                kurbo::PathSeg::Line(line) => line.p1 - line.p0,
-                kurbo::PathSeg::Quad(quad) => ParamCurve::end(&ParamCurveDeriv::deriv(&quad)).to_vec2(),
-                kurbo::PathSeg::Cubic(cubic) => ParamCurve::end(&ParamCurveDeriv::deriv(&cubic)).to_vec2(),
-            };
-            (vector != Vec2::ZERO).then(|| vector.normalize())
+    let tangent = (1..path.elements().len())
+        .rev()
+        .find_map(|command| {
+            let cubic = path.get_seg(command)?.to_cubic();
+            [cubic.p2, cubic.p1, cubic.p0].into_iter().map(|control| cubic.p3 - control).find(|&vector| vector != Vec2::ZERO)
         })
-        .last()
+        .map(Vec2::normalize)
         .map(|unit| array![unit.x, unit.y]);
     let local_path = Affine::translate(-origin.to_vec2()) * path;
     let commands = curve(local_path)

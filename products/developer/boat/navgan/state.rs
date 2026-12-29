@@ -398,6 +398,10 @@ pub(crate) struct Start {
     pub(crate) preparing_ms: u64,
 }
 
+impl Start {
+    pub(crate) const fn connected_at(&self) -> u64 { self.at.saturating_add(self.starting_ms).saturating_add(self.connecting_ms) }
+}
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
 pub(crate) use store::{StateError, Store};

@@ -1,7 +1,6 @@
 use core::borrow::Borrow;
 use core::cell::LazyCell;
 use core::{convert, iter, mem};
-use std::collections::VecDeque;
 
 use cavalier_contours::polyline::{self, BooleanOp, BooleanResult, BooleanResultPline, PlineSource as _, PlineVertex};
 use cavalier_contours::shape_algorithms::Shape;
@@ -15,9 +14,9 @@ use static_aabb2d_index::AABB;
 use typed_floats::tf64::StrictlyPositiveFinite;
 use validated::Validated;
 
-use crate::paths::{Closure, collapsed, flattened, normalized, spatially_indexed};
+use crate::paths::{Closure, collapsed, flattened, normalized, spatially_indexed, surviving};
 use crate::regions::{Scaling, boolean, resulting};
-use crate::{Defect, PlanarError, Region};
+use crate::{PlanarError, Region};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -42,7 +41,7 @@ impl Triangulation {
         })?;
         let point = |coordinates: spade::Point2<f64>| Point2::from(<[f64; 2]>::from(coordinates));
         let mut crossing = Vec::new();
-        let loaded = ConstrainedDelaunayTriangulation::<spade::Point2<f64>>::try_bulk_load_cdt(boundary, edges, |edge| crossing.push(edge)).map_err(|source| PlanarError::Extent { source })?;
+        let loaded = ConstrainedDelaunayTriangulation::<spade::Point2<f64>>::try_bulk_load_cdt(boundary, edges, |edge| crossing.push(edge))?;
         let mut cdt = crossing
             .into_iter()
             .map(|edge| edge.map(|index| point(loaded.vertex(FixedVertexHandle::from_index(index)).position())))
@@ -107,7 +106,7 @@ impl Voronoi {
     where I: IntoIterator<Item: Borrow<Point2<f64>>> {
         let sites = prepare_sites(sites, |index, point| spade::validate_vertex(&point).map(|()| Site { index, point }))?;
         let site_count = sites.len();
-        let sites = DelaunayTriangulation::<Site>::bulk_load_stable(sites).map_err(|source| PlanarError::Extent { source })?;
+        let sites = DelaunayTriangulation::<Site>::bulk_load_stable(sites)?;
         Ok(Self { sites, site_count })
     }
 
@@ -191,15 +190,12 @@ fn bounded_cell(
         );
         mem::swap(polygon, buffer);
     });
-    match normalized::<{ Closure::Closed }>(polygon.iter().map(|corner| PlineVertex::new(corner.x, corner.y, 0.0)), tolerance) {
-        Ok(outline) => {
-            let scaling = Scaling::of([&outline]);
-            let extent = outline.extents().filter(|_| !collapsed(&scaling.outline(&outline), scaling.length(tolerance.get())));
-            Ok(extent.map(|bounds| (outline, bounds)))
-        }
-        Err(Defect::Collapsed) => Ok(None),
-        Err(defect @ (Defect::NonFinite { .. } | Defect::SelfIntersecting { .. } | Defect::Unenclosed | Defect::Overlapping)) => Err(PlanarError::Invalid { defect }),
-    }
+    let outline = normalized::<{ Closure::Closed }>(polygon.iter().map(|corner| PlineVertex::new(corner.x, corner.y, 0.0)), tolerance);
+    Ok(surviving(outline)?.and_then(|outline| {
+        let scaling = Scaling::of([&outline]);
+        let bounds = outline.extents().filter(|_| !collapsed(&scaling.outline(&outline), scaling.length(tolerance.get())))?;
+        Some((outline, bounds))
+    }))
 }
 
 fn subtract_holes<'ring>(
@@ -207,13 +203,15 @@ fn subtract_holes<'ring>(
     holes: impl Iterator<Item = &'ring polyline::Polyline<f64>>,
     reach: f64,
 ) -> impl Iterator<Item = Either<polyline::Polyline<f64>, polyline::Polyline<f64>>> {
-    let (kept, _, carved) = holes.fold((VecDeque::from(pieces), VecDeque::new(), Vec::new()), |(mut kept, mut scratch, mut carved), hole| {
-        scratch.extend(iter::from_fn(|| kept.pop_front()).flat_map(|piece| {
-            let BooleanResult { pos_plines, neg_plines, .. } = boolean(&spatially_indexed(piece.pline), hole, BooleanOp::Not, reach);
-            carved.extend(neg_plines.into_iter().map(|cutout| cutout.pline));
-            pos_plines
-        }));
-        (scratch, kept, carved)
+    let mut carved = Vec::new();
+    let kept = holes.fold(pieces, |kept, hole| {
+        kept.into_iter()
+            .flat_map(|piece| {
+                let BooleanResult { pos_plines, neg_plines, .. } = boolean(&spatially_indexed(piece.pline), hole, BooleanOp::Not, reach);
+                carved.extend(neg_plines.into_iter().map(|cutout| cutout.pline));
+                pos_plines
+            })
+            .collect_vec()
     });
     iter::chain(carved.into_iter().map(Either::Right), kept.into_iter().map(|piece| Either::Left(piece.pline)))
 }

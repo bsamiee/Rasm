@@ -42,16 +42,14 @@ where
     G::EdgeId: Send + Sync,
 {
     let topology = Topology::new(graph);
-    let located = terminals.into_iter().map(|node| topology.locate(*node.borrow()).map(|index| topology.nodes[index])).collect::<Validated<BTreeSet<_>, _>>().ok().map_err(NetworkError::Refused)?;
+    let located = terminals.into_iter().map(|node| *node.borrow()).map(|node| topology.locate(node).map(|_| node)).collect::<Validated<BTreeSet<_>, _>>().ok().map_err(NetworkError::Refused)?;
     let mut network = UnGraphMap::<_, _>::new();
     topology.nodes.into_iter().for_each(|node| {
         network.add_node(node);
     });
-    graph.edge_references().map(|edge| (cmp::minmax(edge.source(), edge.target()), (cost(edge), edge.id()))).into_grouping_map().min().into_iter().sorted_unstable_by_key(|&(ends, _)| ends).for_each(
-        |([source, target], edge)| {
-            network.add_edge(source, target, edge);
-        },
-    );
+    let links =
+        graph.edge_references().map(|edge| (cmp::minmax(edge.source(), edge.target()), (cost(edge), edge.id()))).into_grouping_map().min().into_iter().sorted_unstable_by_key(|&(ends, _)| ends);
+    network.extend(links.map(|([source, target], edge)| (source, target, edge)));
     let tree = steiner_tree(&network, &located.into_iter().collect::<Vec<_>>(), |edge| Ok::<f64, !>(edge.weight().0.get())).into_ok();
     Ok(tree.map(|SteinerTreeResult { used_edge_endpoints, .. }| used_edge_endpoints.into_iter().map(|(source, target)| network[(network.from_index(source), network.from_index(target))].1).collect()))
 }

@@ -4,6 +4,8 @@ use std::collections::HashSet;
 use hayro_syntax::object::dict::keys::{BASE_VERSION, D, EXTENSION_LEVEL, EXTENSIONS, PARENT, RESOURCES, TYPE, VERSION};
 use hayro_syntax::page::Page;
 use indexmap::IndexMap;
+use jiff::Timestamp;
+use kurbo::Rect;
 use lopdf::{Dictionary, Object, ObjectId};
 
 use crate::PdfError;
@@ -40,6 +42,10 @@ pub(crate) fn entry<'held>(structure: &'held lopdf::Document, holder: &'held Dic
     Ok(holder.as_hashmap().get(key.as_ref()).map(|value| resolved(structure, value)).transpose()?.filter(|value| !value.is_null()))
 }
 
+pub(crate) fn listed<'held>(structure: &'held lopdf::Document, holder: &'held Dictionary, key: &[u8]) -> Result<Option<&'held [Object]>, lopdf::Error> {
+    entry(structure, holder, key)?.map(|object| object.as_array().map(Vec::as_slice)).transpose()
+}
+
 pub(crate) fn nested<'held>(structure: &'held lopdf::Document, holder: &'held Dictionary, path: &[&[u8]]) -> Result<Option<&'held Dictionary>, lopdf::Error> {
     path.iter().try_fold(Some(holder), |found, key| found.map(|parent| entry(structure, parent, key)?.map(Object::as_dict).transpose()).transpose().map(Option::flatten))
 }
@@ -55,7 +61,15 @@ pub(crate) fn present<const N: usize>(fields: [(&[u8], Option<Object>); N]) -> i
     fields.into_iter().filter_map(|(key, value)| value.map(|value| (key.to_vec(), value)))
 }
 
+pub(crate) fn date(timestamp: Timestamp) -> Object { Object::string_literal(timestamp.strftime("D:%Y%m%d%H%M%SZ").to_string()) }
+
+pub(crate) fn rectangle(Rect { x0, y0, x1, y1 }: Rect) -> Vec<Object> { [x0, y0, x1, y1].map(Object::from).into() }
+
 // --- [OBJECT_REFERENCES]
+
+pub(crate) fn reference(holder: &Dictionary, key: &[u8]) -> Result<Option<ObjectId>, lopdf::Error> {
+    holder.as_hashmap().get(key).filter(|value| !value.is_null()).map(Object::as_reference).transpose()
+}
 
 pub(crate) fn references(items: &[Object]) -> impl Iterator<Item = ObjectId> {
     items.iter().filter_map(|object| match object {
@@ -69,7 +83,7 @@ pub(crate) fn resolved<'held>(structure: &'held lopdf::Document, object: &'held 
 pub(crate) fn explicit<'held>(structure: &'held lopdf::Document, value: &'held Object) -> Result<Option<&'held [Object]>, lopdf::Error> {
     match resolved(structure, value)? {
         Object::Array(target) => Ok(Some(target)),
-        Object::Dictionary(action) => entry(structure, action, D)?.map(|object| object.as_array().map(Vec::as_slice)).transpose(),
+        Object::Dictionary(action) => listed(structure, action, D),
         _ => Ok(None),
     }
 }

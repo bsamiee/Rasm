@@ -1,7 +1,7 @@
 use core::iter;
 
 use itertools::{Itertools as _, izip};
-use kurbo::{Arc, BezPath, PathEl, Rect, SvgArc, Vec2};
+use kurbo::{Arc, BezPath, DEFAULT_ACCURACY, PathEl, Rect, SvgArc, Vec2};
 use merman_layout_shoal::{EdgeGeometry, EdgeId, Endpoint, Graph, LayoutGeometry, Side, TruncatedRoute};
 use merman_render_core::Bounds;
 use merman_render_core::route_paint::{
@@ -10,6 +10,8 @@ use merman_render_core::route_paint::{
 };
 use merman_render_core::route_types::{self, BorderStitch, Marker};
 use rustc_hash::{FxBuildHasher, FxHashMap};
+
+use super::routing::{captions, rectangle};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,12 +26,9 @@ pub(super) struct Painter<'graph> {
 
 impl<'graph> Painter<'graph> {
     pub(super) fn new(geometry: &'graph LayoutGeometry, graph: &'graph Graph, markers: impl Iterator<Item = [Marker; 2]>) -> Result<Self, RoutePaintError> {
-        let nodes = iter::zip(0.., &geometry.nodes).map(|(index, rect)| (Rect::new(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), ObstacleOwner::Node(index)));
-        let titles =
-            iter::zip(0.., iter::zip(&geometry.groups, &graph.groups)).filter_map(|(index, (group, spec))| Some((centered(group.title_center?, spec.title?), ObstacleOwner::GroupTitle(index))));
-        let labels = iter::zip(&geometry.edges, &graph.edges).enumerate().flat_map(|(index, (edge, spec))| {
-            izip!(label_centers(edge), [spec.start_label, spec.label, spec.end_label]).filter_map(move |(center, size)| Some((centered(center?, size?), ObstacleOwner::EdgeLabel(index))))
-        });
+        let nodes = iter::zip(0.., &geometry.nodes).map(|(index, &rect)| (rectangle(rect), ObstacleOwner::Node(index)));
+        let titles = izip!(0.., &geometry.groups, &graph.groups).filter_map(|(index, group, spec)| Some((centered(group.title_center?, spec.title?), ObstacleOwner::GroupTitle(index))));
+        let labels = iter::zip(&geometry.edges, &graph.edges).enumerate().flat_map(|(index, (edge, spec))| captions(edge, spec).map(move |rect| (rect, ObstacleOwner::EdgeLabel(index))));
         let contacts = endpoints(graph, &geometry.truncated_routes)
             .zip(&geometry.edges)
             .map(|([start, end], edge)| {
@@ -42,14 +41,11 @@ impl<'graph> Painter<'graph> {
                 [(endpoint(start), lead(start, start_side, points.first(), points.get(1))), (endpoint(end), lead(end, end_side, points.last(), points.iter().rev().nth(1)))]
             })
             .collect::<Vec<_>>();
-        let markers = izip!(&geometry.edges, &contacts, markers).enumerate().flat_map(|(index, (edge, &[(from, from_side), (to, to_side)], [start, end]))| {
-            let footprint = |marker: Marker| Marker { trim: 0.0, depth: marker.trim + marker.depth, width: marker.width };
-            [
-                edge.points.first().and_then(|&point| marker_obstacle(index, from, point, from_side, footprint(start))),
-                edge.points.last().and_then(|&point| marker_obstacle(index, to, point, to_side, footprint(end))),
-            ]
-            .into_iter()
-            .flatten()
+        let markers = izip!(&geometry.edges, &contacts, markers).enumerate().flat_map(|(index, (edge, &ports, markers))| {
+            izip!([edge.points.first(), edge.points.last()], ports, markers).filter_map(move |(point, (endpoint, side), marker)| {
+                let footprint = Marker { trim: 0.0, depth: marker.trim + marker.depth, width: marker.width };
+                marker_obstacle(index, endpoint, *point?, side, footprint)
+            })
         });
         let clearance = Clearance::new(nodes.chain(titles).chain(labels).chain(markers).collect())?;
         let stitches = geometry
@@ -101,7 +97,7 @@ impl<'graph> Painter<'graph> {
                                 .and_then(PathEl::end_point)
                                 .and_then(|start| Arc::from_svg_arc(&SvgArc { from: start, to: end, radii: Vec2::new(radius, radius), x_rotation: 0.0, large_arc: false, sweep: clockwise }));
                             match arc {
-                                Some(arc) => output.extend(arc.append_iter(0.001)),
+                                Some(arc) => output.extend(arc.append_iter(DEFAULT_ACCURACY)),
                                 None => output.push(PathEl::LineTo(end)),
                             }
                         }

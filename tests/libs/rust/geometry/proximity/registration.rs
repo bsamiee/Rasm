@@ -11,8 +11,8 @@ use parry3d_f64::shape::SharedShape;
 use proptest::array::uniform;
 use proptest::test_runner::TestCaseError;
 use proptest::{prop_assert, property_test};
-use rasm_proximity::cloud::{Cloud, Neighborhood};
-use rasm_proximity::registration::{Icp, Kernel, Metric, Shortfall, Target, fit, register};
+use rasm_proximity::cloud::{Cloud, Decomposition, Neighborhood};
+use rasm_proximity::registration::{Icp, Kernel, Shortfall, Target, fit, register};
 use rasm_proximity::{Assembly, ProximityError};
 use rasm_stats::OpenUnitInterval;
 use rstest::rstest;
@@ -46,7 +46,7 @@ fn kabsch_fit_recovers_exact_rigid_isometry_with_positive_determinant(
     let truth = Isometry3::from_parts(Translation3::from(translation), UnitQuaternion::from_scaled_axis(Vector3::from(rotation)));
     let weights = weights.try_map(StrictlyPositiveFinite::try_from)?;
     let target = source.map(|point| truth * point);
-    let recovered = fit(izip!(source, target, weights)).ok_or_else(|| TestCaseError::fail("nondegenerate cloud fits"))?;
+    let recovered = fit(izip!(source, target, weights), Decomposition { .. }).ok_or_else(|| TestCaseError::fail("nondegenerate cloud fits"))?;
     let det = recovered.rotation.to_rotation_matrix().matrix().determinant();
     prop_assert!((det - 1.0).abs() < 1.0e-12, "proper rotation determinant: {}", det);
     prop_assert!(
@@ -63,7 +63,7 @@ fn kabsch_reflection_is_replaced_by_minimum_proper_rotation() -> Result<(), Fail
     let weight = as_const!(StrictlyPositiveFinite, 1.0);
     let corners = [Point3::new(1.0, 0.0, 0.0), Point3::new(-1.0, 0.0, 0.0), Point3::new(0.0, 2.0, 0.0), Point3::new(0.0, -2.0, 0.0), Point3::new(0.0, 0.0, 3.0), Point3::new(0.0, 0.0, -3.0)];
     let mirrored = corners.map(|point| (point, Point3::new(-point.x, point.y, point.z), weight));
-    let proper = fit(mirrored).ok_or(Location::caller())?;
+    let proper = fit(mirrored, Decomposition { .. }).ok_or(Location::caller())?;
     assert_abs_diff_eq!(proper.rotation.to_rotation_matrix().matrix().determinant(), 1.0, epsilon = 1.0e-12);
     let error: f64 = mirrored.into_iter().map(|(source, target, _)| (proper * source - target).norm_squared()).sum();
     assert_abs_diff_eq!(error, 8.0, epsilon = 1.0e-12);
@@ -78,7 +78,7 @@ fn kabsch_reflection_is_replaced_by_minimum_proper_rotation() -> Result<(), Fail
 fn kabsch_refuses_underconstrained_rigid_transform(#[case] points: Vec<Point3<f64>>) {
     let weight = as_const!(StrictlyPositiveFinite, 1.0);
     let translation = Vector3::new(0.5, 1.0, 2.0);
-    assert_eq!(fit(points.into_iter().map(|point| (point, point + translation, weight))), None);
+    assert_eq!(fit(points.into_iter().map(|point| (point, point + translation, weight)), Decomposition { .. }), None);
 }
 
 // --- [CONVERGENCE]
@@ -114,16 +114,16 @@ fn cloud_icp_recovers_pose_from_nearby_initial_guess(
     #[strategy = -0.14_f64..0.14] ty: f64,
     #[strategy = -0.1_f64..0.1] tz: f64,
     #[strategy = uniform(-0.05_f64..0.05)] rotation: [f64; 3],
-    #[strategy = proptest::sample::select(vec![Metric::Point, Metric::Plane(Neighborhood::Nearest { max_qty: const { NonZero::new(6).unwrap() } })])] metric: Metric,
+    #[strategy = proptest::sample::select(vec![None, Some(Neighborhood::Nearest { max_qty: const { NonZero::new(6).unwrap() } })])] planes: Option<Neighborhood>,
 ) -> Result<(), TestCaseError> {
     let source = sample_grid();
     let truth = Isometry3::from_parts(Translation3::new(tx, ty, tz), UnitQuaternion::from_scaled_axis(Vector3::from(rotation)));
     let target = source.map(|point| truth * point);
     let target = Cloud::new(&NESlice::try_from_slice(&target).ok_or_else(|| TestCaseError::fail("target"))?)?;
-    let steps = register(Target::Cloud(&target), NESlice::try_from_slice(&source).ok_or_else(|| TestCaseError::fail("source"))?, Isometry3::identity(), Icp {
+    let target = planes.map_or(Target::Cloud(&target), |hood| Target::CloudPlanes(&target, hood));
+    let steps = register(target, NESlice::try_from_slice(&source).ok_or_else(|| TestCaseError::fail("source"))?, Isometry3::identity(), Icp {
         iterations: const { NonZero::new(40).unwrap() },
         tolerance: OpenUnitInterval::try_new(1.0e-10)?,
-        metric,
         ..
     });
     let result = process_results(steps, |steps| steps.last()).map_err(Failure::from)?.ok_or_else(|| TestCaseError::fail("at least one iteration"))?;
@@ -134,9 +134,9 @@ fn cloud_icp_recovers_pose_from_nearby_initial_guess(
 }
 
 #[rstest]
-#[case::point(Metric::Point)]
-#[case::plane(Metric::Plane(Neighborhood::Nearest { max_qty: NonZero::<usize>::MIN }))]
-fn assembly_icp_recovers_pose_against_three_independent_box_faces(#[case] metric: Metric) -> Result<(), Failure> {
+#[case::point(false)]
+#[case::plane(true)]
+fn assembly_icp_recovers_pose_against_three_independent_box_faces(#[case] planes: bool) -> Result<(), Failure> {
     let assembly = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), SharedShape::cuboid(1.0, 1.0, 1.0))])?;
     let target = [
         Point3::new(1.0, 0.2, 0.3),
@@ -152,10 +152,10 @@ fn assembly_icp_recovers_pose_against_three_independent_box_faces(#[case] metric
     let truth = Isometry3::translation(0.10, -0.08, 0.06);
     let inverse = truth.inverse();
     let source = target.map(|pt| inverse * pt);
-    let result = register(Target::Assembly(&assembly), NESlice::try_from_slice(&source).ok_or(Location::caller())?, Isometry3::identity(), Icp {
+    let surface = if planes { Target::SurfacePlanes(&assembly) } else { Target::Assembly(&assembly) };
+    let result = register(surface, NESlice::try_from_slice(&source).ok_or(Location::caller())?, Isometry3::identity(), Icp {
         iterations: const { NonZero::new(400).unwrap() },
         tolerance: OpenUnitInterval::try_new(1.0e-10)?,
-        metric,
         ..
     })
     .last()

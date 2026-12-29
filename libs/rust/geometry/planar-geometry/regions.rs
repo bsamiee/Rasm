@@ -225,26 +225,18 @@ where
     }
 
     let (mut exteriors, mut interiors, mut refused) = (Vec::new(), Vec::new(), Vec::new());
-    bodies.into_iter().map(Either::Left).chain(holes.into_iter().map(Either::Right)).enumerate().for_each(|(index, role)| {
-        let side: Either<(), ()> = role.as_ref().map(|_| ());
-        let winding = |piece: IndexedPolyline<f64>, area: f64, clockwise: bool| {
-            let matching = side.map(|()| piece);
-            match area {
-                area if (area < 0.0) == clockwise => matching,
-                _ => matching.flip(),
-            }
+    iter::chain(bodies.into_iter().map(|vertices| (false, vertices)), holes.into_iter().map(|vertices| (true, vertices))).enumerate().for_each(|(index, (hole, vertices))| {
+        let mut assign = |piece, reversed| match (hole, reversed) {
+            (true, false) | (false, true) => interiors.push(((index, None), piece)),
+            (true, true) | (false, false) => exteriors.push((index, piece)),
         };
-        let mut assign = |ring| match ring {
-            Either::Left(piece) => exteriors.push((index, piece)),
-            Either::Right(piece) => interiors.push(((index, None), piece)),
-        };
-        match split(role.into_inner(), tolerance) {
+        match split(vertices, tolerance) {
             Err(defect) => refused.push((index, defect)),
-            Ok(Either::Left(outline)) => assign(side.map(|()| outline)),
+            Ok(Either::Left(outline)) => assign(outline, false),
             Ok(Either::Right(pieces)) => {
                 let areas = pieces.iter().map(|piece| signed_area(&piece.polyline)).collect_vec();
                 let clockwise = areas.iter().sum::<f64>() < 0.0;
-                iter::zip(pieces, areas).for_each(|(piece, area)| assign(winding(piece, area, clockwise)));
+                iter::zip(pieces, areas).for_each(|(piece, area)| assign(piece, clockwise != (area < 0.0)));
             }
         }
     });
@@ -291,7 +283,7 @@ where
 {
     let (body_subjects, bodies) = bodies.into_iter().unzip::<_, _, Vec<_>, Vec<_>>();
     let (hole_subjects, holes) = holes.into_iter().unzip::<_, _, Vec<_>, Vec<_>>();
-    let shape = assembled(bodies, holes);
+    let shape = oriented(bodies, holes);
     let scaling = Scaling::of(iter::chain(&shape.ccw_plines, &shape.cw_plines).map(|ring| &ring.polyline));
     let framed = iter::chain(&shape.ccw_plines, &shape.cw_plines).map(|ring| LazyCell::new(move || scaling.indexed(ring))).collect_vec();
     let (pos_equal_eps, plines_index) = (scaling.length(tolerance.get()), &shape.plines_index);
@@ -347,7 +339,7 @@ where
     let defects = enclosure.flatten().chain(overlapping.ones().map(|index| (index, Defect::Overlapping))).unique_by(|(index, _)| *index).map(|(index, defect)| (subject(index).0, defect));
     match iter::chain(refused, defects).sorted_by_key(|(index, _)| *index).dedup().try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>) {
         Some(defects) => Err(defects),
-        None => Ok(Region { shape: oriented(shape.ccw_plines, shape.cw_plines), owners: enclosures.into_iter().skip(solid).filter_map(|(_, owner)| owner).collect() }),
+        None => Ok(Region { shape, owners: enclosures.into_iter().skip(solid).filter_map(|(_, owner)| owner).collect() }),
     }
 }
 
@@ -369,7 +361,7 @@ where
 }
 
 fn assembled(bodies: Vec<IndexedPolyline<f64>>, holes: Vec<IndexedPolyline<f64>>) -> Shape<f64> {
-    match loop_index(iter::chain(&bodies, &holes), bodies.len() + holes.len()) {
+    match loop_index(&bodies, &holes, |ring| ring) {
         Ok(plines_index) => Shape { ccw_plines: bodies, cw_plines: holes, plines_index },
         Err(_) => Shape::from_plines(iter::chain(bodies, holes).map(|ring| ring.polyline)),
     }
@@ -383,9 +375,9 @@ pub(crate) fn boolean(source: &IndexedPolyline<f64>, other: &polyline::Polyline<
 
 pub(crate) fn boundary(shape: &Shape<f64>, index: usize) -> &IndexedPolyline<f64> { index.checked_sub(shape.ccw_plines.len()).map_or_else(|| &shape.ccw_plines[index], |hole| &shape.cw_plines[hole]) }
 
-pub(crate) fn loop_index<'ring>(rings: impl Iterator<Item = &'ring IndexedPolyline<f64>>, count: usize) -> Result<StaticAABB2DIndex<f64>, StaticAABB2DIndexBuildError> {
-    let mut builder = StaticAABB2DIndexBuilder::new(count);
-    rings.filter_map(|ring| ring.spatial_index.bounds()).for_each(|bounds| {
+pub(crate) fn loop_index<T>(bodies: &[T], holes: &[T], outline: impl Fn(&T) -> &IndexedPolyline<f64>) -> Result<StaticAABB2DIndex<f64>, StaticAABB2DIndexBuildError> {
+    let mut builder = StaticAABB2DIndexBuilder::new(bodies.len() + holes.len());
+    iter::chain(bodies, holes).filter_map(|ring| outline(ring).spatial_index.bounds()).for_each(|bounds| {
         builder.add(bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y);
     });
     builder.build()

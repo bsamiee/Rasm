@@ -25,9 +25,9 @@ use rmcp::handler::server::tool::ToolRouter;
 use rmcp::model::{
     ArgumentInfo, CacheScope, CallToolRequestParams, CallToolResponse, CancelTaskParams, CompleteRequestMethod, CompleteRequestParams, CompleteResult, CompletionContext, CompletionInfo,
     ConstString as _, Cursor, ElicitationAction, ErrorCode, GetPromptRequestMethod, GetPromptRequestParams, GetPromptResponse, GetTaskParams, GetTaskResult, Implementation, ListPromptsResult,
-    ListResourceTemplatesRequestMethod, ListResourceTemplatesResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams, PromptListChangedNotification, PromptReference, ProtocolVersion,
-    ReadResourceRequestMethod, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Reference, ResourceListChangedNotification, ResourceTemplateReference, ResourceUpdatedNotification,
-    ResourceUpdatedNotificationParam, ServerCapabilities, ServerConfig, ServerNotification, Tool, ToolListChangedNotification, UpdateTaskParams,
+    ListResourceTemplatesRequestMethod, ListResourceTemplatesResult, ListResourcesResult, ListToolsResult, MetaObject, PaginatedRequestParams, PromptListChangedNotification, PromptReference,
+    ProtocolVersion, ReadResourceRequestMethod, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Reference, ResourceListChangedNotification, ResourceTemplateReference,
+    ResourceUpdatedNotification, ResourceUpdatedNotificationParam, ServerCapabilities, ServerConfig, ServerNotification, Tool, ToolListChangedNotification, UpdateTaskParams,
 };
 use rmcp::service::RequestContext;
 use rmcp::task_manager::TaskManager;
@@ -65,10 +65,13 @@ pub trait Server: Clone + Send + Sync + 'static {
 pub struct Settings {
     pub instructions: Option<String> = None,
     pub page: NonZero<usize> = NonZero::new(1024).unwrap(),
+    pub notifications: Option<broadcast::Sender<ServerNotification>> = None,
+    pub progress_grace: Duration = Duration::from_secs(1),
+    pub suggestions: usize = 3,
     pub retention: Duration = Duration::from_hours(1),
     pub task_after: Option<Duration> = None,
     pub versions: &'static [ProtocolVersion] = ProtocolVersion::KNOWN_VERSIONS,
-    pub always_load: bool = false,
+    pub tool_metadata: Option<MetaObject> = None,
 
     pub cache_ttl: Option<Duration> = None,
     pub cache_scope: Option<CacheScope> = None,
@@ -101,7 +104,7 @@ pub enum RouterError {
         errors: NEVec<DeclarationError>,
     },
 
-    #[error("tool {tool} not found, nearest {}", nearest.iter().format(", "))]
+    #[error("tool {tool} not found{}", alternatives(nearest))]
     ToolNotFound { tool: Cow<'static, str>, nearest: Vec<Cow<'static, str>> },
     #[error("{tool} arguments refused{}", fmt::from_fn(|formatter| {
         violations.iter().try_for_each(|(at, violation)| write!(formatter, "\n  {}", iter::chain(Some(at).filter(|at| !at.is_empty()).map(Either::Left), [Either::Right(violation)]).format(": ")))
@@ -212,7 +215,8 @@ pub struct Routers<A> {
     notifier: broadcast::Sender<ServerNotification>,
     tracker: TaskTracker,
 
-    always_load: bool,
+    tool_metadata: Option<Arc<MetaObject>>,
+    suggestions: usize,
     #[derive_where(skip(Debug))]
     tools: Arc<ArcSwapOption<Catalog<ToolRouter<A>>>>,
     #[derive_where(skip(Debug))]
@@ -233,8 +237,8 @@ where A: Server
 
     pub fn tools(&self, mut router: ToolRouter<A>) -> Result<(), RouterError> {
         let compiled = mem::take(&mut router.map).into_values().map(|mut route| {
-            drop(self.always_load.then(|| route.attr.meta.get_or_insert_default().insert("anthropic/alwaysLoad".to_owned(), true.into())));
-            tools::compile(route)
+            self.tool_metadata.iter().for_each(|metadata| route.attr.meta.get_or_insert_default().extend(MetaObject::clone(metadata)));
+            tools::compile(route, self.suggestions)
         });
         router.map = compiled.collect::<Validated<_, _>>().ok().map_err(|errors| RouterError::Declarations { errors })?;
         router.clear_notifier();
@@ -305,6 +309,7 @@ pub struct Router<A> {
     routers: Routers<A>,
 
     page: NonZero<usize>,
+    progress_grace: Duration,
     retention: Duration,
     task_after: Option<Duration>,
     versions: &'static [ProtocolVersion],
@@ -322,11 +327,19 @@ where A: Server
 {
     pub async fn new(
         identity: Implementation,
-        Settings { instructions, page, retention, task_after, versions, always_load, cache_ttl, cache_scope }: Settings,
-        notifier: broadcast::Sender<ServerNotification>,
+        Settings { instructions, page, notifications, progress_grace, suggestions, retention, task_after, versions, tool_metadata, cache_ttl, cache_scope }: Settings,
         build: impl AsyncFnOnce(Routers<A>) -> Result<A, A::Error>,
     ) -> Result<Self, A::Error> {
-        let routers = Routers { notifier, tracker: TaskTracker::new(), always_load, tools: Arc::default(), prompts: Arc::default(), resources: Arc::default(), completions: Arc::default() };
+        let routers = Routers {
+            notifier: notifications.unwrap_or_else(|| broadcast::Sender::new(64)),
+            tracker: TaskTracker::new(),
+            tool_metadata: tool_metadata.map(Arc::new),
+            suggestions,
+            tools: Arc::default(),
+            prompts: Arc::default(),
+            resources: Arc::default(),
+            completions: Arc::default(),
+        };
         let app = build(routers.clone()).await?;
         let capabilities = ServerCapabilities::builder()
             .enable_completions()
@@ -341,7 +354,7 @@ where A: Server
             .build();
         let info = instructions.into_iter().fold(ServerConfig::new(capabilities).with_server_info(identity), ServerConfig::with_instructions);
         let ttl_ms = cache_ttl.map(|ttl| ttl.as_millis().saturating_cast());
-        Ok(Self { app, info, routers, page, retention, task_after, versions, ttl_ms, cache_scope, paused: Arc::default(), tasks: TaskManager::default() })
+        Ok(Self { app, info, routers, page, progress_grace, retention, task_after, versions, ttl_ms, cache_scope, paused: Arc::default(), tasks: TaskManager::default() })
     }
 
     fn paginate<'rows, T>(&self, mut rows: impl Iterator<Item = &'rows T>, key: impl Fn(&T) -> &str) -> (Vec<T>, Option<Cursor>)
@@ -465,25 +478,29 @@ where A: Server
 impl<A> Publisher for Router<A>
 where A: Server
 {
+    fn notifications(&self) -> broadcast::Receiver<ServerNotification> { self.routers.notifier.subscribe() }
+
     fn accepts(&self, uri: &str) -> Result<(), McpError> {
         let resources = self.routers.resources.load();
         resources.as_ref().ok_or_else(|| McpError::ResourceNotFound { uri: uri.to_owned() })?.resolve(uri, |route, variables| route.accepts(uri, variables))
     }
 
-    fn subscribe(&self, uri: &str) -> Result<impl Future<Output = ()> + Send + 'static, McpError> {
+    fn subscribe(&self, uri: &str) -> Result<BoxFuture<'static, ()>, McpError> {
         let resources = self.routers.resources.load_full().ok_or_else(|| McpError::ResourceNotFound { uri: uri.to_owned() })?;
         let subscribing = resources.resolve(uri, |route, variables| route.subscribe(self.app.clone(), uri, variables))?;
         let routers = self.routers.clone();
         let uri = uri.to_owned();
-        Ok(subscribing.map(move |()| routers.notify_resource_updated(uri.clone())).collect())
+        Ok(subscribing.map(move |()| routers.notify_resource_updated(uri.clone())).collect::<()>().boxed())
     }
 
-    async fn drain(&self) {
-        self.tasks.shutdown();
-        drop(self.paused.with_mut(mem::take));
-        self.app.drain().await;
-        self.routers.tracker.close();
-        self.routers.tracker.wait().await;
+    fn drain(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {
+            self.tasks.shutdown();
+            drop(self.paused.with_mut(mem::take));
+            self.app.drain().await;
+            self.routers.tracker.close();
+            self.routers.tracker.wait().await;
+        })
     }
 }
 
@@ -491,11 +508,18 @@ impl<A> Hub<Router<A>>
 where A: Server
 {
     pub async fn routed(identity: Implementation, settings: Settings, build: impl AsyncFnOnce(Routers<A>) -> Result<A, A::Error>) -> Result<Arc<Self>, A::Error> {
-        Self::new(async |notifier| Router::new(identity, settings, notifier, build).await).await
+        Router::new(identity, settings, build).await.map(Self::new)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn alternatives(names: &[impl fmt::Display]) -> impl fmt::Display {
+    fmt::from_fn(move |out| match names {
+        [] => Ok(()),
+        _ => write!(out, ", nearest {}", names.iter().format(", ")),
+    })
+}
 
 fn box_completer<A, Q>(
     complete: impl Fn(A, ArgumentInfo, Option<CompletionContext>) -> Q + Send + Sync + 'static,

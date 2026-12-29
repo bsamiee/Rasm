@@ -12,7 +12,7 @@ use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_middle::ty::{self, Ty};
 use rustc_span::STDLIB_STABLE_CRATES;
 
-use crate::definitions::{impl_owner, paths, resolve};
+use crate::definitions::{impl_owner, option_result_methods, paths};
 use crate::origins::expanded_externally;
 use crate::report::emit;
 use crate::types::{is_text, pointee};
@@ -29,25 +29,19 @@ enum Fallback {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| Pass {
-    methods: FxHashMap<DefId, Fallback> = resolve(
-        tcx,
-        PathNS::Value,
-        &[
-            ("core::option::Option::unwrap_or", Fallback::Value),
-            ("core::option::Option::map_or", Fallback::Value),
-            ("core::option::Option::unwrap_or_else", Fallback::Producer),
-            ("core::option::Option::map_or_else", Fallback::Producer),
-            ("core::option::Option::unwrap_or_default", Fallback::Default),
-            ("core::option::Option::map_or_default", Fallback::Default),
-            ("core::result::Result::unwrap_or", Fallback::Value),
-            ("core::result::Result::map_or", Fallback::Value),
-            ("core::result::Result::unwrap_or_else", Fallback::Producer),
-            ("core::result::Result::map_or_else", Fallback::Producer),
-            ("core::result::Result::unwrap_or_default", Fallback::Default),
-            ("core::result::Result::map_or_default", Fallback::Default),
-        ],
-    ),
-    paths: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["std::ffi::OsStr", "std::ffi::OsString", "std::path::Path", "std::path::PathBuf", "camino::Utf8Path", "camino::Utf8PathBuf"]),
+    methods: FxHashMap<DefId, Fallback> = option_result_methods(tcx)
+        .filter_map(|(method, _, name)| match name {
+            sym::unwrap_or | sym::map_or => Some((method, Fallback::Value)),
+            sym::unwrap_or_else | sym::map_or_else => Some((method, Fallback::Producer)),
+            sym::unwrap_or_default => Some((method, Fallback::Default)),
+            _ => (name.as_str() == "map_or_default").then_some((method, Fallback::Default)),
+        })
+        .collect(),
+    paths: FxHashSet<DefId> = [sym::OsStr, sym::OsString, sym::Path, sym::PathBuf]
+        .into_iter()
+        .filter_map(|name| tcx.get_diagnostic_item(name))
+        .chain(paths(tcx, PathNS::Type, &["camino::Utf8Path", "camino::Utf8PathBuf"]))
+        .collect(),
 };
     EMPTY_STRING_DEFAULT: "`Option` and `Result` fallbacks producing an empty string, path, or OS string outside an argument or field of an external non-standard crate",
     SENTINEL_DEFAULT: "`Option` fallbacks producing a native number, flag, character, or borrowed slice default tested immediately",

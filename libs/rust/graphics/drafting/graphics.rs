@@ -24,6 +24,18 @@ pub struct Graphics {
 }
 
 impl Graphics {
+    pub(crate) fn transformed(self, affine: Affine) -> Result<Self, NEVec<DraftingError>> {
+        match affine {
+            affine if affine == Affine::IDENTITY => Ok(self),
+            affine => {
+                let placement = Placement::try_new(affine).map_err(DraftingError::from)?;
+                validated(transform(self.elements, placement).map_err(DraftingError::linework))
+                    .map2(self.masks.iter().map(|mask| mask.transform(placement).map_err(DraftingError::from)).collect(), |elements, masks| Self { elements, masks })
+                    .ok()
+            }
+        }
+    }
+
     #[must_use]
     pub fn bounds(&self, frame: Affine) -> Rect { self.extent(frame).unwrap_or_default() }
 
@@ -69,18 +81,6 @@ pub(crate) fn filled(shape: impl Shape, fill_rule: FillRule, color: Color, opaci
 
 pub(crate) fn stroked(shape: BezPath, pen: &Pen, linetype: Option<Linetype>) -> Result<Element, DraftingError> {
     Path::try_new(shape).map(|path| Element::Stroke { path, pen: pen.clone(), linetype }).map_err(|error| LineworkError::from(error).into())
-}
-
-pub(crate) fn transformed(graphics: Graphics, affine: Affine) -> Result<Graphics, NEVec<DraftingError>> {
-    match affine {
-        affine if affine == Affine::IDENTITY => Ok(graphics),
-        affine => {
-            let placement = Placement::try_new(affine).map_err(DraftingError::from)?;
-            validated(transform(graphics.elements, placement).map_err(DraftingError::linework))
-                .map2(graphics.masks.iter().map(|mask| mask.transform(placement).map_err(DraftingError::from)).collect(), |elements, masks| Graphics { elements, masks })
-                .ok()
-        }
-    }
 }
 
 pub(crate) fn located(placement: Placement, at: Point, angle: Angle) -> (Point, Vec2) { (*placement * at, directed(*placement, Vec2::from_angle(angle.get::<radian>()))) }

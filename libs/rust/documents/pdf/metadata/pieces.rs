@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use lopdf::{Dictionary, Object, decode_text_string, text_string};
 use validated::Validated;
 
-use crate::objects::{dictionary, dictionary_mut, nested, place, resolved};
+use crate::objects::{date, dictionary, dictionary_mut, nested, place, resolved};
 use crate::{Document, PdfError, Scope, Subject};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -48,7 +48,7 @@ pub fn edit_fields<T>(
 fn write_fields(structure: &lopdf::Document, owner: &mut Dictionary, application: &[u8], fields: Option<Dictionary>, modified: Timestamp) -> Result<(), lopdf::Error> {
     let mut pieces = nested(structure, owner, &[PIECE_INFO])?.cloned().unwrap_or_default();
     let mut piece = nested(structure, &pieces, &[application])?.cloned().unwrap_or_default();
-    let stamp = Object::string_literal(modified.strftime("D:%Y%m%d%H%M%SZ").to_string());
+    let stamp = date(modified);
     place(&mut piece, PRIVATE, fields.map(Object::Dictionary));
     place(&mut piece, LAST_MODIFIED, None);
     place(

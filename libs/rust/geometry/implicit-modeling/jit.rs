@@ -76,8 +76,8 @@ impl Shape {
         let mut evaluator = JitShape::new_interval_eval();
         move |cell| {
             let tape = self.interval.get_or_init(|| self.jit.ez_interval_tape());
-            let mins = <[f64; 3]>::from(cell.mins);
-            let maxs = <[f64; 3]>::from(cell.maxs);
+            let mins = cell.mins.to_array();
+            let maxs = cell.maxs.to_array();
             let [x, y, z] = core::array::from_fn(|axis| {
                 let (min, max) = (mins[axis] + offset[axis], maxs[axis] + offset[axis]);
                 let lower = min.cast::<f32>();

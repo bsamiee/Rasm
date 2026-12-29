@@ -57,7 +57,7 @@ pub(super) fn remove(ctx: &Context) -> Result<u8, AppError> {
     let _lock = pool.store.try_lock(&lock_name(project))?.ok_or_else(|| CommandError::BaseBusy { project: project.to_owned() })?;
     let held = pool.store.load()?;
     held.builder().map_or(Ok(()), |builder| check_idle(builder, "remove the base while a build uses"))?;
-    let name = pool.project.base_name();
+    let name = pool.project.base.as_str();
     let deleted = wait::retry(|| pool.provider.delete_saved_snapshot(name))?.then_some(name);
     pool.store.update(|state| (state.base, state.base_chosen) = (None, None))?;
     let builder = held.builder();

@@ -6,7 +6,7 @@ use gix_ref::{Category, Reference};
 use itertools::Itertools as _;
 use tempfile::NamedTempFile;
 
-use crate::command::{git, pipe};
+use crate::command::pipe;
 use crate::{GitError, Remote, Snapshot};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -25,22 +25,20 @@ pub struct Pack<'snapshot> {
     snapshot: &'snapshot Snapshot<'snapshot>,
     history: History,
     pub mut(self) tips: Vec<ObjectId>,
-    references: Vec<Reference>,
+    pub mut(self) references: Vec<Reference>,
     pub mut(self) shallow: Vec<ObjectId>,
 }
 
 impl<'snapshot> Pack<'snapshot> {
     pub fn new(snapshot: &'snapshot Snapshot<'snapshot>, history: History, remote: Option<&Remote>, fallbacks: &[&str], include: &[Category<'_>]) -> Result<Self, GitError> {
-        let full = history == History::Full;
-        let (default_tip, references) = full.then(|| snapshot.worktree.remote_refs(remote, fallbacks, include)).transpose()?.unwrap_or_default();
-        let boundary = full.then(|| snapshot.worktree.repo.to_thread_local().shallow_commits()).transpose()?.flatten();
+        let ((default_tip, references), boundary) = match history {
+            History::Head => ((None, Vec::new()), None),
+            History::Full => (snapshot.worktree.remote_refs(remote, fallbacks, include)?, snapshot.worktree.repo.to_thread_local().shallow_commits()?),
+        };
         let shallow = boundary.iter().flat_map(|ids| ids.iter().copied()).collect();
         let tips = iter::chain([snapshot.commit, snapshot.head], default_tip).unique().collect();
         Ok(Self { snapshot, history, tips, references, shallow })
     }
-
-    #[must_use]
-    pub fn references(&self) -> &[Reference] { &self.references }
 
     pub fn write(&self, known: Option<(History, &[ObjectId])>, include_refs: bool) -> Result<Option<NamedTempFile>, GitError> {
         let held: BTreeSet<_> = known.filter(|&(mode, _)| mode >= self.history).into_iter().flat_map(|(_, ids)| ids.iter().copied()).collect();
@@ -67,6 +65,6 @@ impl<'snapshot> Pack<'snapshot> {
             .to_string();
         let file = NamedTempFile::with_suffix_in(".pack", worktree.repo.git_dir()).map_err(GitError::io("writing the pack"))?;
         let stdout = file.reopen().map_err(GitError::io("opening the pack"))?;
-        pipe(&mut git(worktree, &["pack-objects", "--stdout", "--revs", "--thin", "--shallow", "--delta-base-offset", "-q"]), revs.as_bytes(), stdout.into()).map(|_| file)
+        pipe(&mut worktree.git(&["pack-objects", "--stdout", "--revs", "--thin", "--shallow", "--delta-base-offset", "-q"]), revs.as_bytes(), stdout.into()).map(|_| file)
     }
 }

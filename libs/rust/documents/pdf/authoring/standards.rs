@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use hayro_syntax::object::dict::keys::{INFO, METADATA, OUTPUT_INTENTS, S, TYPE};
+use hayro_syntax::object::dict::keys::{INFO, METADATA, OUTPUT_INTENTS, S, TRAPPED, TYPE};
 use krilla::SerializeSettings;
 use krilla::configure::{Accessibility, Archival, ConfigurationBuilder, PdfVersion, ValidationError};
-use lopdf::{Dictionary, Object, text_string};
+use lopdf::{Dictionary, text_string};
 use pdf_oxide::compliance::PdfXLevel;
 use xmp_writer::{Namespace, RenditionClass, XmpWriter};
 use xot::{NameId, Node, Xot};
@@ -11,7 +11,7 @@ use xot::{NameId, Node, Xot};
 use super::Options;
 use crate::conformance::{GTS_PDFX_VERSION, OutputIntent};
 use crate::metadata::Xmp;
-use crate::objects::streams;
+use crate::objects::{listed, reference, streams};
 use crate::{PdfError, Refusal};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -73,26 +73,17 @@ pub(super) fn settings(options: &Options, measured: bool) -> Result<SerializeSet
 // --- [PRESS_OUTPUT]
 
 pub(super) fn close(structure: &mut lopdf::Document, press: &Press, archival: Option<Archival>) -> Result<(), PdfError> {
-    const TRAPPED: &str = "Trapped";
     let older = archival.is_some_and(|level| level.max() < PdfVersion::Pdf20);
     let press_intent = press.intent.dictionary(structure)?;
     let described = press_intent.iter().filter(|(key, _)| ![TYPE, S].contains(&key.as_slice())).map(|(key, value)| (key.clone(), value.clone()));
-    let catalog = structure.catalog()?;
-    let mut existing = catalog.as_hashmap().get(OUTPUT_INTENTS).map(|value| structure.dereference(value)?.1.as_array().cloned()).transpose()?.unwrap_or_default();
-    existing
-        .iter()
-        .map(Object::as_reference)
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .try_for_each(|intent| structure.get_dictionary_mut(intent).map(|dictionary| dictionary.as_hashmap_mut().extend(described.clone())))?;
-    structure.catalog_mut()?.set(OUTPUT_INTENTS, {
-        existing.push(press_intent.into());
-        existing
-    });
+    let mut existing = listed(structure, structure.catalog()?, OUTPUT_INTENTS)?.unwrap_or_default().to_vec();
+    existing.iter().try_for_each(|intent| structure.get_dictionary_mut(intent.as_reference()?).map(|dictionary| dictionary.as_hashmap_mut().extend(described.clone())))?;
+    existing.push(press_intent.into());
+    structure.catalog_mut()?.set(OUTPUT_INTENTS, existing);
 
     (archival.is_none() || older)
         .then(|| {
-            let entry = structure.trailer.as_hashmap().get(INFO).map(Object::as_reference).transpose()?.map_or_else(
+            let entry = reference(&structure.trailer, INFO)?.map_or_else(
                 || {
                     let created = structure.try_add_object(Dictionary::new())?;
                     structure.trailer.set(INFO, created);

@@ -61,7 +61,8 @@ pub(crate) fn read_labels(structure: &lopdf::Document) -> Result<Vec<PageLabelRa
 
 #[must_use]
 pub fn label(labels: &[PageLabelRange], page: usize) -> Option<String> {
-    let range = labels.first().map(|_first| labels.iter().filter(|range| range.start_page <= page).max_by_key(|range| range.start_page).unwrap_or(&UNCOVERED))?;
+    labels.first()?;
+    let range = labels.iter().filter(|range| range.start_page <= page).max_by_key(|range| range.start_page).unwrap_or(&UNCOVERED);
     formatted(range, page)
 }
 
@@ -91,26 +92,20 @@ where
         .flat_map(|(ranges, pages)| {
             pages.map(move |(source, target)| {
                 let (range, page) = ranges.range(..=source).next_back().map_or((&*UNCOVERED, target), |(_, &range)| (range, source));
-                numbered(range, page).map_or_else(
-                    || PageLabelRange::new(target).with_style(PageLabelStyle::None),
-                    |start_value| PageLabelRange { start_page: target, style: range.style, prefix: range.prefix.clone(), start_value },
-                )
+                match numbered(range, page) {
+                    Some(value) => (target, range.style, range.prefix.as_ref(), value),
+                    None => (target, PageLabelStyle::None, None, UNCOVERED.start_value),
+                }
             })
         })
-        .map(|range| {
-            let last = range.start_value;
-            (range, last)
+        .dedup_by(|&(start, style, prefix, value), &(page, next_style, next_prefix, next)| {
+            style == next_style && prefix == next_prefix && (style == PageLabelStyle::None || u64::try_from(page - start).ok().and_then(|offset| value.checked_add(offset)) == Some(next))
         })
-        .coalesce(|(earlier, last), (later, end)| match earlier {
-            earlier if earlier.style == later.style && earlier.prefix == later.prefix && (earlier.style == PageLabelStyle::None || last.checked_add(1) == Some(later.start_value)) =>
-                Ok((earlier, end)),
-            earlier => Err(((earlier, last), (later, end))),
-        })
-        .map(|(range, _)| range)
+        .map(|(start_page, style, prefix, start_value)| PageLabelRange { start_page, style, prefix: prefix.cloned(), start_value })
         .collect()
 }
 
-pub(crate) fn write_labels(structure: &mut lopdf::Document, page_count: usize, labels: &[PageLabelRange]) -> Result<(), PdfError> {
+pub(crate) fn write_labels<'page>(structure: &mut lopdf::Document, page_count: usize, labels: &'page [PageLabelRange]) -> Result<BTreeMap<usize, &'page PageLabelRange>, PdfError> {
     labels
         .iter()
         .map(|range| match (range.start_page, range.start_value) {
@@ -120,23 +115,23 @@ pub(crate) fn write_labels(structure: &mut lopdf::Document, page_count: usize, l
         })
         .collect::<Validated<(), _>>()
         .ok()?;
-    let entries = indexed_labels(labels)
-        .into_iter()
-        .map(|(page, range)| {
+    let ranges = indexed_labels(labels);
+    let entries = ranges
+        .iter()
+        .map(|(&page, range)| {
             let key = i64::try_from(page)?;
             let start = (range.style != PageLabelStyle::None && range.start_value != UNCOVERED.start_value).then(|| i64::try_from(range.start_value).map(Object::from)).transpose()?;
             Ok::<_, lopdf::Error>((key, Object::Dictionary(present([(S, range.style.to_name().map(Object::from)), (P, range.prefix.as_deref().map(text_string)), (ST, start)]).collect())))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    place(structure.catalog_mut()?, PAGE_LABELS, (!entries.is_empty()).then(|| trees::numbers(Dictionary::new(), entries).into()));
-    Ok(())
+    (!entries.is_empty()).then(|| structure.catalog_mut().map(|catalog| catalog.set(PAGE_LABELS, trees::numbers(Dictionary::new(), entries)))).transpose()?;
+    Ok(ranges)
 }
 
 // --- [OUTLINES_AND_DESTINATIONS]
 
 pub(crate) fn write(structure: &mut lopdf::Document, pages: &[ObjectId], navigation: &Navigation) -> Result<(), PdfError> {
-    (!navigation.labels.is_empty()).then(|| write_labels(structure, pages.len(), &navigation.labels)).transpose()?;
-    let ranges = indexed_labels(&navigation.labels);
+    let ranges = write_labels(structure, pages.len(), &navigation.labels)?;
     let labeled = pages
         .iter()
         .enumerate()
@@ -247,8 +242,8 @@ pub(crate) fn linked(structure: &mut lopdf::Document, siblings: &[(ObjectId, i64
         .for_each(|(key, value)| place(item, key, value));
         Ok::<_, lopdf::Error>(count + descendants.max(0) + 1)
     })?;
-    let ends = siblings.first().zip(siblings.last());
-    Ok((count, [(FIRST, ends.map(|(&(first, _), _)| first.into())), (LAST, ends.map(|(_, &(last, _))| last.into())), (COUNT, (count != 0).then(|| count.into()))]))
+    let [first, last] = [siblings.first(), siblings.last()].map(|item| item.map(|&(id, _)| id.into()));
+    Ok((count, [(FIRST, first), (LAST, last), (COUNT, (count != 0).then(|| count.into()))]))
 }
 
 #[stacksafe::stacksafe]

@@ -59,7 +59,7 @@ pub enum SpectraError {
 
     #[error("series holds no energy")]
     Silent,
-    #[error("noise truncation requires a positive finite interval, range, and drop, got {}, {} dB, and {} dB", lundeby.interval.into_format_args(second, Abbreviation), lundeby.range, lundeby.drop)]
+    #[error("noise truncation requires positive finite settings and a noise fraction at most one, got {lundeby:?}")]
     Lundeby { lundeby: Lundeby },
     #[error("noise truncation finds no decay above the noise floor at iteration {iteration}")]
     Truncation { iteration: usize },

@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::adapter::Language;
 use crate::adapter::target::{AttachTarget, Launch, Start, Target};
 use crate::errors::{DerangError, Fault};
-use crate::session::breakpoints::{self, BreakpointTarget, Edit, Restart};
+use crate::session::breakpoints::{self, BreakpointSpec, Edit, Restart};
 use crate::session::inspection::{self, Evaluate, Read, Subject};
 use crate::session::shutdown::Ending;
 use crate::session::stops::{self, Resume};
@@ -77,7 +77,7 @@ impl Derang {
         routers.tools(Self::tool_router())?;
         Ok(Self {
             folder,
-            sessions: Handles::new(RETENTION, routers.tracker()),
+            sessions: Handles::new(RETENTION, 64, routers.tracker()),
             reference_ids: Arc::new(AtomicU64::new(1)),
             tracker: routers.tracker(),
             tools: DeveloperTools::new(dirs::config_dir()),
@@ -104,9 +104,8 @@ impl Derang {
             Lifecycle::Attach(asked) => self.start(Uuid::new_v4().into(), asked, None, &progress, &cancelled).await,
             Lifecycle::Restart { session: id } => {
                 let session = self.sessions.take(id).map_err(DerangError::from)?;
-                let kept = session.read(|held| held.registry.restart());
+                let (asked, kept) = session.read(|held| held.registry.restart(&session.start));
                 session.release(Ending::Detach).await;
-                let asked = Start { language: Some(session.start.language), ..session.start.clone() };
                 self.start(id, asked, Some(kept), &progress, &cancelled).await
             }
             Lifecycle::Detach { session: id, ending } => {
@@ -152,11 +151,7 @@ impl Derang {
 
     async fn start<T>(&self, id: SessionId, asked: Start<T, Option<Language>>, kept: Option<Restart>, progress: &Progress, cancelled: &CancellationToken) -> Result<Report, ToolError<DerangError>>
     where Target: From<T> {
-        let unwatched = asked.breakpoints.iter().find_map(|spec| match &spec.target {
-            BreakpointTarget::Data { watch, .. } => Some(watch),
-            BreakpointTarget::Number { .. } | BreakpointTarget::Statement { .. } | BreakpointTarget::Function { .. } => None,
-        });
-        unwatched.map_or(Ok(()), |watch| Err(DerangError::from(Fault::Unwatched { watch: watch.clone() })))?;
+        asked.breakpoints.iter().try_for_each(BreakpointSpec::without_stop).map_err(DerangError::from)?;
         let start = Start { target: Target::from(asked.target), ..asked };
         let default = match start.target {
             Target::Launch(_) => 10,
@@ -168,7 +163,7 @@ impl Derang {
             .then(|| self.sessions.list().into_iter().find_map(|(other, session)| (other != id && session.start.target == start.target).then_some(other)))
             .flatten();
         let opening = async {
-            Session::open(id, start, &self.folder, kept.as_ref(), self.reference_ids.clone(), &self.tracker, &self.tools).await.map_err(|source| match holder {
+            Session::open(id, start, &self.folder, self.reference_ids.clone(), &self.tracker, &self.tools).await.map_err(|source| match holder {
                 Some(holder) => DerangError::Held { holder, source: Box::new(source) },
                 None => source,
             })

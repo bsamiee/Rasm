@@ -1,5 +1,6 @@
 #![feature(const_trait_impl, default_field_values, deref_patterns, error_reporter, integer_casts, iter_order_by, lock_value_accessors, nonpoison_mutex, sync_nonpoison, type_changing_struct_update)]
 
+use core::iter;
 use std::process::ExitCode;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -8,6 +9,7 @@ use futures::StreamExt as _;
 use rasm_cli::{Invocation, application};
 use rasm_mcp::Hub;
 use rasm_mcp::routing::Settings;
+use rmcp::model::MetaObject;
 
 use crate::tools::Derang;
 
@@ -35,7 +37,8 @@ struct Arguments {
 fn main() -> ExitCode {
     application::<Arguments>([module_path!(), rasm_mcp::telemetry::TARGET]).run(async |Invocation { args: Arguments { folder }, .. }, mut signals| {
         let instructions = "program takes the index shown by read threads and defaults to the program that stopped; thread defaults to its stopped thread";
-        let settings = Settings { instructions: Some(instructions.to_owned()), always_load: true, .. };
+        let tool_metadata = MetaObject(iter::once(("anthropic/alwaysLoad".to_owned(), true.into())).collect());
+        let settings = Settings { instructions: Some(instructions.to_owned()), tool_metadata: Some(tool_metadata), .. };
         Hub::routed(rasm_mcp::implementation!(), settings, async |routers| Derang::build(&routers, folder)).await?.stdio(signals.next()).await
     })
 }

@@ -1,15 +1,15 @@
 use core::num::NonZero;
 use core::{iter, ptr};
-use std::sync::Arc;
 
 use hayro_syntax::page::Page;
 use image::RgbaImage;
-use itertools::Either;
+use itertools::Itertools as _;
 use kurbo::{Affine, Point, Rect};
 use pixel_diff::{DiffOptions, DiffResult, PixelError, PixelRect, RgbaView};
 
 use super::overlay::Registration;
 use super::{MAX_TILE, Raster, Renderer, Window, shift, visible};
+use crate::extraction::text::corners;
 use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -37,8 +37,7 @@ impl Difference {
     pub fn page_regions(&self) -> impl Iterator<Item = [[Point; 4]; 2]> {
         let to_pages = self.registration.transforms.map(|transform| transform.inverse() * self.pixels_to_comparison);
         self.pixels.clusters.iter().map(move |&region| {
-            let Rect { x0, y0, x1, y1 } = points(region);
-            let corners = [Point::new(x0, y0), Point::new(x1, y0), Point::new(x1, y1), Point::new(x0, y1)];
+            let corners = corners(points(region));
             to_pages.map(|to_page| corners.map(|corner| to_page * corner))
         })
     }
@@ -110,15 +109,15 @@ impl<'document, 'options> Comparator<'document, 'options> {
     fn compare(&mut self, pair: &Pair<'document>, core: PixelRect) -> Result<Difference, PdfError> {
         let buffered = surrounding(core, pair.window.extent, self.radius);
         let interior = PixelRect::new(core.x - buffered.x, core.y - buffered.y, core.width, core.height);
-        let window = Window { origin: pair.window.origin + shift([buffered.x, buffered.y]), extent: [buffered.width, buffered.height] };
+        let window = Window { origin: pair.window.origin + shift([buffered.x, buffered.y]), extent: [buffered.width, buffered.height], ..pair.window };
         let [(before, initial, initial_bounds), (after, revised, revised_bounds)] = pair.pages;
         let [first, second] = &mut self.images;
-        self.before.rasterize_into(before, initial, window, first)?;
-        (!pair.same).then(|| self.after.as_mut().unwrap_or(&mut self.before).rasterize_into(after, revised, window, second)).transpose()?;
-        let masks = || iter::chain(self.masks, &pair.ignored).copied();
+        self.before.paint(before, initial, window, first)?;
+        (!pair.same).then(|| self.after.as_mut().unwrap_or(&mut self.before).paint(after, revised, window, second)).transpose()?;
+        let masks = |bounds| iter::chain(self.masks, &pair.ignored).filter_map(move |&region| clipped(region, bounds));
 
         self.local.ignore_regions.clear();
-        self.local.ignore_regions.extend(masks().filter_map(|region| clipped(region, buffered)));
+        self.local.ignore_regions.extend(masks(buffered));
         let [x, y, width, height] = [interior.x, interior.y, interior.width, interior.height];
         self.local.ignore_regions.extend(
             [
@@ -148,7 +147,7 @@ impl<'document, 'options> Comparator<'document, 'options> {
             .similarity
             .then(|| {
                 self.local.ignore_regions.clear();
-                self.local.ignore_regions.extend(masks().filter_map(|region| clipped(region, core)));
+                self.local.ignore_regions.extend(masks(core));
                 let first = RgbaView { width, height, data: crop(first, buffered.width, interior) };
                 let compared = other.map_or(first, |image| RgbaView { width, height, data: crop(image, buffered.width, interior) });
                 pixel_diff::ssim_ignoring(first, compared, &self.local.ignore_regions)
@@ -159,7 +158,7 @@ impl<'document, 'options> Comparator<'document, 'options> {
             registration: pair.registration,
             page_bounds: [initial_bounds, revised_bounds],
             pixel_offset: [core.x, core.y],
-            pixels_to_comparison: pair.window.pixels_to_page(self.before.density).pre_translate(shift([core.x, core.y])),
+            pixels_to_comparison: pair.window.pixels_to_page().pre_translate(shift([core.x, core.y])),
             pixels: DiffResult { width, height, total_pixels, ignored_pixels, diff_image, ssim, ..pixels },
         })
     }
@@ -178,7 +177,12 @@ pub fn differences<'document, 'area, 'options, I>(
 where
     I: IntoIterator<Item = Comparison<'area>>,
 {
-    Ok(compare(documents, comparisons, raster, options, false)?.map(|result| result.map(|(_, difference)| difference)))
+    let mut comparator = Comparator::new(documents, raster, options, None, 0)?;
+    Ok(comparisons.into_iter().map(move |request| {
+        let pair = Pair::new(documents, request, comparator.before.density)?;
+        let [width, height] = pair.window.extent;
+        comparator.compare(&pair, PixelRect::new(0, 0, width, height))
+    }))
 }
 
 pub fn difference_tiles<'document, 'area, 'options, I>(
@@ -190,47 +194,42 @@ pub fn difference_tiles<'document, 'area, 'options, I>(
 where
     I: IntoIterator<Item = Comparison<'area>>,
 {
-    compare(documents, comparisons, raster, options, true)
+    compare(documents, comparisons.into_iter().enumerate(), raster, options)
 }
 
-fn compare<'document, 'area, 'options, I>(
+pub(super) fn compare<'document, 'area, 'options, I>(
     documents: [&'document Document; 2],
     comparisons: I,
     raster: &Raster,
     options: &'options DiffOptions,
-    tiled: bool,
 ) -> Result<impl Iterator<Item = Result<(usize, Difference), PdfError>> + use<'document, 'area, 'options, I>, PdfError>
 where
-    I: IntoIterator<Item = Comparison<'area>>,
+    I: Iterator<Item = (usize, Comparison<'area>)>,
 {
-    let radius = u16::from(tiled && !options.include_aa) * 2;
-    let tile = tiled.then(|| raster.tile.get().min(MAX_TILE.get() - 2 * radius));
-    let mut comparator = Comparator::new(documents, raster, options, tile, radius)?;
+    let radius = u16::from(!options.include_aa) * 2;
+    let tile = raster.tile.get().min(MAX_TILE.get() - 2 * radius);
+    let mut comparator = Comparator::new(documents, raster, options, Some(tile), radius)?;
     let density = comparator.before.density;
-    Ok(comparisons
-        .into_iter()
-        .enumerate()
-        .flat_map(move |(index, request)| match Pair::new(documents, request, density) {
-            Ok(pair) => {
-                let regions = windows(pair.window.extent, tile);
-                let shared = Arc::new(pair);
-                Either::Left(regions.map(move |region| Ok((index, shared.clone(), region))))
+    let mut render = move |index, pair: &Pair<'document>, region| comparator.compare(pair, region).map(|difference| (index, difference));
+    let axis = move |extent: u32| (0..extent).step_by(usize::from(tile)).map(move |start| (start, u32::from(tile).min(extent - start)));
+    Ok(gen move {
+        for (index, request) in comparisons {
+            let pair = match Pair::new(documents, request, density) {
+                Ok(pair) => pair,
+                Err(error) => {
+                    yield Err(error);
+                    continue;
+                }
+            };
+            let [columns, rows] = pair.window.extent.map(axis);
+            for ((y, height), (x, width)) in rows.cartesian_product(columns) {
+                yield render(index, &pair, PixelRect::new(x, y, width, height));
             }
-            Err(error) => Either::Right(iter::once(Err(error))),
-        })
-        .map(move |request| {
-            let (index, pair, region) = request?;
-            comparator.compare(&pair, region).map(|difference| (index, difference))
-        }))
+        }
+    })
 }
 
 // --- [TILE_GEOMETRY]
-
-fn windows([width, height]: [u32; 2], tile: Option<u16>) -> impl Iterator<Item = PixelRect> {
-    let stride = move |extent| tile.map_or(extent, u32::from).max(1);
-    let axis = move |extent| (0..extent).step_by(stride(extent) as usize).map(move |start| (start, stride(extent).min(extent - start)));
-    axis(height).flat_map(move |(y, height)| axis(width).map(move |(x, width)| PixelRect::new(x, y, width, height)))
-}
 
 fn surrounding(PixelRect { x, y, width, height }: PixelRect, [columns, rows]: [u32; 2], radius: u32) -> PixelRect {
     let axis = |start: u32, span: u32, end: u32| {

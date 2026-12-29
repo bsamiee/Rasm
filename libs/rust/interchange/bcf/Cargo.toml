@@ -22,32 +22,32 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-nonempty-collections = { workspace = true, public = true }
-thiserror            = { workspace = true }
-validated            = { workspace = true }
-derive_more          = { workspace = true }
-strum                = { workspace = true, public = true }
-enum-map             = { workspace = true, public = true }
-indexmap             = { workspace = true, public = true }
-either               = { workspace = true, public = true }
-itertools            = { workspace = true, public = true }
-data-encoding        = { workspace = true, public = true }
-data-encoding-macro  = { workspace = true }
-nutype               = { workspace = true }
-jiff                 = { workspace = true, public = true }
-newtype-uuid         = { workspace = true, public = true }
-uuid                 = { workspace = true, public = true }
-url                  = { workspace = true, public = true }
-xot                  = { workspace = true, public = true }
-typed-path           = { workspace = true, public = true }
-zip                  = { workspace = true, public = true }
-sha2                 = { workspace = true }
-nalgebra             = { workspace = true, public = true }
-typed_floats         = { workspace = true, public = true }
-uom                  = { workspace = true, public = true }
-color                = { workspace = true, public = true }
-imagesize            = { workspace = true }
-rasm-drawing         = { workspace = true, public = true }
+color                         = { workspace = true, public = true }
+data-encoding                 = { workspace = true, public = true }
+data-encoding-macro.workspace = true
+derive_more.workspace         = true
+either                        = { workspace = true, public = true }
+enum-map                      = { workspace = true, public = true }
+imagesize.workspace           = true
+indexmap                      = { workspace = true, public = true }
+itertools                     = { workspace = true, public = true }
+jiff                          = { workspace = true, public = true }
+nalgebra                      = { workspace = true, public = true }
+newtype-uuid                  = { workspace = true, public = true }
+nonempty-collections          = { workspace = true, public = true }
+nutype.workspace              = true
+rasm-drawing                  = { workspace = true, public = true }
+sha2.workspace                = true
+strum                         = { workspace = true, public = true }
+thiserror.workspace           = true
+typed-path                    = { workspace = true, public = true }
+typed_floats                  = { workspace = true, public = true }
+uom                           = { workspace = true, public = true }
+url                           = { workspace = true, public = true }
+uuid                          = { workspace = true, public = true }
+validated.workspace           = true
+xot                           = { workspace = true, public = true }
+zip                           = { workspace = true, public = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

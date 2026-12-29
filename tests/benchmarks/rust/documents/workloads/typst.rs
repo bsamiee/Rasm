@@ -98,14 +98,12 @@ fn report(pages: u32) -> HashMap<FileId, Bytes> {
 fn section_id(page: u32) -> FileId { file_id(&format!("section-{page}.typ")) }
 
 fn section(page: u32, revision: u32) -> String {
-    let schedule = (1..=18_u32)
-        .map(|row| {
-            let width = 450 + 10 * row;
-            let quantity = 1 + (row + page) % 24;
-            format!("[W-{page:02}-{row:02}], [{width} mm], [{quantity}], [{}],\n", quantity * width)
-        })
-        .join("");
-    let bars = (1..=8_u32).map(|index| format!("rect(width: 100%, height: {}pt, fill: rgb(\"#416d8d\"), stroke: none),\n", 15 + (index * page + revision) % 90)).join("");
+    let schedule = (1..=18_u32).format_with("", |row, write| {
+        let width = 450 + 10 * row;
+        let quantity = 1 + (row + page) % 24;
+        write(&format_args!("[W-{page:02}-{row:02}], [{width} mm], [{quantity}], [{}],\n", quantity * width))
+    });
+    let bars = (1..=8_u32).format_with("", |index, write| write(&format_args!("rect(width: 100%, height: {}pt, fill: rgb(\"#416d8d\"), stroke: none),\n", 15 + (index * page + revision) % 90)));
     format!(
         "= Section {page} - Envelope and assembly survey\n\
          Revision {revision}\n\
@@ -355,7 +353,7 @@ fn batches() -> impl Iterator<Item = Case> {
     fn inspect(ledger: &Ledger, compiled: &[(u32, Result<Document<PagedDocument>, TypstError>)]) -> Result<u64, Refused> {
         Refused::equal(compiled.len(), ledger.records.len(), "one document per record")?;
         let found = Selector::Label(Label::new(PicoStr::intern(RECORD)).or_refuse("record label")?);
-        let titles = iter::zip(compiled, &ledger.records)
+        iter::zip(compiled, &ledger.records)
             .map(|((number, result), record)| {
                 Refused::equal(*number, record.number, "batch preserves the input identity")?;
                 let document = result.as_ref().or_refuse("record compile")?;
@@ -366,10 +364,9 @@ fn batches() -> impl Iterator<Item = Case> {
                     document.output.pages().len() == 1 && observed.value == *record && matches!(observed.position, Some(DocumentPosition::Paged(position)) if position.page.get() == 1),
                     "each page's metadata holds its record",
                 )?;
-                Ok(observed.value.title)
+                Ok::<_, Refused>(observed.value.title)
             })
-            .collect::<Result<Vec<_>, Refused>>()?;
-        Ok(digest(titles.iter().map(String::as_bytes)))
+            .process_results(|titles| digest(titles))
     }
 
     Case::new(COUNTS, |count| Id::new("typst-records", "default", Size::new(u64::from(count), "records")), ledger, render, |ledger, results| inspect(ledger, results))

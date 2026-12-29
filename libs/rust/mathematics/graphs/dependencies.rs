@@ -1,5 +1,5 @@
 use core::{fmt, iter};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use either::Either;
 use itertools::Itertools as _;
@@ -49,30 +49,6 @@ pub enum DependencyError {
     Cycle { paths: NEVec<Either<Vec<NodeIndex>, (NodeIndex, NodeIndex)>> },
     #[error("{reason}: {}", indices(nodes, ", "))]
     Refused { reason: Refusal, nodes: NEBTreeSet<NodeIndex> },
-}
-
-struct Order {
-    nodes: Vec<NodeIndex>,
-    ranks: HashMap<NodeIndex, usize>,
-}
-
-impl Order {
-    fn new<N, E>(graph: &Acyclic<StableDiGraph<N, E>>) -> Self {
-        let nodes: Vec<_> = graph.nodes_iter().collect();
-        let ranks = nodes.iter().copied().zip(0..).collect();
-        Self { nodes, ranks }
-    }
-
-    fn pass<V>(&self, direction: Direction, mut step: impl FnMut(NodeIndex, &[Option<V>]) -> V) -> Vec<Option<V>> {
-        let slots = self.nodes.iter().copied().enumerate();
-        let ordered = match direction {
-            Direction::Outgoing => Either::Left(slots),
-            Direction::Incoming => Either::Right(slots.rev()),
-        };
-        let mut values = iter::repeat_with(|| None).take(self.nodes.len()).collect::<Vec<_>>();
-        ordered.for_each(|(index, node)| values[index] = Some(step(node, &values)));
-        values
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

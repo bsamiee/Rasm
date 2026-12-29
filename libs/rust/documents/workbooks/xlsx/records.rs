@@ -58,12 +58,8 @@ impl Binding<'_> {
     ) -> Result<(XlsxRecalculateResult, Changes), RevisionError> {
         let (key_column, key) = self.key;
         let original = &self.acknowledged;
-        let (&sheet, table) = original
-            .books()
-            .values()
-            .flat_map(|book| &book.sheets)
-            .find(|(_, sheet)| sheet.fields.contains_key(&key))
-            .ok_or(ModelError::Field { field: key, reason: crate::FieldViolation::Missing })?;
+        let sheet = original.sheet_of(key)?;
+        let table = original.sheet(sheet)?;
         let identity = &table.fields[&key];
         (identity.unique && workspace.field(sheet, key)?.unique).ok_or(ModelError::Field { field: key, reason: crate::FieldViolation::NotUnique })?;
         let mapped = || iter::chain(self.inputs, self.outputs).copied();

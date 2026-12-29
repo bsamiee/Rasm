@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use anstream::adapter::StripBytes;
 use itertools::{Either, Itertools as _};
-use rasm_mcp::report::{Call, Row};
+use rasm_mcp::report::{Call, Report, Row};
 
 use super::Core;
 use super::inspection::{Read, Subject};
@@ -21,7 +21,7 @@ pub(super) struct Origin {
     pub(super) quiet: bool = false,
 }
 
-#[derive(Debug, derive_more::Display)]
+#[derive(Debug, PartialEq, Eq, derive_more::Display)]
 #[display("{}{text}", fmt::from_fn(|formatter| origin.label.as_ref().map_or(Ok(()), |label| write!(formatter, "[{label}] "))))]
 pub(super) struct Line {
     origin: Arc<Origin>,
@@ -123,7 +123,7 @@ pub(super) fn read(session: &Core, since: u64, program: Option<usize>) -> Row {
         let lost = NonZero::new(output.first().saturating_sub(since));
         let rows = lines.map(|(index, line)| (index.strict_add(1), line.row(session.first_program())));
         let head = Row::new(["output"]).facts(lost.map(|lost| format!("{lost} older lines dropped")));
-        let (shown, cursor) = head.page(rows, |cursor| {
+        let (shown, cursor) = head.page(Report::DEFAULT_BUDGET, rows, |cursor| {
             let of = Subject::Output { since: cursor.copied().unwrap_or(output.next) };
             Call::new(Derang::read_tool_attr, &Read { session: session.id, of, program })
         });
@@ -152,7 +152,7 @@ pub(super) fn take_output(session: &Core, head: &str) -> Vec<Row> {
 
         let start = output.first();
         let fresh = output.lines.iter().skip(since.saturating_sub(start).saturating_cast()).rev().filter(|line| !line.origin.quiet);
-        let mut runs = fresh.dedup_by_with_count(|first, next| (&first.text, &first.origin, first.clipped) == (&next.text, &next.origin, next.clipped));
+        let mut runs = fresh.dedup_with_count();
         let latest = runs.by_ref().take(SHOWN_LINES).collect_vec();
         let skipped = runs.count();
         let read = Read { session: session.id, of: Subject::Output { since }, .. };

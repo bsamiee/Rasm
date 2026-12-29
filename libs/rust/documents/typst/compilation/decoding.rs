@@ -24,15 +24,16 @@ impl<'de> Deserializer<'de> for Native<'_> {
             Value::None => visitor.visit_unit(),
             Value::Bool(value) => visitor.visit_bool(*value),
             Value::Int(value) => visitor.visit_i64(*value),
-            Value::Decimal(value) if value.is_integer() => {
-                let number = value.trunc().to_string().replace(typst::foundations::repr::MINUS_SIGN, "-").parse::<i128>().map_err(serde_core::de::Error::custom)?;
-                match (i64::try_from(number), u64::try_from(number)) {
-                    (Ok(number), _) => visitor.visit_i64(number),
-                    (_, Ok(number)) => visitor.visit_u64(number),
-                    (Err(_), Err(_)) => visitor.visit_i128(number),
+            Value::Decimal(value) if value.is_integer() => match i64::try_from(*value) {
+                Ok(number) => visitor.visit_i64(number),
+                Err(_) => {
+                    let number = value.trunc().to_string().replace(typst::foundations::repr::MINUS_SIGN, "-").parse::<i128>().map_err(serde_core::de::Error::custom)?;
+                    match number.checked_cast() {
+                        Some(number) => visitor.visit_u64(number),
+                        None => visitor.visit_i128(number),
+                    }
                 }
-            }
-            Value::Decimal(_) => visitor.visit_str(&self.0.repr()),
+            },
             Value::Float(value) => visitor.visit_f64(*value),
             Value::Str(value) => visitor.visit_str(value.as_str()),
             Value::Symbol(value) => visitor.visit_str(value.get()),

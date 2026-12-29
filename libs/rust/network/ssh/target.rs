@@ -8,7 +8,7 @@ use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use rasm_files::{Publication, write_atomic};
+use rasm_files::{Publication, create_parent, write_atomic};
 use rasm_processes::capture;
 use rustix::process::{Pid, Signal, kill_process};
 
@@ -51,23 +51,14 @@ pub enum ForwardAction {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
-    alias: String,
-    config: PathBuf,
-    socket: PathBuf,
-    control_timeout: Duration,
-    probe_timeout: Duration,
+    pub alias: String,
+    pub config: PathBuf,
+    pub socket: PathBuf,
+    pub control_timeout: Duration,
+    pub probe_timeout: Duration,
 }
 
 impl Target {
-    #[must_use]
-    pub const fn new(alias: String, config: PathBuf, socket: PathBuf, control_timeout: Duration, probe_timeout: Duration) -> Self { Self { alias, config, socket, control_timeout, probe_timeout } }
-
-    #[must_use]
-    pub fn alias(&self) -> &str { &self.alias }
-
-    #[must_use]
-    pub fn config(&self) -> &Path { &self.config }
-
     pub fn configure(&self, options: Configuration<'_>) -> io::Result<()> {
         let Configuration { address, user, identity, host_keys, persist, keepalive, connect_timeout } = options;
         let host_keys = match host_keys {
@@ -81,7 +72,7 @@ impl Target {
         write!(config, "\"\n  IdentitiesOnly yes\n  IdentityAgent none\n{host_keys}  BatchMode yes\n  ControlMaster auto\n  ControlPath \"")?;
         config.extend(escaped(&self.socket));
         writeln!(config, "\"\n  ControlPersist {}\n{keepalive}{timeout}  Compression no\n  LogLevel ERROR", persist.as_secs())?;
-        self.socket.parent().filter(|directory| !directory.is_empty()).map_or(Ok(()), fs_err::create_dir_all)?;
+        create_parent(&self.socket)?;
         write_atomic(&self.config, Publication::Replace, |file| file.write_all(&config))
     }
 
@@ -138,9 +129,6 @@ impl Target {
         capture(self.script(Multiplexing::Configured, "true"), Stdio::piped(), &[], self.probe_timeout).is_ok_and(|answer| answer.is_some_and(|answer| answer.status.success()))
     }
 
-    #[must_use]
-    pub fn remove_files(&self) -> bool { fs_err::remove_file(&self.config).is_ok() }
-
     fn control(&self, action: &str) -> io::Result<Option<Output>> {
         capture(self.command(Multiplexing::Configured, ["-O", action]), Stdio::piped(), &[], self.control_timeout).map(|reply| reply.filter(|answer| answer.status.success()))
     }
@@ -160,9 +148,8 @@ fn escaped(path: &Path) -> impl Iterator<Item = u8> {
 }
 
 fn master_pid(stderr: &[u8]) -> Option<Pid> {
-    let text = String::from_utf8_lossy(stderr);
-    let number = text.trim().strip_prefix("Master running (pid=")?.strip_suffix(')')?;
-    match number.parse() {
+    let number = stderr.trim_ascii().strip_prefix(b"Master running (pid=")?.strip_suffix(b")")?;
+    match i32::from_ascii_bytes(number) {
         Ok(raw @ 1..) => Pid::from_raw(raw),
         Ok(..=0) | Err(core::num::ParseIntError { .. }) => None,
     }

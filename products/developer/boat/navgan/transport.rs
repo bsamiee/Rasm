@@ -58,7 +58,9 @@ impl From<PortInUse> for TransferError {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn sandbox(paths: &Paths, id: &str) -> Target { Target::new(id.to_owned(), paths.ssh_config_file(id), paths.control.join(id), Duration::from_secs(5), Duration::from_secs(30)) }
+pub(crate) fn sandbox(paths: &Paths, id: &str) -> Target {
+    Target { alias: id.to_owned(), config: paths.ssh_config_file(id), socket: paths.control.join(id), control_timeout: Duration::from_secs(5), probe_timeout: Duration::from_secs(30) }
+}
 
 pub(crate) fn configure(paths: &Paths, target: &Target, (address, user): &(SocketAddr, String)) -> Result<(), TransferError> {
     target
@@ -71,7 +73,7 @@ pub(crate) fn configure(paths: &Paths, target: &Target, (address, user): &(Socke
             keepalive: Some((Duration::from_secs(5), 3)),
             connect_timeout: Some(Duration::from_secs(15)),
         })
-        .map_err(TransferError::io(format!("writing {}", target.config().display())))
+        .map_err(TransferError::io(format!("writing {}", target.config.display())))
 }
 
 pub(crate) fn ensure_key(paths: &Paths) -> Result<String, TransferError> {

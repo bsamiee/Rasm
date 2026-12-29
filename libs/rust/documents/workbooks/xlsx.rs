@@ -1,6 +1,7 @@
 use std::sync::LazyLock;
 
 use calamine::{CellErrorType, CellType, DataType, Range};
+use formualizer_common::{DateSystem, max_excel_serial_for};
 use rust_xlsxwriter::{ColNum, Format, Formula, IntoExcelData, RowNum, Worksheet, XlsxError};
 use xlsx_intact::CellRef;
 
@@ -21,6 +22,8 @@ mod tables;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CELLS]
+
+fn epoch_offset(system: DateSystem) -> f64 { max_excel_serial_for(DateSystem::Excel1900) - max_excel_serial_for(system) }
 
 impl IntoExcelData for Value<'_> {
     fn write(self, worksheet: &mut Worksheet, row: RowNum, col: ColNum) -> Result<&mut Worksheet, XlsxError> { self.writable()?.put(worksheet, (row, col), None) }

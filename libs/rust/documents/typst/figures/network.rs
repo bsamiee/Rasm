@@ -20,7 +20,7 @@ use self::contours::{contour, fit, oriented};
 use self::curves::{Painter, label_centers};
 use crate::layout::curve::curve;
 use crate::layout::frame::shape_bounds;
-use crate::layout::{enclose, occupied_bounds};
+use crate::layout::occupied;
 
 // --- [MODULES] -------------------------------------------------------------------------
 
@@ -50,7 +50,7 @@ impl Panel {
         }
     }
 
-    fn measured(self) -> Self { Self { body: self.body.map(measured), ..self } }
+    fn measured(self) -> Self { Self { body: self.body.map(occupied), ..self } }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -215,7 +215,7 @@ impl<N, E> Network<N, E> {
             .edges
             .into_iter()
             .map(|(key, mut spec, edge)| {
-                let edge = Edge { labels: edge.labels.map(|label| label.map(measured)), ..edge };
+                let edge = Edge { labels: edge.labels.map(|label| label.map(occupied)), ..edge };
                 let markers = edge.markers.each_ref().map(|marker| marker.as_ref().map_or_default(Marker::metrics));
                 let [first, middle, last] = edge.labels.each_ref().map(|label| label.as_ref().map(dimensions));
                 spec.start_label = first.or(spec.start_label);
@@ -313,11 +313,6 @@ fn group_order(groups: &[GroupGeometry]) -> impl Iterator<Item = GroupId> + use<
 }
 
 // --- [FRAME_GEOMETRY]
-
-fn measured(frame: Frame) -> Frame {
-    let bounds = occupied_bounds(&frame);
-    enclose(frame, bounds)
-}
 
 fn orient(mut body: Frame, transpose: bool) -> Frame {
     transpose.then(|| {

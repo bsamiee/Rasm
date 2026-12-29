@@ -4,6 +4,7 @@ use parry3d_f64::mass_properties::MassProperties;
 use parry3d_f64::mass_properties::details::tetrahedron_unit_inertia_tensor_wrt_point;
 use parry3d_f64::math::{Matrix, Vector};
 use parry3d_f64::shape::{Tetrahedron, TriMesh, TriMeshFlags};
+use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::solid::trimesh;
 use crate::{MeshError, Operation, Solid};
@@ -49,7 +50,7 @@ pub fn curvature(solid: &Solid) -> Result<(TriMesh, Vec<Curvature>), MeshError> 
 }
 
 #[must_use]
-pub fn measure(solid: &Solid) -> Measures {
+pub fn measure(solid: &Solid, density: StrictlyPositiveFinite) -> Measures {
     let surface = solid.0.as_impl();
     let weight = 1.0 / f64::from(surface.num_vert().strict_cast::<u32>());
     let reference = surface.vert_pos.iter().map(|&vertex| crate::solid::coordinates::<3, Vector>(vertex) * weight).sum();
@@ -67,7 +68,7 @@ pub fn measure(solid: &Solid) -> Measures {
             let inertia = tetrahedra(center)
                 .map(|tetrahedron| tetrahedron_unit_inertia_tensor_wrt_point(center, center, tetrahedron.b, tetrahedron.c, tetrahedron.d) * tetrahedron.signed_volume())
                 .sum::<Matrix>();
-            MassProperties::with_inertia_matrix(center, volume.abs(), inertia * volume.signum())
+            MassProperties::with_inertia_matrix(center, volume.abs() * density.get(), inertia * density.get().copysign(volume))
         }
     };
     Measures { mass_properties, surface_area: solid.0.surface_area(), genus: solid.0.genus() }

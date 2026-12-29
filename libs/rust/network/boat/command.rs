@@ -4,7 +4,7 @@ use core::time::Duration;
 use std::collections::BTreeMap;
 use std::io::{self, BufRead as _, BufReader, Split};
 
-use reqwest::Method;
+use http::Method;
 use reqwest::blocking::{RequestBuilder, Response};
 use serde::{Deserialize, Serialize};
 
@@ -192,14 +192,11 @@ pub enum Frame {
 #[derive(Debug)]
 pub struct Stream {
     frames: Option<Split<BufReader<Response>>>,
-    offsets: Offsets,
+    pub mut(self) offsets: Offsets,
 }
 
 impl Stream {
     fn new(response: Response, offsets: Offsets) -> Self { Self { frames: Some(BufReader::new(response).split(b'\n')), offsets } }
-
-    #[must_use]
-    pub const fn offsets(&self) -> Offsets { self.offsets }
 }
 
 impl Iterator for Stream {

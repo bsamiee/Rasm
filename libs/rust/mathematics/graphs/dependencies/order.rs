@@ -2,15 +2,13 @@ use core::cmp::Reverse;
 use core::iter;
 use std::collections::HashSet;
 
-use itertools::Itertools as _;
+use itertools::{Either, Itertools as _};
 use nonempty_collections::NEVec;
 use petgraph::Direction;
 use petgraph::acyclic::Acyclic;
 use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph};
-use petgraph::visit::{Dfs, EdgeRef as _, NodeFiltered};
+use petgraph::visit::{Dfs, EdgeRef as _, NodeFiltered, NodeIndexable as _};
 use rustworkx_core::dag_algo::{TopologicalSortError, lexicographical_topological_sort};
-
-use super::Order;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -21,12 +19,12 @@ where K: Ord {
 
 #[must_use]
 pub fn layers<N, E>(evaluation: &Acyclic<StableDiGraph<N, E>>, direction: Direction) -> Vec<NEVec<NodeIndex>> {
-    let order = Order::new(evaluation);
-    let levels = order
-        .pass(direction, |node, levels| evaluation.neighbors_directed(node, direction.opposite()).filter_map(|neighbor| levels[order.ranks[&neighbor]]).max().map_or_default(|level: usize| level + 1));
+    let levels = pass(evaluation, direction, |node, levels| {
+        evaluation.neighbors_directed(node, direction.opposite()).filter_map(|neighbor| levels[neighbor.index()]).max().map_or_default(|level: usize| level + 1)
+    });
     evaluation
         .node_indices()
-        .filter_map(|node| levels[order.ranks[&node]].map(|level| (level, node)))
+        .filter_map(|node| levels[node.index()].map(|level| (level, node)))
         .into_group_map()
         .into_iter()
         .sorted_unstable_by_key(|&(level, _)| level)
@@ -34,10 +32,20 @@ pub fn layers<N, E>(evaluation: &Acyclic<StableDiGraph<N, E>>, direction: Direct
         .collect()
 }
 
+pub(super) fn pass<N, E, V>(evaluation: &Acyclic<StableDiGraph<N, E>>, direction: Direction, step: impl Fn(NodeIndex, &[Option<V>]) -> V) -> Vec<Option<V>> {
+    let nodes = evaluation.nodes_iter();
+    let ordered = match direction {
+        Direction::Outgoing => Either::Left(nodes),
+        Direction::Incoming => Either::Right(nodes.collect::<Vec<_>>().into_iter().rev()),
+    };
+    let mut values = Vec::from_fn(evaluation.node_bound(), |_| None);
+    ordered.for_each(|node| values[node.index()] = Some(step(node, &values)));
+    values
+}
+
 #[must_use]
 pub fn redundant<N, E>(evaluation: &Acyclic<StableDiGraph<N, E>>) -> Vec<EdgeIndex> {
-    let order = Order::new(evaluation);
-    let position = |node: NodeIndex| order.ranks[&node];
+    let position = |node| evaluation.get_position(node);
     let graph = evaluation.inner();
     let mut walk = Dfs::from_parts(Vec::new(), HashSet::<NodeIndex>::new());
     let explore = |search: &mut Dfs<_, _>, target, limit| {
@@ -46,7 +54,7 @@ pub fn redundant<N, E>(evaluation: &Acyclic<StableDiGraph<N, E>>) -> Vec<EdgeInd
         iter::from_fn(|| search.next(&bounded)).for_each(drop);
     };
     let (mut successors, mut redundant) = (Vec::new(), Vec::new());
-    order.nodes.iter().copied().for_each(|source| {
+    evaluation.nodes_iter().for_each(|source| {
         successors.extend(graph.edges(source).map(|edge| (position(edge.target()), Reverse(edge.id()), edge.target())));
         successors.sort_unstable();
         let limit = successors.last().map_or_default(|&(rank, ..)| rank);

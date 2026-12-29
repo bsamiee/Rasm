@@ -40,7 +40,7 @@ impl Downloader {
 
     fn get(&self, url: &str) -> io::Result<(Option<usize>, Download)> {
         let body = self.request(self.0.get(url).build().map_err(transport_error)?)?;
-        Ok((body.response.content_length().and_then(|length| usize::try_from(length).ok()), body))
+        Ok((body.response.content_length().and_then(u64::checked_cast), body))
     }
 }
 

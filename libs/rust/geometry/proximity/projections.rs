@@ -1,6 +1,7 @@
+use glamx::DPose3;
 use nalgebra::{Point3, Unit, Vector3};
 use nonempty_collections::NEVec;
-use parry3d_f64::math::{Pose, Vector};
+use parry3d_f64::math::Vector;
 use parry3d_f64::query::{PointProjection, PointQuery as _};
 use parry3d_f64::shape::{FeatureId, SharedShape, SubShapeId};
 use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
@@ -40,7 +41,7 @@ pub(super) fn nearest_surface(
     estimate_normal: bool,
 ) -> Result<Option<(Projection, Option<Unit<Vector3<f64>>>)>, ProximityError> {
     let target = Vector::from(point);
-    let normal_at = |pose: &Pose, shape: &SharedShape, projection: PointProjection, feature| {
+    let normal_at = |pose: &DPose3, shape: &SharedShape, projection: PointProjection, feature| {
         let witness = pose.inverse_transform_point(projection.point);
         let direction = shape.feature_normal_at_point(projection.subshape, feature, witness).map_or(target - projection.point, |normal| pose.transform_vector(normal));
         Unit::try_new(Vector3::from(direction), 0.0)
@@ -92,7 +93,7 @@ pub fn containing(assembly: &Assembly, points: &[Point3<f64>], tolerance: Positi
         .collect())
 }
 
-fn surface(shape: &SharedShape, pose: &Pose, target: Vector, bound: f64, estimate_normal: bool) -> Option<(f64, PointProjection, FeatureId)> {
+fn surface(shape: &SharedShape, pose: &DPose3, target: Vector, bound: f64, estimate_normal: bool) -> Option<(f64, PointProjection, FeatureId)> {
     let (projection, feature) = match shape.as_ball() {
         Some(ball) if target == pose.translation => (PointProjection::new(true, pose.transform_point(Vector::X * ball.radius)), FeatureId::Face(0)),
         _ if estimate_normal && shape.as_composite_shape().is_none() && shape.as_heightfield().is_none() => shape.project_point_and_get_feature(pose, target),

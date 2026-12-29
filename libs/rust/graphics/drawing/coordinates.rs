@@ -20,16 +20,14 @@ pub struct Resolution(LinearNumberDensity);
 pub struct Placement(Affine);
 
 #[derive(Clone, Copy)]
-pub(crate) struct Mapping {
+struct Mapping {
     geometry: Option<Placement>,
     scale: f64,
 }
 
 impl Mapping {
-    pub(crate) fn new(affine: Placement) -> Option<Self> { (*affine != Affine::IDENTITY).then(|| Self { geometry: Some(affine), scale: affine.determinant().abs().sqrt() }) }
-
     #[stacksafe::stacksafe]
-    pub(crate) fn elements(self, elements: Vec<Element>) -> Validated<Vec<Element>, LineworkError> {
+    fn elements(self, elements: Vec<Element>) -> Validated<Vec<Element>, LineworkError> {
         elements.into_iter().enumerate().map(|(index, element)| self.element(element).ok().map_err(LineworkError::element(index))).collect()
     }
 
@@ -78,9 +76,9 @@ impl Mapping {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn transform(elements: Vec<Element>, affine: Placement) -> Result<Vec<Element>, NEVec<LineworkError>> {
-    match Mapping::new(affine) {
-        Some(mapping) => mapping.elements(elements).ok(),
-        None => Ok(elements),
+    match *affine {
+        matrix if matrix == Affine::IDENTITY => Ok(elements),
+        matrix => Mapping { geometry: Some(affine), scale: matrix.determinant().abs().sqrt() }.elements(elements).ok(),
     }
 }
 

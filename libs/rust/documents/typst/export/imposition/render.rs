@@ -1,5 +1,3 @@
-use core::num::NonZero;
-
 use rustc_hash::FxHashMap;
 use typst::foundations::{Bytes, Content, Smart};
 use typst::layout::{Frame, FrameItem, FrameKind, GroupItem, Point, Sides, Transform};
@@ -24,8 +22,8 @@ impl Imposition<'_> {
         let mut artwork = FxHashMap::default();
         let output = self
             .sides()
-            .enumerate()
-            .map(|(index, (size, placements))| {
+            .zip(1..)
+            .map(|((size, placements), number)| {
                 let mut frame = Frame::hard(size);
                 frame.push_multiple(placements.iter().filter_map(|placement| {
                     let (page, transform) = placement.page?;
@@ -36,7 +34,7 @@ impl Imposition<'_> {
                     clipped.push(Point::zero(), FrameItem::Group(GroupItem { transform, ..GroupItem::new(background.clone()) }));
                     Some((clip.min, FrameItem::Group(GroupItem { clip: Some(Curve::rect(clip.size())), ..GroupItem::new(clipped) })))
                 }));
-                Page { frame, bleed: Sides::default(), fill: Smart::Auto, numbering: None, supplement: Content::empty(), number: NonZero::<usize>::MIN.strict_add(index).get() as u64 }
+                Page { frame, bleed: Sides::default(), fill: Smart::Auto, numbering: None, supplement: Content::empty(), number }
             })
             .collect();
         PagedDocument::new(output, typst::model::Document::info(self.source).clone())

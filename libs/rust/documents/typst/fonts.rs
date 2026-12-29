@@ -1,6 +1,6 @@
 use core::num::NonZero;
 use core::{f64, iter};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use rayon::iter::{Either, IndexedParallelIterator, IntoParallelIterator, ParallelIterator as _};
 use read_fonts::types::GlyphId16;
@@ -47,11 +47,10 @@ impl<'document> Run<'document> {
 // --- [LOADING]
 
 #[must_use]
+#[comemo::memoize]
 pub fn embedded() -> Arc<FontStore> {
-    static FACES: LazyLock<Vec<(usize, &[u8], u32, FontInfo)>> =
-        LazyLock::new(|| typst_assets::fonts().enumerate().flat_map(|(buffer, data)| Font::iter(Bytes::new(data)).map(move |font| (buffer, data, font.index(), font.info().clone()))).collect());
     let mut fonts = FontStore::new();
-    fonts.extend(FACES.iter().cloned().map(|(buffer, data, index, info)| (Face { buffer, index, data: Bytes::new(data) }, info)));
+    fonts.extend(typst_kit::fonts::embedded());
     Arc::new(fonts)
 }
 

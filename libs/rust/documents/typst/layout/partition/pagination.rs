@@ -8,8 +8,8 @@ use typst::layout::{Abs, Axes, BlockElem, Dir, Fragment, Length, Region, Regions
 use typst::text::TextElem;
 use typst_utils::{Numeric as _, Scalar};
 
-use super::{Allocation, Columns, Group, Plan, occupied, occupied_fragment};
-use crate::layout::Layout;
+use super::{Allocation, Columns, Group, Plan, occupied_fragment};
+use crate::layout::{Layout, occupied, occupied_bounds};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -79,7 +79,7 @@ impl Layout<'_, '_> {
                 let width = bodies.iter().try_fold(columns.minimum.abs.max(Abs::zero()), |width, (group, locator)| -> SourceResult<_> {
                     let (Group::Column(body) | Group::Band(body)) = group;
                     let frame = Layout::new(self.engine, self.styles, locator.relayout()).frame(body, natural)?;
-                    let measured = super::occupied_bounds(&frame).size().x;
+                    let measured = occupied_bounds(&frame).size().x;
                     Ok(width.max(match group {
                         Group::Band(_) => columns.width(measured),
                         Group::Column(_) => measured,

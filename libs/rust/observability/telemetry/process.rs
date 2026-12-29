@@ -28,12 +28,13 @@ use nonempty_collections::NEVec;
 use opentelemetry::context::FutureExt as _;
 use opentelemetry::propagation::{Extractor, TextMapCompositePropagator, TextMapPropagator};
 use opentelemetry::{Context, KeyValue, global};
+use opentelemetry_sdk::metrics::Aggregation;
 use opentelemetry_sdk::propagation::{BaggagePropagator, TraceContextPropagator};
 use opentelemetry_semantic_conventions::attribute::{EXCEPTION_MESSAGE, EXCEPTION_STACKTRACE, EXCEPTION_TYPE, SERVICE_NAME, SERVICE_VERSION};
 use tokio::task;
 use tracing::{Dispatch, Level, Subscriber, dispatcher, field, subscriber};
 use tracing_log::LogTracer;
-use tracing_subscriber::filter::{Directive, LevelFilter, filter_fn};
+use tracing_subscriber::filter::{Directive, LevelFilter, Targets, filter_fn};
 use tracing_subscriber::layer::{self, Layered, SubscriberExt as _};
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::{EnvFilter, Registry, fmt, reload};
@@ -149,6 +150,10 @@ pub struct Program {
     pub refused: Vec<Refusal> = Vec::new(),
     pub process_metrics: ProcessDetail = ProcessDetail::Basic,
     pub runtime_metrics: bool = false,
+    pub histogram: Aggregation = export::HISTOGRAM,
+    pub export_targets: Option<Targets> = None,
+    pub log_queue_capacity: usize = 1_024,
+    pub shutdown_timeout: Duration = Duration::from_millis(500),
 }
 
 #[derive(Args, Debug)]
@@ -156,7 +161,7 @@ pub struct Program {
 #[command(next_help_heading = "Process")]
 pub struct Options {
     #[arg(long, global = true, add = Variable::Prefixed, value_name = "LEVEL", value_parser = Lenient(LevelFilter::from_str))]
-    #[arg(help = "Least severity recorded for the program's own scopes, default info")]
+    #[arg(help = "Override the minimum severity recorded for the program's own scopes")]
     log_level: Option<Result<Option<LevelFilter>, Refusal>>,
     #[arg(long, global = true, add = Variable::Prefixed, value_name = "SCOPE=LEVEL", value_delimiter = ',', value_parser = Lenient(Directive::from_str))]
     #[arg(help = "Tracing filter directives over the program level, every scope outside the program at warn when unset")]
@@ -251,15 +256,15 @@ impl Options {
             });
         }
 
-        fn stopped((providers, local): (Providers, Dispatch)) {
-            const LIMIT: Duration = Duration::from_millis(500);
-            providers.shutdown(LIMIT).unwrap_or_else(|errors| {
+        fn stopped((providers, local, timeout): (Providers, Dispatch, Duration)) {
+            providers.shutdown(timeout).unwrap_or_else(|errors| {
                 dispatcher::with_default(&local, || errors.iter().for_each(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), "telemetry not delivered")));
             });
         }
 
-        let (Program { scopes, level, attributes, mut refused, process_metrics, runtime_metrics }, bounds) = (program, Rotation { .. });
-        let level = stated(self.log_level, &mut refused).unwrap_or(level);
+        let mut refused = program.refused;
+        let bounds = Rotation { .. };
+        let level = stated(self.log_level, &mut refused).unwrap_or(program.level);
         let directives = Vec::from_iter(self.log_filter.into_iter().filter_map(|directive| stated(Some(directive), &mut refused)));
         let rotation = Rotation {
             bytes: stated(self.log_size, &mut refused).or(bounds.bytes),
@@ -286,12 +291,17 @@ impl Options {
             .map(|signal: Signal, exporter| signal.selected(stated(exporter, &mut refused).map(|choice| choice == Exporter::Otlp)) && enabled);
         let described = [KeyValue::new(SERVICE_NAME, command.get_name().to_owned())];
         let versioned = command.get_version().map(|version| KeyValue::new(SERVICE_VERSION, version.to_owned()));
-        let resource = export::resource(exported, iter::chain(described, versioned).chain(attributes)).with_attributes(self.service_name.map(|name| KeyValue::new(SERVICE_NAME, name))).build();
+        let resource = export::resource(exported, iter::chain(described, versioned).chain(program.attributes));
+        let resource = match self.service_name {
+            Some(name) => resource.with_service_name(name),
+            None => resource,
+        }
+        .build();
 
         let json = Json::new(|key| resource.get(key));
         let target = stated(self.log_target, &mut refused).or_else(|| (!exported[Signal::Logs]).then_some(Target::File));
         let file = directory.filter(|_| target == Some(Target::File)).map(|directory| {
-            let writer = Writer::Pending { path: directory.join(format!("{}.log", command.get_name())), rotation };
+            let writer = Writer::Pending { path: directory.join(format!("{}.log", command.get_name())), rotation, capacity: program.log_queue_capacity };
             DropGuard::new(Arc::new(Appender(Mutex::new(writer))), Appender::flushed)
         });
         let local = Dispatch::new(tracing_subscriber::registry().with(LevelFilter::WARN).with(written(&json, target, file.as_deref(), stderr.clone())));
@@ -299,12 +309,12 @@ impl Options {
 
         let started = (try bikeshed Result<_, NEVec<ObservabilityError>> {
             (target != Some(Target::File) || file.is_some()).ok_or(ObservabilityError::Folder)?;
-            let settings = FilterSettings { scopes, directives, level: Mutex::new(level) };
+            let settings = FilterSettings { scopes: program.scopes, directives, level: Mutex::new(level) };
             let (filtered, handle) = reload::Layer::new(settings.directed(level)?);
             let filter = Filter { handle, settings: Arc::new(settings) };
-            let providers = Providers::otlp(exported, &resource)?;
-            let exporting = exported.values().any(|&signal| signal).then(|| DropGuard::new((providers.clone(), local.clone()), stopped as fn(_)));
-            let records = tracing_subscriber::registry().with(filtered).with(layer).with(written(&json, target, file.as_deref(), stderr)).with(providers.layer());
+            let providers = Providers::otlp(exported, &resource, program.histogram)?;
+            let exporting = exported.as_slice().contains(&true).then(|| DropGuard::new((providers.clone(), local.clone(), program.shutdown_timeout), stopped));
+            let records = tracing_subscriber::registry().with(filtered).with(layer).with(written(&json, target, file.as_deref(), stderr)).with(providers.layer(program.export_targets));
             subscriber::set_global_default(records).map_err(ObservabilityError::Dispatch)?;
             LogTracer::init().map_err(ObservabilityError::Forward)?;
             global::set_tracer_provider(providers.tracer.clone());
@@ -313,8 +323,9 @@ impl Options {
             global::set_text_map_propagator(propagator);
             providers.meter.iter().for_each(|meter| {
                 global::set_meter_provider(meter.clone());
-                runtime_metrics.then(opentelemetry_instrumentation_tokio::observe_current_runtime);
-                metrics::process(meter, process_metrics, || [process::id()]).map_or_else(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process metrics unavailable"), drop);
+                program.runtime_metrics.then(opentelemetry_instrumentation_tokio::observe_current_runtime);
+                metrics::process(meter, program.process_metrics, || [process::id()])
+                    .map_or_else(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process metrics unavailable"), drop);
             });
             let abort = cfg!(panic = "abort").then(|| (exporting.as_deref().cloned(), file.as_deref().cloned()));
             let hook = record_panics(move || {
@@ -355,7 +366,7 @@ impl Options {
 
 #[derive(Debug)]
 enum Writer {
-    Pending { path: Utf8PathBuf, rotation: Rotation },
+    Pending { path: Utf8PathBuf, rotation: Rotation, capacity: usize },
     Running { lines: SyncSender<Vec<u8>>, worker: JoinHandle<io::Result<()>> },
     Closed,
 }
@@ -365,13 +376,12 @@ struct Appender(Mutex<Writer>);
 
 impl Appender {
     fn append(&self, record: Vec<u8>) -> io::Result<()> {
-        const QUEUE: usize = 1_024;
         let lines = {
             let mut state = self.0.lock();
             match &*state {
-                Writer::Pending { path, rotation } => {
+                Writer::Pending { path, rotation, capacity } => {
                     let mut file = RotatingFile::open(path.clone(), *rotation)?;
-                    let (lines, incoming) = mpsc::sync_channel::<Vec<u8>>(QUEUE);
+                    let (lines, incoming) = mpsc::sync_channel::<Vec<u8>>(*capacity);
                     let worker = thread::Builder::new().spawn(move || {
                         let _dispatch = dispatcher::set_default(&Dispatch::none());
                         let failure = incoming.into_iter().filter_map(|line| file.write_all(&line).err()).reduce(|first, _| first);

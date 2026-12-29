@@ -11,7 +11,7 @@ use rustc_middle::ty::Ty;
 use crate::bodies::constructed;
 use crate::definitions::{associated_trait, paths};
 use crate::origins::expanded_externally;
-use crate::places::{Access, Place, access, place};
+use crate::places::{Access, access, accessed_field};
 use crate::renderings::{Renderings, displayed};
 use crate::report::emit;
 use crate::types::is_text;
@@ -41,20 +41,17 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             }
         };
 
-        let built = constructed(typeck, expr)
-            .filter(|_| checked)
+        let built = checked
+            .then(|| constructed(typeck, expr))
+            .flatten()
             .into_iter()
             .flat_map(|(_, fields)| fields)
             .filter(|(field, _)| field.did.is_local() && is_text(cx, cx.tcx.type_of(field.did).instantiate_identity().skip_normalization()))
             .map(|(field, value)| (field.name, value));
-        let assigned = match checked.then(|| (place(cx, expr), access(cx, expr))) {
-            Some((Some(Place::Field(field)), Access::Assigned(value))) => Some((cx.tcx.item_name(field), value)),
-            Some(
-                (Some(Place::Field(_)), Access::Copied | Access::Borrowed | Access::Moved | Access::Mutated)
-                | (Some(Place::Static(_) | Place::Local(_) | Place::Parameter(_)) | None, Access::Copied | Access::Borrowed | Access::Moved | Access::Mutated | Access::Assigned(_)),
-            )
-            | None => None,
-        };
+        let assigned = accessed_field(typeck, expr).and_then(DefId::as_local).filter(|_| checked).and_then(|field| match access(cx, expr) {
+            Access::Assigned(value) => Some((cx.tcx.item_name(field), value)),
+            Access::Copied | Access::Borrowed | Access::Moved | Access::Mutated => None,
+        });
 
         built.chain(assigned).filter_map(|(field, value)| Some((field, rendered(value)?))).for_each(|(field, (span, origin))| {
             emit(cx, STRINGIFIED_UUID, expr.hir_id, span, format!("field `{field}` holds a `Uuid` rendered to text"), |diag| {

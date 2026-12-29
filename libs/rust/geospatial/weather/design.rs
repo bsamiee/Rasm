@@ -12,15 +12,17 @@ use serde_with::serde_as;
 use statrs::consts::EULER_MASCHERONI;
 use statrs::distribution::{ContinuousCDF as _, Gumbel};
 use statrs::statistics::{Accumulate as _, OnlineVariance};
-use uom::si::available_energy::joule_per_kilogram;
+use uom::si::angle::degree;
+use uom::si::available_energy::{joule_per_kilogram, kilojoule_per_kilogram};
 use uom::si::f64::{Angle, AvailableEnergy, Frequency, Ratio, TemperatureInterval, ThermodynamicTemperature, Time, Velocity};
-use uom::si::ratio::ratio;
-use uom::si::temperature_interval;
-use uom::si::thermodynamic_temperature::kelvin;
+use uom::si::frequency::cycle_per_hour;
+use uom::si::ratio::{part_per_thousand, ratio};
+use uom::si::thermodynamic_temperature::{degree_celsius, kelvin};
 use uom::si::velocity::meter_per_second;
+use uom::si::{temperature_interval, time};
 
 use crate::comfort::{Psychrometrics, psychrometrics};
-use crate::epw::{Direction, Elapsed, Enthalpy, Interval, MoistureRatio, Shielding, Speed, Stated, Temperature};
+use crate::epw::Stated;
 use crate::series::{bearing, heading, local, quantile, weighted};
 use crate::{Hour, Hours, WeatherError};
 
@@ -48,11 +50,11 @@ pub enum Edition {
 #[serde_as]
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 pub struct Humidification {
-    #[serde_as(as = "Option<Stated<Temperature, 0>>")]
+    #[serde_as(as = "Option<Stated<degree_celsius>>")]
     pub dew_point: Option<ThermodynamicTemperature>,
-    #[serde_as(as = "Option<Stated<MoistureRatio, 0>>")]
+    #[serde_as(as = "Option<Stated<part_per_thousand>>")]
     pub humidity_ratio: Option<Ratio>,
-    #[serde_as(as = "Option<Stated<Temperature, 0>>")]
+    #[serde_as(as = "Option<Stated<degree_celsius>>")]
     pub dry_bulb: Option<ThermodynamicTemperature>,
 }
 
@@ -60,12 +62,12 @@ pub struct Humidification {
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 pub struct Heating {
     pub month: Option<i8>,
-    #[serde_as(as = "[Option<Stated<Temperature, 0>>; 2]")]
+    #[serde_as(as = "[Option<Stated<degree_celsius>>; 2]")]
     pub dry_bulb: [Option<ThermodynamicTemperature>; 2],
     pub humidification: [Humidification; 2],
-    #[serde_as(as = "[(Option<Stated<Speed, 0>>, Option<Stated<Temperature, 0>>); 2]")]
+    #[serde_as(as = "[(Option<Stated<meter_per_second>>, Option<Stated<degree_celsius>>); 2]")]
     pub wind: [(Option<Velocity>, Option<ThermodynamicTemperature>); 2],
-    #[serde_as(as = "(Option<Stated<Speed, 0>>, Option<Stated<Direction, 0>>)")]
+    #[serde_as(as = "(Option<Stated<meter_per_second>>, Option<Stated<degree>>)")]
     pub coincident: (Option<Velocity>, Option<Angle>),
 }
 
@@ -73,27 +75,27 @@ pub struct Heating {
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 pub struct Cooling {
     pub month: Option<i8>,
-    #[serde_as(as = "Option<Stated<Interval, 0>>")]
+    #[serde_as(as = "Option<Stated<temperature_interval::degree_celsius>>")]
     pub range: Option<TemperatureInterval>,
-    #[serde_as(as = "[(Option<Stated<Temperature, 0>>, Option<Stated<Temperature, 0>>); 3]")]
+    #[serde_as(as = "[(Option<Stated<degree_celsius>>, Option<Stated<degree_celsius>>); 3]")]
     pub dry_bulb: [(Option<ThermodynamicTemperature>, Option<ThermodynamicTemperature>); 3],
-    #[serde_as(as = "[(Option<Stated<Temperature, 0>>, Option<Stated<Temperature, 0>>); 3]")]
+    #[serde_as(as = "[(Option<Stated<degree_celsius>>, Option<Stated<degree_celsius>>); 3]")]
     pub wet_bulb: [(Option<ThermodynamicTemperature>, Option<ThermodynamicTemperature>); 3],
-    #[serde_as(as = "(Option<Stated<Speed, 0>>, Option<Stated<Direction, 0>>)")]
+    #[serde_as(as = "(Option<Stated<meter_per_second>>, Option<Stated<degree>>)")]
     pub coincident: (Option<Velocity>, Option<Angle>),
     pub dehumidification: [Humidification; 3],
-    #[serde_as(as = "[(Option<Stated<Enthalpy, 0>>, Option<Stated<Temperature, 0>>); 3]")]
+    #[serde_as(as = "[(Option<Stated<kilojoule_per_kilogram>>, Option<Stated<degree_celsius>>); 3]")]
     pub enthalpy: [(Option<AvailableEnergy>, Option<ThermodynamicTemperature>); 3],
 }
 
 #[serde_as]
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 pub struct Annual {
-    #[serde_as(as = "[Option<Stated<Temperature, 0>>; 2]")]
+    #[serde_as(as = "[Option<Stated<degree_celsius>>; 2]")]
     pub mean: [Option<ThermodynamicTemperature>; 2],
-    #[serde_as(as = "[Option<Stated<Interval, 0>>; 2]")]
+    #[serde_as(as = "[Option<Stated<temperature_interval::degree_celsius>>; 2]")]
     pub deviation: [Option<TemperatureInterval>; 2],
-    #[serde_as(as = "[[Option<Stated<Temperature, 0>>; 2]; 4]")]
+    #[serde_as(as = "[[Option<Stated<degree_celsius>>; 2]; 4]")]
     pub returns: [[Option<ThermodynamicTemperature>; 2]; 4],
 }
 
@@ -106,7 +108,7 @@ pub struct Extremes {
 
 // --- [EPW_RECORDS]
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Deserialize, Serialize)]
 enum Heading {
     Heating,
     Cooling,
@@ -123,12 +125,12 @@ struct DesignRow<'record, Lead, Shield, Extra, Tail> {
     shielding: Shield,
     cooling: (Heading, Cooling, Extra),
     extremes: Heading,
-    #[serde_as(as = "[Option<Stated<Speed, 0>>; 3]")]
+    #[serde_as(as = "[Option<Stated<meter_per_second>>; 3]")]
     wind: [Option<Velocity>; 3],
     tail: Tail,
 }
 
-struct Encoded<'design>(Option<&'design Design>);
+pub(super) struct Encoded<'design>(pub(super) Option<&'design Design>);
 
 impl Serialize for Encoded<'_> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -152,13 +154,13 @@ impl Serialize for Encoded<'_> {
                         .serialize(serializer)
                     };
                 }
-                let wet = SerializeAsWrap::<_, Option<Stated<Temperature, 0>>>::new(wet_bulb);
+                let wet = SerializeAsWrap::<_, Option<Stated<degree_celsius>>>::new(wet_bulb);
                 match edition {
-                    Edition::Ashrae2009 { hours } => encoded!([""], [(); 0], SerializeAsWrap::<_, Option<Stated<Elapsed, 0>>>::new(hours), (wet, dry_bulb)),
+                    Edition::Ashrae2009 { hours } => encoded!([""], [(); 0], SerializeAsWrap::<_, Option<Stated<time::hour>>>::new(hours), (wet, dry_bulb)),
                     Edition::Ashrae2017 { minimum_wet_bulb: None } => encoded!([""], [(); 0], wet, dry_bulb),
-                    Edition::Ashrae2017 { minimum_wet_bulb } => encoded!([""], [(); 0], wet, (dry_bulb, SerializeAsWrap::<_, Option<Stated<Temperature, 0>>>::new(minimum_wet_bulb))),
-                    Edition::Ashrae2021 { shielding } => encoded!([""], SerializeAsWrap::<_, Option<Stated<Shielding, 0>>>::new(shielding), wet, dry_bulb),
-                    Edition::Ashrae2025 { shielding, wet_bulb: annual } => encoded!([""; 0], SerializeAsWrap::<_, Option<Stated<Shielding, 0>>>::new(shielding), wet, (dry_bulb, annual)),
+                    Edition::Ashrae2017 { minimum_wet_bulb } => encoded!([""], [(); 0], wet, (dry_bulb, SerializeAsWrap::<_, Option<Stated<degree_celsius>>>::new(minimum_wet_bulb))),
+                    Edition::Ashrae2021 { shielding } => encoded!([""], SerializeAsWrap::<_, Option<Stated<cycle_per_hour>>>::new(shielding), wet, dry_bulb),
+                    Edition::Ashrae2025 { shielding, wet_bulb: annual } => encoded!([""; 0], SerializeAsWrap::<_, Option<Stated<cycle_per_hour>>>::new(shielding), wet, (dry_bulb, annual)),
                 }
             }
         }
@@ -314,7 +316,7 @@ pub(crate) fn decode(record: &StringRecord) -> Result<Option<Design>, csv::Error
     });
     let record = normalized.as_ref().unwrap_or(record);
     macro_rules! measure {
-        ($quantity:ty, $unit:ty) => { DeserializeAsWrap<Option<$quantity>, Option<Stated<$unit, 0>>> };
+        ($quantity:ty, $unit:ty) => { DeserializeAsWrap<Option<$quantity>, Option<Stated<$unit>>> };
     }
     macro_rules! decoded {
         ($columns:literal, $shield:ty, $extra:ty, $tail:ty; $fields:pat => $edition:expr) => {{
@@ -327,17 +329,15 @@ pub(crate) fn decode(record: &StringRecord) -> Result<Option<Design>, csv::Error
     }
     match (record.deserialize::<Option<u8>>(None)?, record.len(), record.get(19) == Some("Cooling"), record.get(1).is_some_and(|source| source.contains("2017"))) {
         (None | Some(0), ..) => Ok(None),
-        (Some(_), 69, true, false) => decoded!(1, [(); 0], measure!(Time, Elapsed), (measure!(ThermodynamicTemperature, Temperature), Annual);
+        (Some(_), 69, true, false) => decoded!(1, [(); 0], measure!(Time, time::hour), (measure!(ThermodynamicTemperature, degree_celsius), Annual);
             (_, hours, (wet, dry)) => (Edition::Ashrae2009 { hours: hours.into_inner() }, wet, dry)),
-        (Some(_), 68, ..) => decoded!(1, [(); 0], measure!(ThermodynamicTemperature, Temperature), Annual;
+        (Some(_), 68, ..) => decoded!(1, [(); 0], measure!(ThermodynamicTemperature, degree_celsius), Annual;
             (_, wet, dry) => (Edition::Ashrae2017 { minimum_wet_bulb: None }, wet, dry)),
-        (Some(_), 69, true, true) => decoded!(1, [(); 0], measure!(ThermodynamicTemperature, Temperature), (Annual, measure!(ThermodynamicTemperature, Temperature));
+        (Some(_), 69, true, true) => decoded!(1, [(); 0], measure!(ThermodynamicTemperature, degree_celsius), (Annual, measure!(ThermodynamicTemperature, degree_celsius));
             (_, wet, (dry, minimum)) => (Edition::Ashrae2017 { minimum_wet_bulb: minimum.into_inner() }, wet, dry)),
-        (Some(_), 69, ..) => decoded!(1, measure!(Frequency, Shielding), measure!(ThermodynamicTemperature, Temperature), Annual;
+        (Some(_), 69, ..) => decoded!(1, measure!(Frequency, cycle_per_hour), measure!(ThermodynamicTemperature, degree_celsius), Annual;
             (shielding, wet, dry) => (Edition::Ashrae2021 { shielding: shielding.into_inner() }, wet, dry)),
-        (Some(_), ..) => decoded!(0, measure!(Frequency, Shielding), measure!(ThermodynamicTemperature, Temperature), (Annual, Annual);
+        (Some(_), ..) => decoded!(0, measure!(Frequency, cycle_per_hour), measure!(ThermodynamicTemperature, degree_celsius), (Annual, Annual);
             (shielding, wet, (dry, annual)) => (Edition::Ashrae2025 { shielding: shielding.into_inner(), wet_bulb: annual }, wet, dry)),
     }
 }
-
-pub(crate) fn encode(design: Option<&Design>) -> impl Serialize { Encoded(design) }

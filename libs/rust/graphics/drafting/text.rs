@@ -26,7 +26,7 @@ use uom::si::f64::Angle;
 use validated::Validated;
 
 use crate::errors::{Defect, Geometry, Lookup, indexed, validated};
-use crate::graphics::{located, oriented, readable};
+use crate::graphics::{oriented, readable};
 use crate::{DraftingError, Graphics, Style};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -513,12 +513,6 @@ impl Typesetter {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub(crate) fn draw(typesetter: &mut Typesetter, style: &Style, placement: Placement, note: &Note) -> Result<Graphics, NEVec<DraftingError>> {
-    let Note { at, angle, anchor, baseline, label } = note;
-    let (point, direction) = located(placement, *at, *angle);
-    labelled(typesetter, style, label, point, direction, *anchor, *baseline)
-}
 
 pub(crate) fn labelled(typesetter: &mut Typesetter, style: &Style, label: &Label, at: Point, direction: Vec2, anchor: Anchor, baseline: Baseline) -> Result<Graphics, NEVec<DraftingError>> {
     label.draw(typesetter, style, at, direction, anchor, baseline, label.max_advance, label.frame)

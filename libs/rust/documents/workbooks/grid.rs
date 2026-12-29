@@ -1,20 +1,23 @@
 use core::any::Any;
 use core::borrow::Borrow;
-use core::{iter, mem};
+use core::iter;
+use core::mem::{self, DropGuard};
+use core::task::{Poll, ready};
 use std::borrow::Cow;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
-use std::sync::nonpoison::{RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::nonpoison::RwLock;
 
 use formualizer_common::{CellAddress, Coord, ExcelError, ExcelErrorKind, LiteralValue, RangeAddress};
 use formualizer_eval::engine::authority::geom::Rect;
 use formualizer_eval::engine::authority::level_index::LevelIndex;
-use formualizer_eval::engine::{Engine, EvalConfig, EvaluationStop, RecalcJobOptions};
+use formualizer_eval::engine::{Engine, EvalConfig, EvaluationStop, EvaluationTarget, RecalcJobOptions};
 use formualizer_eval::function::Function;
 use formualizer_eval::function_registry;
 use formualizer_eval::traits::{EvaluationContext, FunctionProvider, InMemoryRange, NamedRangeResolver, Range, RangeResolver, ReferenceResolver, Resolver, SourceResolver, Table, TableResolver};
 use formualizer_parse::parser::{ASTNode, ASTNodeType, ExternalRefKind, ReferenceType, TableReference, TableSpecifier, UnaryOperator};
+use futures::{StreamExt, stream};
 use futures_core::stream::{FusedStream, Stream};
 use indexmap::IndexMap;
 
@@ -178,16 +181,14 @@ impl Range for LinkedTable {
 // --- [RESOLUTION]
 
 #[derive(Clone, Default, derive_more::Debug)]
-#[debug("Sources {{ count: {}, .. }}", self.read().len())]
-pub struct Sources(Arc<RwLock<BTreeMap<String, Binding>>>);
+#[debug("Sources {{ count: {}, .. }}", self.bindings.read().len())]
+pub struct Sources {
+    bindings: Arc<RwLock<BTreeMap<String, Binding>>>,
+}
 
 impl Sources {
-    fn read(&self) -> RwLockReadGuard<'_, BTreeMap<String, Binding>> { self.0.read() }
-
-    fn write(&self) -> RwLockWriteGuard<'_, BTreeMap<String, Binding>> { self.0.write() }
-
     fn get<T>(&self, name: &str, resolve: impl FnOnce(&Binding) -> Option<T>) -> Result<T, ExcelError> {
-        self.read().get(name).and_then(resolve).ok_or_else(|| ExcelError::new(ExcelErrorKind::Ref).with_message(format!("unavailable workbook source {name:?}")))
+        self.bindings.read().get(name).and_then(resolve).ok_or_else(|| ExcelError::new(ExcelErrorKind::Ref).with_message(format!("unavailable workbook source {name:?}")))
     }
 }
 
@@ -223,13 +224,13 @@ impl FunctionProvider for Sources {
 }
 
 impl SourceResolver for Sources {
-    fn source_scalar_version(&self, name: &str) -> Option<u64> { self.read().get(name).filter(|binding| binding.headings.is_none())?.revision }
+    fn source_scalar_version(&self, name: &str) -> Option<u64> { self.bindings.read().get(name).filter(|binding| binding.headings.is_none())?.revision }
 
     fn resolve_source_scalar(&self, name: &str) -> Result<LiteralValue, ExcelError> {
         self.get(name, |binding| binding.rows.as_ref().filter(|_| binding.headings.is_none())?.first()?.first().cloned())
     }
 
-    fn source_table_version(&self, name: &str) -> Option<u64> { self.read().get(name).filter(|binding| binding.headings.is_some())?.revision }
+    fn source_table_version(&self, name: &str) -> Option<u64> { self.bindings.read().get(name).filter(|binding| binding.headings.is_some())?.revision }
 
     fn resolve_source_table(&self, name: &str) -> Result<Box<dyn Table>, ExcelError> { Ok(Box::new(self.get(name, Binding::table)?)) }
 }
@@ -298,7 +299,7 @@ impl Grid {
             }
         };
         let binding = Binding { source: Some(Arc::new(source)), headings, ..Binding::default() };
-        match self.sources.write().entry(symbol.to_owned()) {
+        match self.sources.bindings.write().entry(symbol.to_owned()) {
             Entry::Occupied(entry) if entry.get().headings.is_some() != binding.headings.is_some() => Err(BindingError::Name { name: symbol.to_owned(), reason: NameError::SourceKind }),
             Entry::Occupied(entry) if entry.get().source == binding.source => Ok(()),
             Entry::Occupied(mut entry) => {
@@ -318,7 +319,7 @@ impl Grid {
     }
 
     pub fn unbind(&mut self, symbol: &str) -> Result<Option<Source>, BindingError> {
-        let mut sources = self.sources.write();
+        let mut sources = self.sources.bindings.write();
         match sources.get_mut(symbol) {
             Some(binding) if binding.source.is_some() => {
                 binding.refresh(&mut self.engine, symbol, None)?;
@@ -351,7 +352,7 @@ impl Grid {
         self.check_revision(workbook, revision, true)?;
         let mut captures = IndexMap::<_, Vec<_>>::new();
         {
-            let sources = self.sources.read();
+            let sources = self.sources.bindings.read();
             let mut records = HashSet::with_capacity(selections.len());
             selections.iter().try_for_each(|&(symbol, selection)| {
                 let sheet = selection.sheet;
@@ -408,7 +409,7 @@ impl Grid {
         let workbook = selection.workspace.owner(selection.sheet)?;
         self.check_revision(workbook, revision, true)?;
         self.check_budget(workbook, records::cells(selection)?)?;
-        match self.sources.read().get(symbol) {
+        match self.sources.bindings.read().get(symbol) {
             Some(binding) if binding.headings.is_none() => Err(BindingError::Name { name: symbol.to_owned(), reason: NameError::SourceKind }),
             _ => Ok(()),
         }?;
@@ -419,6 +420,7 @@ impl Grid {
         self.check_revision(workbook, revision, false)?;
         let staged = self
             .sources
+            .bindings
             .read()
             .iter()
             .filter(|(_, binding)| binding.pending(workbook, revision).is_some())
@@ -441,7 +443,7 @@ impl Grid {
 
     fn install(&mut self, workbook: WorkbookId, revision: u64, available: bool, mut staged: Vec<(String, Binding)>) -> Result<(), BindingError> {
         (!staged.is_empty() || self.revisions.contains_key(&workbook)).then_some(()).ok_or(BindingError::Workbook(workbook))?;
-        let mut sources = self.sources.write();
+        let mut sources = self.sources.bindings.write();
         staged.retain_mut(|(symbol, binding)| {
             binding.revision = Some(revision);
             sources.get(symbol).is_none_or(|old| old.revision != binding.revision || old.source != binding.source || old.table() != binding.table())
@@ -462,14 +464,49 @@ impl Grid {
 
     pub fn recalculate<V, T>(
         &mut self,
-        options: RecalcJobOptions,
-        requests: impl Stream<Item = (V, EvaluationStop)> + Unpin,
-        project: impl FnMut(Frame<'_>) -> T,
+        mut options: RecalcJobOptions,
+        mut requests: impl Stream<Item = (V, EvaluationStop)> + Unpin,
+        mut project: impl FnMut(Frame<'_>) -> T,
     ) -> Result<impl FusedStream<Item = Result<T, FrameError>>, FrameError>
     where
         V: Borrow<RangeAddress>,
     {
-        recalculation::start(self, options, requests, project)
+        let mut targets = mem::take(&mut options.initial_priority);
+        targets.iter().try_for_each(|target| match target {
+            EvaluationTarget::Cell { row, col, .. } => CellAddress::new(String::new(), *row, *col).map(drop),
+            EvaluationTarget::Range(range) => recalculation::bounds(range).map(|_| ()),
+            _ => Ok(()),
+        })?;
+        let collect_deltas = options.collect_deltas;
+        self.engine.begin_recalc(options)?;
+        let mut job = Some(DropGuard::new(self, |grid| drop(grid.engine.cancel_recalc())));
+        let mut previous = None;
+        let mut step = move |grid: &mut Self, (viewport, stop): (V, EvaluationStop)| -> Result<T, FrameError> {
+            let visible = viewport.borrow();
+            let sheet = grid.engine.sheet_id(&visible.sheet).ok_or_else(|| FrameError::Sheet(visible.sheet.clone()))?;
+            let bounds = recalculation::bounds(visible)?;
+            let location = (sheet, bounds);
+            let moved = previous.replace(location) != Some(location);
+            moved
+                .then(|| {
+                    targets.push(EvaluationTarget::Range(visible.clone()));
+                    let priority = grid.engine.prioritize_recalc(&targets);
+                    drop(targets.pop());
+                    priority
+                })
+                .transpose()?;
+            let report = grid.engine.step_recalc(stop)?;
+            let repaint_all = moved || !collect_deltas || report.changed.overflow_sheets.contains(&sheet);
+            Ok(project(Frame { grid, visible, report, sheet, bounds, repaint_all }))
+        };
+        Ok(StreamExt::fuse(stream::poll_fn(move |context| match job.as_mut() {
+            None => Poll::Ready(None),
+            Some(active) => {
+                let response = ready!(requests.poll_next_unpin(context)).map(|request| step(active, request));
+                drop(job.take_if(|grid| !matches!(response, Some(Ok(_))) || !grid.engine.has_active_recalc_job()));
+                Poll::Ready(response)
+            }
+        })))
     }
 }
 

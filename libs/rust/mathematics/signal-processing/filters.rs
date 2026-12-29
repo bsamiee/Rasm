@@ -231,17 +231,16 @@ where I: IntoIterator<Item: Borrow<Stage>> {
             }
             Stage::Weighting(weighting) => {
                 let [low, second, third, high] = POLES.map(Frequency::new::<hertz>);
-                let mut base = designed(Type::HighPass, low, 0.5)?;
+                let base = designed(Type::HighPass, low, 0.5)?;
                 let upper = designed(Type::LowPass, high, 0.5)?;
                 let additional = match weighting {
                     Weighting::A => Some([second, third].try_map(high_single)?),
                     Weighting::C => None,
                 };
-                let rest = iter::once(upper).chain(additional.into_iter().flatten());
+                let rest = iter::once(&upper).chain(additional.iter().flatten());
                 let reference = Frequency::new::<hertz>(REFERENCE);
-                let scale = gain(iter::once(&base).chain(iter::once(&upper)).chain(additional.iter().flatten()), REFERENCE / fs).norm();
-                (base.b0, base.b1, base.b2) = (base.b0 / scale, base.b1 / scale, base.b2 / scale);
-                append(finite(reference, base))?;
+                let scale = gain(iter::once(&base).chain(rest.clone()), REFERENCE / fs).norm();
+                append(finite(reference, Coefficients { b0: base.b0 / scale, b1: base.b1 / scale, b2: base.b2 / scale, ..base }))?;
                 sections.extend(rest);
                 Ok(())
             }

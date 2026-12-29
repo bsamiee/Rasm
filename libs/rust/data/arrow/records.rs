@@ -7,8 +7,8 @@ use arrow::buffer::{NullBuffer, OffsetBuffer};
 use arrow::compute::{CastOptions, cast_with_options};
 use arrow::datatypes::{DataType, FieldRef, Fields, SchemaRef};
 use arrow::error::ArrowError;
-use arrow::util::display::FormatOptions;
 use arrow_array::RecordBatch;
+use itertools::Itertools as _;
 use serde_core::de::DeserializeOwned;
 use serde_core::de::value::MapDeserializer;
 use validated::Validated;
@@ -29,16 +29,14 @@ pub trait Record {
 pub(super) struct Projection {
     fields: Fields,
     source: SchemaRef,
-    positions: Vec<Option<usize>>,
+    pub(super) positions: Box<[Option<usize>]>,
 }
 
 impl Projection {
     pub(super) fn new(fields: &Fields, source: &SchemaRef) -> Self {
-        let positions = fields.iter().map(|field| source.fields().find(field.name()).map(|(position, _)| position)).collect();
+        let positions = positions(fields, source.fields()).collect();
         Self { fields: fields.clone(), source: source.clone(), positions }
     }
-
-    pub(super) fn positions(&self) -> impl Iterator<Item = usize> + Clone + '_ { self.positions.iter().copied().flatten() }
 
     pub(super) fn columns<'batch>(&self, batch: Option<&'batch RecordBatch>) -> Result<Cow<'batch, [ArrayRef]>, RecordError> {
         let rows = batch.map_or(0, RecordBatch::num_rows);
@@ -49,8 +47,7 @@ impl Projection {
         };
 
         let conform = |(field, position): (&FieldRef, Option<usize>)| {
-            let found = position.map(find);
-            aligned(field, found.as_ref().map(|(declared, array)| (*declared, array.as_ref())), rows)
+            aligned(field, position.map(find), rows)
                 .and_then(|array| match array {
                     array
                         if !field.is_nullable()
@@ -91,16 +88,16 @@ impl Projection {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn cast(array: &ArrayRef, target: &DataType) -> Result<ArrayRef, ArrowError> {
-    match array.data_type() {
-        source if source == target => Ok(array.clone()),
-        _ => cast_with_options(array, target, &CastOptions { safe: false, format_options: FormatOptions::new() }),
-    }
+pub(super) fn cast(array: &ArrayRef, target: &DataType) -> Result<ArrayRef, ArrowError> { cast_with_options(array, target, &CastOptions { safe: false, ..CastOptions::default() }) }
+
+fn positions<'schema>(fields: &'schema Fields, source: &'schema Fields) -> impl Iterator<Item = Option<usize>> + 'schema {
+    let indices = source.iter().enumerate().map(|(index, field)| (field.name(), index)).into_grouping_map().min();
+    fields.iter().map(move |field| indices.get(field.name()).copied())
 }
 
-fn aligned(expected: &FieldRef, found: Option<(&FieldRef, &ArrayRef)>, rows: usize) -> Result<ArrayRef, RecordError> {
+fn aligned(expected: &FieldRef, found: Option<(&FieldRef, Cow<'_, ArrayRef>)>, rows: usize) -> Result<ArrayRef, RecordError> {
     match found {
-        Some((field, array)) => conformed(expected, field, array),
+        Some((field, array)) => conformed(expected, field, &array),
         None if expected.is_nullable() => Ok(new_null_array(expected.data_type(), rows)),
         None => Err(RecordError::Absent),
     }
@@ -118,8 +115,9 @@ fn conformed(expected: &FieldRef, found: &FieldRef, array: &ArrayRef) -> Result<
             let structs = array.as_struct();
             let columns = fields
                 .iter()
-                .map(|field| {
-                    let member = structs.fields().find(field.name()).map(|(index, stated)| (stated, structs.column(index)));
+                .zip(positions(fields, structs.fields()))
+                .map(|(field, position)| {
+                    let member = position.map(|index| (&structs.fields()[index], Cow::Borrowed(structs.column(index))));
                     aligned(field, member, structs.len()).map_err(|source| RecordError::Member { field: field.clone(), source: Box::new(source) })
                 })
                 .collect::<Result<Vec<_>, _>>()?;

@@ -281,12 +281,7 @@ pub(crate) fn length(interval: Range<Timestamp>) -> SignedDuration { interval.en
 
 pub(crate) fn local<S>(hours: &Hours<S>, hour: &Hour) -> civil::DateTime
 where S: AsRef<Place> {
-    zone(hours).to_datetime(hour.interval.start)
-}
-
-pub(crate) fn zone<S>(hours: &Hours<S>) -> &TimeZone
-where S: AsRef<Place> {
-    &hours.site.as_ref().zone
+    hours.site.as_ref().zone.to_datetime(hour.interval.start)
 }
 
 pub(crate) fn redated(interval: Range<Timestamp>, zone: &TimeZone, year: i16) -> Result<Range<Timestamp>, jiff::Error> {

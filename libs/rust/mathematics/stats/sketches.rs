@@ -22,7 +22,7 @@ pub struct Summary {
 }
 
 impl Summary {
-    pub fn new(compression: u16) -> Result<Self, Error> { Ok(Self { digest: TDigestMut::new(compression)?, ..Self::default() }) }
+    pub fn new(compression: u16) -> Result<Self, Error> { Ok(Self { moments: Variance::new(), digest: TDigestMut::new(compression)?, non_finite: 0 }) }
 
     #[must_use]
     pub const fn non_finite(&self) -> u64 { self.non_finite }
@@ -65,10 +65,9 @@ impl FromParallelIterator<f64> for Summary {
 
 impl Merge for Summary {
     fn merge(&mut self, other: &Self) {
-        let non_finite = self.non_finite + other.non_finite;
+        self.non_finite += other.non_finite;
         self.digest.merge(&other.digest);
         self.moments.merge(&other.moments);
-        self.non_finite = non_finite;
     }
 }
 

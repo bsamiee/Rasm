@@ -17,6 +17,7 @@ use tokio::time::Instant;
 use tokio_util::codec::{AnyDelimiterCodec, FramedRead};
 
 use super::route::READ_ENV;
+use crate::cli::Invocation;
 use crate::config::Shards;
 use crate::errors::{AppError, EXIT_TOOL_FAILURE};
 use crate::output::{self, Output};
@@ -37,7 +38,7 @@ pub(super) struct Split {
 
 #[derive(Serialize)]
 struct Finished {
-    kind: &'static str,
+    kind: RecordKind,
     exit_code: u8,
     shards: Vec<Outcome>,
 }
@@ -50,14 +51,15 @@ struct Outcome {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn of(ctx: &Context, workspace: &Workspace, project: &Definition, words: &[String], render: impl FnOnce() -> String) -> Option<Split> {
+pub(super) fn of(ctx: &Context, workspace: &Workspace, project: &Definition, invocation: &Invocation) -> Option<Split> {
+    let words = invocation.words();
     env::var_os(SHARD_ENV).is_none().then_some(())?;
     let matched = project.config.run.shards.iter().filter_map(|(prefix, row)| {
         let length = prefix.split_whitespace().count();
         (length > 0 && words.iter().take(length).map(String::as_str).eq(prefix.split_whitespace())).then_some((length, row))
     });
     let (length, row) = matched.max_by_key(|(length, _)| *length)?;
-    let command = render();
+    let command = invocation.render(project.config.run.script.as_deref());
     let lists = match row {
         Shards::Explicit(lists) => lists.iter().filter(|list| !list.is_empty()).cloned().collect_vec(),
         Shards::Adaptive(list) => {
@@ -102,7 +104,7 @@ pub(super) fn run(ctx: &Context, split: &Split) -> Result<u8, AppError> {
         Outcome { shard, exit_code }
     };
     let shards = Handle::current().block_on(join_all(lists.iter().map(Vec::as_slice).enumerate().map(launch)));
-    let highest = shards.iter().map(|shard| shard.exit_code).try_fold(0, |highest, exit_code| exit_code.map(|exit_code| exit_code.max(highest)));
+    let highest = shards.iter().try_fold(0, |highest, shard| Some(shard.exit_code?.max(highest)));
     let exit_code = interrupts.exit_status().or(highest).unwrap_or(EXIT_TOOL_FAILURE);
     let written = runs::shard_seconds(&ctx.paths, &since, shards.len());
     let completion = Completion {
@@ -115,7 +117,7 @@ pub(super) fn run(ctx: &Context, split: &Split) -> Result<u8, AppError> {
     recorded.unwrap_or_else(|error| output::note(format_args!("warning: could not record the split: {error}")));
     telemetry::emit_completion(&completion);
     match ctx.out {
-        Output::Json | Output::Frames => Stream::new(true).result(Finished { kind: "run", exit_code, shards }),
+        Output::Json | Output::Frames => Stream::new(true).result(Finished { kind: RecordKind::Run, exit_code, shards }),
         Output::Text => {
             let failed = shards.iter().filter(|ended| ended.exit_code != Some(0));
             let count = failed.clone().count();

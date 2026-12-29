@@ -10,7 +10,7 @@ use pdf_oxide::extractors::PageLabelRange;
 use validated::Validated;
 
 use crate::layers::selection::Selection;
-use crate::objects::{PDF_2_0, entry, nested, place, references, version};
+use crate::objects::{PDF_2_0, entry, listed, nested, place, references, version};
 use crate::prepress::parts::{self, Content, Parts};
 use crate::{Document, PdfError, Subject, layers, navigation};
 
@@ -115,7 +115,7 @@ fn selection(source: &Source<'_>, pages: Option<&NEVec<usize>>) -> Result<Vec<(u
 }
 
 fn annotations(structure: &lopdf::Document, page: ObjectId) -> Result<impl Iterator<Item = ObjectId>, lopdf::Error> {
-    Ok(entry(structure, structure.get_dictionary(page)?, ANNOTS)?.map(Object::as_array).transpose()?.into_iter().flat_map(|items| references(items)))
+    Ok(references(listed(structure, structure.get_dictionary(page)?, ANNOTS)?.unwrap_or_default()))
 }
 
 // --- [MERGING]
@@ -202,7 +202,7 @@ fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'sourc
         .any(|(source, _)| !source.labels.is_empty())
         .then(|| {
             let labels = navigation::assembled_labels(parts.into_iter().map(|(source, chosen)| (source.labels.as_slice(), chosen.iter().map(|&(index, _)| index))));
-            navigation::write_labels(&mut assembly.structure, pages.len(), &labels)
+            navigation::write_labels(&mut assembly.structure, pages.len(), &labels).map(drop)
         })
         .transpose()?;
     Document::from_structure(assembly.structure)

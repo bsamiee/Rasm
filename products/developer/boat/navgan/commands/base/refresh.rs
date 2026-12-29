@@ -13,6 +13,7 @@ use serde::Serialize;
 
 use super::build::build;
 use crate::base::{BaseRecord, Recipe, max_age};
+use crate::cli::Task;
 use crate::errors::{AppError, Failure};
 use crate::pool::lease::detach;
 use crate::pool::{LABEL_ROLE, LABEL_SNAPSHOT, Pool, PoolError, stale_start, supply};
@@ -58,7 +59,7 @@ pub(in crate::commands) fn start(pool: &Pool<'_>) -> Result<(), AppError> {
     let state = pool.store.load()?;
     let now = system::now_ms();
     let active = state.requesting(&pool.requirements, now) > 0 || supply::active(&state, &pool.project, now).contains(pool.workspace.key().as_str());
-    (active && due(pool, &state, now)?.is_some()).then(|| detach(["base", &pool.project.name]));
+    (active && due(pool, &state, now)?.is_some()).then(|| detach(Task::Base, &pool.project));
     Ok(())
 }
 
@@ -71,7 +72,7 @@ fn due(pool: &Pool<'_>, state: &ProjectState, now: u64) -> Result<Option<Recipe>
 
 fn due_at_head(pool: &Pool<'_>, head: ObjectId) -> Result<Option<Recipe>, AppError> {
     let worktree = &pool.workspace.worktree;
-    let name = pool.project.base_name();
+    let name = pool.project.base.as_str();
     let wanted = Recipe { digest: pool.project.base_digest(worktree, head)?, head };
     let saved = pool.provider.saved_snapshot(name)?;
     let ProjectState { base: built, refresh, .. } = pool.store.load()?;

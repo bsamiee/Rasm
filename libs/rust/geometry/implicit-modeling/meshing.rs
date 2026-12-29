@@ -38,9 +38,8 @@ pub fn mesh(shape: &Shape, evaluation: &Evaluation<'_>, size: f64, boundary: Bou
         Boundary::Capped => (Some(half), Vector3::repeat(half.max())),
     };
 
-    let parameters = evaluation.variables();
-    let (shape, framed) = shape.framed(center, clip, parameters);
-    let vars = framed.as_ref().unwrap_or(parameters);
+    let (shape, framed) = shape.framed(center, clip, evaluation.vars);
+    let vars = framed.as_ref().unwrap_or(evaluation.vars);
     let mut trace = shape.trace(vars, Vector3::zeros());
     subdivide(evaluation, depth, Aabb::from_half_extents(Vector::ZERO, Vector::from(extent.cast::<f64>())), (), &mut |(), cell, remaining| {
         let enclosure = trace(cell)?;
@@ -64,7 +63,7 @@ pub fn mesh(shape: &Shape, evaluation: &Evaluation<'_>, size: f64, boundary: Bou
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|source| ImplicitError::Capacity { vertices: vertices.len(), source })?;
             let gradients = sampler.evaluate(&vertices, |&vertex| vertex)?.iter().map(|&(_, gradient)| gradient).collect();
-            let mesh = TriMesh::new(vertices.into_iter().map(|vertex| Vector::from((center + vertex.cast::<f64>()).coords)).collect(), indices)?;
+            let mesh = TriMesh::new(vertices.into_iter().map(|vertex| Vector::from(center + vertex.cast::<f64>())).collect(), indices)?;
             Ok(Some(Surface { mesh, gradients }))
         }
     }

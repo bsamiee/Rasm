@@ -123,18 +123,16 @@ pub async fn exited(pid: NonZero<u32>) -> io::Result<()> {
             };
             let registered = watched.map(|watched| unsafe { AsyncFd::register_with_interest(watched, Interest::READABLE) }).transpose()?;
 
-            OptionFuture::from(registered.as_ref().map(async |ready| {
-                ready
-                    .async_io(Interest::READABLE, |fd| {
-                        let mut state = [PollFd::new(fd.as_fd(), PollFlags::POLLIN)];
-                        poll(&mut state, PollTimeout::ZERO)?;
-                        match state[0].revents() {
-                            Some(events) if events.intersects(PollFlags::POLLIN | PollFlags::POLLHUP) => Ok(()),
-                            Some(events) if !events.is_empty() => Err(io::ErrorKind::InvalidInput.into()),
-                            _ => Err(io::ErrorKind::WouldBlock.into()),
-                        }
-                    })
-                    .await
+            OptionFuture::from(registered.as_ref().map(|ready| {
+                ready.async_io(Interest::READABLE, |fd| {
+                    let mut state = [PollFd::new(fd.as_fd(), PollFlags::POLLIN)];
+                    poll(&mut state, PollTimeout::ZERO)?;
+                    match state[0].revents() {
+                        Some(events) if events.intersects(PollFlags::POLLIN | PollFlags::POLLHUP) => Ok(()),
+                        Some(events) if !events.is_empty() => Err(io::ErrorKind::InvalidInput.into()),
+                        _ => Err(io::ErrorKind::WouldBlock.into()),
+                    }
+                })
             }))
             .await
             .transpose()

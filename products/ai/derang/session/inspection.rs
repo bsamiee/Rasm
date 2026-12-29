@@ -237,19 +237,17 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
     async fn values(
         session: &Core,
         selection: &Selection,
-        container: Container,
+        (container, reference): (Container, u64),
         start: u64,
         count: Option<u64>,
         depth: Option<NonZero<u8>>,
         whole: Option<&Evaluate>,
     ) -> Result<Vec<Row>, DerangError> {
         let (listed, end, total) = variables(&selection.debuggee, container, start, count).await?;
-        let handles = keep_containers(session, selection.index, selection.debuggee.revision, iter::chain([container], listed.iter().map(Container::from)))?;
-        let mut handles = handles.into_iter();
-        let reference = handles.next().ok_or(DerangError::StaleStop { program: selection.index })?;
+        let handles = keep_containers(session, selection.index, selection.debuggee.revision, listed.iter().map(Container::from))?;
         let deeper = depth.and_then(|depth| NonZero::new(depth.get().saturating_sub(1)));
         let rows = stream::iter(iter::zip(listed, handles).enumerate()).then(async |(position, (value, handle))| {
-            let child = deeper.filter(|_| value.variables_reference > 0).map(|deeper| Box::pin(values(session, selection, Container::from(&value), 0, None, Some(deeper), whole)));
+            let child = deeper.filter(|_| handle > 0).map(|deeper| Box::pin(values(session, selection, (Container::from(&value), handle), 0, None, Some(deeper), whole)));
             let rows = OptionFuture::from(child).await.transpose()?;
             Ok::<_, DerangError>(variable("value", position, &value, handle, whole).rows(rows.into_iter().flatten()))
         });
@@ -284,20 +282,20 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
                 (Some(Thread::All), _) | (None, None) => None,
             };
             let start = start.unwrap_or_default();
-            let stacks = stream::iter(threads.iter().flatten().copied()).then(async |id| debuggee.frames(Some(id), start, count).await.map(|(frames, total)| (id, frames, total)));
-            let traces = stacks.and_then(async |(id, frames, total)| {
-                let frames = stops::resolve_frames(session, &frames).await?;
+            let load = async |id| debuggee.frames(Some(id), start, count).await.map(|stack| (id, stack));
+            let render = async |(id, stack): (i64, dap_types::StackTraceResponse)| {
+                let frames = stops::resolve_frames(session, &stack.stack_frames).await?;
                 let end = start.saturating_add(frames.len().saturating_cast());
                 let rows = iter::zip(start.., &frames).map(|(position, held)| stops::frame_row(position, held, &debuggee.modules));
-                let rows = rows.chain(stops::more_frames(session, end, total.unwrap_or(end), Some(id), Some(selection.index)));
-                Ok(match thread {
+                let rows = rows.chain(stops::more_frames(session, end, stack.total_frames.unwrap_or(end), Some(id), Some(selection.index)));
+                Ok::<_, DerangError>(match thread {
                     Some(Thread::All) => vec![Row::new([format_args!("thread {id}")]).rows(rows)],
                     Some(Thread::Id(_)) | None => rows.collect(),
                 })
-            });
-            match &threads {
+            };
+            match threads {
                 None => vec![session.read(|state| stops::phase_row(session, state))],
-                Some(_) => traces.try_collect::<Vec<_>>().await?.into_iter().flatten().collect(),
+                Some(ids) => stream::iter(ids).then(load).and_then(render).try_collect::<Vec<_>>().await?.into_iter().flatten().collect(),
             }
         }
         Subject::Scopes { thread, frame, scope } => {
@@ -309,10 +307,10 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
             let named = iter::zip(&scopes, handles).enumerate().filter(|(_, (held, _))| scope.as_ref().is_none_or(|name| &held.name == name));
             let rows = stream::iter(named)
                 .then(async |(index, (held, handle))| {
-                    let expanded = held.variables_reference > 0 && (scope.is_some() || selected(index, held));
-                    let nested = OptionFuture::from(expanded.then(|| values(session, &selection, Container::from(held), 0, None, None, whole.as_ref()))).await.transpose()?;
+                    let expanded = handle > 0 && (scope.is_some() || selected(index, held));
+                    let nested = OptionFuture::from(expanded.then(|| values(session, &selection, (Container::from(held), handle), 0, None, None, whole.as_ref()))).await.transpose()?;
                     let row = Row::new(["scope", held.name.as_str()]).facts(facts(None, handle));
-                    Ok::<_, DerangError>(match (held.variables_reference, nested) {
+                    Ok::<_, DerangError>(match (handle, nested) {
                         (0, _) => row,
                         (_, Some(values)) => row.rows(values),
                         (_, None) => row.call(next(Subject::Scopes { thread, frame, scope: Some(held.name.clone()) })),
@@ -324,7 +322,7 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
         }
         Subject::Value { reference, start, count, depth } => {
             let container = selection.container(session, reference)?;
-            let rows = values(session, &selection, container, start.unwrap_or_default(), count, depth, None).await?;
+            let rows = values(session, &selection, (container, reference), start.unwrap_or_default(), count, depth, None).await?;
             rows.into_iter().pad_using(1, |_| Row::new([label]).value("none").call(next(Subject::Scopes { thread: None, frame: 0, scope: None }))).collect()
         }
         Subject::Threads => {
@@ -531,10 +529,12 @@ pub(super) fn exception_rows(thrown: &ExceptionInfo, watched: &Evaluate, traced:
 pub(super) fn variable(label: &str, position: usize, value: &Variable, reference: u64, whole: Option<&Evaluate>) -> Row {
     const WIDTH: usize = 400;
     let name = if value.name.is_empty() { Either::Left(format!("<{position}>")) } else { Either::Right(value.name.as_str()) };
-    let length = value.value.chars().count();
-    let cut = (length > WIDTH).then(|| format!("cut at {WIDTH} of {length} characters"));
+    let (shown, cut) = value.value.char_indices().nth(WIDTH).map_or((value.value.as_str(), None), |(end, _)| {
+        let (prefix, rest) = value.value.split_at(end);
+        let length = WIDTH.strict_add(rest.chars().count());
+        (prefix, Some(format!("cut at {WIDTH} of {length} characters")))
+    });
     let call = cut.as_ref().and(whole).zip(value.evaluate_name.as_deref()).map(|(whole, expression)| whole.call(expression));
-    let shown = value.value.chars().take(WIDTH).format("");
     Row { call, ..Row::new([Either::Right(label), name]).value(shown).facts(facts(value.type_.as_deref(), reference).chain(cut)) }
 }
 

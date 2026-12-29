@@ -67,13 +67,13 @@ impl Observation {
                 let span = span(positions, [first, second]);
                 let length = norm(span);
                 let density = force.map(grouped);
-                let weight_per_length = density.map(|(_, weight)| weight);
-                let residual = scale * weight_per_length.map_or(length - target, |weight| weight.mul_add(length, -target));
+                let weight_per_length = density.map_or(1.0, |(_, weight)| weight);
+                let residual = scale * weight_per_length.mul_add(length, -target);
                 slot.into_iter().for_each(|gradient| {
                     let slope = scale * residual;
                     let derivative = match length {
                         0.0 => Vector3::zeros(),
-                        _ => (((span / length) * weight_per_length.unwrap_or(1.0)) * slope) * 2.0,
+                        _ => (((span / length) * weight_per_length) * slope) * 2.0,
                     };
                     network.rank(first).into_iter().for_each(|row| add(row, derivative));
                     network.rank(second).into_iter().for_each(|row| add(row, -derivative));
@@ -128,7 +128,7 @@ where
             let mut workspace = Workspace::new(network)?;
             let mut last = Vec::new();
             let objective = |point: &[f64], slot: Option<&mut [f64]>| {
-                let value = evaluate(network, &observations, &memberships, point, &mut workspace, slot)?;
+                let value = evaluate(&observations, &memberships, point, &mut workspace, slot)?;
                 last.clear();
                 last.extend_from_slice(point);
                 Ok(value)
@@ -147,7 +147,8 @@ where
         .collect())
 }
 
-fn evaluate(network: &Network, observations: &[(f64, Observation)], memberships: &[usize], point: &[f64], workspace: &mut Workspace<'_>, mut slot: Option<&mut [f64]>) -> Result<f64, FormError> {
+fn evaluate(observations: &[(f64, Observation)], memberships: &[usize], point: &[f64], workspace: &mut Workspace<'_>, mut slot: Option<&mut [f64]>) -> Result<f64, FormError> {
+    let network = workspace.network;
     let (positions, rhs, adjoint) = workspace.solve(|edge| point[memberships[edge]])?;
     slot.as_deref_mut().into_iter().for_each(|gradient| {
         rhs.fill([0.0; 3]);

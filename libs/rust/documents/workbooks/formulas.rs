@@ -1,4 +1,3 @@
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -65,15 +64,10 @@ impl Formula {
     pub fn compile(&self) -> Result<Compiled, FormulaError> {
         let ast = parse_diagnostic(&self.expression)?;
         load_builtins();
-        let mut bindings = BTreeMap::new();
-        self.bindings.iter().try_for_each(|(name, &field)| match bindings.entry(name.to_ascii_uppercase()) {
-            Entry::Occupied(_) => Err(FormulaError::Input { name: name.clone(), reason: ReferenceError::Duplicate }),
-            Entry::Vacant(entry) => {
-                entry.insert(field);
-                Ok(())
-            }
+        let mut compiler = Compiler::default();
+        self.bindings.iter().try_for_each(|(name, &field)| {
+            compiler.bindings.insert(name.to_ascii_uppercase(), field).is_none().ok_or_else(|| FormulaError::Input { name: name.clone(), reason: ReferenceError::Duplicate })
         })?;
-        let mut compiler = Compiler { bindings, ..Compiler::default() };
         compiler.visit(&ast, &mut Vec::new())?;
         let Compiler { inputs, functions, volatile, .. } = compiler;
         Ok(Compiled(Arc::new(Program { ast, inputs: inputs.into_iter().collect(), functions, volatile })))

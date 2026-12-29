@@ -25,7 +25,7 @@ use validated::Validated;
 use crate::comfort::quantity;
 use crate::epw::{Day, Kind, Period};
 use crate::errors::refused;
-use crate::series::{WeightedMean, length, local, measure, positive, quantile, redated, weighted, zone};
+use crate::series::{WeightedMean, length, local, measure, positive, quantile, redated, weighted};
 use crate::{Hour, HourDefect, Hours, Refusal, WeatherError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -188,7 +188,7 @@ where S: AsRef<Place>
                 })
             })
         }
-        let zone = zone(self);
+        let zone = &self.site.as_ref().zone;
         let mut days = BTreeMap::new();
         let mut missing = Vec::new();
         self.records.iter().enumerate().flat_map(|(index, hour)| parts(zone, hour.interval).map(move |(date, elapsed)| (date, elapsed, index, hour.dry_bulb))).for_each(
@@ -205,25 +205,12 @@ where S: AsRef<Place>
         Ok(days.into_values().flatten().filter_map(|(group, reading)| reading.map(|value| (group, value))).collect())
     }
 
-    pub fn typical(&self, year: i16) -> Result<(Self, Vec<Period>), WeatherError>
+    pub fn typical(&self, year: i16, candidates: NonZero<usize>) -> Result<(Self, Vec<Period>), WeatherError>
     where S: Clone {
-        const CANDIDATES: usize = 3;
         const WEEK: usize = 7;
         fn time_weighted<'hour, I>(hours: I, field: fn(&Hour) -> Option<f64>) -> Option<f64>
         where I: IntoIterator<Item = &'hour Hour> {
             weighted(hours.into_iter().filter_map(|hour| field(hour).map(|value| (value, length(hour.interval).as_secs_f64()))))
-        }
-        fn daily_means<const N: usize>(day: &[&Hour], fields: [fn(&Hour) -> Option<f64>; N]) -> [Option<f64>; N] {
-            day.iter()
-                .fold([None::<WeightedMean>; N], |averages, hour| {
-                    let time = length(hour.interval).as_secs_f64();
-                    core::array::from_fn(|index| match (averages[index], fields[index](hour)) {
-                        (earlier, None) => earlier,
-                        (None, Some(value)) => Some(WeightedMean { value, time }),
-                        (Some(earlier), Some(value)) => Some(earlier.merge(WeightedMean { value, time })),
-                    })
-                })
-                .map(|mean| mean.map(|mean| mean.value))
         }
         fn ranks<T>(dates: &[T], years: &[(i16, Vec<&T>)], field: impl Fn(&T) -> Option<f64>) -> Vec<usize> {
             let all = dates.iter().filter_map(&field).sorted_by(f64::total_cmp).collect_vec();
@@ -245,22 +232,23 @@ where S: AsRef<Place>
             distances.into_iter().map(|own| own.map_or(ordered.len(), |own| ordered.partition_point(|&other| other < own))).collect()
         }
 
-        let parameters @ [dry_bulb, _, _]: [fn(&Hour) -> Option<f64>; _] =
+        const PARAMETERS: [fn(&Hour) -> Option<f64>; 3] =
             [|hour| hour.dry_bulb.map(|value| value.value), |hour| hour.global_irradiance.map(|value| value.value), |hour| hour.relative_humidity.map(|value| value.value)];
+        let [dry_bulb, ..] = PARAMETERS;
         let wind = |hour: &Hour| hour.wind_speed.map(|value| value.value);
         let calendar = self
             .records
             .iter()
             .into_group_map_by(|hour| local(self, hour).date())
             .into_iter()
-            .map(|(date, day)| (date, daily_means(&day, parameters), day))
+            .map(|(date, day)| (date, PARAMETERS.map(|field| time_weighted(day.iter().copied(), field)), day))
             .sorted_by_key(|&(date, ..)| date)
             .into_group_map_by(|(date, ..)| date.month());
         let chosen = (1..=12_i8)
             .map(|month| {
                 let dates = calendar.get(&month).ok_or(Refusal::Typical(month))?;
                 let years = dates.iter().into_group_map_by(|(date, ..)| date.year()).into_iter().sorted_by_key(|&(source, _)| source).collect_vec();
-                let rank = core::array::from_fn::<_, 3, _>(|parameter| ranks(dates, &years, |(_, means, _)| means[parameter]));
+                let rank = core::array::from_fn::<_, { PARAMETERS.len() }, _>(|parameter| ranks(dates, &years, |(_, means, _)| means[parameter]));
                 let long_term = time_weighted(dates.iter().flat_map(|(_, _, day)| day.iter().copied()), wind);
                 years
                     .into_iter()
@@ -270,7 +258,7 @@ where S: AsRef<Place>
                         let mean = time_weighted(dated.iter().flat_map(|(_, _, day)| day.iter().copied()), wind);
                         (source, total, mean.zip(long_term).map_or(f64::INFINITY, |(own, mean)| (own - mean).abs()), dated)
                     })
-                    .k_smallest_by_key(CANDIDATES, |&(source, total, ..)| (total, source))
+                    .k_smallest_by_key(candidates.get(), |&(source, total, ..)| (total, source))
                     .min_by(|(left_year, left_rank, left, _), (right_year, right_rank, right, _)| left.total_cmp(right).then(left_rank.cmp(right_rank)).then(left_year.cmp(right_year)))
                     .map(|(_, _, _, dated)| dated)
                     .ok_or(Refusal::Typical(month))
@@ -284,7 +272,7 @@ where S: AsRef<Place>
             .flatten()
             .filter(|(date, ..)| leap || (date.month(), date.day()) != (2, 29))
             .flat_map(|(_, _, day)| day.iter().copied())
-            .map(|hour| Ok::<_, jiff::Error>(Hour { interval: redated(hour.interval, zone(self), year)?, ..hour.clone() }))
+            .map(|hour| Ok::<_, jiff::Error>(Hour { interval: redated(hour.interval, &self.site.as_ref().zone, year)?, ..hour.clone() }))
             .collect::<Result<Vec<_>, _>>()?;
         let typical = Self::try_new(self.site.clone(), records)?;
 
@@ -302,18 +290,15 @@ where S: AsRef<Place>
                     .array_windows::<WEEK>()
                     .filter(|week| week.array_windows().all(|&[(earlier, _), (later, _)]| earlier.tomorrow().ok() == Some(later)))
                     .map(|week @ &[(first, _), .., (last, _)]| (first, last, week.iter().map(|&(_, mean)| mean).mean()));
-                let period = |name: String, kind: Kind, (first, last, _): (civil::Date, civil::Date, f64)| Period {
-                    name,
+                let period = |bound: &str, kind: Kind, (first, last, _): (civil::Date, civil::Date, f64)| Period {
+                    name: format!("{season} - Week Nearest {bound} Temperature For Period"),
                     kind,
                     days: RangeInclusive { start: Day::Date { month: first.month(), day: first.day() }, last: Day::Date { month: last.month(), day: last.day() } },
                 };
                 let nearest = |target: f64| weeks.clone().min_by(|(_, _, left), (_, _, right)| (left - target).abs().total_cmp(&(right - target).abs()));
-                let typical_week = average.and_then(nearest).map(|week| period(format!("{season} - Week Nearest Average Temperature For Period"), Kind::Typical, week));
-                let extreme_week = extreme.and_then(|(bound, sign)| {
-                    weeks
-                        .min_by(|(_, _, left), (_, _, right)| (sign * right).total_cmp(&(sign * left)))
-                        .map(|week| period(format!("{season} - Week Nearest {bound} Temperature For Period"), Kind::Extreme, week))
-                });
+                let typical_week = average.and_then(nearest).map(|week| period("Average", Kind::Typical, week));
+                let extreme_week =
+                    extreme.and_then(|(bound, sign)| weeks.min_by(|(_, _, left), (_, _, right)| (sign * right).total_cmp(&(sign * left))).map(|week| period(bound, Kind::Extreme, week)));
                 iter::chain(extreme_week, typical_week)
             })
             .collect();

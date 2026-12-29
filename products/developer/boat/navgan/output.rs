@@ -13,9 +13,8 @@ use crate::stream::{self, FrameKind};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Output {
-    #[default]
     Text,
     Json,
     Frames,

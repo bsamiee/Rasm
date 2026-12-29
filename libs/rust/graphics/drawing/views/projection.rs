@@ -4,12 +4,10 @@ use itertools::Itertools as _;
 use kurbo::{Affine, BezPath, Point};
 use linesweeper::Error;
 use nalgebra::{Isometry3, Matrix3, Matrix4, Orthographic3, Perspective3, Point3, Quaternion, Translation3, UnitQuaternion, Vector2, Vector3, Vector4};
+use typed_floats::InvalidNumber;
+use typed_floats::tf64::PositiveFinite;
 
 use super::ViewError;
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const WINDOW: [(usize, f64); 4] = [(0, -1.0), (0, 1.0), (1, -1.0), (1, 1.0)];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -72,7 +70,11 @@ impl Frame {
 
     pub(super) fn viewpoint(&self) -> Vector4<f64> { -self.inverse.column(2).into_owned() }
 
-    pub(super) fn ray(&self, point: Point) -> (Point3<f64>, Vector3<f64>) { self.ndc_ray(self.normalized * point) }
+    pub(super) fn ray(&self, point: Point) -> (Point3<f64>, Vector3<f64>) {
+        let ndc = self.normalized * point;
+        let [near, far] = [-1.0, 1.0].map(|z| self.inverse.transform_point(&Point3::new(ndc.x, ndc.y, z)));
+        (near, far - near)
+    }
 
     pub(super) fn near(&self, point: Point) -> Point3<f64> {
         let point = self.normalized * point;
@@ -84,18 +86,13 @@ impl Frame {
         self.inverse.transform_point(&Point3::new(ndc.x, ndc.y, -1.0))
     }
 
-    fn ndc_ray(&self, ndc: Point) -> (Point3<f64>, Vector3<f64>) {
-        let [near, far] = [-1.0, 1.0].map(|z| self.inverse.transform_point(&Point3::new(ndc.x, ndc.y, z)));
-        (near, far - near)
-    }
-
     // --- [CLIPPING]
 
     pub(super) fn segment(&self, [start, end]: [Point3<f64>; 2], near: f64, far: f64) -> Option<[Point3<f64>; 2]> {
         let margins = |point: &Point3<f64>| {
             let clip = self.clip(point);
             let depth = self.depth(point);
-            iter::chain(WINDOW.map(|plane| margin(&clip, plane)), [depth + near, self.span - depth + far])
+            Clip::Window.planes().map(move |plane| margin(&clip, plane)).chain([depth + near, self.span - depth + far])
         };
         iter::zip(margins(&start), margins(&end))
             .try_fold([0.0_f64, 1.0_f64], |[enter, leave], (from, to)| match (from, to) {
@@ -117,6 +114,16 @@ pub(super) enum Clip {
     Volume,
 }
 
+impl Clip {
+    fn planes(self) -> impl Iterator<Item = (usize, f64)> {
+        let axes = match self {
+            Self::Window => 2,
+            Self::Volume => 3,
+        };
+        (0..axes).flat_map(|axis| [-1.0, 1.0].map(|sign| (axis, sign)))
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct ClipRings {
     ring: Vec<Vector4<f64>>,
@@ -129,11 +136,7 @@ impl ClipRings {
         fill(&mut self.ring);
         self.ring.iter().flatten().all(|coordinate| coordinate.is_finite()).then_some(()).ok_or(Error::Infinity)?;
 
-        let depth = match clip {
-            Clip::Window => None,
-            Clip::Volume => Some([(2, -1.0), (2, 1.0)]),
-        };
-        iter::chain(WINDOW, depth.into_iter().flatten()).for_each(|plane| {
+        clip.planes().for_each(|plane| {
             self.buffer.clear();
             self.buffer.extend(self.ring.iter().circular_array_windows().flat_map(|[start, end]| {
                 let [before, after] = [start, end].map(|point| margin(point, plane));
@@ -162,6 +165,13 @@ impl ClipRings {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(super) const fn ray_length(distance: f64) -> Option<PositiveFinite> {
+    match PositiveFinite::new(distance) {
+        Ok(length) => Some(length),
+        Err(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite) => None,
+    }
+}
 
 pub(super) fn crossing(from: f64, to: f64) -> f64 {
     let scale = from.abs().max(to.abs());

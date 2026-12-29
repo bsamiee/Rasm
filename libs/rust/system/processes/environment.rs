@@ -6,7 +6,7 @@ use core::{iter, ptr, slice};
 use std::ffi::{OsStr, OsString};
 use std::io;
 #[cfg(unix)]
-use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+use std::os::unix::ffi::OsStrExt as _;
 #[cfg(windows)]
 use std::os::windows::ffi::OsStringExt as _;
 use std::path::Path;
@@ -71,12 +71,7 @@ pub async fn login(directory: &Path, home: &Path, limit: Duration, grace: Durati
         unix => {{
             let deadline = sleep(limit).deadline();
             let user = Uid::effective();
-            let account = timeout_at(deadline, crate::blocking(move || User::from_uid(user)))
-                .await
-                .map_err(io::Error::from)
-                .and_then(|joined| joined.map_err(io::Error::other))
-                .and_then(|resolved| resolved.map_err(io::Error::from))
-                .and_then(|resolved| resolved.ok_or_else(|| io::ErrorKind::NotFound.into()))
+            let account = try bikeshed io::Result<_> { timeout_at(deadline, crate::blocking(move || User::from_uid(user))).await?.map_err(io::Error::other)??.ok_or(io::ErrorKind::NotFound)? }
                 .map_err(|source| ProgramError { program: format!("user {user}").into(), source })?;
             let mut command = Command::new(&account.shell);
             command.env_clear().current_dir(directory);
@@ -136,27 +131,28 @@ pub async fn login(directory: &Path, home: &Path, limit: Duration, grace: Durati
 pub async fn shell(mut command: Command, deadline: Instant, grace: Duration) -> Result<Vec<(OsString, OsString)>, ProgramError> {
     let program = command.as_std().get_program().to_owned();
     let removed = command.as_std().get_envs().filter(|(_, value)| value.is_none()).map(|(key, _)| key.to_owned()).collect::<std::collections::HashSet<_>>();
-    let (captured, start) = try bikeshed io::Result<(Vec<u8>, usize)> {
+    let mut bytes = Vec::new();
+    let captured = try bikeshed io::Result<_> {
         (deadline > Instant::now()).ok_or(io::ErrorKind::TimedOut)?;
         command.args(["-i", "-l", "-c", "printf '\\0\\0'; exec /usr/bin/env -0"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
         let mut expiry = pin!(maybe_done(sleep_until(deadline)));
         let mut child = Group::spawn(command, grace)?;
         let mut stdout = child.stdout().take().ok_or(io::ErrorKind::BrokenPipe)?;
-        let mut bytes = Vec::new();
         let reaped = child.reap(grace, expiry.as_mut().map(|()| Duration::ZERO), stdout.read_to_end(&mut bytes)).await;
         expiry.take_output().is_none().ok_or(io::ErrorKind::TimedOut)?;
         let (status, read) = reaped?;
         read.ok_or(io::ErrorKind::TimedOut)??;
         status.exit_ok().map_err(io::Error::other)?;
-        let marker = bytes.rfind(b"\0\0").ok_or(io::ErrorKind::InvalidData)?;
-        (bytes, marker + 2)
+        bytes.rsplit_once_str(b"\0\0").ok_or(io::ErrorKind::InvalidData)?.1
     }
     .map_err(|source| ProgramError { program, source })?;
 
-    Ok(captured[start..]
+    Ok(captured
         .split(|&byte| byte == 0)
         .filter_map(|entry| entry.split_once(|&byte| byte == b'='))
-        .filter(|(key, _)| !removed.contains(OsStr::from_bytes(key)))
-        .map(|entry| <[_; 2]>::from(entry).map(|text| OsString::from_vec(text.to_vec())).into())
+        .filter_map(|(key, value)| {
+            let key = OsStr::from_bytes(key);
+            (!removed.contains(key)).then(|| (key.to_owned(), OsStr::from_bytes(value).to_owned()))
+        })
         .collect())
 }

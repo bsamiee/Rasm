@@ -10,7 +10,8 @@ use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph};
 use petgraph::visit::{EdgeRef as _, IntoEdgeReferences as _, IntoNodeReferences as _};
 use validated::Validated;
 
-use super::{DependencyError, Order, Refusal};
+use super::order::pass;
+use super::{DependencyError, Refusal};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -67,7 +68,6 @@ pub fn schedule<N, E, T>(
 where
     T: Copy + Ord + Zero + CheckedAdd + CheckedSub,
 {
-    let order = Order::new(evaluation);
     let lengths = evaluation.node_references().map(|(node, weight)| (node, duration(weight))).collect::<HashMap<_, _>>();
     NEBTreeSet::try_from_set(lengths.iter().filter_map(|(&node, &length)| (length < T::zero()).then_some(node)).collect())
         .map_or(Ok(()), |nodes| Err(DependencyError::Refused { reason: Refusal::Duration, nodes }))?;
@@ -95,7 +95,7 @@ where
                     Direction::Outgoing => (edge.source(), successor, predecessor, <T as CheckedAdd>::checked_add),
                     Direction::Incoming => (edge.target(), predecessor, successor, <T as CheckedSub>::checked_sub),
                 };
-                match dates[order.ranks[&neighbor]]?.map(|known| shifted(&known[far], &lag)) {
+                match dates[neighbor.index()]?.map(|known| shifted(&known[far], &lag)) {
                     Ok(Some(date)) => Some(Ok((near, date))),
                     Ok(None) if lag < T::zero() => None,
                     Ok(None) => Some(Err(node)),
@@ -109,19 +109,19 @@ where
             })
     };
     let dated =
-        |direction: Direction, origin: (Event, T)| order.pass(direction, |node, dates| step(direction, origin, node, dates)).into_iter().map(Option::transpose).collect::<Validated<Vec<_>, _>>();
+        |direction: Direction, origin: (Event, T)| pass(evaluation, direction, |node, dates| step(direction, origin, node, dates)).into_iter().map(Option::transpose).collect::<Validated<Vec<_>, _>>();
     let early = dated(Direction::Outgoing, (Event::Start, start)).ok().map_err(refused)?;
-    let completion = evaluation.node_indices().filter_map(|node| Some((node, early[order.ranks[&node]]?[Event::Finish]))).max_by_key(|&(_, date)| date);
+    let completion = evaluation.node_indices().filter_map(|node| Some((node, early[node.index()]?[Event::Finish]))).max_by_key(|&(_, date)| date);
     let close = deadline.unwrap_or_else(|| completion.map_or(start, |(_, date)| date));
     let makespan = completion.map_or_else(|| Ok(T::zero()), |(node, date)| date.checked_sub(&start).ok_or(node));
     let (late, makespan) = dated(Direction::Incoming, (Event::Finish, close)).map2(Validated::from(makespan), |late, makespan| (late, makespan)).ok().map_err(refused)?;
 
-    let mut free = vec![None::<T>; order.nodes.len()];
+    let mut free = vec![None::<T>; early.len()];
     let relationships = evaluation
         .edge_references()
         .filter_map(|edge| {
             let Precedence { predecessor, successor, lag } = precedences[&edge.id()];
-            let (source, target) = (order.ranks[&edge.source()], order.ranks[&edge.target()]);
+            let (source, target) = (edge.source().index(), edge.target().index());
             let before = early[source]?[predecessor];
             let deadlines = enum_map! { Float::Total => late[target]?[successor], Float::Free => early[target]?[successor] };
             let slack = |_, date: T| {
@@ -145,7 +145,7 @@ where
     let activities = evaluation
         .node_indices()
         .filter_map(|node| {
-            let position = order.ranks[&node];
+            let position = node.index();
             let (early, late) = (early[position]?, late[position]?);
             let free = free[position].or_else(|| close.checked_sub(&early[Event::Finish])).ok_or(node);
             Some(

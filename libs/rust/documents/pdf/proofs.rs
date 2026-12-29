@@ -6,7 +6,8 @@ use hayro::vello_cpu::{PixmapMut, RasterizerSettings, RenderContext, Resources, 
 use hayro::{RenderCache, RenderSettings, render_into};
 use hayro_interpret::InterpreterSettings;
 use hayro_syntax::page::Page;
-use image::{ImageError, Pixel, Rgba, RgbaImage};
+use image::{ImageError, Pixel as _, Rgba, RgbaImage};
+use itertools::Itertools as _;
 use kurbo::{Affine, Point, Rect, Size, Vec2};
 use rasm_drawing::Resolution;
 use vello_common::pixmap::unpremultiply_rgba8;
@@ -89,19 +90,19 @@ impl<'document> Renderer<'document> {
 
     pub fn render_into(&mut self, index: usize, area: Option<Rect>, image: &mut RgbaImage) -> Result<Affine, PdfError> {
         let (page, placement, _, window) = self.window(index, area)?;
-        self.rasterize_into(page, placement, window, image)
+        self.paint(page, placement, window, image)
     }
 
     pub fn render_fit_into(&mut self, index: usize, edge: NonZero<u16>, image: &mut RgbaImage) -> Result<Affine, PdfError> {
         let page = self.document.page(index)?;
         let (placement, size) = frame(page);
-        let density = match size.width.max(size.height) {
+        let density = match size.max_side() {
             largest if largest > 0.0 => f64::from(edge.get()) / largest,
             _ => self.density,
         };
         let window = Window::new(size.to_rect(), density)?;
         let extent = window.extent.map(|side| side.min(NonZero::<u32>::from(edge).get()));
-        self.paint(page, placement, Window { extent, ..window }, density, image)
+        self.paint(page, placement, Window { extent, ..window }, image)
     }
 
     pub fn tiles(&mut self, index: usize, area: Option<Rect>) -> Result<impl Iterator<Item = Result<Rasterized, PdfError>>, PdfError> {
@@ -118,9 +119,8 @@ impl<'document> Renderer<'document> {
         let (left_edge, columns) = axis(left, viewport.extent[0]);
         let (top_edge, rows) = axis(top, viewport.extent[1]);
         let band = edge * f64::from(1 + u8::from(tile.is_multiple_of(Tile::WIDTH) && tile <= MAX_TILE.get() / 2));
-        let density = self.density;
-        let placement = placement.then_scale(density);
-        Ok(rows.flat_map(move |row| columns.clone().map(move |column| (column, row))).map(move |(column, row)| {
+        let placement = placement.then_scale(viewport.density);
+        Ok(rows.cartesian_product(columns).map(move |(row, column)| {
             let origin = Point::new(f64::from(column).mul_add(edge, left_edge), f64::from(row).mul_add(edge, top_edge));
             let extent = [width - origin.x, height - origin.y].map(|remaining| remaining.min(edge).to_int_saturating::<u16>());
             let band_start = (origin.x / band).floor() * band;
@@ -128,7 +128,7 @@ impl<'document> Renderer<'document> {
             let mut image = RgbaImage::default();
             self.painter.size(&mut image, extent.map(u32::from))?;
             self.painter.draw(scene, ((band_start - origin.x).to_int_saturating::<i32>(), 0), extent, &mut image)?;
-            Ok(Rasterized { image, pixels_to_page: Window { origin, extent: extent.map(u32::from) }.pixels_to_page(density) })
+            Ok(Rasterized { image, pixels_to_page: Window { origin, extent: extent.map(u32::from), ..viewport }.pixels_to_page() })
         }))
     }
 
@@ -140,14 +140,10 @@ impl<'document> Renderer<'document> {
         Ok((page, placement, size, Window::new(visible(size.to_rect(), area)?, self.density)?))
     }
 
-    fn rasterize_into(&mut self, page: &'document Page<'document>, placement: Affine, window: Window, image: &mut RgbaImage) -> Result<Affine, PdfError> {
-        self.paint(page, placement, window, self.density, image)
-    }
-
-    fn paint(&mut self, page: &'document Page<'document>, placement: Affine, window: Window, density: f64, image: &mut RgbaImage) -> Result<Affine, PdfError> {
+    fn paint(&mut self, page: &'document Page<'document>, placement: Affine, window: Window, image: &mut RgbaImage) -> Result<Affine, PdfError> {
         self.painter.size(image, window.extent)?;
-        let pixels_to_page = window.pixels_to_page(density);
-        let placement = placement.then_scale(density).then_translate(-window.origin.to_vec2());
+        let pixels_to_page = window.pixels_to_page();
+        let placement = placement.then_scale(window.density).then_translate(-window.origin.to_vec2());
         match window.extent {
             [0, _] | [_, 0] => Ok(pixels_to_page),
             extent => self.paint_rows(page, placement, extent, image).map(|()| pixels_to_page),
@@ -201,8 +197,20 @@ struct Painter<'document> {
 }
 
 impl<'document> Painter<'document> {
-    fn size(&self, image: &mut RgbaImage, extent: [u32; 2]) -> Result<(), PdfError> {
-        size_image(image, extent)?;
+    fn size(&self, image: &mut RgbaImage, [width, height]: [u32; 2]) -> Result<(), PdfError> {
+        let dimensions = (width, height);
+        let error = || PdfError::Raster { width: width.into(), height: height.into() };
+        let length = (u64::from(width) * u64::from(height)).checked_mul(u64::from(Rgba::<u8>::CHANNEL_COUNT)).and_then(u64::checked_cast::<usize>).ok_or_else(error)?;
+        let old = image.dimensions();
+        (old != dimensions || image.as_raw().len() != length)
+            .then(|| {
+                let mut pixels = mem::take(image).into_raw();
+                let resized = resize(&mut pixels, length);
+                let (columns, rows) = resized.as_ref().map_or(old, |()| dimensions);
+                *image = RgbaImage::from_raw(columns, rows, pixels).ok_or_else(error)?;
+                resized.map_err(PdfError::from)
+            })
+            .transpose()?;
         image.set_color_space(self.appearance.encoding)?;
         Ok(())
     }
@@ -234,6 +242,7 @@ struct Scene<'document> {
 struct Window {
     origin: Point,
     extent: [u32; 2],
+    density: f64,
 }
 
 impl Window {
@@ -246,10 +255,10 @@ impl Window {
         let sizes = [pixels.width(), pixels.height()].map(f64::to_int_saturating::<u64>);
         pixels.is_finite().ok_or(PdfError::Area(points))?;
         let extent = sizes.try_map(|side| side.checked_cast::<u32>().ok_or(PdfError::Raster { width: sizes[0], height: sizes[1] }))?;
-        Ok(Self { origin: pixels.origin(), extent })
+        Ok(Self { origin: pixels.origin(), extent, density })
     }
 
-    fn pixels_to_page(self, density: f64) -> Affine { Affine::scale(density.recip()).then_translate(self.origin.to_vec2() / density) }
+    fn pixels_to_page(self) -> Affine { Affine::scale(self.density.recip()).then_translate(self.origin.to_vec2() / self.density) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -264,32 +273,11 @@ fn shift([x, y]: [u32; 2]) -> Vec2 { Vec2::new(f64::from(x), f64::from(y)) }
 
 // --- [IMAGE_BUFFERS]
 
-fn size_image(image: &mut RgbaImage, extent: [u32; 2]) -> Result<(), PdfError> {
-    let length = samples(extent)?;
-    match image.dimensions() {
-        current if current == <(u32, u32)>::from(extent) && image.as_raw().len() == length => Ok(()),
-        old => {
-            let mut pixels = mem::take(image).into_raw();
-            let resized = resize(&mut pixels, length);
-            let (columns, rows) = resized.as_ref().map_or(old, |()| extent.into());
-            *image = RgbaImage::from_raw(columns, rows, pixels).ok_or_else(|| raster_error(extent))?;
-            resized.map_err(PdfError::from)
-        }
-    }
-}
-
-fn samples([width, height]: [u32; 2]) -> Result<usize, PdfError> {
-    let bytes = u64::from(width) * u64::from(height);
-    bytes.checked_mul(u64::from(<Rgba<u8> as Pixel>::CHANNEL_COUNT)).and_then(|length| usize::try_from(length).ok()).ok_or_else(|| raster_error([width, height]))
-}
-
 fn resize(pixels: &mut Vec<u8>, length: usize) -> Result<(), ImageError> {
     pixels.try_reserve(length.saturating_sub(pixels.len())).map_err(|source| ImageError::IoError(std::io::Error::other(source)))?;
     pixels.resize(length, 0);
     Ok(())
 }
-
-fn raster_error([width, height]: [u32; 2]) -> PdfError { PdfError::Raster { width: width.into(), height: height.into() } }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

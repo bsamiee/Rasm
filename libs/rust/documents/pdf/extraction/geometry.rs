@@ -11,7 +11,7 @@ use hayro_interpret::{
 use hayro_syntax::object::dict::keys::{OC, OCG, TYPE};
 use hayro_syntax::object::{Dict, Name, ObjectIdentifier};
 use hayro_syntax::page::Page;
-use itertools::Itertools as _;
+use itertools::{Either, Itertools as _};
 use kurbo::{
     Affine, BezPath, Join, Line, ParamCurve as _, ParamCurveDeriv as _, ParamCurveNearest as _, PathSeg, Point, Rect, Shape as _, Size, Stroke, StrokeOpts, Vec2, dash, flatten, segments, stroke,
 };
@@ -50,15 +50,13 @@ impl Paths<'_> {
     pub fn elements(&self) -> Result<Vec<Element>, PdfError> { self.marks.iter().filter_map(|mark| mark.element().transpose()).collect() }
 
     pub fn snap_index(&self) -> Result<SnapIndex, PdfError> {
-        let candidates = self
-            .marks
-            .iter()
-            .enumerate()
-            .filter(|(_, mark)| matches!(&mark.properties.paint, Paint::Color(_)))
-            .map(|(mark, content)| content.curves().map(|curves| curves.into_iter().map(move |segment| (mark, segment))))
-            .process_results(|curves| {
-                curves.flatten().enumerate().map(|(order, (mark, segment))| GeomWithData::new(Rectangle::from_aabb(envelope(segment.bounding_box())), (order, mark, segment))).collect::<Vec<_>>()
-            })?;
+        let mut candidates = Vec::new();
+        self.marks.iter().enumerate().filter(|(_, mark)| matches!(&mark.properties.paint, Paint::Color(_))).try_for_each(|(mark, content)| {
+            content.curves(|segment| {
+                let bounds = Rectangle::from_aabb(envelope(segment.bounding_box()));
+                candidates.push(GeomWithData::new(bounds, (candidates.len(), mark, segment)));
+            })
+        })?;
         Ok(SnapIndex { tree: RTree::bulk_load(candidates), accuracy: self.accuracy })
     }
 }
@@ -146,22 +144,27 @@ impl Mark<'_> {
         }
     }
 
-    fn curves(&self) -> Result<Vec<PathSeg>, PdfError> {
+    fn curves(&self, mut emit: impl FnMut(PathSeg)) -> Result<(), PdfError> {
         let accuracy = self.accuracy;
-        let centerline = |style: &StrokeProps| {
-            let style = stroke_style(style);
-            let dashed = dash(self.source.iter(), style.dash_offset, &style.dash_pattern).map(|element| self.properties.transform * element);
-            segments(dashed).flat_map(|segment| self.clip.segments(segment, accuracy)).collect::<Vec<_>>()
-        };
-        match &self.mode {
-            DrawMode::Fill(_) => self.ink().map(|ink| segments(ink.path_elements(accuracy.get())).collect()),
-            DrawMode::Stroke(style) => Ok(centerline(style)),
+        let stroke = match &self.mode {
+            DrawMode::Fill(_) => {
+                self.ink()?.path_segments(accuracy.get()).for_each(&mut emit);
+                None
+            }
+            DrawMode::Stroke(style) => Some(style),
             DrawMode::FillAndStroke(rule, style) => {
                 let region = self.clip.limit(Region::new(self.display_path(), fill_rule(*rule), accuracy)?, accuracy)?;
-                Ok(iter::chain(segments(region.path_elements(accuracy.get())), centerline(style)).collect())
+                region.path_segments(accuracy.get()).for_each(&mut emit);
+                Some(style)
             }
-            DrawMode::Invisible => Ok(Vec::new()),
-        }
+            DrawMode::Invisible => None,
+        };
+        stroke.into_iter().for_each(|style| {
+            let style = stroke_style(style);
+            let dashed = dash(self.source.iter(), style.dash_offset, &style.dash_pattern).map(|element| self.properties.transform * element);
+            segments(dashed).flat_map(|segment| self.clip.segments(segment, accuracy)).for_each(&mut emit);
+        });
+        Ok(())
     }
 }
 
@@ -380,25 +383,26 @@ impl Clip {
         }
     }
 
-    fn segments(&self, segment: PathSeg, accuracy: StrictlyPositiveFinite) -> Vec<PathSeg> {
+    fn segments(&self, segment: PathSeg, accuracy: StrictlyPositiveFinite) -> impl Iterator<Item = PathSeg> {
         let bounds = segment.bounding_box();
         match self.region.as_ref() {
-            _ if self.bounds.is_zero_area() || !self.bounds.overlaps(bounds) => Vec::new(),
-            None if self.bounds.contains_rect(bounds) => vec![segment],
+            _ if self.bounds.is_zero_area() || !self.bounds.overlaps(bounds) => Either::Left(None.into_iter()),
+            None if self.bounds.contains_rect(bounds) => Either::Left(Some(segment).into_iter()),
             region => {
                 let edges = self.boundaries(accuracy);
                 let boundaries = edges.locate_in_envelope_intersecting(envelope(bounds));
-                iter::chain([0.0, 1.0], boundaries.flat_map(|edge| segment.intersect_line(edge.data)).map(|cut| cut.segment_t.clamp(0.0, 1.0)))
-                    .sorted_unstable_by(f64::total_cmp)
-                    .dedup()
-                    .tuple_windows()
-                    .filter_map(|(start, end)| {
-                        let middle = segment.eval(start.midpoint(end));
-                        let covered = region.map_or(self.bounds.contains(middle), |region| region.winding(middle) != 0);
-                        (covered || edges.locate_in_envelope_intersecting(envelope(Rect::from_points(middle, middle))).any(|edge| edge.data.nearest(middle, accuracy.get()).distance_sq == 0.0))
-                            .then(|| segment.subsegment(start..end))
-                    })
-                    .collect()
+                Either::Right(
+                    iter::chain([0.0, 1.0], boundaries.flat_map(|edge| segment.intersect_line(edge.data)).map(|cut| cut.segment_t.clamp(0.0, 1.0)))
+                        .sorted_unstable_by(f64::total_cmp)
+                        .dedup()
+                        .tuple_windows()
+                        .filter_map(move |(start, end)| {
+                            let middle = segment.eval(start.midpoint(end));
+                            let covered = region.map_or(self.bounds.contains(middle), |region| region.winding(middle) != 0);
+                            (covered || edges.locate_in_envelope_intersecting(envelope(Rect::from_points(middle, middle))).any(|edge| edge.data.nearest(middle, accuracy.get()).distance_sq == 0.0))
+                                .then(|| segment.subsegment(start..end))
+                        }),
+                )
             }
         }
     }

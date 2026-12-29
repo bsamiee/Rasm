@@ -11,11 +11,10 @@ use parry3d_f64::query::{Ray, RayCast as _};
 use parry3d_f64::shape::Triangle;
 use rasm_proximity::{Assembly, rays};
 use rayon::iter::{Either, IndexedParallelIterator as _, IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
-use typed_floats::InvalidNumber;
-use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
+use typed_floats::tf64::StrictlyPositiveFinite;
 
 use super::edges::Feature;
-use super::projection::crossing;
+use super::projection::{crossing, ray_length};
 use super::{EdgeKind, Frame, Prepared, Scene, ViewError};
 use crate::Visibility;
 
@@ -46,7 +45,8 @@ impl Projected {
     fn new(frame: &Frame, feature: Feature) -> Option<Self> {
         let [head, tail] = feature.ends.map(|point| frame.clip(&point));
         let line = Line::new(frame.picture(head)?, frame.picture(tail)?);
-        Some(Self { feature, weights: [head.w, tail.w], line, length: line.length() })
+        let scale = head.w.max(tail.w);
+        Some(Self { feature, weights: [head.w / scale, tail.w / scale], line, length: line.length() })
     }
 
     fn position(&self, station: f64) -> Point3<f64> {
@@ -55,7 +55,7 @@ impl Projected {
             0.0 => start,
             1.0 => end,
             _ => {
-                let [entering, leaving] = self.weights.map(|weight| weight / self.weights[0].max(self.weights[1]));
+                let [entering, leaving] = self.weights;
                 let numerator = station * entering;
                 start.lerp(&end, numerator / (1.0 - station).mul_add(leaving, numerator))
             }
@@ -184,10 +184,10 @@ pub(super) fn lines(frame: &Frame, scene: &Scene, features: impl rayon::iter::Pa
         })
         .partition_map(|(piece, middle)| {
             let start = frame.sight_start(&middle);
-            match Unit::try_new_and_get(middle - start, 0.0).filter(|_| frame.depth(&middle) > tolerance).map(|(direction, length)| (direction, PositiveFinite::new(length - tolerance))) {
-                Some((direction, Ok(reach))) => Either::Right((piece, (start, direction, ..reach))),
-                None | Some((_, Err(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite))) => Either::Left(piece),
-            }
+            Unit::try_new_and_get(middle - start, 0.0)
+                .filter(|_| frame.depth(&middle) > tolerance)
+                .and_then(|(direction, length)| Some((start, direction, ..ray_length(length - tolerance)?)))
+                .map_or(Either::Left(piece), |cast| Either::Right((piece, cast)))
         });
     let verdicts = rays::occluded(&scene.assembly, far.par_iter().map(|&(_, cast)| cast))?;
     Ok(Lines {

@@ -8,7 +8,7 @@ use lopdf::{Dictionary, Object, ObjectId, decode_text_string, text_string};
 
 use super::{Assembly, annotations};
 use crate::objects::trees::unique;
-use crate::objects::{entry, nested, place, resolved};
+use crate::objects::{entry, listed, nested, place, resolved};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -99,24 +99,19 @@ impl Fields<'_, '_> {
                 let path = match entry(structure, &node, T)?.map(decode_text_string).transpose()? {
                     Some(partial) => {
                         let input = qualified(prefixes[0], &partial);
-                        let output = match self.renames.get(&input) {
-                            Some(assigned) => assigned.clone(),
-                            None => {
-                                let name = unique(&partial, |key| self.occupied.contains(&qualified(prefixes[1], key)), |name, ordinal| format!("{name}+{ordinal}"))?;
-                                self.renames.insert(input.clone(), name.clone());
-                                name
-                            }
-                        };
-                        let full = qualified(prefixes[1], &output);
+                        let occupied = |key: &String| self.occupied.contains(&qualified(prefixes[1], key));
+                        let suffix = |name: &String, ordinal| format!("{name}+{ordinal}");
+                        let output = self.renames.entry(input.clone()).or_try_insert_with(|| unique(&partial, occupied, suffix))?;
+                        let full = qualified(prefixes[1], output);
                         self.occupied.insert(full.clone());
-                        (partial != output).then(|| node.set(T, text_string(&output)));
+                        (partial != *output).then(|| node.set(T, text_string(output)));
                         [input, full]
                     }
                     None => prefixes.map(str::to_owned),
                 };
                 let appearance = entry(structure, &node, DA)?.map(|value| self.resources.appearance(value)).transpose()?.flatten();
                 appearance.into_iter().for_each(|value| node.set(DA, value));
-                let children = entry(structure, &node, KIDS)?.map(Object::as_array).transpose()?.into_iter().flatten().map(Object::as_reference).collect::<Result<Vec<_>, _>>()?;
+                let children = listed(structure, &node, KIDS)?.unwrap_or_default().iter().map(Object::as_reference).collect::<Result<Vec<_>, _>>()?;
                 structure.set_object(id, node);
                 children.into_iter().try_for_each(|child| self.rewrite(child, path.each_ref().map(String::as_str)))
             })
@@ -138,8 +133,8 @@ pub(super) fn merge(assembly: &mut Assembly, catalogs: &[Dictionary]) -> Result<
 
     let needs_appearance = catalogs.iter().try_fold(false, |needed, catalog| {
         let structure = &mut assembly.structure;
-        let roots = nested(structure, catalog, &[ACRO_FORM])?.map(|input| entry(structure, input, FIELDS)).transpose()?.flatten().map(Object::as_array).transpose()?;
-        let ids = roots.into_iter().flatten().map(Object::as_reference).collect::<Result<Vec<_>, _>>()?;
+        let roots = nested(structure, catalog, &[ACRO_FORM])?.map(|input| listed(structure, input, FIELDS)).transpose()?.flatten().unwrap_or_default();
+        let ids = roots.iter().map(Object::as_reference).collect::<Result<Vec<_>, _>>()?;
         let imported = ids.into_iter().map(|id| retain(structure, id, &widgets, &mut retained).map(|keep| keep.then_some(id))).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
         let retained_form = (!imported.is_empty()).then(|| nested(structure, catalog, &[ACRO_FORM])).transpose()?.flatten();
         match retained_form {
@@ -148,15 +143,7 @@ pub(super) fn merge(assembly: &mut Assembly, catalogs: &[Dictionary]) -> Result<
                 let renames = Resources::merge(structure, form, &mut resources)?;
                 let quadding = entry(structure, form, Q)?.cloned().unwrap_or(Object::Integer(0));
                 let appearance = entry(structure, form, DA)?.cloned();
-                order.extend(
-                    entry(structure, form, CO)?
-                        .map(Object::as_array)
-                        .transpose()?
-                        .into_iter()
-                        .flatten()
-                        .filter(|field| matches!(field, Object::Reference(id) if retained.get(id) == Some(&Some(true))))
-                        .cloned(),
-                );
+                order.extend(listed(structure, form, CO)?.unwrap_or_default().iter().filter(|field| matches!(field, Object::Reference(id) if retained.get(id) == Some(&Some(true)))).cloned());
                 let needs = entry(structure, form, NEED_APPEARANCES)?.map(Object::as_bool).transpose()?.unwrap_or_default();
                 merged.get_or_insert_with(|| form.clone());
                 let mut group = Fields { structure, occupied: &mut occupied, resources: &renames, renames: BTreeMap::new(), seen: HashSet::new() };
@@ -184,7 +171,7 @@ fn retain(structure: &mut lopdf::Document, field: ObjectId, widgets: &HashSet<Ob
         None => {
             found.insert(field, None);
             let node = structure.get_dictionary(field)?;
-            let children = entry(structure, node, KIDS)?.map(Object::as_array).transpose()?.cloned();
+            let children = listed(structure, node, KIDS)?.map(<[Object]>::to_vec);
             let data = children.is_none() && !matches!(entry(structure, node, SUBTYPE)?, Some(Object::Name(name)) if name == WIDGET) && (node.has(FT) || node.has(T));
             let children = children
                 .map(|children| {

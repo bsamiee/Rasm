@@ -112,8 +112,8 @@ where I: IntoNonEmptyIterator<Item: Borrow<Page>> {
     let held = pages.into_iter().collect::<Vec<_>>();
     let sheets = held.iter().map(Borrow::<Page>::borrow);
     page_indices(options, held.len())?;
-    let measured = options.measurement_unit.is_some() && sheets.clone().any(|page| !page.viewports.is_empty());
-    let settings = standards::settings(options, measured)?;
+    let measured = options.measurement_unit.filter(|_| sheets.clone().any(|page| !page.viewports.is_empty()));
+    let settings = standards::settings(options, measured.is_some())?;
     let required = settings.configuration.validators().prohibits(&ValidationError::MissingTagging).is_some();
     let tagged = settings.enable_tagging;
     let layered = settings.configuration.version() >= PdfVersion::Pdf15;
@@ -191,8 +191,7 @@ where I: IntoNonEmptyIterator<Item: Borrow<Page>> {
         .ok()
         .map_err(|errors| PdfError::Refused(errors.into_nonempty_iter().flat_map(convert::identity).collect()))?;
 
-    (!options.structure.is_empty()).then(|| marks.tree(&options.structure).map(|tree| document.set_tag_tree(tree))).transpose()?;
-    closed(document, sheets, &groups, options)
+    closed(document, &marks, sheets, &groups, measured, options)
 }
 
 fn annotated(link: &Link, scale: f64, held: &[impl Borrow<Page>], navigation: &Navigation, description: Option<&str>) -> Result<Annotation, PdfError> {
@@ -200,15 +199,15 @@ fn annotated(link: &Link, scale: f64, held: &[impl Borrow<Page>], navigation: &N
     let [left, top, right, bottom] = [area.x0, area.y0, area.x1, area.y1].map(f64::cast::<f32>);
     let quad = geom::Rect::from_ltrb(left, top, right, bottom).ok_or(PdfError::Area(link.area))?;
     let (target, alt) = match &link.destination {
-        Destination::Uri(uri) => (Target::Action(LinkAction::new(uri.to_string()).into()), uri.to_string()),
+        Destination::Uri(uri) => (Target::Action(LinkAction::new(uri.to_string()).into()), description.unwrap_or(uri).to_owned()),
         &Destination::Page { index, area: anchor } => {
             let sheet = Borrow::<Page>::borrow(held.get(index).ok_or(PdfError::Page { index, count: held.len() })?);
             let Point { x, y } = anchor.unwrap_or_default().abs().scale_from_origin(sheet.unit.get::<point_computer>()).origin();
-            let label = navigation::label(&navigation.labels, index).filter(|text| !text.is_empty()).unwrap_or_else(|| format!("page {}", index + 1));
+            let label = description.map(str::to_owned).or_else(|| navigation::label(&navigation.labels, index).filter(|text| !text.is_empty())).unwrap_or_else(|| format!("page {}", index + 1));
             (Target::Destination(XyzDestination::new(index, geom::Point::from_xy(x.cast::<f32>(), y.cast::<f32>())).into()), label)
         }
     };
-    Ok(Annotation::new_link(LinkAnnotation::new_with_quad_points(vec![quad.into()], target), Some(description.map_or(alt, str::to_owned))))
+    Ok(Annotation::new_link(LinkAnnotation::new_with_quad_points(vec![quad.into()], target), Some(alt)))
 }
 
 // --- [SCANS]
@@ -236,8 +235,7 @@ pub fn scan(tiff: &[u8], options: &Options) -> Result<Document, PdfError> {
         Ok::<_, PdfError>(index + 1)
     })?;
     page_indices(options, count)?;
-    (!options.structure.is_empty()).then(|| marks.tree(&options.structure).map(|tree| document.set_tag_tree(tree))).transpose()?;
-    closed(document, [], &[], options)
+    closed(document, &marks, [], &[], None, options)
 }
 
 // --- [PAGE_SETTINGS]
@@ -286,11 +284,18 @@ fn opened(settings: SerializeSettings, options: &Options) -> Result<krilla::Docu
     Ok(document)
 }
 
-fn closed<'page>(authored: krilla::Document, sheets: impl IntoIterator<Item = &'page Page> + Clone, groups: &[Vec<(Group, usize)>], options: &Options) -> Result<Document, PdfError> {
+fn closed<'page>(
+    mut authored: krilla::Document,
+    marks: &Marks<'_>,
+    sheets: impl IntoIterator<Item = &'page Page> + Clone,
+    groups: &[Vec<(Group, usize)>],
+    measured: Option<Units>,
+    options: &Options,
+) -> Result<Document, PdfError> {
+    (!options.structure.is_empty()).then(|| marks.tree(&options.structure).map(|tree| authored.set_tag_tree(tree))).transpose()?;
     let application = options.application.as_deref().filter(|name| !name.trim().is_empty());
     let layered = groups.iter().any(|layers| !layers.is_empty());
     let navigated = !options.navigation.labels.is_empty() || !options.navigation.outline.is_empty();
-    let measured = options.measurement_unit.filter(|_| sheets.clone().into_iter().any(|page| !page.viewports.is_empty()));
     let fields = sheets.clone().into_iter().any(|page| !page.fields.is_empty()).then(|| application.zip(options.created).ok_or(PdfError::PageFields)).transpose()?;
     let press = options.standards.press.as_ref();
 

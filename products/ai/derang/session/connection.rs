@@ -31,7 +31,7 @@ use tokio_util::codec::FramedRead;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
-use super::breakpoints::{self, BindingUpdate, Registry, Restart};
+use super::breakpoints::{self, BindingUpdate, Registry};
 use super::output::Output;
 use super::shutdown::{Ending, Released};
 use super::{Core, Debuggee, GRACE, HANDSHAKE, NAME, Origin, Phase, Session, SessionId, Stage, State, StateWatch};
@@ -65,7 +65,6 @@ impl Session {
         id: SessionId,
         asked: Start<Target, Option<Language>>,
         caller: &Utf8Path,
-        kept: Option<&Restart>,
         reference_ids: Arc<AtomicU64>,
         tracker: &TaskTracker,
         tools: &DeveloperTools,
@@ -85,19 +84,16 @@ impl Session {
         }?;
         let mut start = Start { language, target, ..asked };
 
-        let registry = match kept {
-            Some(before) => before.renew(language).await?,
-            None => Registry::of(language, mem::take(&mut start.breakpoints), start.exceptions.take()).await?,
-        };
+        let registry = Registry::of(language, mem::take(&mut start.breakpoints), start.exceptions.take()).await?;
 
         let spawned = TaskTracker::new();
         let quit = CancellationToken::new();
         let preparing = quit.clone().drop_guard();
-        let (prepared, request) = match &start.target {
-            Target::Launch(launch) => (launch.prepare(&start, caller, &registry.places().collect::<Vec<_>>()).await, StartDebuggingRequestArgumentsRequest::Launch),
-            Target::Attach(attached) => (attached.prepare(&start, caller, process.as_ref(), tracker, &spawned, tools, &quit).await, StartDebuggingRequestArgumentsRequest::Attach),
+        let prepared = match &start.target {
+            Target::Launch(launch) => launch.prepare(&start, caller, &registry.places().collect::<Vec<_>>()).await,
+            Target::Attach(attached) => attached.prepare(&start, caller, process.as_ref(), tracker, &spawned, tools, &quit).await,
         };
-        let Prepared { adapter, transport, configuration, notice } = match prepared {
+        let Prepared { adapter, transport, arguments, notice } = match prepared {
             Ok(prepared) => Ok(prepared),
             Err(error) => {
                 quit.cancel();
@@ -107,9 +103,8 @@ impl Session {
             }
         }?;
 
-        let by_pid = matches!(&start.target, Target::Attach(AttachTarget::Pid(_)));
         let listener = match &transport {
-            Transport::Tcp(address) => by_pid.then_some(*address),
+            Transport::Tcp(address) => process.as_ref().map(|_| *address),
             Transport::Process { .. } => None,
         };
         let state = StateWatch { held: nonpoison::Mutex::new(State { registry, entry: start.stop_on_entry, output: Output::default(), .. }), changed: watch::Sender::new(()) };
@@ -139,7 +134,7 @@ impl Session {
         drop(preparing.disarm());
 
         let connected = async {
-            handshake(&core, connect(&core, transport).await?, request, configuration).await?;
+            handshake(&core, connect(&core, transport).await?, arguments).await?;
             core.until(HANDSHAKE, |held| !matches!(held.phase, Phase::Starting)).await?;
             core.read(|held| match &held.phase {
                 Phase::Failed(cause) => Err(cause.clone()),
@@ -224,16 +219,15 @@ fn listen(session: &Arc<Core>, reader: impl AsyncRead + Send + 'static, writer: 
         held.debuggees.push(Arc::new(Debuggee { name, connection: connection.clone(), capabilities: Capabilities::default(), edits: Arc::default(), .. }));
         Ok::<_, DerangError>((index, connection))
     })?;
-    let dispatch = (session.clone(), connection.clone(), index);
-    let received = FramedRead::new(reader, Framing::default()).try_fold(dispatch, async |(owner, answering, slot), frame| {
-        match frame {
-            Ok(message) => receive(&owner, &answering, slot, message).await,
-            Err(undecoded) => tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(undecoded), "adapter message undecodable"),
-        }
-        Ok((owner, answering, slot))
-    });
     let (supervisor, link) = (session.clone(), connection.clone());
     session.tracker.spawn(async move {
+        let received = FramedRead::new(reader, Framing::default()).try_for_each(async |frame| {
+            match frame {
+                Ok(message) => receive(&supervisor, &link, index, message).await,
+                Err(undecoded) => tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(undecoded), "adapter message undecodable"),
+            }
+            Ok(())
+        });
         let source = tokio::select! {
             closed = link.closed() => closed,
             read = received => read.err().map(Arc::new),
@@ -248,7 +242,7 @@ fn listen(session: &Arc<Core>, reader: impl AsyncRead + Send + 'static, writer: 
 
 // --- [CONFIGURATION]
 
-async fn handshake(session: &Core, (index, connection): (usize, Connection), request: StartDebuggingRequestArgumentsRequest, configuration: Value) -> Result<(), DerangError> {
+async fn handshake(session: &Core, (index, connection): (usize, Connection), StartDebuggingRequestArguments { request, configuration }: StartDebuggingRequestArguments) -> Result<(), DerangError> {
     let initialize = InitializeRequestArguments {
         client_id: Some(NAME.to_owned()),
         client_name: Some(NAME.to_owned()),
@@ -339,8 +333,8 @@ async fn receive(owner: &Arc<Core>, answering: &Connection, index: usize, messag
     }
 }
 
-async fn reverse_request(session: &Arc<Core>, connection: &Connection, asked: dap_types::messages::Request) {
-    let started = asked.arguments.as_ref().filter(|_| asked.command == requests::StartDebugging::COMMAND).map(serde_path_to_error::deserialize::<_, StartDebuggingRequestArguments>);
+async fn reverse_request(session: &Arc<Core>, connection: &Connection, mut asked: dap_types::messages::Request) {
+    let started = asked.arguments.take().filter(|_| asked.command == requests::StartDebugging::COMMAND).map(serde_path_to_error::deserialize::<_, StartDebuggingRequestArguments>);
     let (child, refusal) = match started {
         Some(Ok(request)) => (Some(request), None),
         Some(Err(undecoded)) => (None, Some(format!("undecodable: {}", Report::new(undecoded)))),
@@ -352,7 +346,7 @@ async fn reverse_request(session: &Arc<Core>, connection: &Connection, asked: da
     }
 }
 
-async fn adopt(session: Arc<Core>, StartDebuggingRequestArguments { configuration, request }: StartDebuggingRequestArguments) {
+async fn adopt(session: Arc<Core>, arguments: StartDebuggingRequestArguments) {
     let opening = async |document: &Value| {
         let ChildConfiguration { name, connect } = serde_path_to_error::deserialize(document).map_err(|source| Fault::Configuration { source })?;
         let address = match connect {
@@ -365,8 +359,8 @@ async fn adopt(session: Arc<Core>, StartDebuggingRequestArguments { configuratio
     let started = async {
         let deadline = time::Instant::now() + HANDSHAKE;
         let elapsed = |source| DerangError::from(Fault::Handshake { limit: HANDSHAKE, source });
-        let (index, connection) = time::timeout_at(deadline, opening(&configuration)).await.map_err(elapsed)??;
-        let configuring = handshake(&session, (index, connection.clone()), request, configuration);
+        let (index, connection) = time::timeout_at(deadline, opening(&arguments.configuration)).await.map_err(elapsed)??;
+        let configuring = handshake(&session, (index, connection.clone()), arguments);
         time::timeout_at(deadline, configuring).await.map_err(elapsed).flatten().inspect_err(|_| connection.close(None))
     };
     let failed = session.closing.run_until_cancelled(started).await.and_then(Result::err).map(Arc::new);

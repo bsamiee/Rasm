@@ -19,13 +19,10 @@ use crate::runs::{Completion, Execution, Record, RecordKind, Removed, Started, S
 
 const TIMEOUT: Duration = Duration::from_millis(500);
 
-macro_rules! namespaced {
-    ($name:literal) => {
-        concat!(env!("CARGO_PKG_NAME"), ".", $name)
-    };
-}
-
 macro_rules! attribute {
+    ($phases:ident. $phase:ident) => {
+        Some(KeyValue::new(namespaced!(stringify!($phase), "_seconds"), $phases.$phase.value()))
+    };
     ($name:literal, $value:expr) => {
         $value.map(|value| KeyValue::new(namespaced!($name), value))
     };
@@ -127,13 +124,13 @@ pub(crate) fn emit_run(record: &Record, launched: bool) {
                 attribute!("prep_seconds", end.and_then(|result| result.prep_seconds).map(Seconds::value)),
                 attribute!("start_seconds", cold.map(|sandbox| sandbox.start.start_seconds.value())),
                 attribute!("prepare_seconds", cold.map(|sandbox| sandbox.start.prepare_seconds.value())),
-                Some(KeyValue::new(namespaced!("waited_seconds"), phases.waited.value())),
-                Some(KeyValue::new(namespaced!("connect_seconds"), phases.connect.value())),
-                Some(KeyValue::new(namespaced!("snapshot_seconds"), phases.snapshot.value())),
-                Some(KeyValue::new(namespaced!("transfer_seconds"), phases.transfer.value())),
-                Some(KeyValue::new(namespaced!("apply_seconds"), phases.apply.value())),
-                Some(KeyValue::new(namespaced!("steps_seconds"), phases.steps.value())),
-                Some(KeyValue::new(namespaced!("launch_seconds"), phases.launch.value())),
+                attribute!(phases.waited),
+                attribute!(phases.connect),
+                attribute!(phases.snapshot),
+                attribute!(phases.transfer),
+                attribute!(phases.apply),
+                attribute!(phases.steps),
+                attribute!(phases.launch),
             ]
         });
         meter.into_iter().for_each(|meter| {
@@ -222,7 +219,7 @@ fn with_exporter(signals: &[Signal], emit: impl FnOnce(&Providers, Option<&Meter
         let service = [KeyValue::new(SERVICE_NAME, SERVICE), KeyValue::new(SERVICE_VERSION, env!("CARGO_PKG_VERSION"))];
         let traces = exported[Signal::Traces].then(|| export::resource(exported, service.clone()).build());
         let metrics = exported[Signal::Metrics].then(|| Resource::builder_empty().with_attributes(service).build());
-        let (providers, _) = Providers::otlp_http(EnumMap::from_array([traces.as_ref(), metrics.as_ref(), None]), TIMEOUT, Some(Temporality::Delta));
+        let (providers, _) = Providers::otlp_http(EnumMap::from_array([traces.as_ref(), metrics.as_ref(), None]), TIMEOUT, Some(Temporality::Delta), export::HISTOGRAM);
         let meter = providers.meter.as_ref().map(|provider| provider.meter_with_scope(scope()));
         emit(&providers, meter.as_ref());
         drop(providers.shutdown(TIMEOUT));

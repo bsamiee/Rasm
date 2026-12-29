@@ -1,8 +1,7 @@
 use core::convert::identity;
 use core::iter;
-use core::ops::ControlFlow;
 use std::error::Report;
-use std::{env, fs, panic};
+use std::{env, fs, io};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use futures::future::OptionFuture;
@@ -14,7 +13,6 @@ use object::read::ReadCacheRange;
 use object::read::macho::{FatArch, MachOFatFile32, MachOFatFile64};
 use object::{BinaryFormat, FileKind, NameOrOrdinal, Object as _, ObjectSection as _, ReadCache, SectionKind};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
-use tokio::task;
 
 use super::Language;
 use super::attach::TargetProcess;
@@ -108,7 +106,7 @@ fn compiled<'data>(image: &object::File<'data, ReadCacheRange<'data, fs::File>>)
 pub(super) async fn inspect_images<T>(executable: &Utf8Path, inspect: impl FnOnce(&Images) -> Result<T, DerangError> + Send + 'static) -> Result<T, DerangError>
 where T: Send + 'static {
     let executable = executable.to_owned();
-    let parsed = task::spawn_blocking(move || {
+    rasm_processes::blocking(move || {
         let image = cfg_select! {
             target_os = "macos" => CFURL::from_directory_path(&executable)
                 .filter(|_| executable.is_dir())
@@ -121,8 +119,9 @@ where T: Send + 'static {
         let cache = ReadCache::new(file.into_file());
         let kind = FileKind::parse(&cache).inspect_err(|error| tracing::trace!({ EXCEPTION_MESSAGE } = %Report::new(error), "executable holds no object file")).ok();
         inspect(&Images { executable, cache, kind, size })
-    });
-    parsed.await.unwrap_or_else(|joined| panic::resume_unwind(joined.into_panic()))
+    })
+    .await
+    .map_err(io::Error::other)?
 }
 
 pub(super) fn find_symbol<'data, T>(image: &object::File<'data, ReadCacheRange<'data, fs::File>>, symbols: &[(&[u8], T)]) -> object::Result<Option<T>>
@@ -132,31 +131,13 @@ where T: Copy {
         _ => b"",
     };
     let rank = |symbol: NameOrOrdinal<&[u8]>| {
-        let raw = match symbol {
-            NameOrOrdinal::Name(name) => name.strip_prefix(prefix),
-            NameOrOrdinal::Ordinal(_) => None,
-        };
-        raw.and_then(|name| symbols.iter().position(|(wanted, _)| name == *wanted))
+        let name = symbol.into_name()?.strip_prefix(prefix)?;
+        symbols.iter().position(|(wanted, _)| name == *wanted)
     };
-    let exported = image.exports()?.process_results(|exports| best_rank(exports.filter_map(|export| rank(export.name()))))?;
-    let found = match exported {
-        Some(0) => exported,
-        _ => {
-            let imported = image.imports()?.process_results(|imports| best_rank(imports.filter_map(|import| rank(import.name()))))?;
-            iter::chain(exported, imported).min()
-        }
-    };
+    let exports = image.exports()?.map_ok(|export| rank(export.name()));
+    let imports = iter::once_with(|| image.imports()).flatten_ok().map(Result::flatten).map_ok(|import| rank(import.name()));
+    let found = exports.chain(imports).flatten_ok().process_results(|ranks| ranks.take_while_inclusive(|&position| position != 0).min())?;
     Ok(found.and_then(|position| symbols.get(position)).map(|(_, evidence)| *evidence))
-}
-
-fn best_rank(mut ranks: impl Iterator<Item = usize>) -> Option<usize> {
-    let rank = ranks.try_fold(usize::MAX, |seen, rank| match rank {
-        0 => ControlFlow::Break(rank),
-        _ => ControlFlow::Continue(seen.min(rank)),
-    });
-    match rank {
-        ControlFlow::Break(rank) | ControlFlow::Continue(rank) => (rank != usize::MAX).then_some(rank),
-    }
 }
 
 pub(super) fn rustc_commit<'data>(image: &object::File<'data, ReadCacheRange<'data, fs::File>>) -> object::Result<Option<String>> {

@@ -17,19 +17,17 @@ use crate::conic::Refusal;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
+#[display(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Input {
     #[cfg(feature = "nonlinear")]
-    #[display("start")]
     Start,
     #[cfg(feature = "nonlinear")]
-    #[display("bounds")]
     Bounds,
     #[cfg(feature = "nonlinear")]
     #[display("initial step")]
     InitialStep,
     #[cfg(feature = "nonlinear")]
-    #[display("xtol_abs")]
     XtolAbs,
     #[cfg(feature = "nonlinear")]
     #[display("local xtol_abs")]

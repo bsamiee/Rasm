@@ -7,9 +7,9 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Report;
 use std::ffi::{OsStr, OsString};
+use std::io;
 use std::path::Path;
 use std::process::Output;
-use std::{io, panic};
 
 use camino::{FromPathBufError, Utf8Path, Utf8PathBuf};
 use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, stream};
@@ -27,14 +27,14 @@ use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate
 use tokio::io::AsyncReadExt as _;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
-use tokio::{task, time};
+use tokio::time;
 use tokio_stream::wrappers::IntervalStream;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use super::executable::{NODE_START, PYTHON_MAIN, find_symbol, inspect_images};
 use super::target::{AttachTarget, Start, Target};
-use super::{Debugpy, Environment, Invocation, Language, Prepared, merge};
+use super::{Debugpy, Environment, Invocation, Language, Prepared};
 use crate::errors::{DerangError, Fault};
 use crate::uxp;
 
@@ -395,7 +395,7 @@ impl AttachTarget {
                 Err(Fault::Unsupported { language, target: unattached.into() }),
         }?;
 
-        let mut prepared = super::configuration::adapter(start, environment, &[], None, binary.as_deref(), address, merge(specific, &[json!({ "request": "attach" })])).await?;
+        let mut prepared = super::configuration::adapter(start, environment, &[], None, binary.as_deref(), address, specific).await?;
         prepared.adapter.release = release;
         Ok(prepared)
     }
@@ -404,23 +404,25 @@ impl AttachTarget {
 // --- [SYSTEM_QUERIES]
 
 async fn processes(pids: Vec<Pid>, refresh: ProcessRefreshKind) -> Result<System, DerangError> {
-    let refreshed = task::spawn_blocking(move || {
+    rasm_processes::blocking(move || {
         let mut system = System::new().map_err(io::Error::other)?;
         system.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, refresh);
-        Ok::<_, io::Error>(system)
-    });
-    Ok(refreshed.await.unwrap_or_else(|joined| panic::resume_unwind(joined.into_panic()))?)
+        Ok(system)
+    })
+    .await
+    .map_err(io::Error::other)?
 }
 
 async fn tcp_sockets() -> Result<Vec<(Vec<u32>, TcpSocketInfo)>, DerangError> {
-    let listed = task::spawn_blocking(|| {
+    rasm_processes::blocking(|| {
         let listed = netstat2::iterate_sockets_info(AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6, ProtocolFlags::TCP).map_err(io::Error::other)?;
         let read = listed.filter_map(|socket| socket.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "socket closed while read")).ok());
         let tcp = read.filter_map(|socket| match socket.protocol_socket_info {
             ProtocolSocketInfo::Tcp(tcp) => Some((socket.associated_pids, tcp)),
             ProtocolSocketInfo::Udp(_) => None,
         });
-        Ok::<_, io::Error>(tcp.collect())
-    });
-    Ok(listed.await.unwrap_or_else(|joined| panic::resume_unwind(joined.into_panic()))?)
+        Ok(tcp.collect())
+    })
+    .await
+    .map_err(io::Error::other)?
 }

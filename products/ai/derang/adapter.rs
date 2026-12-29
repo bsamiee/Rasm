@@ -8,7 +8,7 @@ use std::process::{Output, Stdio};
 use std::{env, io};
 
 use camino::{FromPathBufError, Utf8Path, Utf8PathBuf};
-use dap_types::ExceptionBreakpointsFilter;
+use dap_types::{ExceptionBreakpointsFilter, StartDebuggingRequestArguments};
 use futures::{StreamExt as _, TryStreamExt as _, stream};
 use itertools::Itertools as _;
 use rasm_mcp::report::Row;
@@ -90,12 +90,12 @@ pub(crate) struct Profile {
 #[derive(Debug)]
 pub(crate) struct Environment {
     pub(crate) folder: Utf8PathBuf,
-    pub(crate) variables: BTreeMap<OsString, OsString>,
+    variables: BTreeMap<OsString, OsString>,
     pub(crate) root: Utf8PathBuf,
 }
 
 impl Environment {
-    pub(crate) async fn of(folder: Option<Utf8PathBuf>, caller: &Utf8Path) -> Result<Self, DerangError> {
+    async fn of(folder: Option<Utf8PathBuf>, caller: &Utf8Path) -> Result<Self, DerangError> {
         let folder = folder.map_or_else(|| caller.to_owned(), |folder| caller.join(folder));
         let root = match find_ancestor(&folder, ".git").await? {
             Some(root) => root,
@@ -162,8 +162,8 @@ struct Debugpy {
 #[derive(Debug, Clone, derive_more::Display)]
 #[display("{}", iter::chain([program.as_str()], arguments.iter().map(String::as_str)).format(" "))]
 pub(crate) struct Invocation {
-    pub(crate) program: Utf8PathBuf,
-    pub(crate) arguments: Vec<String>,
+    program: Utf8PathBuf,
+    arguments: Vec<String>,
 }
 
 impl Invocation {
@@ -213,7 +213,7 @@ pub(crate) struct Adapter {
 pub(crate) struct Prepared {
     pub(crate) adapter: Adapter,
     pub(crate) transport: Transport,
-    pub(crate) configuration: Value,
+    pub(crate) arguments: StartDebuggingRequestArguments,
     pub(crate) notice: Option<Row>,
 }
 

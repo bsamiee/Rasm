@@ -267,10 +267,9 @@ impl<L: FileLoader + Send + Sync> Storage for FileStore<L> {
 #[must_use]
 pub fn project_id(path: VirtualPath) -> FileId { RootedPath::new(VirtualRoot::Project, path).intern() }
 
-pub(crate) fn parse(id: FileId, bytes: &Bytes) -> FileResult<Source> {
-    let text = bytes.as_str()?;
-    Ok(Source::new(id, text.strip_prefix(UTF8_BOM).unwrap_or(text).to_owned()))
-}
+pub(crate) fn without_bom(text: &str) -> &str { text.strip_prefix(UTF8_BOM).unwrap_or(text) }
+
+pub(crate) fn parse(id: FileId, bytes: &Bytes) -> FileResult<Source> { Ok(Source::new(id, without_bom(bytes.as_str()?).to_owned())) }
 
 pub(crate) fn missing(id: FileId) -> FileError { FileError::NotFound(id.vpath().get_without_slash().into()) }
 

@@ -115,22 +115,23 @@ pub fn propagate<'graph, N, E, R>(
 ) -> Result<R, DependencyError> {
     let dirty = dirty.into_iter().collect::<BTreeSet<_>>();
     present(evaluation, iter::chain(&dirty, requested.into_iter().flatten()).copied())?;
-    let downstream = walk(evaluation, dirty.iter().copied(), Direction::Outgoing);
-    let upstream = requested.map(|outputs| walk(evaluation, outputs.iter().copied(), Direction::Incoming));
-    let member = |node: NodeIndex| downstream.contains(&node) && upstream.as_ref().is_none_or(|upstream| upstream.contains(&node));
+    let mut downstream = walk(evaluation, dirty.iter().copied(), Direction::Outgoing);
+    requested.into_iter().for_each(|outputs| {
+        let upstream = walk(evaluation, outputs.iter().copied(), Direction::Incoming);
+        downstream.retain(|node| upstream.contains(node));
+    });
 
     let pending = downstream
         .iter()
         .copied()
-        .filter(|&node| member(node))
         .map(|node| {
-            let inputs = evaluation.neighbors_directed(node, Direction::Incoming).filter(|&source| member(source)).count();
+            let inputs = evaluation.neighbors_directed(node, Direction::Incoming).filter(|source| downstream.contains(source)).count();
             let received = dirty.get(&node).map_or(Outcome::Unchanged, |_| Outcome::Changed);
             (node, (inputs, received))
         })
         .collect::<BTreeMap<_, _>>();
     let released = pending.iter().filter_map(|(&node, &(inputs, _))| (inputs == 0).then_some(node)).collect();
-    let deferred = dirty.iter().copied().filter(|&node| !member(node)).collect();
+    let deferred = dirty.into_iter().filter(|node| !downstream.contains(node)).collect();
     let mut propagation = Propagation { graph: evaluation.inner(), pending, dirty: deferred, released, brand: PhantomData };
     let ready = propagation.advance();
     Ok(run(propagation, ready))

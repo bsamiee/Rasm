@@ -73,7 +73,7 @@ fn supply(ctx: &Context, project: &str, revision: Option<&str>) -> Result<u8, Ap
             .transpose()
             .map(drop)
     };
-    crate::pool::supply::try_lock(&store)?.map(run).transpose().map(|_| 0)
+    store.try_lock(Task::Supply.into_str())?.map(run).transpose().map(|_| 0)
 }
 
 fn supplied(pool: &Pool<'_>, alone: std::fs::File) -> Result<(), AppError> {

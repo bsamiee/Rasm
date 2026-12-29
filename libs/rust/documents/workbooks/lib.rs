@@ -1,5 +1,6 @@
-#![feature(deref_patterns, float_conversions, integer_casts, mut_restriction, nonpoison_rwlock, sync_nonpoison)]
-#![cfg_attr(feature = "interchange", feature(convert_float_to_int))]
+#![feature(deref_patterns, float_conversions, integer_casts, iter_order_by, macro_metavar_expr, mut_restriction, nonpoison_rwlock, sync_nonpoison)]
+#![cfg_attr(feature = "arrow", feature(const_trait_impl))]
+#![cfg_attr(feature = "interchange", feature(convert_float_to_int, macro_metavar_expr_concat))]
 
 // --- [MODULES] -------------------------------------------------------------------------
 

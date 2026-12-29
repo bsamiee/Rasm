@@ -6,7 +6,7 @@ use either::Either;
 use itertools::Itertools as _;
 use typed_floats::tf64::{NonNaNFinite, StrictlyPositiveFinite};
 
-use crate::paths::{Closure, Polyline, measured, signed_area, spatially_indexed, surviving};
+use crate::paths::{Closure, Polyline, checked, measured, signed_area, spatially_indexed, surviving};
 use crate::regions::{Scaling, loop_index, resulting};
 use crate::{PlanarError, Region};
 
@@ -34,7 +34,7 @@ pub fn parallel(
             coincident_segment_behavior,
         })
         .iter()
-        .filter_map(|outline| surviving::<{ Closure::Open }>(restored.vertices(outline), tolerance).map(|kept| kept.map(measured)).transpose())
+        .filter_map(|outline| surviving(checked::<{ Closure::Open }>(restored.vertices(outline), tolerance)).map(|kept| kept.map(measured)).transpose())
         .collect()
 }
 
@@ -65,7 +65,7 @@ pub fn offset_region(region: &Region, distance: NonNaNFinite, tolerance: Strictl
     });
 
     let (grown, carved): (Vec<_>, Vec<_>) = candidates.partition_map(core::convert::identity);
-    let plines_index = loop_index(iter::chain(&grown, &carved).map(|ring| &ring.indexed_pline), grown.len() + carved.len()).map_err(|source| PlanarError::OffsetIndex { source })?;
+    let plines_index = loop_index(&grown, &carved, |ring| &ring.indexed_pline)?;
     let crossings = shape.find_intersects_between_offset_loops(&grown, &carved, &plines_index, reach);
     let mut slices = shape.create_valid_slices_from_intersects(&grown, &carved, &crossings, signed, &options);
     let intact = slices.extract_if(.., |slice| slice.v_data.updated_start.pos() == slice.v_data.end_point).map(|slice| slice.source_idx).collect_vec();

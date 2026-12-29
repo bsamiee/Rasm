@@ -58,8 +58,9 @@ impl Structure {
             .collect();
         let responses = || {
             network
-                .links()
-                .flat_map(|(edge, source, target)| [source, target].into_iter().filter_map(move |node| Some((network.rows[node]?, edge))))
+                .links
+                .iter()
+                .flat_map(|&(edge, source, target)| [source, target].into_iter().filter_map(move |node| Some((network.rows[node]?, edge))))
                 .chain(iter::zip(network.differential.iter().copied(), network.graph.edge_count()..))
         };
         let sensitivity = [pattern(states, parameters, responses())?, pattern(parameters, states, responses().map(|(row, column)| (column, row)))?];
@@ -351,7 +352,7 @@ impl NonLinearOpSensAdjoint for Free<'_> {
             let weight = |node: usize| network.rows[node].map_or_default(|row| direction[row] * scales[row]);
             let (conductances, capacities) = products.split_at_mut(network.graph.edge_count());
             conductances.fill(0.0);
-            network.links().for_each(|(edge, source, target)| conductances[edge] = (temperature(source) - temperature(target)) * (weight(source) - weight(target)));
+            network.links.iter().for_each(|&(edge, source, target)| conductances[edge] = (temperature(source) - temperature(target)) * (weight(source) - weight(target)));
             iter::zip(capacities, &network.differential).for_each(|(product, &row)| *product = direction[row] * scales[row] * scratch.nets[row] * scales[row]);
         });
     }
@@ -369,7 +370,7 @@ impl LinearOp for Free<'_> {
         });
     }
 
-    fn matrix_inplace(&self, _t: Self::T, y: &mut Self::M) { assign(y, self.0.network.masses()); }
+    fn matrix_inplace(&self, _t: Self::T, y: &mut Self::M) { assign(y, self.0.network.differential.iter().map(|&row| (row, row, 1.0))); }
 
     fn sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.structure.mass.clone()) }
 }
@@ -377,7 +378,7 @@ impl LinearOp for Free<'_> {
 impl LinearOpTranspose for Free<'_> {
     fn gemv_transpose_inplace(&self, x: &Self::V, time: Self::T, beta: Self::T, y: &mut Self::V) { LinearOp::gemv_inplace(self, x, time, beta, y); }
 
-    fn transpose_inplace(&self, _t: Self::T, y: &mut Self::M) { assign(y, self.0.network.masses()); }
+    fn transpose_inplace(&self, t: Self::T, y: &mut Self::M) { self.matrix_inplace(t, y); }
 
     fn transpose_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { self.sparsity() }
 }
@@ -402,7 +403,7 @@ pub(super) fn transient<'network>(
     let parameters = network.parameters().map(|(_, value)| value).collect::<Vec<_>>();
     let (scales, scratch) = (vec![1.0; state.len()], Scratch::new(&network, initial.into_owned()));
 
-    let structure = network.structure.get_or_try_init(|| Structure::new(&network).map(Arc::new))?.clone();
+    let structure = network.structure()?.clone();
     let stiffness = structure.coefficients();
     let (states, outputs, inputs) = (state.len(), sensors.len(), parameters.len());
     let sparsity = Sparsity {

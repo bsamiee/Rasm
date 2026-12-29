@@ -1,14 +1,13 @@
-use core::cell::Cell;
 use core::iter;
 use core::num::NonZero;
 
-use kiddo::kd_tree::{KdTree, QueryScratch};
-use kiddo::leaf_strategies::VecOfArenas;
-use kiddo::{Eytzinger, QueryResultItem, SquaredEuclidean};
+use kiddo::kd_tree::QueryScratch;
+use kiddo::{Eytzinger, QueryResultItem, SquaredEuclidean, VecOfArenasTree};
 use nalgebra::{Matrix3, Point3, SymmetricEigen, Unit, Vector3};
 use nonempty_collections::NESlice;
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
-use typed_floats::tf64::PositiveFinite;
+use typed_floats::as_const;
+use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 
 use crate::ProximityError;
 use crate::errors::bounded;
@@ -22,10 +21,16 @@ pub enum Neighborhood {
     NearestWithin { max_qty: NonZero<usize>, radius: PositiveFinite },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Decomposition {
+    pub iterations: NonZero<usize> = NonZero::new(64).unwrap(),
+    pub tolerance: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, f64::EPSILON),
+}
+
 #[derive(derive_more::Debug)]
 pub struct Cloud {
     #[debug(skip)]
-    tree: KdTree<f64, usize, Eytzinger, VecOfArenas<f64, usize, 3, 32>, 3, 32>,
+    tree: VecOfArenasTree<f64, usize, Eytzinger, 3, 32>,
     #[debug(skip)]
     points: Box<[Point3<f64>]>,
 }
@@ -34,7 +39,7 @@ impl Cloud {
     pub fn new(points: &NESlice<'_, Point3<f64>>) -> Result<Self, ProximityError> {
         bounded(points)?;
         let points = points.as_ref();
-        Ok(Self { tree: KdTree::new_from_source_parallel(points, |point, axis| point[axis], |index, _| index)?, points: points.into() })
+        Ok(Self { tree: VecOfArenasTree::new_from_source_parallel(points, |point, axis| point[axis], |index, _| index)?, points: points.into() })
     }
 
     #[must_use]
@@ -73,32 +78,35 @@ impl Cloud {
             .collect())
     }
 
-    pub fn normals(&self, queries: &[Point3<f64>], neighborhood: Neighborhood, toward: Option<Point3<f64>>) -> Result<Vec<Option<Unit<Vector3<f64>>>>, ProximityError> {
+    pub fn normals(&self, queries: &[Point3<f64>], neighborhood: Neighborhood, decomposition: Decomposition, toward: Option<Point3<f64>>) -> Result<Vec<Option<Unit<Vector3<f64>>>>, ProximityError> {
         bounded(iter::chain(queries, &toward))?;
-        Ok(queries.par_iter().map_init(QueryScratch::default, |scratch, query| self.normal(query, neighborhood, toward, scratch)).collect())
+        Ok(queries.par_iter().map_init(QueryScratch::default, |scratch, query| self.normal(query, neighborhood, decomposition, toward, scratch)).collect())
     }
 
-    pub(super) fn normal(&self, query: &Point3<f64>, neighborhood: Neighborhood, toward: Option<Point3<f64>>, scratch: &mut QueryScratch<Eytzinger, f64, 3>) -> Option<Unit<Vector3<f64>>> {
-        let moments = Cell::new(None::<(Point3<f64>, usize, f64, Vector3<f64>, Matrix3<f64>)>);
+    pub(super) fn normal(
+        &self,
+        query: &Point3<f64>,
+        neighborhood: Neighborhood,
+        decomposition: Decomposition,
+        toward: Option<Point3<f64>>,
+        scratch: &mut QueryScratch<Eytzinger, f64, 3>,
+    ) -> Option<Unit<Vector3<f64>>> {
+        let mut moments = None;
         self.visit(query, neighborhood, scratch, |hit| {
             let point = self.points[hit.item];
-            moments.set(Some(match moments.get() {
-                None => (point, 1_usize, f64::MIN_POSITIVE, Vector3::zeros(), Matrix3::zeros()),
-                Some((anchor, count, scale, mean, scatter)) => {
-                    let offset = point - anchor;
-                    let next_scale = scale.max(offset.amax());
-                    let ratio = scale / next_scale;
-                    let mean = mean * ratio;
-                    let delta = offset / next_scale - mean;
-                    let next_count = count + 1;
-                    let fraction = (next_count as f64).recip();
-                    (anchor, next_count, next_scale, mean + delta * fraction, scatter * ratio.powi(2) + delta * delta.transpose() * (1.0 - fraction))
-                }
-            }));
+            let state = moments.get_or_insert_with(|| (point, 0_usize, f64::MIN_POSITIVE, Vector3::zeros(), Matrix3::zeros()));
+            let (anchor, count, scale, mean, scatter) = *state;
+            let offset = point - anchor;
+            let next_scale = scale.max(offset.amax());
+            let ratio = scale / next_scale;
+            let mean = mean * ratio;
+            let delta = offset / next_scale - mean;
+            let fraction = ((count + 1) as f64).recip();
+            *state = (anchor, count + 1, next_scale, mean + delta * fraction, scatter * ratio.powi(2) + delta * delta.transpose() * (1.0 - fraction));
         });
 
-        let (anchor, _, scale, mean, scatter) = moments.into_inner().filter(|&(_, count, ..)| count >= 3)?;
-        let SymmetricEigen { eigenvectors, eigenvalues } = scatter.try_symmetric_eigen(f64::EPSILON, 64)?;
+        let (anchor, _, scale, mean, scatter) = moments.filter(|&(_, count, ..)| count >= 3)?;
+        let SymmetricEigen { eigenvectors, eigenvalues } = scatter.try_symmetric_eigen(decomposition.tolerance.get(), decomposition.iterations.get())?;
         let mut axes = [0, 1, 2];
         axes.sort_unstable_by(|&left, &right| eigenvalues[left].total_cmp(&eigenvalues[right]));
         let [lowest, middle, highest] = axes;

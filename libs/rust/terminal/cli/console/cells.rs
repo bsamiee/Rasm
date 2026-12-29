@@ -55,6 +55,8 @@ pub(super) struct Columns {
 impl Columns {
     pub(super) fn labels(&self) -> Option<impl Iterator<Item = &str>> { self.names.keys().any(|path| !matches!(path.as_ref(), [] | [Segment::Index(_)])).then(|| self.names.values().map(Box::as_ref)) }
 
+    pub(super) fn values(&self) -> impl Iterator<Item = Option<&str>> { self.fields.iter().map(|field| field.as_ref().map(|field| field.text.as_ref())).pad_using(self.names.len(), |_| None) }
+
     pub(super) fn fill(&mut self, value: &impl Serialize, row: usize, fixed: bool) -> Result<(), OutputError> {
         let count = self.names.len();
         self.fields.clear();
@@ -95,13 +97,6 @@ impl Columns {
                 }
             }
         }
-    }
-}
-
-impl Serialize for Columns {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where S: serde_core::Serializer {
-        serializer.collect_seq((0..self.names.len()).map(|index| self.fields.get(index).and_then(Option::as_ref).map(|field| &field.text)))
     }
 }
 

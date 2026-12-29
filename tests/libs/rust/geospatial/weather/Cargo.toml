@@ -13,25 +13,26 @@ path = "weather.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-approx               = { workspace = true }
-bounded-integer      = { workspace = true }
-csv                  = { workspace = true }
-itertools            = { workspace = true }
-jiff                 = { workspace = true }
-nalgebra             = { workspace = true }
-ndarray              = { workspace = true }
-nonempty-collections = { workspace = true }
-parry3d-f64          = { workspace = true }
-proptest             = { workspace = true }
-rasm-proximity       = { workspace = true }
-rasm-site            = { workspace = true, features = ["solar-exposure"] }
-rasm-weather         = { workspace = true }
-rstest               = { workspace = true }
-strict-num           = { workspace = true }
-thermalcomfort       = { workspace = true }
-derive_more          = { workspace = true }
-typed_floats         = { workspace = true }
-uom                  = { workspace = true }
+approx.workspace               = true
+bounded-integer.workspace      = true
+csv.workspace                  = true
+derive_more.workspace          = true
+gauss-quad.workspace           = true
+itertools.workspace            = true
+jiff.workspace                 = true
+nalgebra.workspace             = true
+ndarray.workspace              = true
+nonempty-collections.workspace = true
+parry3d-f64.workspace          = true
+proptest.workspace             = true
+rasm-proximity.workspace       = true
+rasm-site                      = { workspace = true, features = ["solar-exposure"] }
+rasm-weather.workspace         = true
+rstest.workspace               = true
+strict-num.workspace           = true
+thermalcomfort.workspace       = true
+typed_floats.workspace         = true
+uom.workspace                  = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 
