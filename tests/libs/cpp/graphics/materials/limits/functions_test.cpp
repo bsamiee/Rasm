@@ -169,8 +169,9 @@ TEST_CASE("marks press the same mean depth into a face whatever share of one a t
             {"blow beside blow", {.share = 4.0F, .easing = 1.0F, .stretch = 0.0F, .contrast = 0.0F, .halvings = 0U, .evenness = 0.05F}}}));
     const float fine = struck(marks, 0.05F).depth;
     std::ranges::for_each(std::array{0.3F, 0.7F, 1.5F, 48.0F}, [&](const float texel) {
-        CAPTURE(name, texel, fine);
-        CHECK(std::abs(struck(marks, texel).depth / fine - 1.0F) < 0.12F);
+        const float depth = struck(marks, texel).depth;
+        CAPTURE(name, texel, depth, fine);
+        CHECK(std::abs(depth / fine - 1.0F) < 0.12F);
     });
 }
 

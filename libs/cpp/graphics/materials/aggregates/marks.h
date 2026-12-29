@@ -267,9 +267,15 @@ struct Impression {
     }
 
     [[gnu::always_inline]] auto joined(const Impression& next, const float ridge = 0.0F) const -> Impression {
-        const float side = rise.value < 0.0F || next.rise.value < 0.0F ? -1.0F : 1.0F;
-        const Dual<2> deeper = resolved_maximum(side * rise, side * next.rise, ridge, 0.0F) * side;
-        return with<&Impression::rise>(shown(next.pressed, next.tone), deeper).bounded(next.wall, next.depth, next.name);
+        const float first = pressed.value;
+        const float second = next.pressed.value;
+        const float side = rise.value > 0.0F && next.rise.value > 0.0F ? 1.0F : -1.0F;
+        const Dual<2> common = resolved_maximum(side * second * rise, side * first * next.rise, ridge * first * second, 0.0F) * side;
+        const Dual<2> apart = rise * (1.0F - second) + next.rise * (1.0F - first);
+        const bool later = side * first * next.rise.value > side * second * rise.value;
+        const float covered = later ? second : first;
+        const Dual<2> hidden = unresolved_slopes(select(next.rise, rise, later), covered * (1.0F - covered));
+        return with<&Impression::rise>(shown(next.pressed, next.tone), apart + common + hidden).bounded(next.wall, next.depth, next.name);
     }
 
     [[gnu::always_inline]] auto marked(const Surface_state& held) const -> Surface_state {
