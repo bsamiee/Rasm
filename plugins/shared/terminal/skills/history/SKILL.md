@@ -20,7 +20,7 @@ MCP calls answer each need, the CLI adds time, folder, and exit bounds, and Duck
 
 ## [02]-[LIMITS]
 
-- Pass a checkout's absolute path as `cwd` to `atuin_threads_list` or `atuin_threads_search`; the muxer resolves `.` against its own directory
+- To scope `atuin_threads_list` or `atuin_threads_search` to a checkout, pass its absolute path as `cwd`. The shared server resolves `.` from its own working directory.
 - `atuin_output` and `atuin_output_search` capture owner shell output only, never agent subshells
 - `atuin search` takes `--filter-mode global --search-mode fulltext` over workspace and fuzzy configuration, and `-f '{uuid}'` as `atuin_output` id
 - `atuin search --exclude-exit -1` beside `--exclude-exit 0` drops running commands
