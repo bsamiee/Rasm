@@ -177,8 +177,9 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const pending = (units: readonly string[]) => Effect.map(query('-n', ...units), (stdout) => stepsOf(stdout).map(Struct.get('name')));
             const buildTogether = Effect.fnUntraced(function* <M extends { readonly root: string; readonly units: readonly string[] }>(command: readonly [string, ...string[]], members: readonly M[], report: (member: M, exit: Exit.Exit<string, Error>) => Effect.Effect<unknown>) {
                 const parallel = NxWorkspace.parallel();
-                const total = tally(yield* pending(members.flatMap(Struct.get('units'))));
-                const waiting = yield* Effect.forEach(members, (member) => Effect.map(pending(member.units), (names) => ({ member, names })), { concurrency: parallel });
+                const planned = yield* pending(Array.dedupe(members.flatMap(Struct.get('units'))));
+                const total = tally(planned);
+                const waiting = yield* Effect.forEach(planned.length === 0 ? [] : members, (member) => Effect.map(pending(member.units), (names) => ({ member, names })), { concurrency: parallel });
                 const progress = yield* Ref.make({ tail: '', done: Record.empty<string, number>(), waiting });
                 const observe = Effect.fnUntraced(function* (chunk: string) {
                     const state = yield* Ref.get(progress);
@@ -206,16 +207,14 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                     Effect.as(''),
                     Effect.exit,
                 );
-                yield* print(
-                    stepsOf((yield* Ref.get(progress)).tail)
-                        .filter(isFinished)
-                        .map(Struct.get('text'))
-                        .join(''),
-                );
+                const remaining = yield* Ref.get(progress);
+                yield* print(stepsOf(remaining.tail).filter(isFinished).map(Struct.get('text')).join(''));
                 const failures = Exit.match(buildExit, { onFailure: (cause) => cause.reasons.filter(Cause.isFailReason).map(Struct.get('error')).filter(Schema.is(ProcessError)), onSuccess: () => [] }).flatMap((error) =>
                     stepsOf(error.stdout).flatMap(({ text, failed }) => Array.fromNullishOr(failed[0]).map((output) => ({ error, text, failed, root: artifacts.get(relativeToBuild(output)) ?? findProjectForPath(relativeToBuild(output), folders) }))),
                 );
                 const batched = new Set<string | undefined>(members.map(Struct.get('root')));
+                const unresolved = new Set(planned.length === 0 ? members : remaining.waiting.map(Struct.get('member')));
+                const completed = failures.length === 0 ? buildExit : Exit.succeed('');
                 const settle = Effect.fnUntraced(function* (member: M) {
                     const own = failures.filter(({ root }) => root === member.root);
                     const blocking =
@@ -233,13 +232,14 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 return yield* Effect.forEach(
                     members,
                     (member) =>
-                        (failures.length === 0 ? buildExit : settle(member)).pipe(
+                        (failures.length > 0 && unresolved.has(member) ? settle(member) : completed).pipe(
                             Effect.exit,
                             Effect.map((exit) => ({ member, exit })),
                         ),
                     { concurrency: parallel },
                 );
             });
+            const targetsByRoot = Map.groupBy(targets, Struct.get('root'));
             return {
                 commandOptions,
                 ...configured,
@@ -247,7 +247,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                     Effect.map(
                         Effect.fromOption(Option.fromUndefinedOr(directories.get(root)), () => NxError.of({ _tag: 'Unsupported', expected: `a preset providing ${root}`, actual: preset }, name)),
                         (directory) => {
-                            const own = targets.filter((target) => target.root === root && !exclude.includes(target.name));
+                            const own = (targetsByRoot.get(root) ?? []).filter((target) => !exclude.includes(target.name));
                             const objects = own.map((target) => `${posix.join(target.paths?.build ?? '.', 'CMakeFiles', target.name)}.dir/`);
                             const locations = Array.dedupe([directory, ...own.flatMap(({ paths }) => Array.fromNullishOr(paths?.build)).map((buildPath) => resolve(folder, buildPath))]);
                             return {

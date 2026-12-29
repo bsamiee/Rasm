@@ -4,7 +4,7 @@ import { executor } from '@rasm/nx/executor';
 import { Traversal } from '@rasm/nx/traversal';
 import { ProcessError } from '@rasm/process/errors';
 import { runProcess } from '@rasm/process/run';
-import { Array, Cause, Deferred, Effect, Equal, Exit, FileSystem, Option, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Deferred, Effect, Equal, Exit, FileSystem, Function, Option, Result, Schema, Stream, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { CMakeTree } from '#/cmake-tree';
 
@@ -19,16 +19,17 @@ const cmakeExecutor = executor.batch(
     }).annotate({ description: 'Configures CMake presets, builds the targets of batched projects sharing a tree, preset, and arguments in one cmake --build, applies the clang-tidy fixes a built preset exports, and runs follow-up commands' }),
     (tasks, { root, taskGraph }) => {
         const byId = new Map(tasks.map((task) => [task.id, task] as const));
-        const required = (task: (typeof tasks)[number]) => (taskGraph?.dependencies[task.id] ?? []).flatMap(({ id }) => Array.fromNullishOr(byId.get(id)));
+        const required = Function.memoize((task: (typeof tasks)[number]) => new Set((taskGraph?.dependencies[task.id] ?? []).flatMap(({ id }) => Array.fromNullishOr(byId.get(id)))));
         const steps = Traversal(
             tasks,
-            tasks.flatMap((task) => required(task).map((dependency) => [dependency, task] as const)),
+            tasks.flatMap((task) => Array.fromIterable(required(task)).map((dependency) => [dependency, task] as const)),
         )
             .topo()
             .flatMap((task) => task.options.steps.filter(({ targets }) => targets?.length !== 0).map((step) => ({ task, step, commands: task.options.commands ?? [], exit: Deferred.makeUnsafe<Exit.Exit<string, Error | readonly Error[]>>() })));
-        const shared = ({ task: { options, launch }, step, commands }: (typeof steps)[number]) => [options.tree, Struct.pick(step, ['configure', 'build']), options.__unparsed__, launch.channels, commands.length > 0];
+        const byTask = Map.groupBy(steps, Struct.get('task'));
+        const shared = Function.memoize(({ task: { options, launch }, step, commands }: (typeof steps)[number]) => [options.tree, Struct.pick(step, ['configure', 'build']), options.__unparsed__, launch.channels, commands.length > 0]);
         const groups = Array.reduce(steps, Array.empty<Array.NonEmptyArray<(typeof steps)[number]>>(), (grouped, unit) => {
-            const after = grouped.findLastIndex((group) => group.some(({ task }) => required(unit.task).includes(task)));
+            const after = grouped.findLastIndex((group) => group.some(({ task }) => required(unit.task).has(task)));
             const first = unit.step.build === undefined || unit.commands.length > 0 ? after + 1 : after;
             const groupIndex = grouped.findIndex((group, index) => index >= first && Equal.equals(shared(Array.headNonEmpty(group)), shared(unit)));
             return Option.getOrElse(Array.modify(grouped, groupIndex, Array.append(unit)), () => [...grouped, Array.of(unit)]);
@@ -50,7 +51,7 @@ const cmakeExecutor = executor.batch(
             const compiled = compiling.length === 0 ? [] : yield* configured.build(build ?? [], compiling, members.some(Struct.get('later')) ? [] : words, (member, ended) => (member.later ? Effect.void : settle(member, ended)));
             const outcomes = new Map(compiled.map(({ member, exit }) => [member, exit] as const));
             yield* Effect.forEach(
-                members,
+                members.filter(({ exit }) => !Deferred.isDoneUnsafe(exit)),
                 (member) => {
                     const { task, commands, fixesDirs } = member;
                     const invoke = ([program, ...args]: (typeof commands)[number], index: number) => Effect.map(runProcess([program, ...args, ...(index < commands.length - 1 ? [] : words)], configured.commandOptions), ({ stdout, stderr }) => stdout + stderr);
@@ -69,11 +70,11 @@ const cmakeExecutor = executor.batch(
                 { discard: true },
             );
         }, Effect.scoped);
-        const performed = Effect.forEach(
+        const performed = Effect.reduce(
             groups,
-            Effect.fnUntraced(function* (group) {
-                const failedSteps = yield* Effect.filter(steps, ({ exit }) => (Deferred.isDoneUnsafe(exit) ? Effect.map(Deferred.await(exit), Exit.isFailure) : Effect.succeed(false)));
-                const [runnable, blocked] = Array.partition(group, (unit) => (failedSteps.some(({ task }) => required(unit.task).includes(task)) ? Result.fail(unit) : Result.succeed(unit)));
+            () => new Set<(typeof tasks)[number]>(),
+            Effect.fnUntraced(function* (failed, group) {
+                const [runnable, blocked] = Array.partition(group, (unit) => (required(unit.task).isDisjointFrom(failed) ? Result.succeed(unit) : Result.fail(unit)));
                 yield* Effect.forEach(blocked, (unit) => settle(unit, Exit.interrupt()), { discard: true });
                 yield* Array.match(runnable, {
                     onEmpty: () => Effect.void,
@@ -90,16 +91,14 @@ const cmakeExecutor = executor.batch(
                         );
                     },
                 });
+                const rejected = yield* Effect.filter(group, ({ exit }) => Effect.map(Deferred.await(exit), Exit.isFailure));
+                return failed.union(new Set(rejected.map(Struct.get('task'))));
             }),
-            { discard: true },
         );
         return Stream.fromIterable(tasks).pipe(
             Stream.mapEffect(
                 Effect.fnUntraced(function* (task) {
-                    const exits = yield* Effect.forEach(
-                        steps.filter((unit) => unit.task === task),
-                        ({ exit }) => Deferred.await(exit),
-                    );
+                    const exits = yield* Effect.forEach(byTask.get(task) ?? [], ({ exit }) => Deferred.await(exit));
                     const causes = exits.filter(Exit.isFailure).map(Struct.get('cause'));
                     const failures = causes.filter((cause) => !Cause.hasInterruptsOnly(cause)).flatMap(({ reasons }) => reasons.flatMap((reason) => (Cause.isFailReason(reason) ? Array.ensure(reason.error) : Cause.prettyErrors(Cause.fromReasons([reason])))));
                     const messages = failures.flatMap((error) => (Schema.is(ProcessError)(error) && String.isNonEmpty(error.stderr) && String.isNonEmpty(error.stdout) ? [error.stdout, error.message] : [error.message]));
