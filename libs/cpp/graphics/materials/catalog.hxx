@@ -1,5 +1,6 @@
 #pragma once
 
+#include <glaze/core/tuple.hpp>
 #include <glaze/json/generic_fwd.hpp>
 #include <glaze/util/for_each.hpp>
 #include <magic_enum/magic_enum.hpp>
@@ -259,9 +260,10 @@ inline auto text_json(std::string_view held) -> std::optional<glz::generic> { re
 template <typename... Members>
     requires(sizeof...(Members) % 2UZ == 0UZ)
 auto json_object(glz::generic made, Members&&... members) -> glz::generic {
+    auto fields = glz::forward_as_tuple(std::forward<Members>(members)...);
     glz::for_each<sizeof...(Members) / 2UZ>([&]<std::size_t Index> {
-        const std::string_view key = members...[2UZ * Index];
-        std::optional<glz::generic> value = std::forward<Members...[2UZ * Index + 1UZ]>(members...[2UZ * Index + 1UZ]);
+        const auto& key = glz::get<2UZ * Index>(fields);
+        std::optional<glz::generic> value = glz::get<2UZ * Index + 1UZ>(std::move(fields));
         std::ranges::for_each(value, [&](glz::generic& held) { made[key] = std::move(held); });
     });
     return made;
