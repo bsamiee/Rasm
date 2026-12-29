@@ -1,3 +1,5 @@
+#include "entries.hxx"
+
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSEvent.h>
 #include <boost/scope/scope_exit.hpp>

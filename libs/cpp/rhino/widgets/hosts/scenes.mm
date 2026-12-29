@@ -423,7 +423,8 @@ private:
         const auto ids = std::ranges::fold_left(scopes, std::optional{ON_SimpleArray<ON_UUID>{}}, [&held](std::optional<ON_SimpleArray<ON_UUID>> objects, const Scope& scope) {
             return scope.objects.Count() == 0 ? std::nullopt : std::move(objects).transform([&](ON_SimpleArray<ON_UUID> listed) {
                 listed.Append(scope.objects.Count(), scope.objects.Array());
-                std::ranges::for_each(scope.objects | std::views::transform(held) | std::views::join, [&listed](const CRhinoObject& object) { append_members(object, listed); });
+                const auto stated = values::elements_of(scope.objects.Array(), static_cast<std::size_t>(scope.objects.Count())).value_or(std::span<const ON_UUID>{});
+                std::ranges::for_each(stated | std::views::transform(held) | std::views::join, [&listed](const CRhinoObject& object) { append_members(object, listed); });
                 return listed;
             });
         });
